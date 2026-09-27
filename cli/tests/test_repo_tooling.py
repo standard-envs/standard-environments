@@ -124,7 +124,7 @@ def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
     assert "1 passed, 1 deselected" in explicit.stdout
 
 
-def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
+def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
     workflow = (
         Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
@@ -138,10 +138,18 @@ def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
         lint,
     )
     assert "if: github.event_name == 'pull_request'" not in lint
-    assert "github.event.pull_request.base.sha || github.event.before" in lint
+    # A dispatch has no PR base or `before`; never compare HEAD with itself.
+    assert "PR_BASE: ${{ github.event.pull_request.base.sha }}" in lint
+    assert "PUSH_BEFORE: ${{ github.event.before }}" in lint
+    assert (
+        "OKF_BASE=${PR_BASE:-${PUSH_BEFORE:-$(git merge-base origin/main HEAD)}}"
+        in lint
+    )
+    assert "github.sha" not in lint
     assert "ge-okf freshness okf/ --no-strict --external-root .notes" in lint
     assert '--base "$OKF_BASE" --json --summary-file "$GITHUB_STEP_SUMMARY"' in lint
     assert "ge-okf impact okf/ --policy okf/coverage-policy.json" in lint
+    assert '--base "$OKF_BASE"\n' in lint
     assert "if: always()" in lint
     assert "name: okf-freshness" in lint
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint

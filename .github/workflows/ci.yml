@@ -260,9 +260,13 @@ jobs:
       - name: Validate deterministic OKF integrity
         run: |
           uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
-      - name: Compare OKF freshness with the merge base
+      - name: Resolve the OKF merge base
         env:
-          OKF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          echo "OKF_BASE=${PR_BASE:-${PUSH_BEFORE:-$(git merge-base origin/main HEAD)}}" >> "$GITHUB_ENV"
+      - name: Compare OKF freshness with the merge base
         run: |
           uv run ge-okf freshness okf/ --no-strict --external-root .notes \
             --base "$OKF_BASE" --json --summary-file "$GITHUB_STEP_SUMMARY" \
@@ -276,9 +280,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Require OKF updates for governed source changes
-        run: >-
-          uv run ge-okf impact okf/ --policy okf/coverage-policy.json
-          --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
+        run: |
+          uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base "$OKF_BASE"
       - name: Test LiteLLM GCP Terraform
         run: |
           terraform -chdir=infra/litellm/gcp init -backend=false -input=false
