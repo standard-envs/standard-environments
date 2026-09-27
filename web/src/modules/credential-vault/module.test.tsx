@@ -1013,6 +1013,38 @@ describe("editing a credential", () => {
     expect(update).toHaveBeenCalledWith("cred", { secret: right });
   });
 
+  it("drops a loaded file when the next selected file cannot be read", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const first = '{"tokens":{"access_token":"the-file-replaced-by-the-next"}}';
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([first], "old.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("old.json loaded")).toBeInTheDocument();
+    const broken = new File(["x"], "new.json", { type: "application/json" });
+    broken.text = () => Promise.reject(new Error("unreadable"));
+    await user.upload(screen.getByLabelText("replacement file"), broken);
+    expect(await screen.findByText("Could not read new.json.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalledWith("cred", { secret: first });
+  });
+
   it("keeps a pasted secret over a file read that finishes after it", async () => {
     const user = userEvent.setup();
     const update = vi.fn(async () => {});

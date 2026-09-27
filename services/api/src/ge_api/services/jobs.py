@@ -2181,6 +2181,7 @@ def _incompatible_active_fields(
     env_rows: list[Any],
     model_route: ModelRoute | None,
     gateway_route_identity: tuple[object, ...] | None = None,
+    gateway_secret_ref: str | None = None,
     gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
@@ -2228,6 +2229,10 @@ def _incompatible_active_fields(
     )
     if active_gateway_identity != gateway_route_identity:
         fields.append("gateway_route")
+    # An edited key cannot launch the pending job; routes before 466 carry None.
+    admitted = active.gateway_route and active.gateway_route.credential_secret_ref
+    if admitted and gateway_secret_ref is not None and admitted != gateway_secret_ref:
+        fields.append("gateway_key")
     active_bindings = {row.role: row.credential_id for row in active.credentials}
     if active_bindings != bindings:
         fields.append("credential_ids")
@@ -2920,6 +2925,11 @@ async def submit_task_job(
             model_route=prepared_route,
             gateway_route_identity=(
                 gateway_intent.identity if gateway_intent is not None else None
+            ),
+            gateway_secret_ref=(
+                gateway_intent.credential_secret_ref
+                if gateway_intent is not None
+                else None
             ),
             gateway_route_fanout=(
                 (gateway_intent.plan.gateway_model, gateway_intent.upstream_model)

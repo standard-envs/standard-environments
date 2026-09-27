@@ -5651,11 +5651,11 @@ async def test_cheaperinference_active_replay_refreshes_an_expired_price_snapsho
     )
 
 
-async def test_cheaperinference_replay_after_a_key_edit_readmits_the_new_key(
+async def test_cheaperinference_replay_after_a_key_edit_refuses_the_pending_job(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """The route records the key it was admitted on; a replay after an in-place
-    edit must not reuse that key's price and model evidence for the new one."""
+    """The route records the key it was admitted on. A replay after an in-place
+    edit re-admits the new key and refuses the pending job, which cannot launch."""
     from ge_api.services.credentials import replace_credential_secret
 
     catalog_calls: list[object] = []
@@ -5694,8 +5694,9 @@ async def test_cheaperinference_replay_after_a_key_edit_readmits_the_new_key(
         "/jobs", json=payload, headers=as_user("dev-contributor")
     )
 
-    assert replay.status_code == 202, replay.text
     assert len(catalog_calls) == 2
+    assert replay.status_code == 409, replay.text
+    assert replay.json()["detail"] == "active job has incompatible intent: gateway_key"
 
 
 async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(

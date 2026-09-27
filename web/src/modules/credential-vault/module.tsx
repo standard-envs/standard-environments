@@ -314,6 +314,8 @@ function EditCredentialForm({
     if (!file) return;
     const generation = ++readGeneration.current;
     setError(null);
+    setSecret("");
+    setSourceFile(null);
     setReading(true);
     try {
       const text = await file.text();
