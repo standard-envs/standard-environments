@@ -101,6 +101,9 @@ an operator-level friend must not be able to spend them.
   database; two workers would race for claims.
 - The VM runs as the GE runtime account for the database, CAS and logs; Batch
   submission keeps using the gcpbatch worker key from the vault.
+- A dev's hosted trials run on the owner's GCP Batch compute, uncapped. The
+  principal accepted that on 2026-09-27 until a pay-to-play charge covers it;
+  model spend always comes from the dev's own keys.
 - The fingerprint salt stays at its default because the shared database's
   stored fingerprints were made with it.
 - Dataset pipelines start for the owner only outside `local`: classification
