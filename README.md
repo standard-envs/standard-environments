@@ -1,103 +1,284 @@
 # general-environments
 
-> Working name. An open market for verifiable agent tasks.
-> Vision: `../studio/.notes/NEXT-GEN/VISION_RFC.md` · Spec: `../studio/.notes/NEXT-GEN/SPEC.md`
+An open market for verifiable agent tasks. People author tasks or import benchmark
+corpora, run agent harnesses against them on local Docker or isolated cloud VMs,
+grade the results with deterministic criteria, and compare runs across harnesses,
+models and credentials.
 
-**Harbor is the first-class citizen of this project** (SPEC D11). Harbor v0.22.0 owns
-execution, grading (rewardkit), adapters, metrics, pass@k, and container providers.
-We own the marketplace, the calibration loop, the app catalog, and the authoring UX.
+**Harbor is the first-class citizen.** Harbor owns execution, grading (rewardkit),
+adapters, metrics, pass@k and container providers. This repository owns the
+marketplace, the calibration loop, the dataset and app catalog, credentials and
+routing, and the authoring UX. The test for that boundary is to delete our domain
+tables: a plain Harbor installation should remain. Harbor is pinned to a commit of
+the private [`harbor-patches`](https://github.com/davidbzyk/harbor-patches) fork,
+so installing needs access to it.
 
-The test for whether that boundary is holding: delete our domain tables and a plain
-Harbor installation should remain.
+Status: a working development platform on a dedicated GCP project, not a production
+service. Identity is a local dev header by default. WorkOS OIDC is wired, and its
+real-login and production-authorization gates are still open
+([runbook](okf/runbooks/workos-auth-foundation.md)).
 
-## Development gates
+## What it does
 
-Install the repository hooks once per clone:
+- **Tasks and datasets.** Author Harbor tasks in the web workbench (live `task.toml`
+  projection, validation, app composition), or convert and import whole benchmark
+  corpora (APEX-Agents is the first) through a content-addressed pipeline.
+- **Runs.** Submit a task or a benchmark selection against one or more harnesses,
+  models and judges, with repetitions. Run groups freeze their selection, survive
+  worker restarts and keep retry lineage. Results stream live and are classified at
+  ingest (scored, no answer, failed attempt, void).
+- **Grading.** Rewardkit-compatible criteria in `ge-criteria` score spreadsheets,
+  documents, databases and structured output in a network-isolated verifier.
+- **Credentials and routing.** Users keep their own keys and OAuth subscriptions in
+  a vault and can edit them in place. Model traffic goes either direct or through a
+  budgeted LiteLLM platform gateway, one virtual key per job. Self-hosted model
+  servers (LM Studio, Ollama, vLLM, llama.cpp, a LiteLLM proxy) join through a
+  platform-owned relay.
+- **Diagnostics.** Calibration views, failure modes, fork comparison, a hint
+  ladder, and leaderboards over comparable evaluation configurations.
 
-```bash
-make install-hooks
+## Architecture
+
+```
+            browser                                  ge CLI
+               │                                        │
+      ┌────────▼────────┐                               ▼
+      │ web  (Next.js)  │                     harbor on this machine
+      └────────┬────────┘                     (ge run, ge grade, ge task)
+               │ HTTP + SSE
+      ┌────────▼──────────────────────┐
+      │ api  (FastAPI)                │──── Cloud SQL (ge-dev-pg):
+      └───────┬───────────────┬───────┘     control-plane state
+              │ PostgreSQL    │ Temporal
+              │ job queue     │
+      ┌───────▼───────┐  ┌────▼─────────────┐
+      │ worker        │  │ orchestrator     │  dataset publish and
+      │ harbor run,   │  │ (Temporal        │  image workflows
+      │ poll, ingest  │  │  workflows)      │
+      └───────┬───────┘  └──────────────────┘
+              │ one lane per run
+      ┌───────┼─────────────────────┐
+      ▼       ▼                     ▼
+    Docker  GCP Batch (two VMs:   AWS Batch
+    (local) agent VM, grader VM)  (resilience lane)
+
+ A run's model calls go to the provider directly or through the platform gateway
+ (LiteLLM on Cloud Run). For a gateway run, the worker mints one budgeted virtual
+ key per job, on whichever lane the run uses.
+ Task bundles, run outputs and other large artifacts live in content-addressed
+ storage (local sha256 store or GCS), never in the database.
 ```
 
-The pre-push hook is the only test gate: GitHub Actions runs no tests on pull
-requests or on `main`. It runs static/contract checks (including the OKF validate,
-impact and freshness checks in `make contracts`) and the PR's touched test surfaces,
-using the diff from the remote default branch's merge base. API-only changes run
-API tests; worker-only changes run worker tests; core-only changes run core tests.
-Mixed changes combine those surfaces in one Python invocation. Web changes run
-Vitest. Test-only changes use the exact tests. Shared Python dependencies or root
-fixtures select all Python surfaces. Unmapped code paths run the full gate;
-other unmapped paths get static checks only. OKF notes run `make contracts`.
-An unavailable base stops scoped selection.
+| Component | Path | Role |
+| --- | --- | --- |
+| Web | `web/` | Next.js 16 and React 19 app: task workbench, benchmarks, runs and live trials, review, catalog, agent registry, and settings (credential vault, self-hosted servers). Panels are modules under `web/src/modules/`. |
+| API | `services/api/` | FastAPI backend: bundle ingest, task index, run submission, trials, review pipeline, catalog, settings. Owns the Alembic migrations. |
+| Worker | `services/worker/` | Durable job service. It claims jobs from the PostgreSQL queue under leases, launches `harbor run` on the chosen lane, polls, and ingests evidence idempotently. |
+| Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and image publication. |
+| Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
+| CLI | `cli/` | `ge`: a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`ge task init/validate`, `ge run`, `ge grade`, `ge doctor`, `ge registry …`). It does not call the API. |
+| Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
+| Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions. |
+| APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
+| OKF tooling | `packages/ge-okf/` | Validation, graph extraction and freshness checks for the knowledge base in `okf/`. |
+| Cloud Run identity | `packages/ge-cloud-run-identity/` | Audience-bound Cloud Run identity tokens. |
 
-The complete local suite is optional:
+### Execution lanes
 
-```bash
-make check                        # full Python + Vitest + static checks + Next build
-GE_PRE_PUSH_FULL=1 git push        # full contracts/check gate before this push
-```
+| Lane | Where it runs | Notes |
+| --- | --- | --- |
+| `docker` | This machine | Harbor's Docker provider. The default for local work. |
+| `gcpbatch` | GCP Batch | Two VMs per trial: the agent works on one, and a separate grader VM scores the declared artifacts ([architecture](okf/architectures/two-vm-gcp-batch.md), [ADR-0004](okf/adrs/adr-0004-two-vm-isolated-execution.md)). |
+| `awsbatch` | AWS Batch on EC2 | Resilience lane with explicit partial-capacity refusal ([architecture](okf/architectures/aws-batch.md)). |
 
-`make check-full` aliases `make check`. Python gates are serialized and use a
-unique PostgreSQL test database per worktree. Vitest runs without a browser server.
-
-On a push to `main`, the `CI` workflow runs only its `merged` job, which
-`migrate-database.yml` waits for. Dispatching `CI` by hand runs the full suite: all
-Python partitions, Vitest, and the static and OKF checks, with logs retained as
+Inside a trial, apps and their MCP servers live in the agent container, never as
+sidecars. The verifier runs separately, with no network, and sees only declared
 artifacts.
-Playwright is retired; see [the audit](docs/testing/test-suite-audit.md) for
-coverage decisions and measured results. Docker/cloud/live acceptance suites remain
-explicit opt-in commands.
 
-## Layout
+## Repository layout
 
 ```
-packages/
-  ge-core/          shared contracts — ports, domain models, config, local adapters
-  ge-criteria/      our rewardkit criteria package (the ported grading logic)
-  ge-adapter-apex/  Harbor adapter for the 480-task apex-agents corpus → first benchmark
+web/                 Next.js app
 services/
-  api/              FastAPI: bundles, trials, review, catalog, market
-  worker/           durable job service around `harbor run`
-web/                Next.js app — module system, workbench, explorer
-cli/                thin wrapper over `harbor`
-images/verifier/    platform verifier image: rewardkit + ge-criteria + heavy deps
-catalog/            app catalog definitions (open-source apps + their MCP servers)
+  api/               FastAPI backend and Alembic migrations
+  worker/            job worker around `harbor run`
+  orchestrator/      Temporal workflows
+  gateway-runtime/   LiteLLM inference facade
+packages/
+  ge-core/           ports, models, settings, adapters
+  ge-criteria/       grading criteria
+  ge-adapter-apex/   APEX-Agents adapter
+  ge-okf/            knowledge-base tooling
+  ge-cloud-run-identity/
+cli/                 the `ge` CLI
+images/              container images: verifier, batch-runner, egress-sidecar,
+                     gateway-runtime, minimal
+catalog/mcp/         reviewed MCP server catalog
+infra/               Terraform and ops: control-plane (Cloud SQL), gcpbatch,
+                     awsbatch, litellm, relay, systemd units
+okf/                 knowledge base: architectures, ADRs, runbooks, schemas,
+                     datasets, and the generated graph
+docs/                plans, testing audits, diagrams, spikes, older ADRs
+scripts/             repo tooling, including the pre-push classifier and
+                     the review-receipt checker
 ```
 
-## Local-first, cloud-seamed
+## Getting started
 
-Everything runs locally with Docker. Infrastructure sits behind ports in `ge_core.ports`, so the
-move to GCP has defined replacement seams rather than requiring application-wide rewrites. The
-cloud adapters are not implemented yet: identity, storage, queue, secrets, metering, distributed
-runner durability, cancellation, and tenant isolation remain P4 engineering work, not config-only
-switches.
+### Prerequisites
 
-| Port | Local (now) | Cloud (later) |
-|---|---|---|
-| `ObjectStorage` | filesystem, sha256-addressed | GCS |
-| `IdentityProvider` | dev header stub (no auth per D2) | OIDC |
-| `JobRunner` | `harbor run --env docker` | GKE-aware runner lifecycle |
-| `CostMeter` | noop | LiteLLM virtual keys |
-| `JobQueue` | in-memory | Cloud Tasks |
-| `SecretStore` | mode-0600 files | Secret Manager / KMS |
+- [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
+- Node 24.14.0 (`.nvmrc`) and pnpm
+- [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI and
+  Cloud SQL Auth Proxy (`mise install`)
+- Docker, for the local lane
+- Terraform 1.16.0, which `make contracts` uses to test the LiteLLM module
+- A local PostgreSQL on `localhost:5432` for test databases
+- `gcloud` with access to the GE GCP project, for the development database
+- Read access to `harbor-patches`
 
-**Rule:** application code imports protocols from `ge_core.ports`, never a concrete
-adapter. `ge_core.adapters.factory` is the single wiring point. Violating this is
-what turns a config change back into a rewrite.
+### Install
 
-## Container topology (D9)
-
-```
-┌─ agent container ──────────────┐   artifacts   ┌─ verifier container ─┐
-│  agent harness (Harbor's)      │  ──────────▶  │  platform image      │
-│  MCP servers (stdio/localhost) │               │  rewardkit + criteria│
-│  the applications + state      │               │  network: none       │
-└────────────────────────────────┘               └──────────────────────┘
+```bash
+uv sync --all-packages
+pnpm --dir web install --frozen-lockfile
+make install-hooks            # points core.hooksPath at .githooks
 ```
 
-Apps live *inside* the agent container, never as sidecars — a sidecar puts app state
-behind HTTP and cuts the harness's own tools off from it. The verifier is separate for
-isolation and pre-baked dependencies, and therefore sees only declared artifacts.
+### Configure
 
-## Status
+Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`,
+`__` for nesting), and an exported variable takes precedence. There is no default
+database: `GE_API_DATABASE_URL` must name the development database, the Cloud SQL
+instance `ge-dev-pg`, reached through the Cloud SQL Auth Proxy as the runtime
+service account. The [cutover runbook](okf/runbooks/cloud-sql-database-cutover.md)
+covers access. The sequence:
 
-POC. Nothing here is production. See the spec's phasing section.
+```bash
+# once, as the operator: resolve the instance and service-account names
+mise run control-plane:db:prepare
+source infra/control-plane/dev/.terraform/ge-cloud-sql-target.env
+
+# terminal 1: authenticate as the runtime service account; the proxy keeps running
+gcloud auth application-default login \
+  --impersonate-service-account="${GE_DB_RUNTIME_SERVICE_ACCOUNT}"
+mise run control-plane:db:proxy
+
+# terminal 2: print the runtime URL, then put GE_API_DATABASE_URL in the root .env
+# (or run `eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"` in each
+# service shell)
+GE_DB_ENV_MODE=runtime mise run control-plane:db:env
+mise run migrate:status           # which migrations the database has applied
+```
+
+The local PostgreSQL on port 5432 is only for `ge_test*` databases, never for
+application data.
+
+### Run the stack
+
+Each task logs to `logs/<service>-<date>.log` as well as the terminal.
+
+| Command | Starts |
+| --- | --- |
+| `mise run dev` | API on `127.0.0.1:8001` with reload |
+| `mise run web` | Web on `localhost:3000`, pointed at the API |
+| `mise run worker` | Job worker, needed to execute runs |
+| `mise run temporal` | Temporal dev server on `:7233`, UI on `:8233` |
+| `mise run orchestrator` | Temporal workers for dataset workflows |
+| `mise run litellm` | Local LiteLLM gateway on `:4000` |
+
+Locally the API trusts an `X-Dev-User` header, so any caller who can reach it can
+act as any user, including the built-in `dev-admin`. Settings refuse that mode
+unless `GE_ENVIRONMENT_NAME` is `local` (the default), but nothing checks the bind
+address: keep the API on loopback, as `mise run dev` does. To run a second stack from a git worktree beside the main one, use the
+[isolated worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md).
+
+## Testing
+
+Each test run needs its own database:
+
+```bash
+export GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_my_ticket"
+```
+
+| Command | Runs |
+| --- | --- |
+| `make check` | Lint, types, all Python suites, Vitest and the production web build |
+| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-adapter-apex`, `test-okf` | One Python surface |
+| `make test-web` | Vitest |
+| `make lint` | ruff, mypy, `tsc` and eslint |
+| `make contracts` | Dependency policy, OKF validate, impact and freshness, lockfiles, OpenAPI drift, the single Alembic head, and the LiteLLM Terraform tests |
+| `make test-docker`, `test-apex`, `test-gcs`, `test-okf-live` | Opt-in suites that need Docker, datasets, GCS or live services |
+
+### The pre-push gate
+
+GitHub Actions runs no tests right now. The local pre-push hook in `.githooks/` is
+the test record, and every push goes through it:
+
+- It diffs the push against its merge base with `origin/main` and runs the static
+  checks and test suites that the touched paths own. Tooling, workflow, script and
+  image files also run every suite whose tests read them. Unmapped code runs the
+  full gate.
+- A branch's first push also needs a code-review receipt: one headless
+  `/compound-engineering:ce-code-review` pass on Opus 5.5, whose findings are fixed
+  before the push (see `CLAUDE.md`, Git rules 6 to 8).
+- `GE_PRE_PUSH_FULL=1 git push` forces the complete gate.
+
+CI (`.github/workflows/ci.yml`) keeps the full planner and test matrix, which runs
+only when dispatched by hand. A push to `main` runs one marker job so the migration
+workflow can follow it.
+
+## Database migrations
+
+Keep exactly one Alembic head. The expected head is `ALEMBIC_HEAD` in
+`services/api/src/ge_api/db/schema_revision.py`, and the worker refuses to start
+when the database is on a different revision.
+
+When the owner account merges a migration and CI on `main` succeeds,
+`migrate-database.yml` upgrades the development database on its own. Its `pending`
+job checks `github.actor_id`, so a migration merged by anyone else waits for the
+owner to dispatch the workflow or run it by hand. Its `database-migration-dev`
+environment has a branch policy and no required reviewers, so no approval step
+holds the run. To migrate by hand, run
+`mise run migrate` through the migrator proxy, then `mise run migrate:status`
+([runbook](okf/runbooks/approved-database-migrations.md)).
+
+## Knowledge base (OKF)
+
+`okf/` is the maintained description of the system: architectures, ADRs, runbooks,
+schemas and dataset specs in the OKF v0.2 format, plus a generated graph
+(`okf/graph.json`, `okf/GRAPH_REPORT.md`). `okf/coverage-policy.json` maps source files
+to the notes that cover them. A change that touches covered code updates those notes
+in the same PR, and `make contracts` enforces this with `ge-okf impact` and
+`ge-okf freshness`. Regenerate the graph with
+`uv run ge-okf graph okf/ -o okf/ --format all`.
+
+Good starting points:
+
+| Topic | Note |
+| --- | --- |
+| Submitting runs, run groups, retries | [run-submission](okf/architectures/run-submission.md) |
+| How a trial's outcome is decided | [run-outcome-classification](okf/architectures/run-outcome-classification.md) |
+| Harnesses, providers and credential channels | [harbor-harness-matrix](okf/architectures/harbor-harness-matrix.md) |
+| Credential vault and identity | [oidc-byok-vaulting](okf/architectures/oidc-byok-vaulting.md) |
+| Platform LiteLLM gateway | [platform-gateway](okf/architectures/platform-gateway.md), [Cloud Run runbook](okf/runbooks/platform-gateway-cloud-run.md) |
+| Self-hosted model servers | [self-hosted-model-relay](okf/architectures/self-hosted-model-relay.md), [connect a server](okf/runbooks/connect-self-hosted-server.md) |
+| GCP control plane and Cloud SQL | [gcp-control-plane](okf/architectures/gcp-control-plane.md) |
+| Temporal and the worker queue | [temporal-orchestration](okf/architectures/temporal-orchestration.md), [worker-loop](okf/runbooks/worker-loop.md) |
+| Dataset conversion and import | [dataset-loading-pipeline](okf/architectures/dataset-loading-pipeline.md), [benchmark onboarding](okf/runbooks/benchmark-onboarding.md) |
+| Storage | [content-addressed-storage](okf/architectures/content-addressed-storage.md) |
+| Web consoles | [ui-lab-consoles](okf/architectures/ui-lab-consoles.md) |
+| Threat model | [security-threat-model](okf/architectures/security-threat-model.md) |
+
+## Contributing
+
+The working rules are in [`CLAUDE.md`](CLAUDE.md), one sentence each. In short:
+
+- Never commit on `main`; branch per change, one purpose per PR.
+- Pin dependencies with `==`, and only resolve packages at least 14 days old.
+- Every fix has a test that fails before it and passes after it, with fixtures in
+  the shape production writes.
+- Validate each review finding against the code. Fix valid ones in the same PR;
+  answer invalid ones with evidence and a short note at the code.
+- Keep ruff, mypy, `tsc` and eslint clean on what you touch, and update the OKF
+  notes your change covers.
