@@ -864,6 +864,7 @@ async def retry_run_group_route(
                 gateway_route_lifecycle=services.gateway_route_lifecycle,
                 image_liveness=image_liveness,
                 may_spend_platform=may_spend_platform(principal, services.settings),
+                lane_refusal=services.settings.runner.lane_refusal,
             )
             if not result.replayed and result.replacement_job_ids:
                 # The same gate as a first submit: a rerun is new spend (Codex, PR 441).

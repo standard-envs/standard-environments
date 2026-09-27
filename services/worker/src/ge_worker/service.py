@@ -898,12 +898,14 @@ class JobService:
     # -- run -------------------------------------------------------------
 
     def _served_environments(self) -> list[str]:
-        """Lanes this worker claims: its default plus every registered runner."""
+        """Lanes this worker claims: its default plus every registered runner,
+        less any the deployment's lane allowlist leaves out."""
         served = [self._local_environment()]
         served.extend(
             name for name in self._remote_environments() if name not in served
         )
-        return served
+        runner = self._services.settings.runner
+        return [name for name in served if runner.lane_refusal(name) is None]
 
     def _local_environment(self) -> str:
         return self._services.settings.runner.environment.value

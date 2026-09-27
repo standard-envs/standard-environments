@@ -59,6 +59,7 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
     submit_task_job,
 )
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     record_shipped,
@@ -8040,3 +8041,128 @@ async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
             "this deployment launches trials only on gcpbatch, not docker"
         )
         assert after == before
+
+
+async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review of the invite-friends branch (P1): the judge switch minted a
+    platform-funded route with no owner check, bypassing the picker's gate."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hosted-judge-switch"
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _hosted(api_app)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
+
+
+async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Review P1, second path: an agent retry clones the source's platform route."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None and source.gateway_route is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    _hosted(api_app)
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"] == PLATFORM_SPEND_REFUSAL
+
+
+def _allow_only_gcpbatch(api_app) -> None:
+    services = api_app.state.services
+    runner = services.settings.runner.model_copy(
+        update={"allowed_lanes": frozenset({"gcpbatch"})}
+    )
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"runner": runner})
+    )
+
+
+async def test_a_regrade_of_a_docker_trial_is_refused_off_the_allowed_lanes(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review P2: retries cloned the source's lane past the hosted allowlist."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="lane-regrade"
+    )
+    assert source.environment == "docker"
+    _allow_only_gcpbatch(api_app)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )
+
+
+async def test_an_agent_retry_of_a_docker_job_is_refused_off_the_allowed_lanes(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None and source.environment == "docker"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    _allow_only_gcpbatch(api_app)
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )

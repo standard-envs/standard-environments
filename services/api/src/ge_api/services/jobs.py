@@ -790,10 +790,15 @@ async def _retry_gateway_route(
     *,
     user_id: str,
     credential_override: bool,
+    may_spend_platform: bool = True,
 ) -> JobGatewayRoute | None:
     """A replacement keeps the source's gateway route under its own key."""
     if source is None:
         return None
+    if not may_spend_platform and platform_funded(
+        source.funding_route, source.model, source.judge_model
+    ):
+        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if credential_override:
         raise JobSubmissionRefused(
             "a gateway run keeps its original funding route and credential"
@@ -841,12 +846,15 @@ async def _regrade_judge_route(
     *,
     user_id: str,
     judge_selector: str | None,
+    may_spend_platform: bool = True,
 ) -> JobGatewayRoute | None:
     """445: a regrade that switches judge gets a route serving only that judge
     (its own key, its own allowlist); a credentialed judge needs no route."""
     provider = _judge_rides_platform_gateway(judge_selector)
     if provider is None:
         return None
+    if not may_spend_platform and _billed_gateway_judge(judge_selector) is not None:
+        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if lifecycle is None:
         raise JobSubmissionRefused(
             f"a {provider.id} judge requires the platform gateway route"
@@ -933,6 +941,8 @@ async def retry_agent_job(
     judge_credential_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    may_spend_platform: bool = True,
+    lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
     source = await session.scalar(
@@ -969,6 +979,8 @@ async def retry_agent_job(
         and source.failure_retryable is True
     ):
         raise JobSubmissionRefused("this attempt has no retryable agent failure")
+    if refusal := lane_refusal(source.environment):
+        raise JobSubmissionRefused(refusal)
     draft_run = await session.get(DraftRevisionRun, source.job_id)
     if source.task_id is not None:
         task = await session.scalar(
@@ -1195,6 +1207,7 @@ async def retry_agent_job(
         replacement_job_id,
         user_id=submitted_by,
         credential_override=credential_id is not None,
+        may_spend_platform=may_spend_platform,
     )
 
     if reason := await dead_sandbox_image_reason(session, source, image_liveness):
@@ -1278,6 +1291,8 @@ async def retry_grading_job(
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
+    may_spend_platform: bool = True,
+    lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. Any
     retained trial qualifies; *env* may pick another reviewed judge."""
@@ -1331,6 +1346,8 @@ async def retry_grading_job(
     source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
+    if lane := lane_refusal(source.environment):
+        raise JobSubmissionRefused(lane)
     refusal = task_regrade_refusal_reason(
         await stored_task_regrade_reasons(
             task, storage=storage, bundle_root=bundle_root
@@ -1453,6 +1470,7 @@ async def retry_grading_job(
             replacement_job_id,
             user_id=submitted_by,
             judge_selector=judge_selector,
+            may_spend_platform=may_spend_platform,
         )
         if judge_switched
         else await _retry_gateway_route(
@@ -1462,6 +1480,7 @@ async def retry_grading_job(
             replacement_job_id,
             user_id=submitted_by,
             credential_override=False,
+            may_spend_platform=may_spend_platform,
         )
     )
     replacement = JobSubmission(

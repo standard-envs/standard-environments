@@ -9962,3 +9962,43 @@ async def test_lane_readiness_names_the_deployment_allowlist(
         "this deployment launches trials only on gcpbatch, not awsbatch"
     )
     assert "this deployment" not in (lanes["gcpbatch"]["reason"] or "")
+
+
+async def test_an_operator_retry_of_a_docker_group_is_refused_off_the_allowed_lanes(
+    client, api_app, session, users
+) -> None:
+    """Review P2: the retry cloned the laptop-era docker lane past the allowlist."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-docker-lane"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None and source.environment == "docker"
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.flush()
+    _allow_only_gcpbatch(api_app)
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-docker-lane",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )

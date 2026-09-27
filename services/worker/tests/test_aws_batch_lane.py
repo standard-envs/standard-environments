@@ -523,3 +523,21 @@ def test_invalid_aws_configuration_is_not_a_served_worker_lane(tmp_path):
     worker = JobService(Mock(), services, WorkerSettings(_env_file=None))
     assert worker._served_environments() == ["docker"]
     assert worker._remote_environments() == []
+
+
+def test_a_lane_the_deployment_does_not_allow_is_not_claimed(tmp_path):
+    """Review P2: the hosted worker claimed docker jobs though the VM runs none."""
+    from unittest.mock import Mock
+
+    from ge_core.adapters.factory import build_services
+    from ge_core.config import Settings
+    from ge_worker.service import JobService
+
+    settings = Settings(
+        _env_file=None, data_dir=tmp_path, runner={"allowed_lanes": ["gcpbatch"]}
+    )
+    worker = JobService(
+        Mock(), build_services(settings), WorkerSettings(_env_file=None)
+    )
+
+    assert "docker" not in worker._served_environments()

@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptRetryRequest,
     RunGroupAttemptSlot,
+    RunGroupJob,
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupTask,
@@ -1387,6 +1388,7 @@ async def retry_run_group_failures(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     may_spend_platform: bool = True,
+    lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> OperatorRetryResult:
     """Replace selected failed current slots under fresh operator authority.
 
@@ -1431,6 +1433,15 @@ async def retry_run_group_failures(
         raise RunGroupNotFound(f"no run group {group_id}")
     if not may_spend_platform and await group_spends_platform(session, group_id):
         raise RunGroupRefused(PLATFORM_SPEND_REFUSAL)
+    lanes = await session.scalars(
+        sa.select(JobSubmission.environment)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == group_id)
+        .distinct()
+    )
+    for lane in sorted(lanes):
+        if refusal := lane_refusal(lane):
+            raise RunGroupRefused(refusal)
     existing = await session.scalar(
         sa.select(RunGroupOperatorRetryRequest).where(
             RunGroupOperatorRetryRequest.submitted_by == principal.user_id,
