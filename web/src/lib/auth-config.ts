@@ -46,3 +46,11 @@ export function isPublicPath(path: string): boolean {
 export function signInHref(returnTo: string): string {
   return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
 }
+
+/** The API reads a visitor's pages make; without a session the bridge forwards nothing else. */
+export function isVisitorApiPath(path: readonly string[]): boolean {
+  const [head, id, tail, ...rest] = path;
+  if (head === "runs") return id === undefined;
+  if (head !== "datasets" || rest.length > 0) return false;
+  return id === undefined || tail === undefined || tail === "leaderboard";
+}

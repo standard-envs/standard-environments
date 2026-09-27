@@ -1,3 +1,5 @@
+import { isVisitorApiPath } from "./auth-config";
+
 /** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
@@ -94,7 +96,7 @@ export async function forwardVisitorRequest(
   configuration: { origin: string; upstream: string },
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  if (!["GET", "HEAD"].includes(request.method)) {
+  if (!["GET", "HEAD"].includes(request.method) || !isVisitorApiPath(path)) {
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   return forwardIdentifiedRequest(request, path, configuration, null, fetcher);

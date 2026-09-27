@@ -210,4 +210,24 @@ describe("visitor bridge", () => {
     expect((await forwardVisitorRequest(request, ["jobs"], configuration, fetcher)).status).toBe(401);
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it.each([["openapi.json"], ["docs"], ["health", "ready"], ["datasets", "abc", "tasks"], ["runs", "active"]])(
+    "keeps %j from a visitor without calling the API",
+    async (...path) => {
+      const fetcher = vi.fn<typeof fetch>();
+      const request = new Request(`https://ge.test/api/ge/${path.join("/")}`);
+      expect((await forwardVisitorRequest(request, path, configuration, fetcher)).status).toBe(401);
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([["datasets"], ["datasets", "facets"], ["datasets", "abc"], ["datasets", "abc", "leaderboard"], ["runs"]])(
+    "forwards the visitor read %j",
+    async (...path) => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}"));
+      const request = new Request(`https://ge.test/api/ge/${path.join("/")}`);
+      expect((await forwardVisitorRequest(request, path, configuration, fetcher)).status).toBe(200);
+      expect(fetcher).toHaveBeenCalledOnce();
+    },
+  );
 });
