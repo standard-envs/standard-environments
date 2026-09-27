@@ -15,6 +15,7 @@ sources:
   - "services/api/src/ge_api/services/platform_spend.py"
   - "services/api/src/ge_api/services/user_roles.py"
   - "services/api/src/ge_api/routers/people.py"
+  - "services/api/src/ge_api/services/workos_invitations.py"
   - "services/api/src/ge_api/deps.py"
   - "web/src/lib/auth-config.ts"
   - "web/src/lib/api-transport.ts"
@@ -63,7 +64,8 @@ an operator-level friend must not be able to spend them.
    true for `admin` only. Outside the laptop stack (`GE_ENVIRONMENT_NAME` other
    than `local`), launching or retrying a platform-funded run, inviting people and
    changing roles need `is_owner` (`services/platform_spend.py`, `deps.Owner`).
-   People in Settings moves accounts only between `contributor` and `dev`.
+   People in Settings sends, resends and revokes WorkOS invitations and moves
+   accounts only between `contributor` and `dev`.
 3. **Visitors browse benchmarks without an account.** A request with no
    credential resolves to no principal (`deps.OptionalUser`); a bad credential is
    still 401. Only the dataset list, facets, detail and leaderboard, and runs of

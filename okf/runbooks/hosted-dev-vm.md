@@ -4,13 +4,13 @@ title: "Runbook: Hosted Dev VM for Invited Friends"
 description: "Build the two images on beast, apply the VM, bind the owner, and cut the shared control plane over from the laptop."
 resource: "infra/control-plane/dev/hosted_vm.tf"
 status: draft
-timestamp: "2026-09-25T22:00:00Z"
+timestamp: "2026-09-27T19:30:00Z"
 tags: [hosting, workos, operations, gcp]
 verified:
   by: "controller"
-  at: "2026-09-25T22:00:00Z"
-  details: "Steps 1 and 2 were exercised: both images built on beast with --no-push and smoke-ran (web served /auth/sign-in, the control-plane image ran the proxy, the Temporal CLI and all three service imports as uid 65532). Terraform validate and test pass. Steps 3 onward have not run; no hosted deployment is claimed."
-  method: "Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
+  at: "2026-09-27T19:30:00Z"
+  details: "Acceptance now starts with an invitation sent from Settings → People; the WorkOS key the VM needs is the same WORKOS_API_KEY in control-plane.env."
+  method: "Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -98,6 +98,7 @@ the boot script, which writes both env files from Secret Manager and starts the 
 
 - A visitor at `/` lands on Benchmarks, sees the leaderboard and completed runs,
   and every other link goes to the sign-in page.
+- The owner invites a friend's email from Settings → People, and it appears under pending invitations.
 - An invited friend signs in with a code, Google or GitHub and arrives as a contributor.
 - The owner grants Dev in Settings → People. The dev sees every run and the admin
   sections, launches with their own key, and a platform-funded launch is refused.

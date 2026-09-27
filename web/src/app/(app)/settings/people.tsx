@@ -1,9 +1,17 @@
 "use client";
 
+import { type FormEvent, useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { DeletionSync, Person } from "@/data/people-client";
-import { usePeople, useSetPersonRole } from "@/data/people-hooks";
+import {
+  useChangeInvitation,
+  useInvitations,
+  usePeople,
+  useSendInvitation,
+  useSetPersonRole,
+} from "@/data/people-hooks";
 import { formatRelative } from "@/lib/utils";
 
 /** The owner's list of accounts: grant or remove Dev, and watch the deletion sync. */
@@ -17,6 +25,8 @@ export function People() {
         A dev sees every run and admin section, and launches only with their own
         provider keys. Only you invite people, change roles, or spend the platform keys.
       </p>
+
+      <Invitations />
 
       {people.data ? <DeletionSyncStatus sync={people.data.deletionSync} /> : null}
 
@@ -72,6 +82,81 @@ export function People() {
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** Invite by email through WorkOS; the friend signs in with a code, Google or GitHub. */
+function Invitations() {
+  const invitations = useInvitations();
+  const send = useSendInvitation();
+  const change = useChangeInvitation();
+  const [email, setEmail] = useState("");
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    send.mutate(email.trim(), { onSuccess: () => setEmail("") });
+  }
+
+  return (
+    <section className="surface-card space-y-3 p-4">
+      <h2 className="text-[12.5px] font-medium">Invite someone</h2>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-2 text-[12px]">
+        <label className="grid gap-1">
+          <span className="text-[10.5px] text-faint">Email</span>
+          <input
+            type="email"
+            required
+            value={email}
+            disabled={send.isPending}
+            onChange={(event) => {
+              send.reset();
+              setEmail(event.target.value);
+            }}
+            className="input w-72"
+          />
+        </label>
+        <Button type="submit" variant="primary" disabled={send.isPending || email.trim() === ""}>
+          {send.isPending ? "Sending…" : "Invite"}
+        </Button>
+      </form>
+      {send.isSuccess ? (
+        <p role="status" className="text-[11.5px] text-faint">
+          Invitation sent to {send.data.email}.
+        </p>
+      ) : null}
+      {invitations.data && invitations.data.length > 0 ? (
+        <ul aria-label="Pending invitations" className="divide-y divide-border text-[12px]">
+          {invitations.data.map((each) => {
+            const busy = change.isPending && change.variables?.id === each.id;
+            return (
+              <li key={each.id} className="flex items-center justify-between gap-2 py-2">
+                <span>
+                  {each.email}
+                  <span className="ml-2 text-[10.5px] text-faint">
+                    expires {new Date(each.expiresAt).toLocaleDateString()}
+                  </span>
+                </span>
+                <span className="flex gap-1">
+                  <Button size="sm" disabled={busy} onClick={() => change.mutate({ id: each.id, action: "resend" })}>
+                    Resend
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => change.mutate({ id: each.id, action: "revoke" })}>
+                    Revoke
+                  </Button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : invitations.isSuccess ? (
+        <p className="text-[11.5px] text-faint">No pending invitations.</p>
+      ) : null}
+      {send.error || change.error || invitations.error ? (
+        <p role="alert" className="font-mono text-[11px] text-err">
+          {(send.error ?? change.error ?? invitations.error)?.message}
+        </p>
+      ) : null}
+    </section>
   );
 }
 

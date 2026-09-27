@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
 from ge_api.db.tables.identity import User
-from ge_api.deps import ApiConfig, CoreServices, DbSession, Owner
-from ge_api.schemas import PeopleRead, PersonRead, PersonRoleUpdate
+from ge_api.deps import ApiConfig, CoreServices, DbSession, Invitations, Owner
+from ge_api.schemas import (
+    InvitationCreate,
+    InvitationRead,
+    PeopleRead,
+    PersonRead,
+    PersonRoleUpdate,
+)
 from ge_api.services.people import deletion_sync, list_people
 from ge_api.services.user_roles import NoSuchUser, RoleChangeRefused, set_people_role
+from ge_api.services.workos_invitations import (
+    InvitationRefused,
+    InvitationsUnavailable,
+)
 
 router = APIRouter(prefix="/admin/people", tags=["admin"])
 
@@ -51,3 +63,72 @@ async def update_person_role(
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.flush()
     return PersonRead.model_validate(await session.get(User, user_id))
+
+
+_INVITATION_ERRORS: dict[int | str, dict[str, Any]] = {
+    400: {"description": "WorkOS refused the request; the detail is its message"},
+    503: {"description": "WorkOS is unreachable, unconfigured or rejected GE's key"},
+}
+
+
+async def _workos[T](call: Awaitable[T]) -> T:
+    try:
+        return await call
+    except InvitationRefused as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    except InvitationsUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+
+
+@router.get(
+    "/invitations", response_model=list[InvitationRead], responses=_INVITATION_ERRORS
+)
+async def read_invitations(
+    principal: Owner, invitations: Invitations
+) -> list[InvitationRead]:
+    del principal
+    pending = await _workos(invitations.pending())
+    return [InvitationRead.model_validate(each) for each in pending]
+
+
+@router.post(
+    "/invitations",
+    response_model=InvitationRead,
+    status_code=status.HTTP_201_CREATED,
+    responses=_INVITATION_ERRORS,
+)
+async def send_invitation(
+    body: InvitationCreate, principal: Owner, invitations: Invitations
+) -> InvitationRead:
+    del principal
+    return InvitationRead.model_validate(
+        await _workos(invitations.send(body.email.strip()))
+    )
+
+
+@router.post(
+    "/invitations/{invitation_id}/resend",
+    response_model=InvitationRead,
+    responses=_INVITATION_ERRORS,
+)
+async def resend_invitation(
+    invitation_id: str, principal: Owner, invitations: Invitations
+) -> InvitationRead:
+    del principal
+    return InvitationRead.model_validate(
+        await _workos(invitations.resend(invitation_id))
+    )
+
+
+@router.post(
+    "/invitations/{invitation_id}/revoke",
+    response_model=InvitationRead,
+    responses=_INVITATION_ERRORS,
+)
+async def revoke_invitation(
+    invitation_id: str, principal: Owner, invitations: Invitations
+) -> InvitationRead:
+    del principal
+    return InvitationRead.model_validate(
+        await _workos(invitations.revoke(invitation_id))
+    )

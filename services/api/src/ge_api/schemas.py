@@ -2853,3 +2853,21 @@ class PersonRoleUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: Role
+
+
+class InvitationRead(BaseModel):
+    """A WorkOS invitation as People shows it; the invite link stays with WorkOS."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: str
+    state: Literal["pending", "accepted", "expired", "revoked"]
+    expires_at: datetime
+    created_at: datetime
+
+
+class InvitationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)

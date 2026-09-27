@@ -103,3 +103,49 @@ export async function setPersonRole(userId: string, role: "contributor" | "dev")
   });
   return person(personWireSchema.parse(payload));
 }
+
+/** `InvitationRead`: a WorkOS invitation without its link, which stays with WorkOS. */
+const invitationWireSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  state: z.enum(["pending", "accepted", "expired", "revoked"]),
+  expires_at: z.string(),
+  created_at: z.string(),
+});
+
+export interface Invitation {
+  readonly id: string;
+  readonly email: string;
+  readonly state: "pending" | "accepted" | "expired" | "revoked";
+  readonly expiresAt: string;
+  readonly createdAt: string;
+}
+
+function invitation(wire: z.infer<typeof invitationWireSchema>): Invitation {
+  return {
+    id: wire.id,
+    email: wire.email,
+    state: wire.state,
+    expiresAt: wire.expires_at,
+    createdAt: wire.created_at,
+  };
+}
+
+export async function fetchInvitations(signal?: AbortSignal): Promise<Invitation[]> {
+  const wire = z.array(invitationWireSchema).parse(await peopleJson("/invitations", { signal }));
+  return wire.map(invitation);
+}
+
+export async function sendInvitation(email: string): Promise<Invitation> {
+  const payload = await peopleJson("/invitations", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  return invitation(invitationWireSchema.parse(payload));
+}
+
+export async function changeInvitation(id: string, action: "resend" | "revoke"): Promise<Invitation> {
+  const payload = await peopleJson(`/invitations/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+  return invitation(invitationWireSchema.parse(payload));
+}
