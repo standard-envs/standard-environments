@@ -2214,3 +2214,65 @@ async def test_curate_revalidates_when_a_cached_license_path_is_nested(
     )
 
     assert await _curate_counting_validations(activities, context, monkeypatch) == 1
+
+
+async def test_context_refuses_a_dev_requester_when_identities_are_real(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Second review P1: a dev-requested run would classify on the owner's key."""
+    from ge_core.config import Settings
+
+    definition, _ = _write_valid_catalog(tmp_path / "catalog")
+    definition_id, run_id = uuid4(), uuid4()
+    definition_row = SimpleNamespace(
+        **definition.model_dump(mode="python"), definition_id=definition_id, active=True
+    )
+    run = SimpleNamespace(
+        run_id=run_id, definition_id=definition_id, requested_by="dev"
+    )
+
+    class Session:
+        async def get(self, model: object, identity: object):
+            name = getattr(model, "__name__", "")
+            if name == "DatasetPipelineDefinition":
+                return definition_row
+            if name == "DatasetPipelineRun":
+                return run
+            if name == "User":
+                return SimpleNamespace(user_id="dev", role=Role.DEV)
+            raise AssertionError((model, identity))
+
+        def expunge(self, value: object) -> None:
+            raise _ReachedExpunge(value)
+
+    @asynccontextmanager
+    async def fake_session_scope(settings):
+        del settings
+        yield Session()
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", fake_session_scope
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.get_settings",
+        lambda: Settings(
+            _env_file=None, environment_name="dev-hosted", identity={"backend": "oidc"}
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path / "catalog",
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
+    )
+    request = _workflow_input(
+        run_id=str(run_id),
+        definition_id=str(definition_id),
+        definition=definition.model_dump(mode="json"),
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._context(request)
+
+    assert caught.value.type == "dataset_requester_not_owner"
+    assert caught.value.non_retryable is True

@@ -57,6 +57,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, may_spend_platform
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
@@ -442,6 +443,16 @@ class DatasetActivities:
                 raise ApplicationError(
                     "dataset_requester_not_admin",
                     type="dataset_requester_not_admin",
+                    non_retryable=True,
+                )
+            # Classification spends the owner's taxonomy key (platform_spend.py).
+            if not may_spend_platform(
+                Principal(user_id=requester.user_id, role=requester.role),
+                get_settings(),
+            ):
+                raise ApplicationError(
+                    PLATFORM_SPEND_REFUSAL,
+                    type="dataset_requester_not_owner",
                     non_retryable=True,
                 )
             pinned_definition = _pinned_definition(request, definition)
