@@ -24,8 +24,11 @@ that ends up in a screenshot.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import time
 from collections import OrderedDict, deque
+from collections.abc import Iterator
 from uuid import UUID
 from weakref import WeakValueDictionary
 
@@ -42,7 +45,7 @@ from ge_api.schemas import (
     SpendLimitRead,
     UserCredentialCreate,
     UserCredentialRead,
-    UserCredentialRename,
+    UserCredentialUpdate,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -57,12 +60,14 @@ from ge_api.services.credentials import (
     register_credential,
     reject_duplicate_credential,
     rename_credential,
+    replace_credential_secret,
     revoke_credential,
     set_default_credential,
     unusable_reason,
     validate_credential_material,
 )
 from ge_api.services.model_catalogs import credential_models_catalog
+from ge_core.adapters.factory import Services
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -81,6 +86,7 @@ from ge_core.models.model_providers import (
 from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 _VALIDATION_TTL_SECONDS = 15.0
@@ -256,6 +262,45 @@ def _read(credential: UserCredential) -> UserCredentialRead:
     )
 
 
+def _refuse_disabled_byok(provider: CredentialProvider, services: Services) -> None:
+    """409 for new custody of a gateway-only key while user-funded routing is off."""
+    if (
+        provider in gateway_only_credential_providers()
+        and not services.settings.cheaperinference_byok_enabled
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{provider_display_name(provider)} user-funded routing is not enabled"
+            ),
+        )
+
+
+@contextlib.contextmanager
+def _material_refusals() -> Iterator[None]:
+    """The statuses a refused secret gets, the same for add and replace."""
+    try:
+        yield
+    except CredentialTooShort as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.reason
+        ) from exc
+    except (CredentialShapeRejected, CredentialUnusable) as exc:
+        # 422: the request was well-formed and the value is wrong, and the
+        # detail tells a person which file they reached for and what to mint.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except CredentialValidationUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except (CredentialConflict, CredentialLimitExceeded) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+
+
 @router.get(
     "/credentials",
     response_model=list[UserCredentialRead],
@@ -306,18 +351,8 @@ async def create_user_credential(
     and a contributor told "invalid credential" would reasonably retype the
     same thing.
     """
-    if (
-        body.provider in gateway_only_credential_providers()
-        and not services.settings.cheaperinference_byok_enabled
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"{provider_display_name(body.provider)} user-funded routing "
-                "is not enabled"
-            ),
-        )
-    try:
+    _refuse_disabled_byok(body.provider, services)
+    with _material_refusals():
         # The local artifact-safety rule precedes provider I/O. Besides keeping
         # the documented 422 stable, invalid material never leaves this process.
         require_credential_shape(body.secret)
@@ -349,33 +384,6 @@ async def create_user_credential(
             expires_at=body.expires_at,
             max_credentials=services.settings.max_credentials_per_user,
         )
-    except CredentialTooShort as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.reason
-        ) from exc
-    except CredentialShapeRejected as exc:
-        # 422 like the shape refusal above: the request was well-formed and the
-        # value is wrong, and the detail is written to tell a person which file
-        # they reached for and which one to mint instead.
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
-    except CredentialUnusable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
-    except CredentialValidationUnavailable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    except CredentialConflict as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from exc
-    except CredentialLimitExceeded as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from exc
     return _read(credential)
 
 
@@ -477,37 +485,27 @@ async def get_credential_models(
     )
 
 
+# Operation id follows the handler (was renameUserCredential): nothing generates
+# a client from it (web/src/data/client.ts is hand-written), and the path and body
+# are unchanged.
 @router.patch(
     "/credentials/{credential_id}",
     response_model=UserCredentialRead,
-    summary="Rename one of your own credentials",
+    summary="Rename one of your own credentials or replace its secret",
 )
-async def rename_user_credential(
+async def update_user_credential(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     credential_id: UUID,
-    body: UserCredentialRename,
+    body: UserCredentialUpdate,
 ) -> UserCredentialRead:
-    """Change the display name. **The name is the only thing this can touch.**
+    """Edit in place: the id, default flag and history stay.
 
-    `UserCredentialRename` carries one field and there is no branch here that
-    reaches `services.secrets` -- a rename that could also accept `secret`
-    would turn the one write path that goes through `register_credential`'s
-    shape refusals into two, and the second one would be the one nobody
-    remembers to gate. Rotating a key is `POST` then `DELETE`, on purpose.
-
-    This exists because a display name is the only part of a credential a
-    person ever needs to correct after the fact: a row named after the script
-    that created it is unreadable to its owner, and until now the only fix was
-    revoke-and-re-register, which throws away the material and the row's
-    history with it.
-    """
+    A new secret meets every refusal `POST` applies, in the same order."""
     try:
-        credential = await rename_credential(
-            session,
-            credential_id=credential_id,
-            user_id=principal.user_id,
-            label=body.label,
+        credential = await read_credential(
+            session, credential_id=credential_id, user_id=principal.user_id
         )
     except CredentialNotFound as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
@@ -519,6 +517,61 @@ async def rename_user_credential(
                 "not imply access to it"
             ),
         ) from exc
+    replaced: str | None = None
+    if body.secret is not None:
+        # Only a new secret is refused on a revoked row; renaming one stays allowed,
+        # as the rename endpoint this PATCH replaced always allowed it.
+        if credential.revoked_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=unusable_reason(credential, CredentialHealth.REVOKED),
+            )
+        salt = services.settings.secrets.fingerprint_salt
+        # The stored secret again changes nothing; skip the replacement-only checks.
+        # Unlocked on purpose: an edit landing after this read is the same outcome as
+        # that edit running second, and a real replacement re-checks under its locks.
+        if fingerprint(body.secret, salt=salt) != credential.fingerprint:
+            _refuse_disabled_byok(credential.provider, services)
+            with _material_refusals():
+                require_credential_shape(body.secret)
+                await reject_duplicate_credential(
+                    session,
+                    user_id=principal.user_id,
+                    provider=credential.provider,
+                    secret=body.secret,
+                    salt=salt,
+                    excluding=credential_id,
+                )
+                await _validate_registration_material(
+                    user_id=principal.user_id,
+                    provider=credential.provider,
+                    kind=credential.kind,
+                    secret=body.secret,
+                    salt=salt,
+                    store=services.secrets,
+                )
+                credential, replaced = await replace_credential_secret(
+                    session,
+                    services.secrets,
+                    credential_id=credential_id,
+                    user_id=principal.user_id,
+                    secret=body.secret,
+                    salt=salt,
+                )
+    if body.label is not None:
+        credential = await rename_credential(
+            session,
+            credential_id=credential_id,
+            user_id=principal.user_id,
+            label=body.label,
+        )
+    # As the endpoint edit does: commit, then destroy the blob nothing points at.
+    await session.commit()
+    if replaced is not None:
+        try:
+            await services.secrets.delete(replaced)
+        except Exception:
+            logger.exception("credential edit: cleanup pending for %s", replaced)
     return _read(credential)
 
 

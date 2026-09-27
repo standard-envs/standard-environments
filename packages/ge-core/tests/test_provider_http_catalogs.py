@@ -7,6 +7,7 @@ change and passes after it.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -1422,3 +1423,44 @@ def test_a_quote_too_wide_for_the_decimal_context_is_refused_as_invalid() -> Non
 
     with pytest.raises(ValueError, match="price is invalid"):
         _per_token("1" + "0" * 40 + ".0000000000000000000001")
+
+
+async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None:
+    """Editing a credential's key keeps its id; the cache must follow the ref."""
+
+    class ReplacedSecrets(_SecretStore):
+        async def get(self, ref: str) -> str:
+            return {"vault/old": "ci-key-old", "vault/new": "ci-key-new"}[ref]
+
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        requests.append(key)
+        if key == "ci-key-old":
+            return httpx.Response(401, json={"error": "invalid key"})
+        return httpx.Response(200, content=_cheaperinference_body(["model-new"]))
+
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    catalog = CheaperInferenceModelsCatalog(
+        provider, ReplacedSecrets(), transport=_client(handler)
+    )
+    old = ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="user-a",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault/old",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_API_KEY,
+    )
+    new = dataclasses.replace(old, secret_ref="vault/new")
+
+    rejected = await catalog.list_models(old, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    listed = await catalog.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    cached = await catalog.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert rejected.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert requests == ["ci-key-old", "ci-key-new"]
+    assert [model.provider_model_id for model in listed.models] == ["model-new"]
+    assert cached.models == listed.models

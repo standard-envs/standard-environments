@@ -160,6 +160,13 @@ export interface CredentialDraft {
   readonly secret: string;
 }
 
+/** What the edit form sends. A field left out is kept; a `secret` replaces
+ *  the stored one in place, and provider and kind never change. */
+export interface CredentialPatch {
+  readonly label?: string;
+  readonly secret?: string;
+}
+
 /**
  * The artifact-scrubber floor (SPEC §8.4j), restated client-side so a paste
  * that will be refused is refused before it travels.
@@ -170,6 +177,9 @@ export interface CredentialDraft {
  * contributor retype the same thing.
  */
 export const MIN_CREDENTIAL_LENGTH = 8;
+
+/** `UserCredentialCreate`/`UserCredentialUpdate` cap a label at 120 characters. */
+export const MAX_CREDENTIAL_LABEL_LENGTH = 120;
 
 /* ── Self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
 

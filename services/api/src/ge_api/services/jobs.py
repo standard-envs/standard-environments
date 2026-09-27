@@ -261,6 +261,8 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
+    #: The user key this route was admitted on; an in-place edit swaps it.
+    credential_secret_ref: str | None = None
 
     @property
     def identity(self) -> tuple[object, ...]:
@@ -294,6 +296,7 @@ class PlatformGatewayIntent:
             secret_ref=self.lifecycle.secret_ref(job_id),
             funding_route=("byo_api_key" if self.credential_id else "platform"),
             credential_id=self.credential_id,
+            credential_secret_ref=self.credential_secret_ref,
             provider=self.provider,
             upstream_model=self.upstream_model,
             deployment_alias=self.deployment_alias,
@@ -576,6 +579,7 @@ async def _litellm_byok_intent(
         and replay_route.gateway_id == lifecycle.gateway_id
         and replay_route.provider is credential.provider
         and replay_route.credential_id == credential.credential_id
+        and replay_route.credential_secret_ref == credential.secret_ref
         and replay_route.upstream_model == upstream_model
         and replay_route.deployment_alias == replay_route.model
         and replay_route.protocol == proof.protocol.value
@@ -597,6 +601,7 @@ async def _litellm_byok_intent(
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
             credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
             provider=credential.provider,
             upstream_model=replay_route.upstream_model,
             deployment_alias=replay_route.deployment_alias,
@@ -609,13 +614,17 @@ async def _litellm_byok_intent(
             catalog_endpoint=replay_route.catalog_endpoint,
             catalog_observed_at=replay_route.catalog_observed_at,
         )
+    admitted_ref = credential.secret_ref
     catalog = await catalogs.catalog(
         row.id,
         credential=credential_ref(credential),
         freshness=FreshnessRequirement.ADMISSION_FRESH,
     )
     await session.refresh(credential)
-    if credential_health(credential) not in RUNNABLE_HEALTH:
+    if (
+        credential_health(credential) not in RUNNABLE_HEALTH
+        or credential.secret_ref != admitted_ref
+    ):
         raise JobSubmissionRefused(
             f"{name} credential became unusable during admission"
         )
@@ -648,6 +657,7 @@ async def _litellm_byok_intent(
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
         credential_id=credential.credential_id,
+        credential_secret_ref=admitted_ref,
         provider=credential.provider,
         upstream_model=upstream_model,
         deployment_alias=alias,
@@ -1087,6 +1097,7 @@ async def retry_agent_job(
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
     prepared_route: ModelRoute | None = None
+    route_admission: tuple[UserCredential, str] | None = None
     if source.model_route is not None:
         route = source.model_route
         selected_agent = selected_credentials.get(CredentialRole.AGENT)
@@ -1103,6 +1114,7 @@ async def retry_agent_job(
                 attempts=int(source.harbor_job_config.get("n_attempts") or 1),
                 token_bound=estimated_tokens_per_trial,
             )
+            admitted_ref = selected_agent.secret_ref
             ceiling = await meter.ceiling_for(submitted_by)
             spent_usd = await meter.total_spend(user_id=submitted_by)
             prepared_route = await model_gateway.prepare_run(
@@ -1134,7 +1146,10 @@ async def retry_agent_job(
                 "model gateway changed the frozen retry target selection"
             )
         await session.refresh(selected_agent)
-        if credential_health(selected_agent) not in RUNNABLE_HEALTH:
+        if (
+            credential_health(selected_agent) not in RUNNABLE_HEALTH
+            or selected_agent.secret_ref != admitted_ref
+        ):
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused(
                 "agent credential became unusable during route preparation"
@@ -1142,6 +1157,7 @@ async def retry_agent_job(
         if datetime.now(UTC) >= prepared_route.fresh_until:
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused("model catalog changed during route preparation")
+        route_admission = (selected_agent, admitted_ref)
 
     try:
         await _lock_retry_scope_and_refuse_active(
@@ -1150,6 +1166,10 @@ async def retry_agent_job(
             task_id=source.task_id,
             draft_revision_id=(draft_run.revision_id if draft_run else None),
         )
+        # Only a priced model route holds admission; a native retry resolves its key
+        # at launch by design, like a native submission.
+        if route_admission is not None:
+            await _hold_route_admission(session, *route_admission)
         if draft_run is not None:
             assert revision is not None and draft is not None
             await _lock_current_draft_revision(
@@ -1813,6 +1833,24 @@ async def prepare_grading_retry(
     await session.flush()
 
 
+async def _hold_route_admission(
+    session: AsyncSession, credential: UserCredential, admitted_ref: str
+) -> None:
+    """Hold the key's admission lock to enqueue, refusing one edited since admission."""
+    await lock_credential_admission_scope(
+        session, credential_id=credential.credential_id
+    )
+    await session.refresh(credential)
+    if (
+        credential_health(credential) not in RUNNABLE_HEALTH
+        or credential.secret_ref != admitted_ref
+    ):
+        raise JobSubmissionRefused(
+            f"{provider_display_name(credential.provider)} "
+            "credential became unusable before enqueue"
+        )
+
+
 async def _abandon_prepared_route(
     gateway: ModelGateway | None, route: ModelRoute | None
 ) -> None:
@@ -2143,6 +2181,7 @@ def _incompatible_active_fields(
     env_rows: list[Any],
     model_route: ModelRoute | None,
     gateway_route_identity: tuple[object, ...] | None = None,
+    gateway_secret_ref: str | None = None,
     gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
@@ -2190,6 +2229,12 @@ def _incompatible_active_fields(
     )
     if active_gateway_identity != gateway_route_identity:
         fields.append("gateway_route")
+    # An edited key cannot launch a pending route; an activated one runs on the key
+    # it registered, and routes before 466 carry None.
+    route = active.gateway_route
+    admitted = route and route.token_id is None and route.credential_secret_ref
+    if admitted and gateway_secret_ref is not None and admitted != gateway_secret_ref:
+        fields.append("gateway_key")
     active_bindings = {row.role: row.credential_id for row in active.credentials}
     if active_bindings != bindings:
         fields.append("credential_ids")
@@ -2698,6 +2743,7 @@ async def submit_task_job(
         )
 
     prepared_route: ModelRoute | None = None
+    route_admission: tuple[UserCredential, str] | None = None
     if normalized_targets and platform_gateway is None:
         route_credential = selected.get(CredentialRole.AGENT)
         if route_credential is None:
@@ -2706,6 +2752,7 @@ async def submit_task_job(
             )
         assert submitted_by is not None and model_gateway is not None
         assert selection is not None
+        admitted_ref = route_credential.secret_ref
         try:
             ceiling = await meter.ceiling_for(submitted_by)
             spent_usd = await meter.total_spend(user_id=submitted_by)
@@ -2729,11 +2776,13 @@ async def submit_task_job(
         if (
             credential_health(route_credential) not in RUNNABLE_HEALTH
             or route_credential.provider is not prepared_route.provider
+            or route_credential.secret_ref != admitted_ref
         ):
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused(
                 "OpenRouter credential became unusable during route preparation"
             )
+        route_admission = (route_credential, admitted_ref)
         normalized_targets = tuple(
             ModelTarget(target.harness, target.provider_model_id)
             for target in prepared_route.targets
@@ -2754,6 +2803,11 @@ async def submit_task_job(
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
+        # Only priced routes hold admission to enqueue. A native job resolves its key
+        # at launch by design, so an edit while it is queued has the same effect as one
+        # before enqueue; a lock here would only move that moment.
+        if route_admission is not None:
+            await _hold_route_admission(session, *route_admission)
         if byok_selected and credential_id is not None:
             await lock_credential_admission_scope(session, credential_id=credential_id)
             route_credential = await read_credential(
@@ -2765,6 +2819,12 @@ async def submit_task_job(
             if (
                 route_credential.provider not in gateway_only_credential_providers()
                 or credential_health(route_credential) not in RUNNABLE_HEALTH
+                or (
+                    gateway_intent is not None
+                    and gateway_intent.credential_secret_ref is not None
+                    and route_credential.secret_ref
+                    != gateway_intent.credential_secret_ref
+                )
             ):
                 raise JobSubmissionRefused(
                     f"{provider_display_name(route_credential.provider)} "
@@ -2867,6 +2927,11 @@ async def submit_task_job(
             model_route=prepared_route,
             gateway_route_identity=(
                 gateway_intent.identity if gateway_intent is not None else None
+            ),
+            gateway_secret_ref=(
+                gateway_intent.credential_secret_ref
+                if gateway_intent is not None
+                else None
             ),
             gateway_route_fanout=(
                 (gateway_intent.plan.gateway_model, gateway_intent.upstream_model)
