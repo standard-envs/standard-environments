@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T22:40:56.871204+00:00",
+    "extracted_at": "2026-09-27T23:05:28.148080+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -1639,13 +1639,13 @@
       ],
       "description": "Build the two images on beast, apply the VM, bind the owner, and cut the shared control plane over from the laptop.",
       "resource": "infra/control-plane/dev/hosted_vm.tf",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "53e1c0bb6eb4706064ca84048a4e050202a4e0a69464d7f57ea7fbfafe0b459e",
-        "word_count": 527,
+        "sha256": "dc0c3de90f5ef49ddb50f6a6e447f6ee65f2c93b97ff2d297de154d255b477b1",
+        "word_count": 585,
         "verified_count": 1
       }
     },
@@ -19266,7 +19266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 90,
+        "line_number": 97,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

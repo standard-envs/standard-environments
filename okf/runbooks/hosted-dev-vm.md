@@ -4,13 +4,13 @@ title: "Runbook: Hosted Dev VM for Invited Friends"
 description: "Build the two images on beast, apply the VM, bind the owner, and cut the shared control plane over from the laptop."
 resource: "infra/control-plane/dev/hosted_vm.tf"
 status: draft
-timestamp: "2026-09-27T19:30:00Z"
+timestamp: "2026-09-27T22:00:00Z"
 tags: [hosting, workos, operations, gcp]
 verified:
   by: "controller"
-  at: "2026-09-27T19:30:00Z"
-  details: "The hosted VM refuses gates and image builds (no docker worker) and runs dataset pipelines for the owner only."
-  method: "Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
+  at: "2026-09-27T22:00:00Z"
+  details: "Adds a 'Before you enable it' section: the VM must move to the GCP Temporal server and to hosting-provided TLS first; the main-VM plan decides both."
+  method: "Invite friends (2026-09-25): principal rulings of 2026-09-27 (GCP Temporal for every non-dev process; TLS from hosting); read against compose.yaml, which still runs a local Temporal dev server and Caddy. Earlier: Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -39,6 +39,13 @@ The hosted stack is one e2-medium VM (ADR-0010). Caddy answers 80 and 443 and
 forwards to the web server on loopback; the API, worker, orchestrator, Temporal
 and the Cloud SQL Auth Proxy run from one control-plane image under compose.
 Nothing here pulls from Docker Hub.
+
+## Before you enable it
+
+Do not set `hosted_vm_enabled` yet. Since PR 503 every non-dev process uses the
+GCP Temporal server, but `compose.yaml` still starts a local dev server, and two
+servers dispatching from one database race for job rows. TLS will come from
+hosting, not Caddy. The main-VM plan decides both, and this runbook changes with it.
 
 ## 1. Build the images on beast
 
