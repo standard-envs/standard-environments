@@ -150,6 +150,7 @@ Proxy. The [cutover runbook](okf/runbooks/cloud-sql-database-cutover.md) covers
 access, and these tasks do the wiring:
 
 ```bash
+mise run control-plane:db:prepare # once, as the operator: resolve the instance outputs
 mise run control-plane:db:proxy   # IAM-authenticated proxy on a private Unix socket
 mise run control-plane:db:env     # prints the correctly encoded connection exports
 mise run migrate:status           # which migrations the database has applied
@@ -217,7 +218,9 @@ Keep exactly one Alembic head. The expected head is `ALEMBIC_HEAD` in
 when the database is on a different revision.
 
 After a merge adds a migration and CI on `main` succeeds, `migrate-database.yml`
-upgrades the development database on its own. To migrate by hand, run
+upgrades the development database on its own. Its `database-migration-dev`
+environment has a branch policy and no required reviewers, so no approval step
+holds the run. To migrate by hand, run
 `mise run migrate` through the migrator proxy, then `mise run migrate:status`
 ([runbook](okf/runbooks/approved-database-migrations.md)).
 
@@ -225,7 +228,7 @@ upgrades the development database on its own. To migrate by hand, run
 
 `okf/` is the maintained description of the system: architectures, ADRs, runbooks,
 schemas and dataset specs in the OKF v0.2 format, plus a generated graph
-(`okf/graph.json`, `GRAPH_REPORT.md`). `okf/coverage-policy.json` maps source files
+(`okf/graph.json`, `okf/GRAPH_REPORT.md`). `okf/coverage-policy.json` maps source files
 to the notes that cover them. A change that touches covered code updates those notes
 in the same PR, and `make contracts` enforces this with `ge-okf impact` and
 `ge-okf freshness`. Regenerate the graph with
