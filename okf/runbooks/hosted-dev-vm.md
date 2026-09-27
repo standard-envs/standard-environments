@@ -9,8 +9,8 @@ tags: [hosting, workos, operations, gcp]
 verified:
   by: "controller"
   at: "2026-09-27T22:00:00Z"
-  details: "Adds a 'Before you enable it' section: the VM must move to the GCP Temporal server and to hosting-provided TLS first; the main-VM plan decides both."
-  method: "Invite friends (2026-09-25): principal rulings of 2026-09-27 (GCP Temporal for every non-dev process; TLS from hosting); read against compose.yaml, which still runs a local Temporal dev server and Caddy. Earlier: Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
+  details: "Cutover step 2 names the dispatcher race instead of lease claims; 'Before you enable it' keeps the VM off until it uses GCP Temporal and hosting TLS."
+  method: "Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Invite friends (2026-09-25): principal rulings of 2026-09-27 (GCP Temporal for every non-dev process; TLS from hosting); read against compose.yaml, which still runs a local Temporal dev server and Caddy. Earlier: Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -97,7 +97,7 @@ the boot script, which writes both env files from Secret Manager and starts the 
 1. Bind the owner's WorkOS subject to `dev-admin` with the reviewed owner-mapping
    script ([identity lifecycle](workos-identity-lifecycle.md)); never by email.
 2. Let the laptop's docker-lane jobs finish, then stop its worker and
-   orchestrator. Two workers on one database race for claims.
+   orchestrator. Two dispatchers on one database start workflows for the same rows.
 3. Leave the fingerprint salt unset on the VM; the shared database's stored
    fingerprints use the default.
 

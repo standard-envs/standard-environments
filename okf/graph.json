@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T23:05:28.148080+00:00",
+    "extracted_at": "2026-09-27T23:25:41.419491+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -304,8 +304,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b17e7a79b639ddead3e84f533e1fab2ea2a0a78fdc3b759bf07129aeb61d52c1",
-        "word_count": 1119,
+        "sha256": "ac89cd6867f70afc791c2f542be89756fc32d8c4ffe61122a6a7323309929473",
+        "word_count": 1162,
         "verified_count": 1
       }
     },
@@ -325,13 +325,13 @@
       ],
       "description": "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, visitors browse benchmarks, and the control plane moves to one e2-medium VM.",
       "resource": "packages/ge-core/src/ge_core/ports/identity.py",
-      "timestamp": "2026-09-27T21:00:00Z",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8ce0fef362066e6d66bc26e02c56395be700110ec9b6af3bd37ed32dfe831b08",
-        "word_count": 627,
+        "sha256": "14f07ea90ee1ce4accaa086e9e729bca07e3ff887d012c75c84d97ad5ea88240",
+        "word_count": 640,
         "verified_count": 1
       }
     },
@@ -807,8 +807,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "130f34442e0e9dad2bfb42dd7a1e585ec160cbedf327adff6e6151232c45be25",
-        "word_count": 8170,
+        "sha256": "5a1e4bf799193987f4f4e6a875cd1169859082e4d88d5d6f9fdf65c77ac01b72",
+        "word_count": 8390,
         "verified_count": 1
       }
     },
@@ -921,13 +921,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7ae3d4e354b9e27175e7aac26ce8bb3a40185f93e2b80cdc8ef3ec16595ace59",
-        "word_count": 3803,
+        "sha256": "1882b159c3d3c74517fa73a2d3bfe1867f015df9cc3b1f8280fecfc725333e4d",
+        "word_count": 3811,
         "verified_count": 1
       }
     },
@@ -1644,8 +1644,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dc0c3de90f5ef49ddb50f6a6e447f6ee65f2c93b97ff2d297de154d255b477b1",
-        "word_count": 585,
+        "sha256": "5ee0498a2d90dbde1a8cba53777cb5c99d18f90356ddaf5fb852cf357393a41c",
+        "word_count": 588,
         "verified_count": 1
       }
     },

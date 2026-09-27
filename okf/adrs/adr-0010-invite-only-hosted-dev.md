@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - hosting
-timestamp: "2026-09-27T21:00:00Z"
+timestamp: "2026-09-27T22:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
@@ -23,9 +23,9 @@ sources:
   - "infra/hosted-vm/compose.yaml"
 verified:
   by: "controller"
-  at: "2026-09-27T21:00:00Z"
-  details: "Re-read against identity.py after the rebase onto main: Role.DEV, is_admin and is_owner still match what the ADR says; adds the principal's 2026-09-27 dev-reach decision and the narrower visitor bridge."
-  method: "Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  at: "2026-09-27T22:00:00Z"
+  details: "The laptop-and-VM consequence now names the PR 503 race (two control-queue workers or two Temporal servers starting workflows for the same rows) instead of lease claims."
+  method: "Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"
@@ -98,7 +98,8 @@ an operator-level friend must not be able to spend them.
 - Friends' provider keys live in the file vault on the VM's data disk, which has
   a daily snapshot schedule. Moving the vault to Secret Manager is later work.
 - While the VM is up the laptop runs no worker or orchestrator against the shared
-  database; two workers would race for claims.
+  database: since PR 503 two control-queue workers, or two Temporal servers,
+  would both start workflows for the same job rows.
 - The VM runs as the GE runtime account for the database, CAS and logs; Batch
   submission keeps using the gcpbatch worker key from the vault.
 - A dev's hosted trials run on the owner's GCP Batch compute, uncapped. The
