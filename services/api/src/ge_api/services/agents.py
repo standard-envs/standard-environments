@@ -617,14 +617,14 @@ async def list_agent_roster(
             and gateway_model is not None
         ):
             # Live OpenRouter discovery and operator-funded DB registrations
-            # share the same proven LiteLLM transport.
-            gateway_models = _platform_gateway_catalog(
-                platform_openrouter_catalog, platform_gateway_models
-            ) or AgentModelCatalogRead(
-                state=ModelCatalogState.GATEWAY_PROVEN,
-                choices=[_gateway_selection_id(gateway_model)],
-            )
-            if gateway_models is not None and platform_funded_routes:
+            # share the same proven LiteLLM transport; only the owner sees them.
+            if platform_funded_routes:
+                gateway_models = _platform_gateway_catalog(
+                    platform_openrouter_catalog, platform_gateway_models
+                ) or AgentModelCatalogRead(
+                    state=ModelCatalogState.GATEWAY_PROVEN,
+                    choices=[_gateway_selection_id(gateway_model)],
+                )
                 model_routes.append(
                     AgentModelRouteRead(
                         funding_route="platform",

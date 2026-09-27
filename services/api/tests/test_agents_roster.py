@@ -1251,6 +1251,8 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
         assert goose.state != "available"
         assert "owner" in (goose.reason or "")
         assert all(route.funding_route != "platform" for route in goose.model_routes)
+        # Review P2: the launcher picks gateway_models first, so it must not exist.
+        assert goose.gateway_models is None
         return
     assert goose.gateway_models is not None
     assert goose.gateway_models.state == "gateway_proven"
