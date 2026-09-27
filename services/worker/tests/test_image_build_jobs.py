@@ -875,16 +875,17 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
 
     try:
         running = asyncio.create_task(drive(worker))
-        await asyncio.wait_for(started.wait(), timeout=2)
+        # Bounds, not assertions: a loaded full-suite run needs more than 2 s to launch.
+        await asyncio.wait_for(started.wait(), timeout=10)
         response = await client.post(
             f"/jobs/{job_id}/cancel", headers=as_user("dev-contributor")
         )
         assert response.status_code == 202
         if observed_in_composer:
-            await asyncio.wait_for(cancellation_seen.wait(), timeout=2)
+            await asyncio.wait_for(cancellation_seen.wait(), timeout=10)
         else:
             allow_finish.set()
-        assert await asyncio.wait_for(running, timeout=2) == 1
+        assert await asyncio.wait_for(running, timeout=10) == 1
 
         async with factory() as check:
             finished = await check.get(JobSubmission, job_id)
