@@ -17,8 +17,9 @@ contracts:
 	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
 	uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
 	uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
-	terraform -chdir=infra/litellm/gcp init -backend=false -input=false
-	terraform -chdir=infra/litellm/gcp test -no-color
+	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
+	test ! -d infra/litellm/gcp || terraform -chdir=infra/litellm/gcp init -backend=false -input=false
+	test ! -d infra/litellm/gcp || terraform -chdir=infra/litellm/gcp test -no-color
 	uv lock --check
 	uv lock --project infra/litellm --check
 	uv run python services/api/scripts/export_openapi.py --check

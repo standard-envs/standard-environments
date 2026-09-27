@@ -349,3 +349,39 @@ def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
         recipe
     )
     assert "terraform -chdir=infra/litellm/gcp test -no-color" in recipe
+
+
+def _contracts_recipe() -> list[str]:
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    return [line.strip() for line in recipe.partition("\n\n")[0].splitlines()]
+
+
+def test_contracts_run_the_okf_freshness_comparison_the_paused_lint_job_ran() -> None:
+    assert (
+        "uv run ge-okf freshness okf/ --no-strict --external-root .notes "
+        "--base origin/main" in _contracts_recipe()
+    )
+
+
+def test_shared_contracts_skip_terraform_on_a_tree_without_the_module(
+    tmp_path: Path,
+) -> None:
+    """The shared hook runs this recipe against older pushed trees, which may
+    predate infra/litellm/gcp; Terraform exits 1 on a missing -chdir."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "terraform"
+    fake.write_text('#!/bin/sh\ntest -d "${1#-chdir=}"\n')
+    fake.chmod(0o755)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    lines = [line for line in _contracts_recipe() if "terraform" in line]
+
+    assert len(lines) == 2
+    for line in lines:
+        result = subprocess.run(
+            ["sh", "-c", line],
+            cwd=tree,
+            env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        )
+        assert result.returncode == 0, line
