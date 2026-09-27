@@ -264,8 +264,11 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+        # On main a dispatch has nothing unmerged, so its merge base is HEAD itself.
         run: |
-          echo "OKF_BASE=${PR_BASE:-${PUSH_BEFORE:-$(git merge-base origin/main HEAD)}}" >> "$GITHUB_ENV"
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          [ -n "$base" ] || base="$(git merge-base origin/main HEAD)"
+          echo "OKF_BASE=$base" >> "$GITHUB_ENV"
       - name: Compare OKF freshness with the merge base
         run: |
           uv run ge-okf freshness okf/ --no-strict --external-root .notes \

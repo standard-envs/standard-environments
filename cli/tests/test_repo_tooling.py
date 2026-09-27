@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 def _load_suite_lock():
@@ -138,13 +139,11 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
         lint,
     )
     assert "if: github.event_name == 'pull_request'" not in lint
-    # A dispatch has no PR base or `before`; never compare HEAD with itself.
+    # A branch dispatch has no PR base or `before`; compare with its merge base.
     assert "PR_BASE: ${{ github.event.pull_request.base.sha }}" in lint
     assert "PUSH_BEFORE: ${{ github.event.before }}" in lint
-    assert (
-        "OKF_BASE=${PR_BASE:-${PUSH_BEFORE:-$(git merge-base origin/main HEAD)}}"
-        in lint
-    )
+    assert 'base="${PR_BASE:-$PUSH_BEFORE}"' in lint
+    assert '[ -n "$base" ] || base="$(git merge-base origin/main HEAD)"' in lint
     assert "github.sha" not in lint
     assert "ge-okf freshness okf/ --no-strict --external-root .notes" in lint
     assert '--base "$OKF_BASE" --json --summary-file "$GITHUB_STEP_SUMMARY"' in lint
@@ -153,6 +152,30 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
     assert "if: always()" in lint
     assert "name: okf-freshness" in lint
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
+
+
+def test_ci_okf_base_step_fails_when_the_merge_base_is_unavailable(tmp_path: Path):
+    workflow = yaml.safe_load(
+        (Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml").read_text()
+    )
+    step = next(
+        step
+        for step in workflow["jobs"]["lint"]["steps"]
+        if step.get("name") == "Resolve the OKF merge base"
+    )
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    env_file = tmp_path / "github-env"
+    env = {**os.environ, "GITHUB_ENV": str(env_file), "PR_BASE": "", "PUSH_BEFORE": ""}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "OKF_BASE=\n" not in (env_file.read_text() if env_file.exists() else "")
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
