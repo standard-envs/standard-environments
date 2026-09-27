@@ -2229,8 +2229,10 @@ def _incompatible_active_fields(
     )
     if active_gateway_identity != gateway_route_identity:
         fields.append("gateway_route")
-    # An edited key cannot launch the pending job; routes before 466 carry None.
-    admitted = active.gateway_route and active.gateway_route.credential_secret_ref
+    # An edited key cannot launch a pending route; an activated one runs on the key
+    # it registered, and routes before 466 carry None.
+    route = active.gateway_route
+    admitted = route and route.token_id is None and route.credential_secret_ref
     if admitted and gateway_secret_ref is not None and admitted != gateway_secret_ref:
         fields.append("gateway_key")
     active_bindings = {row.role: row.credential_id for row in active.credentials}

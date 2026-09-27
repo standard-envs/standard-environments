@@ -5699,6 +5699,47 @@ async def test_cheaperinference_replay_after_a_key_edit_refuses_the_pending_job(
     assert replay.json()["detail"] == "active job has incompatible intent: gateway_key"
 
 
+async def test_cheaperinference_replay_of_a_launched_job_survives_a_key_edit(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """An activated route runs on the key it registered, so an edit after launch
+    leaves a duplicate submission answering with the running job."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "cheaperinference/gpt-4.1-nano",
+            }
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
+    assert route is not None
+    route.token_id = "hashed-token-id"
+    await replace_credential_secret(
+        session,
+        api_app.state.services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="ci-replacement-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+        salt="jobs-api-cheaperinference",
+    )
+    await session.flush()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+
+
 async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
     client, api_app, session, task, tmp_path
 ) -> None:

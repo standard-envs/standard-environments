@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T17:26:00.271887+00:00",
+    "extracted_at": "2026-09-27T17:31:06.320402+00:00",
     "root_path": ".",
     "node_count": 396,
     "edge_count": 939,
@@ -724,13 +724,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-27T17:25:57Z",
+      "timestamp": "2026-09-27T17:31:05Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eb20fe6e1246198c20ca09a83f79216354a4f4d9b9b2ecdd8b617db219100929",
-        "word_count": 3348,
+        "sha256": "dcbc5345786904d561a91cc72f3b5700723b36a9798c8f28cdb0dc1c6b031f43",
+        "word_count": 3361,
         "verified_count": 1
       }
     },
