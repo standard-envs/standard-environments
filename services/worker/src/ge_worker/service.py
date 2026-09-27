@@ -82,6 +82,7 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_credential_ids,
     load_job_log_redaction_materials,
@@ -674,6 +675,7 @@ class JobService:
                     self._services.secrets,
                     credential_id=row.credential_id,
                     user_id=job.submitted_by,
+                    admitted_secret_ref=row.credential_secret_ref,
                 )
             activated = await lifecycle.prepare(
                 GatewayRouteRequest(
@@ -2594,6 +2596,8 @@ class JobService:
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
+        # An unreadable capture raises into the terminal retry, not a partial scrub.
+        secrets.extend(await self._captured_redaction_materials(session, job) or [])
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
     async def _reconcile_model_usage(
@@ -3554,7 +3558,30 @@ class JobService:
                 )
             except SecretNotFound:
                 return None
+        try:
+            captured = await self._captured_redaction_materials(session, job)
+        except JobLogRedactionUnavailable:
+            return None
+        if captured is None:
+            return None
+        secrets.extend(captured)
         return Scrubber(secrets)
+
+    async def _captured_redaction_materials(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> list[str] | None:
+        """The values injected at launch, None once revoked or purged; an unreadable
+        capture raises, since an in-place edit leaves the vault without them."""
+        try:
+            captured = await load_job_log_redaction_materials(
+                session, self._services.secrets, job.job_id
+            )
+        except JobLogRedactionUncertified:
+            return None
+        # No capture row means no credentials: the worker records a capture before
+        # every launch, and both scrubbers return before this read for a job without
+        # credentials, so an empty list here is complete, not a missing capture.
+        return captured or []
 
     def _track_preview_task(self, job_id: UUID, task: asyncio.Task[None]) -> None:
         self._preview_tasks[job_id] = task

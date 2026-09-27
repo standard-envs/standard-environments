@@ -100,6 +100,9 @@ class JobGatewayRoute(Base):
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
     )
+    #: The key admission certified this route's model and price for; launch
+    #: refuses once an in-place edit has replaced it. None on older routes.
+    credential_secret_ref: Mapped[str | None] = mapped_column(sa.Text)
     provider: Mapped[CredentialProvider | None] = mapped_column(
         pg_enum(CredentialProvider, "credential_provider"),
     )

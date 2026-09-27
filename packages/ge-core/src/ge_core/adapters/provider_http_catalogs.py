@@ -200,8 +200,9 @@ class _CachedHttpCatalog:
         )
         if use_credential:
             assert credential is not None
+            # The ref, not just the id: an edited credential keeps its id.
             key, credential_id, kind = (
-                str(credential.credential_id),
+                f"{credential.credential_id}:{credential.secret_ref}",
                 credential.credential_id,
                 credential.kind,
             )

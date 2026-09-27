@@ -19,6 +19,7 @@ import type {
   CatalogUnavailableReason,
   Credential,
   CredentialDraft,
+  CredentialPatch,
   CredentialOption,
   CriteriaSet,
   EndpointCreated,
@@ -1470,7 +1471,7 @@ export async function setGroundTruth(
 /* ── credentials (SPEC §5.3c, §8.4j) ──────────────────────────────────── */
 
 /**
- * These three mirror `GET/POST/DELETE /settings/credentials` field for field,
+ * These mirror `GET/POST/PATCH/DELETE /settings/credentials` field for field,
  * so swapping in the generated client stays a change to this file (SPEC §6.1).
  *
  * **`fetchCredentials` returns metadata and the server has nothing else to
@@ -1556,16 +1557,20 @@ export async function fetchCredentialOptions(
   return z.array(credentialOptionWireSchema).parse(payload);
 }
 
-export async function addCredential(
-  draft: CredentialDraft,
-): Promise<Credential> {
-  if (draft.secret.length < MIN_CREDENTIAL_LENGTH) {
+function refuseShortSecret(secret: string): void {
+  if (secret.length < MIN_CREDENTIAL_LENGTH) {
     throw new Error(
       `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
         "the artifact scrubber would replace every occurrence of it in trial " +
         "logs and verifier output, corrupting them.",
     );
   }
+}
+
+export async function addCredential(
+  draft: CredentialDraft,
+): Promise<Credential> {
+  refuseShortSecret(draft.secret);
   return credentialResponse(
     await fetch(`${API_BASE_URL}/settings/credentials`, {
       method: "POST",
@@ -1580,6 +1585,23 @@ export async function revokeCredential(credentialId: string): Promise<void> {
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
       { method: "DELETE" },
+    ),
+  );
+}
+
+export async function updateCredential(
+  credentialId: string,
+  patch: CredentialPatch,
+): Promise<Credential> {
+  if (patch.secret !== undefined) refuseShortSecret(patch.secret);
+  return credentialResponse(
+    await fetch(
+      `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      },
     ),
   );
 }
