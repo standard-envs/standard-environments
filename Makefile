@@ -10,8 +10,9 @@ check-py: lint-py type-py test-py
 
 check-full: check
 
-# The impact base is origin/main because origin is the one remote this repo pushes
-# to; the pre-push hook's other-remote support predates it and no second remote exists.
+# The impact base is origin/main because origin is the one remote this repo pushes to.
+# The Terraform test moved here from the paused lint job; the pushing machine has
+# Terraform 1.16.0 (CI's pin) just as it has the uv and pnpm this gate also needs.
 contracts:
 	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
 	uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
