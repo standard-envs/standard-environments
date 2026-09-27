@@ -875,3 +875,105 @@ async def test_credential_models_bounds_listings_per_principal(
     assert int(statuses[3].headers["Retry-After"]) >= 1
     assert "credential listings per" in statuses[3].json()["detail"]
     assert other.status_code in (403, 404)  # not 429: it is not their credential
+
+
+class _EditDuringFetch:
+    """A session whose first refresh finds an in-place edit committed while the
+    provider was being listed: same id and health, a new key."""
+
+    def __init__(self, new_ref: str) -> None:
+        self._new_ref = new_ref
+        self.refreshes = 0
+
+    async def refresh(self, credential: Any) -> None:
+        self.refreshes += 1
+        if self.refreshes == 1:
+            credential.secret_ref = self._new_ref
+
+
+def _edited_credential() -> Any:
+    from types import SimpleNamespace
+
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    return SimpleNamespace(
+        credential_id=uuid4(),
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault:old-key",
+    )
+
+
+def test_a_credential_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:
+    import ge_api.services.model_catalogs as catalogs
+    from ge_core.models.credential import CredentialHealth
+
+    monkeypatch.setattr(
+        catalogs, "credential_health", lambda *_a, **_k: CredentialHealth.VALID
+    )
+    monkeypatch.setattr(
+        catalogs,
+        "provider_for_credential",
+        lambda *_a: MODEL_PROVIDERS["cheaperinference"],
+    )
+
+    class _Service:
+        async def account_catalog(self, provider_id, *, credential, freshness):
+            return f"listing for {credential.secret_ref}"
+
+    credential = _edited_credential()
+    session = _EditDuringFetch("vault:new-key")
+
+    listed = asyncio.run(
+        catalogs.credential_models_catalog(session, _Service(), credential)  # type: ignore[arg-type]
+    )
+
+    assert listed == "listing for vault:new-key"
+
+
+def test_a_provider_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import ge_api.services.model_catalogs as catalogs
+    from ge_core.models.credential import CredentialHealth
+
+    monkeypatch.setattr(
+        catalogs, "credential_health", lambda *_a, **_k: CredentialHealth.VALID
+    )
+    credential = _edited_credential()
+
+    async def listed_credentials(*_a, **_k):
+        return [credential]
+
+    monkeypatch.setattr(catalogs, "list_credentials", listed_credentials)
+    monkeypatch.setattr(
+        catalogs,
+        "credential_scope",
+        lambda *_a: SimpleNamespace(
+            refs={"cheaperinference": catalogs.credential_ref(credential)},
+            held={"cheaperinference": credential},
+        ),
+    )
+
+    class _Service:
+        providers = MODEL_PROVIDERS
+
+        def has_platform_key(self, _provider_id):
+            return False
+
+        async def catalog(self, provider_id, *, credential, freshness):
+            return f"listing for {credential.secret_ref}"
+
+    session = _EditDuringFetch("vault:new-key")
+
+    listed = asyncio.run(
+        catalogs.single_provider_catalog(
+            session,  # type: ignore[arg-type]
+            _Service(),  # type: ignore[arg-type]
+            "cheaperinference",
+            user_id="dev-contributor",
+        )
+    )
+
+    assert listed == "listing for vault:new-key"

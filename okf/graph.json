@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T17:31:06.320402+00:00",
+    "extracted_at": "2026-09-27T17:43:55.388425+00:00",
     "root_path": ".",
     "node_count": 396,
     "edge_count": 939,
@@ -724,13 +724,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-27T17:31:05Z",
+      "timestamp": "2026-09-27T17:43:22Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dcbc5345786904d561a91cc72f3b5700723b36a9798c8f28cdb0dc1c6b031f43",
-        "word_count": 3361,
+        "sha256": "776112d5c52111dc26717dc9731a269027b26006d06a30ce7e0214647598de14",
+        "word_count": 3395,
         "verified_count": 1
       }
     },
@@ -13528,7 +13528,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 396,
+        "line_number": 399,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13542,7 +13542,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 396,
+        "line_number": 399,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13556,7 +13556,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 435,
+        "line_number": 438,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

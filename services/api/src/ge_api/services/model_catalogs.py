@@ -66,6 +66,11 @@ class CredentialScope:
     cli_ready: frozenset[str]
 
 
+# An in-place edit keeps a credential's id and health, so a listing counts only
+# if its key held still across the fetch; a moving key is listed again this often.
+_LISTING_FOLLOWS = 3
+
+
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:
     return ModelCredentialRef(
         credential_id=credential.credential_id,
@@ -234,14 +239,24 @@ async def single_provider_catalog(
         return unavailable_catalog(
             provider, provider_id, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
         )
-    catalog = await service.catalog(provider_id, credential=ref, freshness=freshness)
     held = scope.held.get(provider_id)
     if held is None:
-        return catalog  # a platform-key fetch has no per-user credential to revoke
-    # Same revocation-safety window as `surface_catalogs`: provider I/O holds
-    # no DB lock, so health is re-read after the await, not before it.
-    await session.refresh(held)
-    if credential_health(held) in RUNNABLE_HEALTH or provider.catalog_public:
+        # A platform-key fetch has no per-user credential to revoke.
+        return await service.catalog(provider_id, credential=ref, freshness=freshness)
+    for _ in range(_LISTING_FOLLOWS):
+        listed = held.secret_ref
+        catalog = await service.catalog(
+            provider_id, credential=ref, freshness=freshness
+        )
+        # Same revocation-safety window as `surface_catalogs`: provider I/O holds
+        # no DB lock, so health is re-read after the await, not before it.
+        await session.refresh(held)
+        if held.secret_ref == listed:
+            break
+        ref = credential_ref(held)
+    if held.secret_ref == listed and (
+        credential_health(held) in RUNNABLE_HEALTH or provider.catalog_public
+    ):
         return catalog
     return replace(
         catalog,
@@ -301,13 +316,20 @@ async def credential_models_catalog(
             stale_until=None,
             reason=reason,
         )
-    catalog = await service.account_catalog(
-        provider.id, credential=credential_ref(credential), freshness=freshness
-    )
-    # Same revocation-safety window as `single_provider_catalog`: provider I/O
-    # holds no DB lock, so health is re-read after the await, not before it.
-    await session.refresh(credential)
-    if credential_health(credential) in RUNNABLE_HEALTH:
+    for _ in range(_LISTING_FOLLOWS):
+        listed = credential.secret_ref
+        catalog = await service.account_catalog(
+            provider.id, credential=credential_ref(credential), freshness=freshness
+        )
+        # Same revocation-safety window as `single_provider_catalog`: provider I/O
+        # holds no DB lock, so health is re-read after the await, not before it.
+        await session.refresh(credential)
+        if credential.secret_ref == listed:
+            break
+    if (
+        credential.secret_ref == listed
+        and credential_health(credential) in RUNNABLE_HEALTH
+    ):
         return catalog
     return replace(
         catalog,
