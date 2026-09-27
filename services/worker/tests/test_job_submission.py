@@ -3638,7 +3638,8 @@ async def test_a_held_draft_run_waits_on_its_drafts_org_publish(
     )
 
     class StillRunning:
-        polled: list[str] = []
+        def __init__(self) -> None:
+            self.polled: list[str] = []
 
         async def poll_images(self, workflow_id, *, run_id=None):
             self.polled.append(workflow_id)

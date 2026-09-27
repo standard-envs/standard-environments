@@ -2527,6 +2527,29 @@ async def test_cancellations_are_delivered_only_to_owned_rows_not_yet_cancelling
     assert "wake job-" not in caplog.text
 
 
+async def test_a_new_chain_on_a_released_row_admits_only_after_its_own_admit(
+    session, users, runner, worker_settings
+) -> None:
+    """A dead chain's `mark_waiting` left `capacity`; the chain that binds after
+    `orphan-reconcile` must see ADMIT first, or it recovers instead of launching."""
+    from ge_worker.testing import bind_all
+
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    dead = (await bind_all(service))[job.job_id]
+    await service.mark_waiting(job.job_id, dead)
+    job.workflow_run_id = None
+    await session.commit()
+
+    assert await service.bind(job.job_id, "a-new-chain")
+    admitted = await service.admit()
+
+    await session.refresh(job)
+    assert admitted == []
+    assert job.wait_reason is None
+    assert job.status is RunStatus.PENDING
+
+
 async def test_orphan_reconcile_pages_through_every_owned_row(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:

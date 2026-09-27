@@ -89,7 +89,10 @@ wait_for_port() {
 }
 
 systemctl enable --now cloud-sql-proxy >/dev/null
-systemctl restart cloud-sql-proxy
+# temporal-server Requires= the proxy, so restarting it restarts the server too.
+if (( changes > 0 )) || ! systemctl is-active --quiet cloud-sql-proxy; then
+  systemctl restart cloud-sql-proxy
+fi
 wait_for_port 5432
 
 sql() { "${bin}/temporal-sql-tool" --plugin postgres12 --ep 127.0.0.1 -p 5432 -u "${DATABASE_USER}" --db "$1" "${@:2}"; }

@@ -1855,6 +1855,8 @@ class JobService:
             return self._settings.retry_backoff_seconds
         # 472: the ceiling bounds a publish still in flight (or one being restarted),
         # never a completed one; a job queued behind quota past it still launches.
+        # From submit on purpose (458): a restart never extends it, and a replacement
+        # is a new row whose own submit starts it, as the pre-Temporal hold did.
         deadline = job.submitted_at + IMAGE_PUBLISH_WAIT_CEILING
         past_deadline = datetime.now(UTC) >= deadline
         if past_deadline and (
@@ -3899,6 +3901,13 @@ class JobService:
                 return False
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
+                # A dead chain's `capacity` would admit this row before the new chain's
+                # ADMIT step; only `mark_waiting` makes a row admissible again.
+                if (
+                    row.status is RunStatus.PENDING
+                    and row.wait_reason in store.ADMISSIBLE_WAIT_REASONS
+                ):
+                    row.wait_reason = None
             await session.commit()
             return row.workflow_run_id == run_id
 
@@ -4141,8 +4150,8 @@ class JobService:
             await session.commit()
 
     async def sweep_automatic_retries(self) -> int:
-        """Backstop for failed sources no workflow evaluated (rows from before
-        the move); each workflow evaluates its own source when it ends."""
+        """Failed sources their own `finish` skipped (a sibling held the group) or
+        never saw (rows from before the move); each workflow tries its own first."""
         async with self._sessionmaker() as session:
             evaluated = await self._schedule_automatic_retries(session)
             await session.commit()

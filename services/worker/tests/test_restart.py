@@ -320,16 +320,16 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
     temporal = await WorkflowEnvironment.start_local(
         dev_server_existing_path=temporal_bin, ui=False
     )
-    env = _worker_env(
-        tmp_path,
-        database_url,
-        harbor_bin,
-        temporal.client.service_client.config.target_host,
-    )
-
-    first = _start_worker(tmp_path, env, "worker-1")
+    first: subprocess.Popen | None = None
     second: subprocess.Popen | None = None
     try:
+        env = _worker_env(
+            tmp_path,
+            database_url,
+            harbor_bin,
+            temporal.client.service_client.config.target_host,
+        )
+        first = _start_worker(tmp_path, env, "worker-1")
         await _enqueue(factory, job_id)
 
         # 1. The first worker claims and launches. `external_ref` is the pid of

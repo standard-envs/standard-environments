@@ -47,7 +47,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"
         ),
-        Sweep("automatic-retry-sweep", timedelta(hours=1), "sweep_automatic_retries"),
+        Sweep("automatic-retry-sweep", timedelta(minutes=1), "sweep_automatic_retries"),
         Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
         Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
     ]

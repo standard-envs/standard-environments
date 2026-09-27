@@ -115,7 +115,8 @@ overrides it.
 `schedules.housekeeping(settings)` lists them: gateway-route sweep, log-context
 purge, credential refresh and remote-lane reconcile (both every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0), task-runtime
-index, image-build progress recovery, automatic-retry backstop (hourly; each
+index, image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
+skipped it while a sibling held its run group; each
 job's `job_finish` evaluates its own retry), live-preview sweep, and orphan
 reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
 dispatcher restarts them. Overlap policy is skip. Startup deletes any

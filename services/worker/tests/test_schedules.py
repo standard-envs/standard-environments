@@ -140,3 +140,11 @@ async def test_orphan_reconcile_releases_only_rows_whose_workflow_is_gone(
     assert released == 1
     assert orphan.workflow_run_id is None
     assert live.workflow_run_id == run_id_for(live.job_id)
+
+
+def test_a_retry_skipped_under_its_groups_lock_waits_at_most_a_minute() -> None:
+    """Siblings of one run group finish together; `finish` skips a group another
+    finish holds (`skip_locked`), and the sweep is what evaluates those sources."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert rows["automatic-retry-sweep"].every <= timedelta(minutes=1)
