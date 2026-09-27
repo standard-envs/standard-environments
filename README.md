@@ -40,27 +40,31 @@ real-login and production-authorization gates are still open
 ## Architecture
 
 ```
-            browser
-               │
-      ┌────────▼────────┐        ┌─────────────────────────┐
-      │ web  (Next.js)  │        │ ge CLI (wraps harbor)   │
-      └────────┬────────┘        └────────────┬────────────┘
-               │ HTTP + SSE                   │
-      ┌────────▼──────────────────────────────▼──┐
-      │ api  (FastAPI)                            │──── Cloud SQL (ge-dev-pg):
-      └────────┬───────────────────────┬──────────┘     control-plane state
-               │ PostgreSQL job queue   │ Temporal
-      ┌────────▼────────┐     ┌─────────▼────────┐
-      │ worker          │     │ orchestrator     │   dataset publish and
-      │ harbor run,     │     │ (Temporal        │   image workflows
-      │ poll, ingest    │     │  workflows)      │
-      └────────┬────────┘     └──────────────────┘
-               │ one lane per run
-   ┌───────────┼──────────────────────┬─────────────────────┐
-   ▼           ▼                      ▼                     ▼
- Docker     GCP Batch (two VMs:     AWS Batch            platform gateway
- (local)    agent VM, grader VM)    (resilience lane)    (LiteLLM on Cloud Run,
-                                                          budgeted virtual keys)
+            browser                                  ge CLI
+               │                                        │
+      ┌────────▼────────┐                               ▼
+      │ web  (Next.js)  │                     harbor on this machine
+      └────────┬────────┘                     (ge run, ge grade, ge task)
+               │ HTTP + SSE
+      ┌────────▼──────────────────────┐
+      │ api  (FastAPI)                │──── Cloud SQL (ge-dev-pg):
+      └───────┬───────────────┬───────┘     control-plane state
+              │ PostgreSQL    │ Temporal
+              │ job queue     │
+      ┌───────▼───────┐  ┌────▼─────────────┐
+      │ worker        │  │ orchestrator     │  dataset publish and
+      │ harbor run,   │  │ (Temporal        │  image workflows
+      │ poll, ingest  │  │  workflows)      │
+      └───────┬───────┘  └──────────────────┘
+              │ one lane per run
+      ┌───────┼─────────────────────┐
+      ▼       ▼                     ▼
+    Docker  GCP Batch (two VMs:   AWS Batch
+    (local) agent VM, grader VM)  (resilience lane)
+
+ A run's model calls go to the provider directly or through the platform gateway
+ (LiteLLM on Cloud Run). For a gateway run, the worker mints one budgeted virtual
+ key per job, on whichever lane the run uses.
  Task bundles, run outputs and other large artifacts live in content-addressed
  storage (local sha256 store or GCS), never in the database.
 ```
@@ -72,7 +76,7 @@ real-login and production-authorization gates are still open
 | Worker | `services/worker/` | Durable job service. It claims jobs from the PostgreSQL queue under leases, launches `harbor run` on the chosen lane, polls, and ingests evidence idempotently. |
 | Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and image publication. |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
-| CLI | `cli/` | `ge`: a thin wrapper over `harbor` with the ge profile, the validity gate and platform I/O (`ge task init/validate`, `ge run`, `ge grade`, `ge doctor`, `ge registry …`). |
+| CLI | `cli/` | `ge`: a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`ge task init/validate`, `ge run`, `ge grade`, `ge doctor`, `ge registry …`). It does not call the API. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions. |
 | APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
@@ -143,16 +147,27 @@ make install-hooks            # points core.hooksPath at .githooks
 
 ### Configure
 
-Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`).
-There is no default database: `GE_API_DATABASE_URL` must name the development
-database, the Cloud SQL instance `ge-dev-pg`, reached through the Cloud SQL Auth
-Proxy. The [cutover runbook](okf/runbooks/cloud-sql-database-cutover.md) covers
-access, and these tasks do the wiring:
+Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`,
+`__` for nesting), and an exported variable takes precedence. There is no default
+database: `GE_API_DATABASE_URL` must name the development database, the Cloud SQL
+instance `ge-dev-pg`, reached through the Cloud SQL Auth Proxy as the runtime
+service account. The [cutover runbook](okf/runbooks/cloud-sql-database-cutover.md)
+covers access. The sequence:
 
 ```bash
-mise run control-plane:db:prepare # once, as the operator: resolve the instance outputs
-mise run control-plane:db:proxy   # IAM-authenticated proxy on a private Unix socket
-mise run control-plane:db:env     # prints the correctly encoded connection exports
+# once, as the operator: resolve the instance and service-account names
+mise run control-plane:db:prepare
+source infra/control-plane/dev/.terraform/ge-cloud-sql-target.env
+
+# terminal 1: authenticate as the runtime service account; the proxy keeps running
+gcloud auth application-default login \
+  --impersonate-service-account="${GE_DB_RUNTIME_SERVICE_ACCOUNT}"
+mise run control-plane:db:proxy
+
+# terminal 2: print the runtime URL, then put GE_API_DATABASE_URL in the root .env
+# (or run `eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"` in each
+# service shell)
+GE_DB_ENV_MODE=runtime mise run control-plane:db:env
 mise run migrate:status           # which migrations the database has applied
 ```
 
@@ -172,8 +187,10 @@ Each task logs to `logs/<service>-<date>.log` as well as the terminal.
 | `mise run orchestrator` | Temporal workers for dataset workflows |
 | `mise run litellm` | Local LiteLLM gateway on `:4000` |
 
-Locally the API trusts an `X-Dev-User` header. That mode refuses to start anywhere
-but locally. To run a second stack from a git worktree beside the main one, use the
+Locally the API trusts an `X-Dev-User` header, so any caller who can reach it can
+act as any user, including the built-in `dev-admin`. Settings refuse that mode
+unless `GE_ENVIRONMENT_NAME` is `local` (the default), but nothing checks the bind
+address: keep the API on loopback, as `mise run dev` does. To run a second stack from a git worktree beside the main one, use the
 [isolated worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md).
 
 ## Testing
@@ -181,7 +198,7 @@ but locally. To run a second stack from a git worktree beside the main one, use 
 Each test run needs its own database:
 
 ```bash
-export GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>
+export GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_my_ticket"
 ```
 
 | Command | Runs |
@@ -217,8 +234,10 @@ Keep exactly one Alembic head. The expected head is `ALEMBIC_HEAD` in
 `services/api/src/ge_api/db/schema_revision.py`, and the worker refuses to start
 when the database is on a different revision.
 
-After a merge adds a migration and CI on `main` succeeds, `migrate-database.yml`
-upgrades the development database on its own. Its `database-migration-dev`
+When the owner account merges a migration and CI on `main` succeeds,
+`migrate-database.yml` upgrades the development database on its own. Its `pending`
+job checks `github.actor_id`, so a migration merged by anyone else waits for the
+owner to dispatch the workflow or run it by hand. Its `database-migration-dev`
 environment has a branch policy and no required reviewers, so no approval step
 holds the run. To migrate by hand, run
 `mise run migrate` through the migrator proxy, then `mise run migrate:status`
