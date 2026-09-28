@@ -1941,6 +1941,61 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
+  it("holds launch while the picked judge credential's listing refreshes, and reports its failure", async () => {
+    let refresh: Promise<typeof JUDGE_SOURCES> | null = null;
+    let failRefresh: (error: Error) => void = () => undefined;
+    vi.mocked(api.fetchJudgeCatalog).mockImplementation(async (_signal, credentialId) =>
+      credentialId === JUDGE_CREDENTIAL_ID && refresh !== null ? refresh : JUDGE_SOURCES,
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    const view = await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled(),
+    );
+
+    refresh = new Promise((_resolve, reject) => {
+      failRefresh = reject;
+    });
+    act(() => {
+      void view.client.invalidateQueries({
+        queryKey: ["judge-catalog", "dev-contributor", JUDGE_CREDENTIAL_ID],
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled(),
+    );
+
+    await act(async () => {
+      failRefresh(new Error("picked credential refresh failed"));
+    });
+    expect(
+      await screen.findByText(
+        "Failed to load judge catalog: picked credential refresh failed",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+  });
+
   it("reports a judge catalog failure and retries that resource", async () => {
     vi.mocked(api.fetchJudgeCatalog)
       .mockRejectedValueOnce(new Error("judge catalog unavailable"))

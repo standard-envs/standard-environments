@@ -717,15 +717,16 @@ export function useJudgeSetup(devUserId: string) {
       }),
     [devUserId, queryClient],
   );
-  // The picked credential's listing gates launch like the unscoped one.
-  const pickedPending = judgeCredentialId !== "" && selectedCatalog.data === undefined;
+  // The picked credential's listing is the one launch reads, so its refresh and a
+  // failed refresh gate launch too, cached rows or not.
+  const picked = judgeCredentialId !== "";
   const judgeCatalogLoading =
     (judgeCatalog.data === undefined && judgeCatalog.isFetching) ||
-    (pickedPending && selectedCatalog.isFetching);
+    (picked && selectedCatalog.isFetching);
   const judgeCatalogError =
     judgeCatalog.data === undefined
       ? judgeCatalog.error
-      : pickedPending
+      : picked
         ? selectedCatalog.error
         : null;
   const judgeCatalogRefusal = judgeCatalogLoading
