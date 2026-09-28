@@ -322,3 +322,30 @@ async def test_a_capture_over_the_kms_limit_moves_to_the_vault(
 
     assert report.verified == 2
     assert await vault.get("kms:" + capture[5:]) == "m" * (90 * 1024)
+
+
+async def test_material_a_revoke_failed_to_delete_is_left_behind(
+    session, users, tmp_path: Path
+) -> None:
+    """A revoked secret whose delete failed must not come back in the new vault."""
+    from ge_api.services.credentials import revoke_credential
+
+    files = LocalFileSecretStore(tmp_path / "secrets")
+    vault = kms_store(tmp_path / "vault")
+    live = await _credential(session, files, users, "live", "sk-ant-api03-" + "l" * 40)
+    gone = await _credential(session, files, users, "gone", "sk-ant-api03-" + "n" * 40)
+    credential = await session.scalar(
+        sa.select(UserCredential).where(UserCredential.secret_ref == gone)
+    )
+    await revoke_credential(
+        session,
+        files,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    await files.put_at(gone, "sk-ant-api03-" + "n" * 40)  # the delete that failed
+
+    report = await migrate_secret_store(session, files, vault)
+
+    assert (report.copied, report.retired) == (1, 1)
+    assert [ref async for ref in vault.iter_refs()] == ["kms:" + live[5:]]

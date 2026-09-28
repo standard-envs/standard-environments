@@ -4335,7 +4335,7 @@ async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:
         return 1
     print(
         f"secrets {args.source} -> {args.target}: material={report.material} "
-        f"copied={report.copied} verified={report.verified}"
+        f"copied={report.copied} verified={report.verified} retired={report.retired}"
     )
     for column, count in report.rewritten.items():
         print(f"  {column}: {count}")

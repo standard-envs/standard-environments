@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T17:09:57.753488+00:00",
+    "extracted_at": "2026-09-28T17:19:19.165382+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -726,8 +726,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c62b27766ddb188cf32df74decbf14a6fbeb321630f9d19c87f8375bcd2d5264",
-        "word_count": 958,
+        "sha256": "78d46567335a765f9dcbf1c8f83a01619b5f46fc1705bb80a81f7e9bce16958d",
+        "word_count": 978,
         "verified_count": 1
       }
     },
@@ -13804,7 +13804,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 112,
+        "line_number": 113,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -13818,7 +13818,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 112,
+        "line_number": 113,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -13832,7 +13832,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -13846,7 +13846,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 151,
+        "line_number": 152,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13860,7 +13860,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 151,
+        "line_number": 152,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13874,7 +13874,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 158,
+        "line_number": 159,
         "raw_target": "gcp-control-plane.md"
       }
     },

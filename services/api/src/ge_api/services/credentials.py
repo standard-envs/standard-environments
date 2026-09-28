@@ -1524,6 +1524,8 @@ class SecretStoreMigration:
     copied: int
     verified: int
     rewritten: dict[str, int]
+    #: Material only revoked, released or purged rows name; left behind on purpose.
+    retired: int = 0
 
 
 def _ref_prefix(store: ReservedSecretStore) -> str:
@@ -1542,14 +1544,21 @@ async def migrate_secret_store(
     await lock_secret_registry(session)
     old, new = _ref_prefix(source), _ref_prefix(target)
     material = sorted([ref async for ref in source.iter_refs()])
-    missing = sorted((await _live_secret_refs(session)) - set(material))
-    missing = [ref for ref in missing if ref.startswith(old)]
+    live = await _live_secret_refs(session)
+    missing = sorted(ref for ref in live - set(material) if ref.startswith(old))
     if missing:
+        # References are opaque `<backend>:<hex>` handles, never material, and
+        # `credentials gc` prints them the same way; the operator needs them to fix it.
         raise ValueError(f"references with no material in the source: {missing}")
+    # A failed delete can leave a revoked secret's material; it must not come back.
+    retired = (await _referenced_secret_refs(session)) - live
+    moving = [ref for ref in material if ref not in retired]
     if dry_run:
-        return SecretStoreMigration(len(material), 0, 0, {})
+        return SecretStoreMigration(
+            len(material), 0, 0, {}, len(material) - len(moving)
+        )
     copied = verified = 0
-    for ref in material:
+    for ref in moving:
         secret = await source.get(ref)
         moved = new + ref.removeprefix(old)
         await target.put_at(moved, secret)
@@ -1569,7 +1578,9 @@ async def migrate_secret_store(
             ),
         )
         rewritten[f"{column.class_.__tablename__}.{column.key}"] = result.rowcount
-    return SecretStoreMigration(len(material), copied, verified, rewritten)
+    return SecretStoreMigration(
+        len(material), copied, verified, rewritten, len(material) - len(moving)
+    )
 
 
 def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str:

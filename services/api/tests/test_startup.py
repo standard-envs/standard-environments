@@ -217,7 +217,9 @@ async def test_lifespan_closes_primary_storage_when_artifact_storage_build_fails
     monkeypatch.setattr(
         main_module,
         "build_services",
-        lambda *_args, **_kwargs: SimpleNamespace(storage=PrimaryStorage()),
+        lambda *_args, **_kwargs: SimpleNamespace(
+            storage=PrimaryStorage(), secrets=None
+        ),
     )
     monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
@@ -437,3 +439,40 @@ def test_credential_model_catalog_keys_must_be_unique() -> None:
 
     with pytest.raises(ValidationError, match="provider/kind keys must be unique"):
         ApiSettings(credential_model_catalogs=[duplicate, duplicate])
+
+
+async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
+    """The KMS vault holds a bucket client and a KMS HTTP session of its own."""
+    from ge_core.adapters import factory
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+    class ClosingVault(LocalFileSecretStore):
+        closed = False
+
+        async def close(self) -> None:
+            type(self).closed = True
+
+    class Listener:
+        def __init__(self, *_args) -> None:
+            return None
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def dispose_engine() -> None:
+        return None
+
+    monkeypatch.setattr(
+        factory, "build_secret_store", lambda _s: ClosingVault(tmp_path / "vault")
+    )
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+
+    async with lifespan(app):
+        pass
+
+    assert ClosingVault.closed
