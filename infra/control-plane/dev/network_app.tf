@@ -12,7 +12,7 @@ resource "google_compute_network" "app" {
   name                    = local.app_network_name
   project                 = var.project_id
   auto_create_subnetworks = false
-  depends_on              = [google_project_service.main_vm]
+  depends_on              = [google_project_service.required]
 }
 
 resource "google_compute_subnetwork" "app" {

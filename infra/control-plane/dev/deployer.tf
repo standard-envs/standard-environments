@@ -40,6 +40,23 @@ resource "google_storage_bucket_iam_member" "deployer_writes_release" {
   member   = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
+# `mise run main-vm:release` runs as the operator, with the deployer's two rights.
+resource "google_storage_bucket_iam_member" "operator_writes_release" {
+  for_each = local.main_vm
+  bucket   = google_storage_bucket.main_vm_release[each.key].name
+  role     = "roles/storage.objectUser"
+  member   = var.operator_impersonator_member
+}
+
+resource "google_compute_instance_iam_member" "operator_reads_release_report" {
+  for_each      = local.main_vm
+  project       = var.project_id
+  zone          = local.main_vm_zone
+  instance_name = google_compute_instance.main_vm[each.key].name
+  role          = google_project_iam_custom_role.deployer[each.key].id
+  member        = var.operator_impersonator_member
+}
+
 # Read only: the containers run as this account, so it must not choose its own release.
 resource "google_storage_bucket_iam_member" "main_vm_reads_release" {
   for_each = local.main_vm
@@ -76,6 +93,8 @@ resource "google_iam_workload_identity_pool_provider" "github_deploy" {
     "assertion.repository_owner_id == '${var.github_repository_owner_id}'",
     "assertion.ref == 'refs/heads/main'",
     "assertion.sub == '${var.github_oidc_subject_prefix}:environment:${var.github_deploy_environment}'",
+    # deploy.yml ships in the next layer of this stack (PR 527); until it merges no token
+    # matches, and nothing needs one while main_vm_enabled is off (PR 525 review).
     "assertion.workflow_ref == '${var.github_repository}/.github/workflows/deploy.yml@refs/heads/main'",
   ])
 

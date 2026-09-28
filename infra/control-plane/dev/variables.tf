@@ -102,6 +102,12 @@ variable "main_vm_scratch_disk_gb" {
   default = 50
 }
 
+# Where the 300-connection alert is emailed; none by default.
+variable "main_vm_alert_email" {
+  type    = string
+  default = null
+}
+
 variable "github_deploy_environment" {
   description = "The GitHub environment whose Deploy workflow may set the main VM's release."
   type        = string

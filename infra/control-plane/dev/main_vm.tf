@@ -15,13 +15,6 @@ locals {
   }
 }
 
-resource "google_project_service" "main_vm" {
-  for_each           = toset(["compute.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com"])
-  project            = var.project_id
-  service            = each.value
-  disable_on_destroy = false
-}
-
 # Terraform creates the secrets; the operator adds their versions (env.example).
 resource "google_secret_manager_secret" "main_vm_env" {
   for_each  = local.main_vm_env_files
@@ -29,7 +22,7 @@ resource "google_secret_manager_secret" "main_vm_env" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.main_vm]
+  depends_on = [google_project_service.required]
 }
 
 resource "google_secret_manager_secret" "main_vm_tunnel_token" {
@@ -38,7 +31,7 @@ resource "google_secret_manager_secret" "main_vm_tunnel_token" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.main_vm]
+  depends_on = [google_project_service.required]
 }
 
 resource "google_secret_manager_secret" "temporal_client" {
@@ -47,7 +40,7 @@ resource "google_secret_manager_secret" "temporal_client" {
   replication {
     auto {}
   }
-  depends_on = [google_project_service.main_vm]
+  depends_on = [google_project_service.required]
 }
 
 resource "google_secret_manager_secret_iam_member" "main_vm_reads" {
@@ -126,6 +119,9 @@ resource "google_compute_instance" "main_vm" {
 
   boot_disk {
     initialize_params {
+      # The family, as for the Temporal server (PR 525 review): it resolves once, when the
+      # disk is created, and trusts Google's debian-cloud publisher exactly as the VM
+      # already trusts GCE itself; later family updates never replace this disk.
       image = "debian-cloud/debian-12"
       size  = 20
       type  = "pd-balanced"
@@ -177,10 +173,21 @@ resource "google_compute_instance" "main_vm" {
 }
 
 # Development sizing leaves room for about 300 sessions; warn before the cap.
+resource "google_monitoring_notification_channel" "main_vm_alerts" {
+  for_each     = var.main_vm_enabled && var.main_vm_alert_email != null ? toset([var.main_vm_alert_email]) : toset([])
+  display_name = "GE main VM alerts"
+  type         = "email"
+  labels = {
+    email_address = each.value
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_monitoring_alert_policy" "cloud_sql_connections" {
-  for_each     = local.main_vm
-  display_name = "ge-dev-pg connections above 300"
-  combiner     = "OR"
+  for_each              = local.main_vm
+  display_name          = "ge-dev-pg connections above 300"
+  combiner              = "OR"
+  notification_channels = [for channel in google_monitoring_notification_channel.main_vm_alerts : channel.id]
   conditions {
     display_name = "num_backends > 300"
     condition_threshold {
@@ -194,5 +201,5 @@ resource "google_monitoring_alert_policy" "cloud_sql_connections" {
       }
     }
   }
-  depends_on = [google_project_service.main_vm]
+  depends_on = [google_project_service.required]
 }

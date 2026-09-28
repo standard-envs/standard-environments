@@ -143,6 +143,53 @@ run "deployer_contract" {
   }
 }
 
+run "every_api_is_enabled_through_the_one_registry" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for api in ["compute.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com", "cloudkms.googleapis.com"] :
+      google_project_service.required[api].service == api
+    ])
+    error_message = "The main VM's and the vault's APIs are rows in local.required_apis, not a second resource for the same service."
+  }
+}
+
+run "the_connection_alert_reaches_an_operator_when_one_is_named" {
+  command = plan
+
+  variables {
+    main_vm_enabled     = true
+    main_vm_alert_email = "ops@example.com"
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.cloud_sql_connections["ge-dev-main"].notification_channels) == 1
+      && google_monitoring_notification_channel.main_vm_alerts["ops@example.com"].labels.email_address == "ops@example.com"
+    )
+    error_message = "With main_vm_alert_email set, the 300-connection alert emails that address."
+  }
+}
+
+run "the_operator_can_release_by_hand" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.operator_writes_release["ge-dev-main"].role == "roles/storage.objectUser"
+      && google_storage_bucket_iam_member.operator_writes_release["ge-dev-main"].member == var.operator_impersonator_member
+      && google_compute_instance_iam_member.operator_reads_release_report["ge-dev-main"].member == var.operator_impersonator_member
+      && google_compute_instance_iam_member.operator_reads_release_report["ge-dev-main"].instance_name == "ge-dev-main"
+    )
+    error_message = "mise run main-vm:release runs as the operator, who needs the deployer's two rights and nothing more."
+  }
+}
+
 run "vault_keeps_no_copy_of_a_revoked_secret" {
   command = plan
 

@@ -21,7 +21,10 @@ if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v 
   echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
     >/etc/apt/sources.list.d/docker.list
   apt-get update
-  # Docker's repo floats; each pin was at least 14 days old when chosen.
+  # Docker's repo floats; each pin was at least 14 days old when chosen. jq and nftables
+  # stay unpinned (PR 525 review): Debian's mirrors carry only a package's current
+  # version, so a pin would stop boot at its next security update, and bookworm
+  # stable changes them for security fixes only, as for nftables on the Temporal server.
   apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
     docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
     docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
@@ -91,7 +94,9 @@ for client in main-api main-worker; do
   dir="/etc/ge/temporal/${client}"
   install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 "${dir}"
   secret "${tls_prefix}-ca-cert" >"${dir}/ca.pem.new"
-  # One secret version holds the pair, so the certificate and key always match.
+  # One secret version holds the pair, so the certificate and key always match. Clients
+  # read these at startup, which is why rotation ends in a VM restart (temporal-server
+  # runbook), not a rerun of this script (PR 525 review).
   pair="$(secret "${tls_prefix}-client-${client}")"
   awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' <<<"${pair}" >"${dir}/client.pem.new"
   awk '/BEGIN PRIVATE KEY/,/END PRIVATE KEY/' <<<"${pair}" >"${dir}/client-key.pem.new"
@@ -126,8 +131,11 @@ WantedBy=multi-user.target
 UNIT
   tunnel=1
 else
+  # A failed read leaves an installed token and its running tunnel alone (PR 525
+  # review): a Secret Manager blip must not take the site down. To stop the tunnel,
+  # revoke its token in Cloudflare, which disconnects it wherever it runs.
   rm -f /etc/cloudflared/token.new
-  echo "startup: ge-main-cloudflared-token has no version yet; the tunnel stays down" >&2
+  echo "startup: no readable ge-main-cloudflared-token version; the tunnel is left as it was" >&2
   tunnel=0
 fi
 

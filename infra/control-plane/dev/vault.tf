@@ -1,15 +1,9 @@
 # The credential vault (KTD5): each secret is encrypted by one KMS key and stored
 # as one object; only the runtime account can use either.
-resource "google_project_service" "vault" {
-  project            = var.project_id
-  service            = "cloudkms.googleapis.com"
-  disable_on_destroy = false
-}
-
 resource "google_kms_key_ring" "ge" {
   name       = "ge-dev"
   location   = var.region
-  depends_on = [google_project_service.vault]
+  depends_on = [google_project_service.required]
 }
 
 resource "google_kms_crypto_key" "vault" {
