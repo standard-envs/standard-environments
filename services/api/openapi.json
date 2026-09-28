@@ -3520,6 +3520,21 @@
             "title": "Latest Completed At",
             "type": "string"
           },
+          "missing_task_limit": {
+            "minimum": 1.0,
+            "title": "Missing Task Limit",
+            "type": "integer"
+          },
+          "missing_task_offset": {
+            "minimum": 0.0,
+            "title": "Missing Task Offset",
+            "type": "integer"
+          },
+          "missing_task_total": {
+            "minimum": 1.0,
+            "title": "Missing Task Total",
+            "type": "integer"
+          },
           "missing_tasks": {
             "items": {
               "$ref": "#/components/schemas/DatasetLeaderboardMissingTaskRead"
@@ -3544,6 +3559,9 @@
           "covered_task_count",
           "task_count",
           "latest_completed_at",
+          "missing_task_total",
+          "missing_task_limit",
+          "missing_task_offset",
           "missing_tasks"
         ],
         "title": "DatasetLeaderboardProgressRead",
@@ -17135,7 +17153,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Strictly comparable full-coverage rounds; contributor identity is absent.",
+        "description": "Public complete rounds plus the caller's nearest completable round.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {
@@ -17167,6 +17185,28 @@
               "default": 0,
               "minimum": 0,
               "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Missing Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Missing Offset",
               "type": "integer"
             }
           }

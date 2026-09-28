@@ -197,6 +197,9 @@ export interface DatasetLeaderboardProgress {
   readonly coveredTaskCount: number;
   readonly taskCount: number;
   readonly latestCompletedAt: string;
+  readonly missingTaskTotal: number;
+  readonly missingTaskLimit: number;
+  readonly missingTaskOffset: number;
   readonly missingTasks: readonly DatasetLeaderboardMissingTask[];
 }
 
@@ -212,6 +215,8 @@ export interface DatasetLeaderboardPage {
 export interface DatasetLeaderboardQuery {
   readonly limit?: number;
   readonly offset?: number;
+  readonly missingLimit?: number;
+  readonly missingOffset?: number;
 }
 
 /** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
@@ -284,6 +289,9 @@ const datasetLeaderboardWireSchema = z.object({
     covered_task_count: z.number().int().positive(),
     task_count: z.number().int().positive(),
     latest_completed_at: z.string().datetime({ offset: true }),
+    missing_task_total: z.number().int().positive(),
+    missing_task_limit: z.number().int().positive(),
+    missing_task_offset: z.number().int().nonnegative(),
     missing_tasks: z.array(z.object({
       task_id: z.string().uuid(),
       name: z.string().min(1),
@@ -560,6 +568,8 @@ export async function fetchDatasetLeaderboard(
   const params = new URLSearchParams({
     limit: String(query.limit ?? 20),
     offset: String(query.offset ?? 0),
+    missing_limit: String(query.missingLimit ?? 20),
+    missing_offset: String(query.missingOffset ?? 0),
   });
   const payload = await proposedJson(
     `/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`,
@@ -580,6 +590,9 @@ export async function fetchDatasetLeaderboard(
       coveredTaskCount: page.nearest_incomplete_round.covered_task_count,
       taskCount: page.nearest_incomplete_round.task_count,
       latestCompletedAt: page.nearest_incomplete_round.latest_completed_at,
+      missingTaskTotal: page.nearest_incomplete_round.missing_task_total,
+      missingTaskLimit: page.nearest_incomplete_round.missing_task_limit,
+      missingTaskOffset: page.nearest_incomplete_round.missing_task_offset,
       missingTasks: page.nearest_incomplete_round.missing_tasks.map((task) => ({
         taskId: task.task_id,
         name: task.name,

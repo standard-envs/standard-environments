@@ -2613,6 +2613,9 @@ class DatasetLeaderboardProgressRead(BaseModel):
     covered_task_count: int = Field(ge=1)
     task_count: int = Field(ge=1)
     latest_completed_at: datetime
+    missing_task_total: int = Field(ge=1)
+    missing_task_limit: int = Field(ge=1)
+    missing_task_offset: int = Field(ge=0)
     missing_tasks: list[DatasetLeaderboardMissingTaskRead]
 
 

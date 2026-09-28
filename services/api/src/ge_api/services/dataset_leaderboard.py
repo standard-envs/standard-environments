@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     CliJobImport,
     Job,
     JobSubmission,
+    Task,
     Trial,
     TrialReward,
 )
@@ -29,10 +30,11 @@ from ge_api.services.evaluation_config import public_evaluation_configuration_di
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_api.services.visibility import public_task_trial_clause
+from ge_api.services.visibility import public_task_trial_clause, visible_to
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 _CONFIGURATION_KEYS = (
@@ -139,10 +141,13 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
 
 async def dataset_leaderboard(
     session: AsyncSession,
+    principal: Principal | None,
     dataset_id: UUID,
     *,
     limit: int,
     offset: int,
+    missing_limit: int,
+    missing_offset: int,
 ) -> DatasetLeaderboard:
     """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
     task_count = int(
@@ -429,6 +434,20 @@ async def dataset_leaderboard(
         )
         .cte("community_rounds")
     )
+    numbered_attempts = (
+        sa.select(
+            numbered.c.config_digest,
+            numbered.c.round_submitter,
+            numbered.c.task_id,
+            sa.func.max(numbered.c.round_number).label("max_round_number"),
+        )
+        .group_by(
+            numbered.c.config_digest,
+            numbered.c.round_submitter,
+            numbered.c.task_id,
+        )
+        .cte("community_task_attempt_ordinals")
+    )
     complete_rounds = (
         sa.select(rounds)
         .where(rounds.c.covered_tasks == task_count)
@@ -452,10 +471,136 @@ async def dataset_leaderboard(
         .offset(offset)
         .lateral("community_round_page")
     )
+    candidate_eligible = eligible.alias("candidate_eligible_trial")
+    candidate_attempts = numbered_attempts.alias("candidate_task_attempts")
+    blocking_missing_task = (
+        sa.select(1)
+        .select_from(CanonicalDatasetTask)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CanonicalDatasetTask.task_id,
+                Task.digest == CanonicalDatasetTask.task_digest,
+            ),
+        )
+        .outerjoin(
+            candidate_eligible,
+            sa.and_(
+                candidate_eligible.c.config_digest == rounds.c.config_digest,
+                candidate_eligible.c.round_submitter == rounds.c.round_submitter,
+                candidate_eligible.c.round_number == rounds.c.round_number,
+                candidate_eligible.c.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .outerjoin(
+            candidate_attempts,
+            sa.and_(
+                candidate_attempts.c.config_digest == rounds.c.config_digest,
+                candidate_attempts.c.round_submitter == rounds.c.round_submitter,
+                candidate_attempts.c.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            candidate_eligible.c.task_id.is_(None),
+            sa.or_(
+                ~visible_to(principal),
+                sa.func.coalesce(candidate_attempts.c.max_round_number, 0)
+                >= rounds.c.round_number,
+            ),
+        )
+        .correlate(rounds)
+        .exists()
+    )
+    progress_filters: list[sa.ColumnElement[bool]] = [
+        rounds.c.covered_tasks < task_count
+    ]
+    if principal is None:
+        progress_filters.append(sa.false())
+    else:
+        progress_filters.extend(
+            (
+                rounds.c.round_submitter == f"user:{principal.user_id}",
+                ~blocking_missing_task,
+            )
+        )
+    nearest = (
+        sa.select(rounds)
+        .where(*progress_filters)
+        .order_by(
+            rounds.c.covered_tasks.desc(),
+            rounds.c.completed_at.desc(),
+            rounds.c.config_digest,
+            rounds.c.round_submitter,
+            rounds.c.round_number,
+        )
+        .limit(1)
+        .cte("nearest_incomplete_community_round")
+    )
+    missing_eligible = eligible.alias("missing_eligible_trial")
+    missing_window = (
+        sa.select(
+            CanonicalDatasetTask.task_id.label("missing_task_id"),
+            CanonicalDatasetTask.harbor_name.label("missing_task_name"),
+        )
+        .select_from(CanonicalDatasetTask)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CanonicalDatasetTask.task_id,
+                Task.digest == CanonicalDatasetTask.task_digest,
+            ),
+        )
+        .join(
+            nearest,
+            sa.true(),
+        )
+        .outerjoin(
+            missing_eligible,
+            sa.and_(
+                missing_eligible.c.config_digest == nearest.c.config_digest,
+                missing_eligible.c.round_submitter == nearest.c.round_submitter,
+                missing_eligible.c.round_number == nearest.c.round_number,
+                missing_eligible.c.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            missing_eligible.c.task_id.is_(None),
+            visible_to(principal),
+        )
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(missing_limit)
+        .offset(missing_offset)
+        .subquery("missing_task_window")
+    )
+    missing_tasks = (
+        sa.select(
+            sa.func.jsonb_agg(
+                sa.func.jsonb_build_object(
+                    "task_id",
+                    missing_window.c.missing_task_id,
+                    "name",
+                    missing_window.c.missing_task_name,
+                )
+            )
+        )
+        .select_from(missing_window)
+        .scalar_subquery()
+    )
     result = await session.execute(
-        sa.select(round_total.c.total, *page.c)
+        sa.select(
+            round_total.c.total,
+            *page.c,
+            nearest.c.config.label("progress_config"),
+            nearest.c.round_number.label("progress_round_number"),
+            nearest.c.covered_tasks.label("progress_covered_tasks"),
+            nearest.c.completed_at.label("progress_completed_at"),
+            missing_tasks.label("progress_missing_tasks"),
+        )
         .select_from(round_total)
         .outerjoin(page, sa.true())
+        .outerjoin(nearest, sa.true())
         .order_by(
             page.c.score.desc(),
             page.c.completed_at.desc(),
@@ -494,58 +639,21 @@ async def dataset_leaderboard(
                 imported_task_count=row["imported_task_count"],
             )
         )
-    nearest = (
-        sa.select(rounds)
-        .where(rounds.c.covered_tasks < task_count)
-        .order_by(
-            rounds.c.covered_tasks.desc(),
-            rounds.c.completed_at.desc(),
-            rounds.c.config_digest,
-            rounds.c.round_submitter,
-            rounds.c.round_number,
-        )
-        .limit(1)
-        .cte("nearest_incomplete_community_round")
-    )
-    missing_result = await session.execute(
-        sa.select(
-            nearest,
-            CanonicalDatasetTask.task_id.label("missing_task_id"),
-            CanonicalDatasetTask.harbor_name.label("missing_task_name"),
-        )
-        .select_from(nearest)
-        .join(
-            CanonicalDatasetTask,
-            CanonicalDatasetTask.dataset_id == dataset_id,
-        )
-        .outerjoin(
-            eligible,
-            sa.and_(
-                eligible.c.config_digest == nearest.c.config_digest,
-                eligible.c.round_submitter == nearest.c.round_submitter,
-                eligible.c.round_number == nearest.c.round_number,
-                eligible.c.task_id == CanonicalDatasetTask.task_id,
-            ),
-        )
-        .where(eligible.c.task_id.is_(None))
-        .order_by(CanonicalDatasetTask.ordinal)
-    )
-    missing_rows = missing_result.mappings().all()
     nearest_incomplete_round = None
-    if missing_rows:
-        candidate = missing_rows[0]
+    if result_rows and result_rows[0]["progress_config"] is not None:
+        candidate = result_rows[0]
         nearest_incomplete_round = DatasetLeaderboardProgressRead(
-            configuration=_public_configuration(candidate["config"]),
-            round_number=candidate["round_number"],
-            covered_task_count=candidate["covered_tasks"],
+            configuration=_public_configuration(candidate["progress_config"]),
+            round_number=candidate["progress_round_number"],
+            covered_task_count=candidate["progress_covered_tasks"],
             task_count=task_count,
-            latest_completed_at=candidate["completed_at"],
+            latest_completed_at=candidate["progress_completed_at"],
+            missing_task_total=task_count - candidate["progress_covered_tasks"],
+            missing_task_limit=missing_limit,
+            missing_task_offset=missing_offset,
             missing_tasks=[
-                DatasetLeaderboardMissingTaskRead(
-                    task_id=row["missing_task_id"],
-                    name=row["missing_task_name"],
-                )
-                for row in missing_rows
+                DatasetLeaderboardMissingTaskRead.model_validate(task)
+                for task in candidate["progress_missing_tasks"] or []
             ],
         )
     return DatasetLeaderboard(rows, total, task_count, nearest_incomplete_round)

@@ -231,10 +231,13 @@ export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const [offset, setOffset] = useState(0);
+  const [missingOffset, setMissingOffset] = useState(0);
   const pageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
     limit: pageSize,
     offset,
+    missingLimit: pageSize,
+    missingOffset,
   });
   if (leaderboard.isPending) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
@@ -320,18 +323,34 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       </nav>
       </section>
       {page.nearestIncompleteRound ? (
-        <IncompleteRoundProgress progress={page.nearestIncompleteRound} />
+        <IncompleteRoundProgress
+          progress={page.nearestIncompleteRound}
+          onMissingOffsetChange={setMissingOffset}
+        />
       ) : null}
     </>
   );
 }
 
-function IncompleteRoundProgress({ progress }: { progress: DatasetLeaderboardProgress }) {
-  const missingCount = progress.taskCount - progress.coveredTaskCount;
+function IncompleteRoundProgress({
+  progress,
+  onMissingOffsetChange,
+}: {
+  progress: DatasetLeaderboardProgress;
+  onMissingOffsetChange: (offset: number) => void;
+}) {
+  const missingCount = progress.missingTaskTotal;
   const configuration = progress.configuration;
+  const options = Object.entries(configuration.agentOptions)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
+    .join(", ") || "default";
+  const missingShown = progress.missingTasks.length;
+  const missingFirst = missingShown === 0 ? 0 : progress.missingTaskOffset + 1;
+  const missingLast = progress.missingTaskOffset + missingShown;
   return (
-    <section aria-label="Closest incomplete benchmark round">
-      <h3 className="mb-2 text-faint">Closest incomplete round</h3>
+    <section aria-label="Your closest incomplete benchmark round">
+      <h3 className="mb-2 text-faint">Your closest incomplete round</h3>
       <p>
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
       </p>
@@ -340,6 +359,11 @@ function IncompleteRoundProgress({ progress }: { progress: DatasetLeaderboardPro
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
         {` · ${configuration.harness} ${configuration.harnessVersion}`}
         {` · ${configuration.reasoningEffort} · round #${progress.roundNumber}`}
+      </p>
+      <p className="mt-1 text-faint">
+        {`Judge: ${configuration.judge.backend}/${configuration.judge.model}`}
+        {configuration.judge.modelQuantization ? ` · ${configuration.judge.modelQuantization}` : ""}
+        {` · ${configuration.judge.effort} · Options: ${options}`}
       </p>
       <details className="mt-2" open={missingCount <= 10}>
         <summary className="cursor-pointer text-accent">
@@ -354,6 +378,27 @@ function IncompleteRoundProgress({ progress }: { progress: DatasetLeaderboardPro
             </li>
           ))}
         </ul>
+        <nav aria-label="Missing task pages" className="mt-3 flex items-center gap-2 text-faint">
+          <span>
+            {missingShown === 0
+              ? `0 of ${missingCount} missing tasks`
+              : `${missingFirst}–${missingLast} of ${missingCount} missing tasks`}
+          </span>
+          <Button
+            size="sm"
+            disabled={progress.missingTaskOffset === 0}
+            onClick={() => onMissingOffsetChange(Math.max(0, progress.missingTaskOffset - progress.missingTaskLimit))}
+          >
+            Previous missing tasks
+          </Button>
+          <Button
+            size="sm"
+            disabled={missingShown === 0 || missingLast >= missingCount}
+            onClick={() => onMissingOffsetChange(progress.missingTaskOffset + progress.missingTaskLimit)}
+          >
+            Next missing tasks
+          </Button>
+        </nav>
       </details>
     </section>
   );

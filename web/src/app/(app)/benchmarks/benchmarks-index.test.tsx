@@ -181,6 +181,9 @@ describe("BenchmarksPage", () => {
         coveredTaskCount: 479,
         taskCount: 480,
         latestCompletedAt: "2026-09-23T10:00:00Z",
+        missingTaskTotal: 1,
+        missingTaskLimit: 20,
+        missingTaskOffset: 0,
         missingTasks: [{
           taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
           name: "128-jr-1-f7f95d92",
@@ -230,7 +233,11 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("1–1 of 1 completed rounds")).toBeInTheDocument();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
+      'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default · Options: reasoning_effort="xhigh"',
+    );
+    expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
       "href",
       "/tasks/d0be0102-a79e-4db0-aea4-c4017e65d3c7",
