@@ -81,17 +81,17 @@ apply() {
     refs+=("${ref}")
   done
 
-  # The previous release stays on disk for a rollback by hand; a retry of the same
-  # commit must not replace it with the release that failed.
-  if [[ -f "${ROOT}/deploy.env" ]] && ! grep -qx "GE_RELEASE_COMMIT=${commit}" "${ROOT}/deploy.env"; then
-    cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
-  fi
   (
     umask 077
     printf '%s\n' "GE_RELEASE_COMMIT=${commit}" "GE_CONTROL_PLANE_IMAGE=${refs[0]}" \
       "GE_WEB_IMAGE=${refs[1]}" "GE_CLOUD_SQL_INSTANCE=${sql}" \
       "GE_TEMPORAL_ENDPOINT=${temporal}" >"${ROOT}/deploy.env.new"
   )
+  # The previous release stays on disk for a rollback by hand; only a retry of the
+  # identical release (same commit and digests) keeps the older one there.
+  if [[ -f "${ROOT}/deploy.env" ]] && ! cmp -s "${ROOT}/deploy.env" "${ROOT}/deploy.env.new"; then
+    cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
+  fi
   mv "${ROOT}/deploy.env.new" "${ROOT}/deploy.env"
 
   compose pull || { report "${commit} failed:pull"; return 0; }

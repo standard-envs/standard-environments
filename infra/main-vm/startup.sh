@@ -21,7 +21,10 @@ if ! command -v docker >/dev/null || ! command -v jq >/dev/null; then
   echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
     >/etc/apt/sources.list.d/docker.list
   apt-get update
-  apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-compose-plugin jq
+  # Docker's repo floats; each pin was at least 14 days old when chosen.
+  apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
+    docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq
 fi
 
 # Cloudflare's own release package, pinned like the image's cloud-sql-proxy (KTD8).

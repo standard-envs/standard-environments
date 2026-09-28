@@ -51,3 +51,20 @@ def test_every_container_logs_to_cloud_logging_by_service() -> None:
             "driver": "gcplogs",
             "options": {"labels": "com.docker.compose.service"},
         }, name
+
+
+def test_startup_installs_docker_packages_at_pinned_versions() -> None:
+    """PR 525 review: Docker's apt repo floats, so a fresh VM pins each package."""
+    text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text().replace("\\\n", " ")
+    install = re.search(r"apt-get install -y --no-install-recommends (.+)", text)
+    assert install, "startup.sh no longer installs Docker with apt"
+    packages = dict(
+        word.partition("=")[::2] for word in install.group(1).split() if word != "jq"
+    )
+    assert set(packages) == {
+        "docker-ce",
+        "docker-ce-cli",
+        "containerd.io",
+        "docker-compose-plugin",
+    }
+    assert all(version.endswith("~debian.12~bookworm") for version in packages.values())

@@ -425,6 +425,23 @@ def test_a_retry_of_the_same_commit_keeps_the_release_before_it(
     assert watcher.deploy_env("deploy.env.previous")["GE_WEB_IMAGE"] == old["web"]
 
 
+def test_a_rebuilt_commit_keeps_the_healthy_build_it_replaces(
+    watcher: Watcher,
+) -> None:
+    """PR 525 review: same commit, new digests is a new release, not a retry."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    rebuilt_digest = "sha256:" + "c" * 64
+    watcher.state.status["web"] = "down"
+    watcher.state.release = json.dumps(
+        {**RELEASE, "web": f"{REGISTRY}/web@{rebuilt_digest}"}
+    )
+
+    watcher.once()
+
+    assert watcher.deploy_env("deploy.env.previous")["GE_WEB_IMAGE"] == RELEASE["web"]
+
+
 def test_the_loop_applies_a_release_once_while_it_is_unchanged(
     watcher: Watcher,
 ) -> None:
