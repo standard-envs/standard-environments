@@ -43,3 +43,9 @@ variable "subnet_cidr" {
   type    = string
   default = "10.122.0.0/28"
 }
+
+variable "allowed_client_cidrs" {
+  description = "Peered ranges whose clients may reach the frontend on 7233 (KTD2)."
+  type        = list(string)
+  default     = []
+}
