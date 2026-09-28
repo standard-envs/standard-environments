@@ -21,6 +21,8 @@ sources:
   - resource: "infra/main-vm/startup.sh"
   - resource: "infra/main-vm/ge-release.sh"
   - resource: "infra/main-vm/set-release.sh"
+  - resource: "infra/beast/ge-dataset-orchestrator.service"
+  - resource: "infra/beast/env.example"
   - resource: "infra/temporal/tls.sh"
   - resource: "infra/control-plane/dev/main_vm.tf"
   - resource: "infra/control-plane/dev/deployer.tf"
@@ -36,6 +38,7 @@ related:
   - "okf/architectures/temporal-orchestration.md"
 covers:
   - "infra/main-vm/**"
+  - "infra/beast/**"
   - "infra/control-plane/dev/main_vm.tf"
   - "infra/control-plane/dev/deployer.tf"
   - "infra/control-plane/dev/network_app.tf"
@@ -177,6 +180,17 @@ credential ref, and restart the laptop from the `.env` saved at step 2.
 - A gcpbatch trial launched from the hosted UI is graded; the docker lane shows the
   allowlist reason.
 - Cloud Logging shows entries labelled `api`, `web`, `worker` and `identity-sync`.
+
+## Beast's dataset worker
+
+Dataset publish, image builds, catalog sync and the submit-time registry probe run on
+beast's orchestrator, natively from `~/Projects/general-environments`, because image
+builds need beast's docker. It reaches the hosted server over the tailnet with its own
+`beast-orchestrator` pair (`tls.sh client beast-orchestrator ~/.config/ge/temporal`).
+Install `infra/beast/ge-dataset-orchestrator.service` as a user unit, and put the
+overrides in `infra/beast/env.example` into `~/.config/ge/orchestrator.env`; the
+checkout's `.env` keeps the database proxy and catalog roots. With no poller on the
+dataset queue, catalog sync answers 503 and liveness fails open.
 
 ## What the main VM does not run
 

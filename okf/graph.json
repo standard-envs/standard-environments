@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T18:26:24.214956+00:00",
+    "extracted_at": "2026-09-28T18:51:06.613719+00:00",
     "root_path": ".",
-    "node_count": 419,
-    "edge_count": 996,
-    "density": 0.005687,
+    "node_count": 421,
+    "edge_count": 998,
+    "density": 0.005644,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -1674,8 +1674,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "92619883288b474406ae6f0dc4926f20a4ed920aade2792a6d1aa7d90668d4e2",
-        "word_count": 953,
+        "sha256": "94920c4bb312ac28efc8e5130f98af958adee407ad160e6783f12f2e1c9c2d68",
+        "word_count": 1037,
         "verified_count": 1
       }
     },
@@ -7823,6 +7823,44 @@
         "codebase"
       ],
       "description": "Referenced target: infra/main-vm/set-release.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/beast/ge-dataset-orchestrator.service",
+      "label": "Ge Dataset Orchestrator",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/beast/ge-dataset-orchestrator.service",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/beast/ge-dataset-orchestrator.service",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/beast/env.example",
+      "label": "Env",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/beast/env.example",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/beast/env.example",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -19291,6 +19329,30 @@
     },
     {
       "source": "okf/runbooks/main-vm.md",
+      "target": "infra/beast/ge-dataset-orchestrator.service",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/beast/ge-dataset-orchestrator.service"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/beast/env.example",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/beast/env.example"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
       "target": "infra/temporal/tls.sh",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -19455,7 +19517,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 85,
+        "line_number": 88,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19469,7 +19531,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 157,
+        "line_number": 160,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
