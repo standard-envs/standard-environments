@@ -288,7 +288,13 @@ function GroupRow({
     <tr className="border-b border-border-soft align-top">
       <td className="px-3.5 py-2.5">
         <Chip tone={summary.tone}>{summary.label}</Chip>
-        {group.quotaPaced ? (
+        {group.stockout ? (
+          <div className="mt-1">
+            <span className="font-mono text-[10.5px] text-warn">
+              {stockoutLabel(group.stockout)}
+            </span>
+          </div>
+        ) : group.quotaPaced ? (
           <div className="mt-1">
             {group.quotaPaced.quotaConsoleUrl ? (
               <a
@@ -940,6 +946,19 @@ function groupSummary(group: RunGroup): {
 //: Mirrors ge_core.gcp_batch.placement.UNKNOWN_METRIC (fobcR): a transient
 //: capacity read, never a real GCP quota name to link out to.
 const UNKNOWN_METRIC = "UNKNOWN";
+
+// A stock-out is not a quota to raise: it replaces the quota label and its link.
+function stockoutLabel(stockout: NonNullable<RunGroup["stockout"]>): string {
+  const prefix = `${stockout.region}-`;
+  const zones = stockout.zones
+    .map((zone, i) => (i > 0 && zone.startsWith(prefix) ? `-${zone.slice(prefix.length)}` : zone))
+    .join(", ");
+  const seen = new Date(stockout.lastSeenAt).toISOString().slice(11, 16);
+  return (
+    `no ${stockout.machineType} stock in ${zones} (last seen ${seen}Z); ` +
+    "placing elsewhere when a region has room"
+  );
+}
 
 function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): string {
   // fo2lq/frvN4: a null metric with no wave means no candidate fits one VM; the

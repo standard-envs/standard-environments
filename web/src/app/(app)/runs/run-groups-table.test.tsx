@@ -526,6 +526,43 @@ it("labels a confirmed zero-wave with no metric as a physical stockout", async (
   expect(badge.closest("a")).toBeNull();
 });
 
+it("renders a stock-out instead of raise-the-quota", async () => {
+  // 2026-09-28: the live us-central1 decision was SSD-paced with room to spare;
+  // stock was what blocked it, so no quota link or "raise the quota" appears.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "SSD_TOTAL_GB",
+            headroom: 500,
+            limit: 500,
+            wave_size: 10,
+            group_size: 17,
+            quota_console_url:
+              "https://console.cloud.google.com/iam-admin/quotas?project=p&metric=compute.googleapis.com%2FSSD_TOTAL_GB",
+          },
+          stockout: {
+            machine_type: "n2-standard-4",
+            region: "us-central1",
+            zones: ["us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"],
+            last_seen_at: "2026-09-28T18:39:12Z",
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen 18:39Z); " +
+      "placing elsewhere when a region has room",
+  );
+  expect(badge.closest("a")).toBeNull();
+  expect(screen.queryByText(/raise the quota/)).not.toBeInTheDocument();
+});
+
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
