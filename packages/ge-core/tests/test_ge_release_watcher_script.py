@@ -278,17 +278,24 @@ def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
     assert previous["GE_WEB_IMAGE"] == old["web"]
 
 
-def test_none_stops_the_stack_once(watcher: Watcher) -> None:
+def test_none_takes_down_a_release_that_failed_after_a_stop(watcher: Watcher) -> None:
+    """PR 525 review: after `none`, a release that fails at `up` can leave
+    containers running, so the next `none` must still run `compose down`."""
     watcher.state.release = json.dumps(RELEASE)
     watcher.once()
     watcher.state.release = "none"
-
     watcher.once()
+    watcher.env["FAKE_DOCKER_FAIL"] = "up"
+    watcher.state.release = json.dumps({**RELEASE, "commit": "7777777"})
+    watcher.once()
+    del watcher.env["FAKE_DOCKER_FAIL"]
+    watcher.state.release = "none:2026-09-28T21:00:00Z"
+
     watcher.once()
 
     downs = [call for call in watcher.docker_calls() if call.endswith(" down")]
-    assert downs == [_compose(watcher.root, "down")]
-    assert watcher.state.reports[-2:] == ["none stopped", "none stopped"]
+    assert downs == [_compose(watcher.root, "down")] * 2
+    assert watcher.state.reports[-2:] == ["7777777 failed:up", "none stopped"]
 
 
 def test_an_unset_release_does_nothing(watcher: Watcher) -> None:

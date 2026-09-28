@@ -84,8 +84,7 @@ run "main_vm_security_contract" {
       for name, binding in google_secret_manager_secret_iam_member.main_vm_reads : name
       ]) == toset([
       "env-control-plane", "env-web", "tunnel", "temporal-ca",
-      "temporal-main-api-cert", "temporal-main-api-key",
-      "temporal-main-worker-cert", "temporal-main-worker-key",
+      "temporal-main-api", "temporal-main-worker",
     ])
     error_message = "The runtime account reads its env, tunnel and Temporal client secrets, and never the CA key or beast's pair."
   }
@@ -130,5 +129,17 @@ run "deployer_contract" {
   assert {
     condition     = google_iam_workload_identity_pool.github_deploy["ge-dev-main"].workload_identity_pool_id != google_iam_workload_identity_pool.github_migrations.workload_identity_pool_id
     error_message = "The deploy provider has its own pool, so no deploy token can act as the migrator."
+  }
+}
+
+run "vault_keeps_no_copy_of_a_revoked_secret" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket.vault.versioning[0].enabled == false
+      && google_storage_bucket.vault.soft_delete_policy[0].retention_duration_seconds == 0
+    )
+    error_message = "Deleting a vault object removes it: no old generation, no soft-deleted copy."
   }
 }

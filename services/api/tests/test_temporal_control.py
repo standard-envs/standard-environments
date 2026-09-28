@@ -339,3 +339,26 @@ async def test_an_unreachable_temporal_is_a_dispatch_failure_and_a_fail_open_pro
         await control.sync_catalog()
     with pytest.raises(ImagePublishError):
         await control.probe_liveness({"r/ds-env@sha256:" + "e" * 64})
+
+
+async def test_an_unreadable_client_certificate_is_a_dispatch_failure_and_fail_open(
+    tmp_path,
+) -> None:
+    """PR 525 review: connect_temporal reads the TLS files, so a missing one
+    must not surface as a 500 from sync or break a submit."""
+    from ge_api.services.dataset_images import ImagePublishError
+    from ge_api.services.dataset_pipelines import PipelineWorkflowDispatchFailed
+
+    missing = tmp_path / "gone"
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(
+            tls_ca_file=missing / "ca.pem",
+            tls_cert_file=missing / "client.pem",
+            tls_key_file=missing / "client-key.pem",
+        )
+    )
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await control.sync_catalog()
+    with pytest.raises(ImagePublishError):
+        await control.probe_liveness({"r/ds-env@sha256:" + "e" * 64})

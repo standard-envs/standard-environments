@@ -51,7 +51,8 @@ healthy_within() {
 }
 
 stop() {
-  if [[ "$(cat "${APPLIED}" 2>/dev/null)" != none && -f "${ROOT}/deploy.env" ]]; then
+  # Down even after a stop: a later release that failed at `up` can leave containers.
+  if [[ -f "${ROOT}/deploy.env" ]]; then
     compose down || { report "none failed:down"; return 0; }
   fi
   echo none >"${APPLIED}"

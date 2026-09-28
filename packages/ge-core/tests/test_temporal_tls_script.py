@@ -150,11 +150,20 @@ def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
     out = run("client-secret", "main-worker")
 
     assert "main-worker" in out
-    cert = run.store / f"{PREFIX}-client-main-worker-cert"
-    key = run.store / f"{PREFIX}-client-main-worker-key"
-    assert cert.exists() and key.exists()
+    pair = run.store / f"{PREFIX}-client-main-worker"
     written = {path for path in tmp_path.rglob("*") if path.is_file()} - before
-    assert written == {cert, key}
+    assert written == {pair}
+    # Split exactly as startup.sh does on the VM (PR 525 review: one atomic version).
+    cert, key = tmp_path / "client.pem", tmp_path / "client-key.pem"
+    for target, block in ((cert, "CERTIFICATE"), (key, "PRIVATE KEY")):
+        target.write_bytes(
+            subprocess.run(
+                ["awk", f"/BEGIN {block}/,/END {block}/"],
+                input=pair.read_bytes(),
+                capture_output=True,
+                check=True,
+            ).stdout
+        )
 
     server_dir = tmp_path / "server"
     server_dir.mkdir()

@@ -2,17 +2,16 @@
 # compose, on the app VPC with no external IP; Cloudflare's tunnel is the edge.
 
 locals {
-  main_vm            = var.main_vm_enabled ? toset(["ge-dev-main"]) : toset([])
-  main_vm_zone       = "${var.region}-b"
-  main_vm_registry   = "${var.region}-docker.pkg.dev"
-  runtime_sa_member  = "serviceAccount:${module.ge_database.runtime_service_account}"
-  main_vm_env_files  = var.main_vm_enabled ? toset(["control-plane", "web"]) : toset([])
-  temporal_clients   = var.main_vm_enabled ? toset(["main-api", "main-worker"]) : toset([])
-  temporal_tls_parts = toset(["cert", "key"])
-  # Each client's certificate and key (KTD3); `tls.sh client-secret` fills them.
+  main_vm           = var.main_vm_enabled ? toset(["ge-dev-main"]) : toset([])
+  main_vm_zone      = "${var.region}-b"
+  main_vm_registry  = "${var.region}-docker.pkg.dev"
+  runtime_sa_member = "serviceAccount:${module.ge_database.runtime_service_account}"
+  main_vm_env_files = var.main_vm_enabled ? toset(["control-plane", "web"]) : toset([])
+  temporal_clients  = var.main_vm_enabled ? toset(["main-api", "main-worker"]) : toset([])
+  # Each client's certificate and key in one secret (KTD3); `tls.sh client-secret` fills it.
   temporal_client_secrets = {
-    for pair in setproduct(local.temporal_clients, local.temporal_tls_parts) :
-    "${pair[0]}-${pair[1]}" => "${module.temporal_server.tls_secret_prefix}-client-${pair[0]}-${pair[1]}"
+    for client in local.temporal_clients :
+    client => "${module.temporal_server.tls_secret_prefix}-client-${client}"
   }
 }
 

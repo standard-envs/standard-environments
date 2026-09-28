@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mTLS for hosted Temporal: `init` stores the CA and server pair once; `client <name> <dir>`
-# mints a client pair into <dir>, `client-secret <name>` into <prefix>-client-<name>-{cert,key}.
+# mints a client pair into <dir>, `client-secret <name>` into one secret <prefix>-client-<name>.
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT (the GCP project id)}"
@@ -80,11 +80,12 @@ ENV
     name="${2:?usage: tls.sh client-secret <name>}"
     get "${p}-ca-cert" "${work}/ca.pem"
     get "${p}-ca-key" "${work}/ca-key.pem"
-    # The key exists only in the mode-0700 work dir the trap removes.
+    # The key exists only in the mode-0700 work dir the trap removes. One version holds
+    # certificate and key, so a failed rerun can never leave a mismatched pair.
     mint "${name}" "${work}/${name}" "${leaf}extendedKeyUsage=clientAuth\n"
-    put "${p}-client-${name}-key" "${work}/${name}-key.pem"
-    put "${p}-client-${name}-cert" "${work}/${name}.pem"
-    echo "tls: client certificate for ${name} in ${p}-client-${name}-{cert,key}"
+    cat "${work}/${name}.pem" "${work}/${name}-key.pem" >"${work}/${name}-pair.pem"
+    put "${p}-client-${name}" "${work}/${name}-pair.pem"
+    echo "tls: client certificate and key for ${name} in ${p}-client-${name}"
     ;;
   *)
     echo "usage: tls.sh init | tls.sh client <name> <dir> | tls.sh client-secret <name>" >&2

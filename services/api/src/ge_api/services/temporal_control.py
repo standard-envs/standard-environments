@@ -230,7 +230,8 @@ class TemporalDatasetWorkflowClient:
                 code, detail = (*root.details, None)[:2]
                 raise CatalogCheckoutRefused(str(code), detail) from exc
             raise PipelineWorkflowDispatchFailed(str(root)) from exc
-        except (RPCError, ConnectionError, RuntimeError) as exc:
+        except (RPCError, OSError, RuntimeError) as exc:
+            # OSError covers ConnectionError and an unreadable TLS file alike.
             raise PipelineWorkflowDispatchFailed(str(exc)) from exc
         return SyncedCatalog(
             active=int(report["active"]),
@@ -251,7 +252,7 @@ class TemporalDatasetWorkflowClient:
                 execution_timeout=dataset_queue.IMAGE_LIVENESS_TIMEOUT,
                 result_type=list,
             )
-        except (WorkflowFailureError, RPCError, ConnectionError, RuntimeError) as exc:
+        except (WorkflowFailureError, RPCError, OSError, RuntimeError) as exc:
             detail = str(_classified_cause(exc))[:300]
             raise ImagePublishError("registry_unreachable", detail) from exc
         return {str(reference) for reference in dead}

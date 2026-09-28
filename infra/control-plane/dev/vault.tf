@@ -35,8 +35,13 @@ resource "google_storage_bucket" "vault" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
+  # A revoked secret must be gone: an old generation or a soft-deleted object would
+  # stay decryptable by the runtime account (PR 525 review; TM-03).
   versioning {
-    enabled = true
+    enabled = false
+  }
+  soft_delete_policy {
+    retention_duration_seconds = 0
   }
 
   lifecycle {

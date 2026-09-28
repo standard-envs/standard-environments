@@ -57,11 +57,15 @@ tls_prefix="$(metadata ge-temporal-tls-prefix)"
 for client in main-api main-worker; do
   dir="/etc/ge/temporal/${client}"
   install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 "${dir}"
-  for pair in "ca-cert:ca.pem" "client-${client}-cert:client.pem" "client-${client}-key:client-key.pem"; do
-    secret "${tls_prefix}-${pair%%:*}" >"${dir}/${pair#*:}.new"
-    chown "${RUNTIME_UID}:${RUNTIME_UID}" "${dir}/${pair#*:}.new"
-    chmod 0400 "${dir}/${pair#*:}.new"
-    mv "${dir}/${pair#*:}.new" "${dir}/${pair#*:}"
+  secret "${tls_prefix}-ca-cert" >"${dir}/ca.pem.new"
+  # One secret version holds the pair, so the certificate and key always match.
+  pair="$(secret "${tls_prefix}-client-${client}")"
+  awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' <<<"${pair}" >"${dir}/client.pem.new"
+  awk '/BEGIN PRIVATE KEY/,/END PRIVATE KEY/' <<<"${pair}" >"${dir}/client-key.pem.new"
+  for file in ca.pem client.pem client-key.pem; do
+    chown "${RUNTIME_UID}:${RUNTIME_UID}" "${dir}/${file}.new"
+    chmod 0400 "${dir}/${file}.new"
+    mv "${dir}/${file}.new" "${dir}/${file}"
   done
 done
 

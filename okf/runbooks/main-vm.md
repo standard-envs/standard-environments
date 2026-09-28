@@ -10,7 +10,7 @@ verified:
   by: "claude/main-vm-2-infra"
   at: "2026-09-28T18:30:00Z"
   details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases applied from instance metadata."
-  method: "Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
+  method: "PR 525 review (2026-09-28): the rollback now stops the VM, then retags prod rows to local before the vault moves back (retag-deployment refuses in-flight rows); each client pair is one secret, <prefix>-client-<name>, split on the VM. Earlier: Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -167,9 +167,16 @@ Setting a release that already failed again adds a `retry` key (a failed stop be
 7. Bind the owner's WorkOS subject to `dev-admin` with the owner-mapping script
    ([identity lifecycle](workos-identity-lifecycle.md)); never by email.
 
-**Rollback.** Before step 6, restart the laptop services. From step 6 on: release `none`,
-run `migrate-store --from kms --to file` (the file vault was never modified), restore the
-credential ref, and restart the laptop from the `.env` saved at step 2.
+**Rollback.** Before step 3 nothing has changed: restart the laptop services. From step 3 on,
+undo what was done, newest first:
+
+1. After step 6: release `none` and wait for `none stopped`, so no `prod` dispatcher or sweep runs.
+2. After step 5: let `prod`'s in-flight jobs finish or cancel them (`retag-deployment` refuses
+   in-flight rows), then `ge-ingest retag-deployment --from prod --to local`, `--dry-run` first.
+   It hands every row, including jobs the VM created, back to the laptop's deployment.
+3. `ge-ingest credentials migrate-store --from kms --to file` rewrites the references back;
+   the file vault was never modified, and any secret registered after cutover is copied back.
+4. Restore the credential ref and restart the laptop from the `.env` saved at step 2.
 
 ## 6. Logs and access
 
