@@ -32,11 +32,20 @@ SERVICES = "cloud-sql-proxy api worker identity-sync web"
 
 # `docker compose` as the watcher calls it: lifecycle verbs are logged, `config`
 # and `ps` answer from FAKE_SERVICES / FAKE_RUNNING, FAKE_DOCKER_FAIL fails a verb.
+# `inspect` counts restarts: each call adds one for a service in FAKE_CRASHLOOP.
 FAKE_DOCKER = """#!/usr/bin/env bash
 case " $* " in
   *" config --services "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
   *" ps --services --status running "*)
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
+  *" ps -q "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
+  " inspect "*)
+    service="${*: -1}" count=0
+    if [[ " ${FAKE_CRASHLOOP:-} " == *" ${service} "* ]]; then
+      count=$(( $(cat "$FAKE_DOCKER_LOG.$service" 2>/dev/null || echo 0) + 1 ))
+      echo "$count" >"$FAKE_DOCKER_LOG.$service"
+    fi
+    echo "/ge-${service}-1 ${count} running"; exit 0 ;;
 esac
 echo "$*" >>"$FAKE_DOCKER_LOG"
 [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
@@ -203,6 +212,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_ROOT": str(root),
         "GE_RELEASE_CONF": str(conf),
         "GE_HEALTH_TIMEOUT_SECONDS": "1",
+        "GE_RELEASE_SETTLE_SECONDS": "0",
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
         "FAKE_SERVICES": SERVICES,
     }
@@ -242,6 +252,7 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
@@ -264,7 +275,8 @@ def test_a_tag_or_a_foreign_registry_is_refused_with_the_reason(
     assert watcher.docker_calls() == []
     assert not (watcher.root / "deploy.env").exists()
     assert watcher.state.reports == [
-        f"{RELEASE['commit']} refused:{image} is not a digest in {REGISTRY}"
+        f"{RELEASE['commit']} refused:{image} is not a digest in "
+        f"{REGISTRY}/{image.replace('_', '-')}"
     ]
 
 
@@ -353,7 +365,8 @@ def test_instance_metadata_never_widens_a_release(watcher: Watcher) -> None:
     watcher.once()
 
     assert watcher.state.reports == [
-        f"{RELEASE['commit']} refused:control_plane is not a digest in {REGISTRY}",
+        f"{RELEASE['commit']} refused:control_plane is not a digest in "
+        f"{REGISTRY}/control-plane",
         f"{RELEASE['commit']} healthy",
     ]
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
@@ -442,6 +455,36 @@ def test_a_degraded_api_readiness_fails_the_release(watcher: Watcher) -> None:
     assert watcher.state.reports == [f"{RELEASE['commit']} failed:api"]
 
 
+def test_a_worker_that_restarts_after_up_fails_the_release(watcher: Watcher) -> None:
+    """Review of layer 3: a worker that exits at startup is restarted by compose, so
+    one `ps` snapshot can see it running; its restart count gives it away."""
+    watcher.env["FAKE_CRASHLOOP"] = "worker"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:worker"]
+    assert "image prune -af" not in watcher.docker_calls()
+
+
+def test_an_image_from_another_repository_in_the_registry_is_refused(
+    watcher: Watcher,
+) -> None:
+    """Review of layer 3: whoever writes release.json must not run a benchmark or
+    gateway image from the same registry with the control plane's env and identity."""
+    watcher.state.release = json.dumps(
+        {**RELEASE, "control_plane": f"{REGISTRY}/images@{DIGEST}"}
+    )
+
+    watcher.once()
+
+    assert watcher.docker_calls() == []
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} refused:control_plane is not a digest in "
+        f"{REGISTRY}/control-plane"
+    ]
+
+
 def test_a_worker_that_is_not_running_fails_the_release(watcher: Watcher) -> None:
     watcher.env["FAKE_RUNNING"] = "cloud-sql-proxy api identity-sync web"
     watcher.state.release = json.dumps(RELEASE)
@@ -524,6 +567,7 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
     assert watcher.state.release_polls >= 3

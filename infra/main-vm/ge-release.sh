@@ -8,6 +8,8 @@ readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 readonly POLL="${GE_RELEASE_POLL_SECONDS:-30}"
 readonly ROOT="${GE_ROOT:-/opt/ge}"
 readonly HEALTH_TIMEOUT="${GE_HEALTH_TIMEOUT_SECONDS:-120}"
+# The worker answers no HTTP; one that dies at startup shows up as restarts within this.
+readonly SETTLE="${GE_RELEASE_SETTLE_SECONDS:-30}"
 # /health/ready reaches Postgres and object storage; it answers 200 with "degraded" too.
 readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health/ready web=http://127.0.0.1:3000/health}"
 readonly APPLIED="${ROOT}/release.applied"
@@ -33,6 +35,14 @@ report() {
 
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
 
+# `/<container> <restart count> <state>` per service, to compare across the settle window.
+restarts() {
+  local id
+  for id in $(compose ps -q); do
+    docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.Status}}' "${id}"
+  done
+}
+
 healthy_within() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected running service
   for check in ${HEALTH_CHECKS}; do
@@ -50,6 +60,15 @@ healthy_within() {
   for service in ${expected}; do
     grep -qx "${service}" <<<"${running}" || { failed_service="${service}"; return 1; }
   done
+  # compose restarts a crashed worker, so a snapshot can see it running between crashes.
+  sleep "${SETTLE}"
+  settled="$(restarts)" || { failed_service=compose; return 1; }
+  crashed="$( (diff <(printf '%s\n' "${baseline}") <(printf '%s\n' "${settled}") || true) \
+    | sed -n 's/^> \///p' | head -n 1)"
+  if [[ -n "${crashed}" ]]; then
+    failed_service="$(awk '{ print $1 }' <<<"${crashed}" | sed -E 's/^ge-(.*)-[0-9]+$/\1/')"
+    return 1
+  fi
 }
 
 stop() {
@@ -62,7 +81,7 @@ stop() {
 }
 
 apply() {
-  local release="$1" commit registry image ref sql temporal refs=()
+  local release="$1" commit registry image repository ref sql temporal refs=()
   [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
     <<<"${release}" 2>/dev/null)" || { report "unknown refused:commit is not a git sha"; return 0; }
@@ -74,9 +93,11 @@ apply() {
     return 0
   fi
   for image in control_plane web; do
+    # Each key names its own repository, never another image in the same registry.
+    repository="${registry}/${image//_/-}"
     ref="$(jq -r --arg key "${image}" '.[$key] // "" | strings' <<<"${release}")"
-    if ! [[ "${ref}" =~ ^"${registry}"/[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]]; then
-      report "${commit} refused:${image} is not a digest in ${registry}"
+    if ! [[ "${ref}" =~ ^"${repository}"@sha256:[0-9a-f]{64}$ ]]; then
+      report "${commit} refused:${image} is not a digest in ${repository}"
       return 0
     fi
     refs+=("${ref}")
@@ -98,9 +119,12 @@ apply() {
   compose pull || { report "${commit} failed:pull"; return 0; }
   compose up -d --remove-orphans || { report "${commit} failed:up"; return 0; }
   printf '%s\n' "${release}" >"${APPLIED}"
-  local failed_service=""
+  local failed_service="" baseline settled crashed
+  baseline="$(restarts)" || baseline=""
   if healthy_within; then
     report "${commit} healthy"
+    # Old digests are never run again here; a rollback pulls by digest.
+    docker image prune -af >/dev/null || echo "ge-release: image prune failed" >&2
   else
     report "${commit} failed:${failed_service}"
   fi
