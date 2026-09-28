@@ -52,6 +52,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import (
@@ -121,6 +122,7 @@ from ge_api.services.credentials import (
     collect_orphaned_secrets,
     credential_health,
     list_credentials,
+    migrate_secret_store,
 )
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
@@ -229,7 +231,7 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
-from ge_core.config import IdentityBackend, Settings, get_settings
+from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
@@ -237,6 +239,7 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION, TAXONOMY_REGISTRY
 from ge_core.taxonomy_report import (
@@ -1135,6 +1138,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Report what would be deleted without deleting it.",
+    )
+
+    cred_migrate = credentials_sub.add_parser(
+        "migrate-store",
+        help="Copy every secret to another vault backend, then move the references.",
+        description=(
+            "Stop the API and worker first. Every secret is copied under the same "
+            "hex and read back before any reference changes; the source is left "
+            "as the rollback. Both backends must be configured (GE_SECRETS__*)."
+        ),
+    )
+    backends = [backend.value for backend in SecretsBackend]
+    cred_migrate.add_argument("--from", dest="source", choices=backends, required=True)
+    cred_migrate.add_argument("--to", dest="target", choices=backends, required=True)
+    cred_migrate.add_argument(
+        "--dry-run", action="store_true", help="Count the material, change nothing."
     )
 
     cred_list = credentials_sub.add_parser(
@@ -4219,14 +4238,48 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     settings = get_settings()
     store = build_secret_store(settings)
     async with session_scope() as session:
-        orphaned = await collect_orphaned_secrets(
-            session, store, settings.secrets_root, dry_run=args.dry_run
-        )
+        orphaned = await collect_orphaned_secrets(session, store, dry_run=args.dry_run)
     verb = "would delete" if args.dry_run else "deleted"
-    print(f"secret store      {settings.secrets_root}")
+    print(f"secret store      {settings.secrets.backend.value}")
     print(f"{verb:<17} {len(orphaned)}")
     for ref in orphaned:
         print(f"  {ref}")
+    return 0
+
+
+async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:
+    """KTD5: move the vault between backends with zero loss; prints counts only."""
+    if args.source == args.target:
+        print("error: --from and --to must differ", file=sys.stderr)
+        return 2
+    settings = get_settings()
+
+    def store(backend: str) -> EnumerableSecretStore:
+        fields = {**settings.secrets.model_dump(), "backend": backend}
+        secrets = type(settings.secrets).model_validate(fields)
+        return build_secret_store(settings.model_copy(update={"secrets": secrets}))
+
+    try:
+        stores = store(args.source), store(args.target)
+    except ValidationError as exc:
+        print(f"error: {exc.errors()[0]['msg']}", file=sys.stderr)
+        return 2
+    try:
+        async with session_scope() as session:
+            report = await migrate_secret_store(session, *stores, dry_run=args.dry_run)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"secrets {args.source} -> {args.target}: material={report.material} "
+        f"copied={report.copied} verified={report.verified}"
+    )
+    for column, count in report.rewritten.items():
+        print(f"  {column}: {count}")
+    worker_ref = settings.gcpbatch.worker_credential_ref
+    if not args.dry_run and worker_ref and worker_ref.startswith(f"{args.source}:"):
+        moved = f"{args.target}:{worker_ref.split(':', 1)[1]}"
+        print(f"set GE_GCPBATCH__WORKER_CREDENTIAL_REF={moved}")
     return 0
 
 
@@ -4520,6 +4573,8 @@ async def _main(argv: list[str] | None = None) -> int:
                 return await _run_credentials_list(args)
             if args.credentials_command == "gc":
                 return await _run_credentials_gc(args)
+            if args.credentials_command == "migrate-store":
+                return await _run_credentials_migrate_store(args)
             return await _run_credentials_import(args)
         if args.command == "users":
             if args.users_command == "set-role":

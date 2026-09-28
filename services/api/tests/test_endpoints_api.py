@@ -2318,7 +2318,7 @@ async def test_live_endpoint_secrets_survive_the_orphan_sweep(
     orphan = await store.put("orphaned material")
     assert _stored_secret_files(tmp_path) == 3
 
-    swept = await collect_orphaned_secrets(session, store, tmp_path / "secrets")
+    swept = await collect_orphaned_secrets(session, store)
     await session.commit()
 
     assert swept == [orphan]

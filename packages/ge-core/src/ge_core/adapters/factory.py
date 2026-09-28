@@ -59,7 +59,11 @@ from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
-from ge_core.ports.secrets import ReservedSecretStore, SecretStore
+from ge_core.ports.secrets import (
+    EnumerableSecretStore,
+    ReservedSecretStore,
+    SecretStore,
+)
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -236,7 +240,7 @@ def build_job_queue(settings: Settings) -> JobQueue:
             raise _not_built("queue", "GE_QUEUE__BACKEND", settings.queue.backend)
 
 
-def build_secret_store(settings: Settings) -> SecretStore:
+def build_secret_store(settings: Settings) -> EnumerableSecretStore:
     """Where credential plaintext lives (SPEC 8.4j, R14): mode-0600 files on this
     host, or KMS-encrypted objects in the vault bucket (KTD5)."""
     match settings.secrets.backend:

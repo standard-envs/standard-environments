@@ -27,7 +27,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from typing import Any, cast
 from uuid import UUID
 from weakref import WeakSet
 
@@ -83,7 +83,12 @@ from ge_core.ports.model_gateway import (
     FreshnessRequirement,
 )
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import SecretNotFound, SecretStore
+from ge_core.ports.secrets import (
+    EnumerableSecretStore,
+    ReservedSecretStore,
+    SecretNotFound,
+    SecretStore,
+)
 from ge_core.scrubber import (
     CredentialTooShort,
     fingerprint,
@@ -246,6 +251,8 @@ _SECRET_REFERENCE_COLUMNS = (
     ModelEndpoint.connector_secret_ref,
     ModelEndpoint.upstream_key_secret_ref,
 )
+#: Columns that copy a reference another column owns; a migration moves them too.
+_SECRET_REFERENCE_COPIES = (JobGatewayRoute.credential_secret_ref,)
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 
 
@@ -1468,30 +1475,83 @@ async def revoke_credential(
     return credential
 
 
+async def _referenced_secret_refs(session: AsyncSession) -> set[str]:
+    referenced: set[str] = set()
+    for column in _SECRET_REFERENCE_COLUMNS:
+        referenced.update(
+            ref for ref in await session.scalars(sa.select(column)) if ref
+        )
+    return referenced
+
+
 async def collect_orphaned_secrets(
-    session: AsyncSession, store: SecretStore, root: Path, *, dry_run: bool = False
+    session: AsyncSession, store: EnumerableSecretStore, *, dry_run: bool = False
 ) -> list[str]:
     """Sweep outside the serialized durable-reference registry.
 
     Returns opaque refs; dry-run reports without deleting.
     """
     await lock_secret_registry(session)
-    referenced: set[str] = set()
-    for column in _SECRET_REFERENCE_COLUMNS:
-        referenced.update(await session.scalars(sa.select(column)))
-    root = Path(root)
-    if not root.exists():
-        return []
-
-    orphaned = [
-        f"file:{path.name}"
-        for path in sorted(root.iterdir())
-        if path.is_file() and f"file:{path.name}" not in referenced
-    ]
+    referenced = await _referenced_secret_refs(session)
+    orphaned = sorted([ref async for ref in store.iter_refs() if ref not in referenced])
     if not dry_run:
         for ref in orphaned:
             await store.delete(ref)
     return orphaned
+
+
+@dataclass(frozen=True)
+class SecretStoreMigration:
+    material: int
+    copied: int
+    verified: int
+    rewritten: dict[str, int]
+
+
+def _ref_prefix(store: ReservedSecretStore) -> str:
+    return store.reference_for("prefix").split(":", 1)[0] + ":"
+
+
+async def migrate_secret_store(
+    session: AsyncSession,
+    source: EnumerableSecretStore,
+    target: ReservedSecretStore,
+    *,
+    dry_run: bool = False,
+) -> SecretStoreMigration:
+    """Copy every secret to `target` under the same hex, read each back, then move
+    every reference column in this transaction; `source` is left untouched."""
+    await lock_secret_registry(session)
+    old, new = _ref_prefix(source), _ref_prefix(target)
+    material = sorted([ref async for ref in source.iter_refs()])
+    missing = sorted((await _referenced_secret_refs(session)) - set(material))
+    missing = [ref for ref in missing if ref.startswith(old)]
+    if missing:
+        raise ValueError(f"references with no material in the source: {missing}")
+    if dry_run:
+        return SecretStoreMigration(len(material), 0, 0, {})
+    copied = verified = 0
+    for ref in material:
+        secret = await source.get(ref)
+        moved = new + ref.removeprefix(old)
+        await target.put_at(moved, secret)
+        copied += 1
+        if await target.get(moved) != secret:
+            raise ValueError(f"{moved} did not read back as written")
+        verified += 1
+    rewritten: dict[str, int] = {}
+    for column in (*_SECRET_REFERENCE_COLUMNS, *_SECRET_REFERENCE_COPIES):
+        result = cast(
+            sa.CursorResult[Any],
+            await session.execute(
+                sa.update(column.class_)
+                .where(column.startswith(old))
+                .values({column.key: new + sa.func.substr(column, len(old) + 1)})
+                .execution_options(synchronize_session=False)
+            ),
+        )
+        rewritten[f"{column.class_.__tablename__}.{column.key}"] = result.rowcount
+    return SecretStoreMigration(len(material), copied, verified, rewritten)
 
 
 def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str:
