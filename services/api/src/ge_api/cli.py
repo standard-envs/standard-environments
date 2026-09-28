@@ -203,6 +203,7 @@ from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
@@ -226,6 +227,7 @@ from ge_core.adapters.factory import (
     build_secret_store,
     build_services,
 )
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
@@ -626,6 +628,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Remove a job's folder once its shipped digest is verified, "
         "instead of uploading unshipped ones.",
+    )
+
+    storage_sync = sub.add_parser(
+        "storage-sync",
+        help="Copy every digest a local content store holds into the configured one.",
+    )
+    storage_sync.add_argument("--from-root", type=Path, required=True)
+    storage_sync.add_argument(
+        "--referenced-only",
+        action="store_true",
+        help="Only digests a row names (and their manifests' blobs).",
+    )
+    storage_sync.add_argument(
+        "--dry-run", action="store_true", help="Report, copy nothing."
     )
 
     retag = sub.add_parser(
@@ -3585,6 +3601,31 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failed_job_ids else 0
 
 
+async def _run_storage_sync(args: argparse.Namespace) -> int:
+    """U5: exits 1 while any digest is corrupt or lost, so a clean run is the proof."""
+    if not args.from_root.is_dir():
+        print(f"error: {args.from_root} is not a directory", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await sync_storage(
+            session,
+            LocalFileStorage(args.from_root.resolve()),
+            build_object_storage(get_settings()),
+            referenced_only=args.referenced_only,
+            dry_run=args.dry_run,
+        )
+    verb = "would copy" if args.dry_run else "copied"
+    print(
+        f"storage sync: scanned={report.scanned} present={report.present} "
+        f"{verb}={len(report.copied)} corrupt={len(report.corrupt)} "
+        f"lost={len(report.lost)}"
+    )
+    for label, digests in (("corrupt", report.corrupt), ("lost", report.lost)):
+        for digest in digests:
+            print(f"  {label} {digest}")
+    return 1 if report.corrupt or report.lost else 0
+
+
 async def _run_retag_deployment(args: argparse.Namespace) -> int:
     """KTD13: hand a stopped stack's job rows to the stack replacing it."""
     try:
@@ -4564,6 +4605,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_content_store_sweep(args)
         if args.command == "retag-deployment":
             return await _run_retag_deployment(args)
+        if args.command == "storage-sync":
+            return await _run_storage_sync(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":
