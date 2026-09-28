@@ -5,6 +5,7 @@ Usage: review_receipt.py <review-dir> <pushed-sha> <merge-base>; exits 1 with wh
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -35,7 +36,7 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     if not isinstance(report, dict) or report.get("status") != "complete":
         return None, "the review did not complete"
     scope = report.get("scope") or {}
-    head = str(scope.get("head_sha") or "")
+    head = _full_sha(str(scope.get("head_sha") or ""))
     if len(head) != 40:
         return None, f"the review covers {head or 'no commit'}, not a full commit SHA"
     if head == base:
@@ -46,6 +47,18 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )
     return head, ""
+
+
+def _full_sha(head: str) -> str:
+    """A hex prefix that names exactly one commit, as its full SHA; else unchanged."""
+    if len(head) == 40 or not re.fullmatch(r"[0-9a-f]{7,39}", head):
+        return head
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    return resolved.stdout.strip() if resolved.returncode == 0 else head
 
 
 def _contains(sha: str, head: str) -> bool:
