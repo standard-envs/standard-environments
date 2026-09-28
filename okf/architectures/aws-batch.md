@@ -322,6 +322,9 @@ two AWS submissions to overlap while those other-lane limits are one, and checks
 resources plus persisted admission. A separate real-SQL test selects one or 500
 candidates from 501 pending rows, preserving the AWS batch-size boundary without
 repeating 500 full submit/poll/terminalize lifecycles for the same lane contract.
+The selector restricts candidates to the admission pass's ready-job snapshot
+before ranking and applying its tick limit; a job ready later waits for the next
+pass without hiding a snapshot-ready job behind that limit.
 
 
 ## Runner image and per-job code (2026-09-23)

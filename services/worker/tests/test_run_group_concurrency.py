@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -30,6 +31,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
+from ge_worker.settings import WorkerSettings
 from ge_worker.studio_admission import StudioTickAdmission
 from ge_worker.testing import drive
 
@@ -553,6 +555,93 @@ async def test_a_cap_of_two_never_lets_a_third_trial_claim(
         before = after
     assert max_admitted_in_one_tick >= 1, "the fixture should have admitted something"
     assert await pending_count() == 0, "every job should eventually launch"
+
+
+async def test_temporal_jobs_becoming_ready_during_admission_keep_the_group_cap(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A workflow may mark more jobs ready after the cap pass reads its candidates."""
+    import ge_worker.store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=6, count=50
+    )
+    submitted_at = datetime.now(UTC)
+    for job in jobs:
+        job.orchestration = "temporal"
+        job.submitted_at = submitted_at
+        job.available_at = submitted_at
+        # The API's task_job_config writes this one-task Harbor shape.
+        job.harbor_job_config = {
+            "tasks": [{"path": f"/bundles/{job.task_id}"}],
+            "agents": [
+                {
+                    "name": "antigravity-cli",
+                    "model_name": "antigravity/gemini-3.8-flash-high",
+                }
+            ],
+            "n_attempts": 1,
+        }
+    for job in jobs[6:]:
+        job.wait_reason = None
+    await session.flush()
+
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "data",
+        storage=bundle_storage,
+        worker_settings=WorkerSettings(max_launches_per_tick=50, max_concurrent_vms=50),
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    real_claim = worker_store.claim
+    became_ready = False
+
+    async def claim_after_workflows_mark_waiting(*args, **kwargs):
+        nonlocal became_ready
+        if not became_ready:
+            became_ready = True
+            for job in jobs[6:]:
+                job.wait_reason = "capacity"
+            await session.flush()
+        return await real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(worker_store, "claim", claim_after_workflows_mark_waiting)
+    admitted = await service.admit()
+
+    assert became_ready
+    assert len(admitted) == 6
+    assert sum(job.status is RunStatus.PENDING for job in jobs) == 44
+    assert all(
+        job.wait_reason == "capacity" for job in jobs if job.status is RunStatus.PENDING
+    )
+    assert all(
+        job.harbor_job_config.get("n_concurrent_trials") == 1
+        for job in jobs
+        if job.job_id in admitted
+    )
+    assert await service.admit() == []
+
+
+async def test_a_large_admission_snapshot_does_not_exhaust_sql_parameters(
+    session, users
+) -> None:
+    import ge_worker.store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=6, count=1
+    )
+    other_ids = [uuid4() for _ in range(17_000)]
+
+    claimed = await worker_store.claim(
+        session,
+        job_ids=[jobs[0].job_id, *other_ids],
+        exclude_job_ids=other_ids,
+    )
+
+    assert claimed is not None
+    assert claimed.job_id == jobs[0].job_id
 
 
 async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
