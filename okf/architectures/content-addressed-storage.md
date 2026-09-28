@@ -19,7 +19,7 @@ sources:
 verified:
   by: "claude/main-vm-1-app"
   at: "2026-09-28T15:10:00Z"
-  method: "Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
+  method: "Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -102,7 +102,8 @@ storage-sync --from-root <dir> [--referenced-only] [--dry-run]` copies a
 retired local store into the configured one digest by digest, streaming each
 file through `put_file`, which refuses bytes that do not hash to their name. It
 exits 1 while any digest is corrupt or, with `--referenced-only`, referenced but
-held by neither store; a clean run is what lets the laptop's legacy CAS go.
+held by no store; a remote lane's tree counts as held when its gcpbatch or
+awsbatch bucket has it. A clean run is what lets the laptop's legacy CAS go.
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the

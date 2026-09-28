@@ -4,6 +4,7 @@ the laptop's legacy CAS is retired only once every digest it owes is in GCS."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -39,6 +40,13 @@ async def _copy(
     await target.put_bytes(data)
 
 
+async def _held_by_any(stores: Sequence[ObjectStorage], digest: str) -> bool:
+    for store in stores:
+        if await store.exists(digest):
+            return True
+    return False
+
+
 async def sync_storage(
     session: AsyncSession,
     source: ObjectStorage,
@@ -46,8 +54,10 @@ async def sync_storage(
     *,
     referenced_only: bool = False,
     dry_run: bool = False,
+    elsewhere: Sequence[ObjectStorage] = (),
 ) -> StorageSyncReport:
-    """Every source digest (or every one a row reaches) ends up in `target`."""
+    """Every source digest (or every one a row reaches) ends up in `target`;
+    a digest a lane bucket in `elsewhere` holds is present, not lost."""
     if referenced_only:
         digests = sorted(await reachable_digests(session, source))
     else:
@@ -57,7 +67,10 @@ async def sync_storage(
         if await target.exists(digest):
             report.present += 1
         elif not await source.exists(digest):
-            report.lost.append(digest)
+            if await _held_by_any(elsewhere, digest):
+                report.present += 1
+            else:
+                report.lost.append(digest)
         elif dry_run:
             report.copied.append(digest)
         else:

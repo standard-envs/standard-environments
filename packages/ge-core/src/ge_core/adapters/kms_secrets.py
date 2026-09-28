@@ -44,14 +44,19 @@ class KmsSecretStore:
         response = self._session.post(
             f"{_KMS}/{self._key}:{verb}", json=body, timeout=_TIMEOUT_SECONDS
         )
-        payload = response.json()
-        if response.status_code == 200:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if response.status_code == 200 and isinstance(payload, dict):
             return payload
         error = payload.get("error", {}) if isinstance(payload, dict) else {}
         message = f"KMS {verb} on {self._key}: {error.get('message', 'no detail')}"
         if response.status_code == 403:
             raise PermissionError(message)
-        if response.status_code == 400 and verb == "decrypt":
+        # Only a refused authentication tag means "not this reference's
+        # ciphertext"; a disabled key version or an outage must fail closed.
+        if verb == "decrypt" and error.get("status") == "INVALID_ARGUMENT":
             raise ValueError(message)
         raise RuntimeError(message)
 

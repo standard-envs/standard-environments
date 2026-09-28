@@ -96,6 +96,10 @@ class LocalNamedObjectStore:
     async def delete_prefix(self, prefix: str) -> int:
         root = self._path(prefix)
         count = 0
+        # GCS matches the prefix as a string, so an object named exactly it goes too.
+        if root.is_file():
+            root.unlink()
+            count += 1
         if root.is_dir():
             for file in sorted(p for p in root.rglob("*") if p.is_file()):
                 file.unlink()

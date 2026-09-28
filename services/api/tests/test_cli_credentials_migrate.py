@@ -4,6 +4,7 @@ read back, and only then rewrite the references in one transaction."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -237,3 +238,72 @@ async def test_the_cli_names_the_worker_credential_reference_to_set(
     out = capsys.readouterr().out
     assert f"GE_GCPBATCH__WORKER_CREDENTIAL_REF=kms:{worker[5:]}" in out
     assert await vault.get("kms:" + worker[5:]) == '{"type": "service_account"}'
+
+
+async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
+    session, users, tmp_path: Path
+) -> None:
+    """Revoke and release destroy material on purpose and keep the reference."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import JobGatewayRoute, JobSubmission
+    from ge_api.services.credentials import revoke_credential
+    from ge_core.ports.runner import RunStatus
+
+    files = LocalFileSecretStore(tmp_path / "secrets")
+    vault = kms_store(tmp_path / "vault")
+    live = await _credential(session, files, users, "live", "sk-ant-api03-" + "i" * 40)
+    gone = await _credential(session, files, users, "gone", "sk-ant-api03-" + "j" * 40)
+    credential = await session.scalar(
+        sa.select(UserCredential).where(UserCredential.secret_ref == gone)
+    )
+    await revoke_credential(
+        session,
+        files,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+    )
+    route_key = await files.put("route-key")
+    job.gateway_route = JobGatewayRoute(
+        gateway_id="gw",
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        secret_ref=route_key,
+        credential_secret_ref=live,
+        released_at=datetime.now(UTC),
+    )
+    session.add(job)
+    await session.flush()
+    await files.delete(route_key)
+
+    report = await migrate_secret_store(session, files, vault)
+
+    assert report.copied == 1
+    assert await vault.get("kms:" + live[5:]) == "sk-ant-api03-" + "i" * 40
+
+
+async def test_gc_keeps_the_platform_worker_key_no_column_names(
+    session, users, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import ge_api.cli as api_cli
+
+    vault = kms_store(tmp_path / "vault")
+    worker = await vault.put('{"type": "service_account"}')
+    orphan = await vault.put("unreferenced")
+    monkeypatch.setenv("GE_GCPBATCH__WORKER_CREDENTIAL_REF", worker)
+    get_settings.cache_clear()
+    _wire_cli(monkeypatch, session, {"file": vault})
+    args = api_cli.build_parser().parse_args(["credentials", "gc"])
+
+    assert await api_cli._run_credentials_gc(args) == 0
+
+    assert await vault.get(worker) == '{"type": "service_account"}'
+    assert orphan in capsys.readouterr().out
+    assert [ref async for ref in vault.iter_refs()] == [worker]

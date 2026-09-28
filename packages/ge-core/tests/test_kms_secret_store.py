@@ -162,3 +162,58 @@ def test_the_kms_backend_requires_its_key_and_bucket() -> None:
 
     with pytest.raises(ValidationError, match="vault_bucket"):
         SecretsSettings(backend="kms", kms_key=KEY)
+
+
+class _NotJson(_Response):
+    def json(self) -> dict:
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+
+class _FailingDecrypt(FakeKms):
+    def __init__(self, response: _Response) -> None:
+        super().__init__()
+        self._response = response
+
+    def post(self, url: str, json: dict[str, Any], timeout: float) -> _Response:
+        if url.endswith(":decrypt"):
+            return self._response
+        return super().post(url, json, timeout)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _Response(
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "status": "FAILED_PRECONDITION",
+                    "message": "The request cannot be fulfilled: key version disabled",
+                }
+            },
+        ),
+        _NotJson(503, {}),
+    ],
+    ids=["disabled-key-version", "non-json-outage"],
+)
+async def test_a_kms_fault_is_an_error_never_a_missing_secret(
+    tmp_path: Path, response: _Response
+) -> None:
+    """A missing secret drops out of the ingest mask set; a fault must not."""
+    store, _ = _store(tmp_path, _FailingDecrypt(response))
+    ref = await store.put("sk-live-secret")
+
+    with pytest.raises(RuntimeError):
+        await store.get(ref)
+
+
+async def test_a_deleted_secret_is_gone_from_the_bucket(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path, FakeKms())
+    ref = await store.put("sk-live-secret")
+
+    await store.delete(ref)
+
+    with pytest.raises(SecretNotFound):
+        await store.get(ref)
+    assert [r async for r in store.iter_refs()] == []

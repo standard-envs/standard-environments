@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T15:11:05.640906+00:00",
+    "extracted_at": "2026-09-28T15:39:36.037907+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -527,8 +527,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "80b911629d7576d9425bc227da9a1ba0e5623abc825870463ddddc9763fc668b",
-        "word_count": 665,
+        "sha256": "fcc67373267f5d8044a7acb1c46923d39b70107b5c98518118c62d39cb4407d8",
+        "word_count": 680,
         "verified_count": 1
       }
     },
@@ -726,8 +726,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4221d5780703595ddfedb44531cf51b010aafc63db47ba7072e187492bcaef12",
-        "word_count": 851,
+        "sha256": "6df6c5b6cea63e3a4e6e09f91d61df67901661e880313807a96a69027f5af652",
+        "word_count": 921,
         "verified_count": 1
       }
     },
@@ -12403,7 +12403,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 107,
+        "line_number": 108,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },
@@ -13804,7 +13804,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 104,
+        "line_number": 110,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -13818,7 +13818,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 104,
+        "line_number": 110,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -13832,7 +13832,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 137,
+        "line_number": 143,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -13846,7 +13846,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 143,
+        "line_number": 149,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13860,7 +13860,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 143,
+        "line_number": 149,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13874,7 +13874,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 150,
+        "line_number": 156,
         "raw_target": "gcp-control-plane.md"
       }
     },

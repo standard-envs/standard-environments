@@ -3606,13 +3606,28 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
     if not args.from_root.is_dir():
         print(f"error: {args.from_root} is not a directory", file=sys.stderr)
         return 2
+    settings = get_settings()
+    target = build_object_storage(settings)
+    # A remote lane's tree lives in its own bucket; only a referenced sweep asks.
+    elsewhere = (
+        [
+            store
+            async for name, store in configured_content_stores(
+                settings, build_secret_store(settings), target
+            )
+            if name != "default"
+        ]
+        if args.referenced_only
+        else []
+    )
     async with session_scope() as session:
         report = await sync_storage(
             session,
             LocalFileStorage(args.from_root.resolve()),
-            build_object_storage(get_settings()),
+            target,
             referenced_only=args.referenced_only,
             dry_run=args.dry_run,
+            elsewhere=elsewhere,
         )
     verb = "would copy" if args.dry_run else "copied"
     print(
@@ -4278,8 +4293,11 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     """Sweep orphaned secret material. Prints references, never values."""
     settings = get_settings()
     store = build_secret_store(settings)
+    keep = {ref for ref in (settings.gcpbatch.worker_credential_ref,) if ref}
     async with session_scope() as session:
-        orphaned = await collect_orphaned_secrets(session, store, dry_run=args.dry_run)
+        orphaned = await collect_orphaned_secrets(
+            session, store, keep=keep, dry_run=args.dry_run
+        )
     verb = "would delete" if args.dry_run else "deleted"
     print(f"secret store      {settings.secrets.backend.value}")
     print(f"{verb:<17} {len(orphaned)}")

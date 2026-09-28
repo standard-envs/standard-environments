@@ -253,6 +253,13 @@ _SECRET_REFERENCE_COLUMNS = (
 )
 #: Columns that copy a reference another column owns; a migration moves them too.
 _SECRET_REFERENCE_COPIES = (JobGatewayRoute.credential_secret_ref,)
+#: Set when a row's material was destroyed on purpose; its reference stays behind.
+_SECRET_OWNER_RETIRED = {
+    UserCredential.__tablename__: UserCredential.revoked_at,
+    JobGatewayRoute.__tablename__: JobGatewayRoute.released_at,
+    JobLogRedactionContext.__tablename__: JobLogRedactionContext.purged_at,
+    ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
+}
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 
 
@@ -1484,15 +1491,29 @@ async def _referenced_secret_refs(session: AsyncSession) -> set[str]:
     return referenced
 
 
+async def _live_secret_refs(session: AsyncSession) -> set[str]:
+    live: set[str] = set()
+    for column in _SECRET_REFERENCE_COLUMNS:
+        retired = _SECRET_OWNER_RETIRED[column.class_.__tablename__]
+        stmt = sa.select(column).where(column.is_not(None), retired.is_(None))
+        live.update(await session.scalars(stmt))
+    return live
+
+
 async def collect_orphaned_secrets(
-    session: AsyncSession, store: EnumerableSecretStore, *, dry_run: bool = False
+    session: AsyncSession,
+    store: EnumerableSecretStore,
+    *,
+    keep: Collection[str] = (),
+    dry_run: bool = False,
 ) -> list[str]:
-    """Sweep outside the serialized durable-reference registry.
+    """Sweep outside the serialized durable-reference registry; `keep` names
+    refs settings hold (the platform worker key), which no column does.
 
     Returns opaque refs; dry-run reports without deleting.
     """
     await lock_secret_registry(session)
-    referenced = await _referenced_secret_refs(session)
+    referenced = await _referenced_secret_refs(session) | set(keep)
     orphaned = sorted([ref async for ref in store.iter_refs() if ref not in referenced])
     if not dry_run:
         for ref in orphaned:
@@ -1524,7 +1545,7 @@ async def migrate_secret_store(
     await lock_secret_registry(session)
     old, new = _ref_prefix(source), _ref_prefix(target)
     material = sorted([ref async for ref in source.iter_refs()])
-    missing = sorted((await _referenced_secret_refs(session)) - set(material))
+    missing = sorted((await _live_secret_refs(session)) - set(material))
     missing = [ref for ref in missing if ref.startswith(old)]
     if missing:
         raise ValueError(f"references with no material in the source: {missing}")

@@ -201,3 +201,34 @@ async def test_a_row_written_without_a_deployment_takes_the_stack_default(
         sa.select(JobSubmission.deployment).where(JobSubmission.job_id == job.job_id)
     )
     assert stored == "local"
+
+
+async def test_image_build_recovery_touches_only_this_deployments_rows(
+    session, users, tmp_path
+) -> None:
+    """A build's progress tree is on the disk of the stack that ran it."""
+    from ge_worker.image_build import recover_terminal_image_build_progress
+
+    now = datetime.now(UTC)
+    rows = {}
+    for name in (LOCAL, "prod"):
+        rows[name] = JobSubmission(
+            kind="image_build",
+            submitted_by="dev-contributor",
+            status=RunStatus.FAILED,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(tmp_path / name / "missing-progress"),
+            available_at=now,
+            finished_at=now,
+            deployment=name,
+        )
+        session.add(rows[name])
+    await session.commit()
+
+    await recover_terminal_image_build_progress(
+        session, watcher=object(), retry_in_seconds=60, deployment=LOCAL
+    )  # type: ignore[arg-type]
+
+    assert rows[LOCAL].available_at > now
+    assert rows["prod"].available_at == now

@@ -3252,7 +3252,14 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
         deployment=None,
     ):
         calls.append(
-            (session_arg, now, limit, gateway_route_lifecycle, image_liveness, deployment)
+            (
+                session_arg,
+                now,
+                limit,
+                gateway_route_lifecycle,
+                image_liveness,
+                deployment,
+            )
         )
         return SimpleNamespace(evaluated=2, created=1, exhausted=1, refused=0)
 

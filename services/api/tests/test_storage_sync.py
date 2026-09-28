@@ -133,3 +133,30 @@ async def test_a_relative_root_is_resolved_rather_than_reported_corrupt(
     assert await api_cli._run_storage_sync(args) == 0
     assert "copied=1 corrupt=0" in capsys.readouterr().out
     assert await target.exists(digest)
+
+
+async def test_a_referenced_digest_a_lane_bucket_holds_is_present_not_lost(
+    session, users, tmp_path: Path
+) -> None:
+    """A gcpbatch or awsbatch tree lives in its lane's bucket, not the CAS."""
+    source = LocalFileStorage(tmp_path / "legacy")
+    target = LocalFileStorage(tmp_path / "bucket")
+    lane = LocalFileStorage(tmp_path / "lane")
+    tree = (await lane.put_bytes(b"batch phase tree")).digest
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+            source_evidence_digest=tree,
+        )
+    )
+    await session.flush()
+
+    report = await sync_storage(
+        session, source, target, referenced_only=True, elsewhere=[lane]
+    )
+
+    assert tree not in report.lost
+    assert not await target.exists(tree)
