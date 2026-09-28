@@ -22,7 +22,6 @@ from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blocker
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
-from ge_core.task_taxonomy import MAX_TAXONOMY_CLASSIFICATION_TASKS
 
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
@@ -258,8 +257,6 @@ async def start_run(
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
-    if definition.task_count > MAX_TAXONOMY_CLASSIFICATION_TASKS:
-        raise PipelineBlocked(["taxonomy_budget:task_count_exceeded"])
     reasons = list(definition.blocked_reasons)
     if definition.admission_path is None or definition.admission_digest is None:
         reasons.append("admission_receipt:missing")

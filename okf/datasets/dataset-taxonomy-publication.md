@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-28T17:06:14Z"
+timestamp: "2026-09-28T21:29:39Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -27,10 +27,10 @@ sources:
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
-  by: "exact-run-stage"
-  at: "2026-09-28T17:06:14Z"
-  details: "Exact-run stage (2026-09-28): JobSubmissionRead gains stage from sandbox_stage (GET /jobs/{job_id}); web job, runs and run-group wires share one sandboxStageSchema in runs-client.ts; ExactRunPending chips stage ?? status with stageTone. Read the schemas.py and openapi.json diff against this note: one nullable field on the job read; no taxonomy or publication model changed. Earlier: Re-read the full note and checked the changed leaderboard route, schema, service, client, and benchmark card. The response ranks only full rounds by the mean of one primary score per task and separately identifies the highest-coverage incomplete comparable round with links to its missing tasks. The judge catalog fix adds an optional credential id to the query key and hook without changing this contract. Dataset pipeline runs remain owner-only outside local because classification spends the owner's taxonomy key."
-  method: "Exact-run stage: Attestation only, no body change. Earlier: Leaderboard diagnosis (2026-09-27): dataset-read suite 87 passed; benchmark UI suites 79 passed; client parsing test, ruff, mypy, TypeScript, eslint, production build, and isolated browser acceptance passed. Live APEX data showed 239/240 Sonnet xhigh tasks and linked the sole missing task. Judge catalog fix: attestation only, no body change. Earlier: Invite friends (2026-09-25): read against dataset_activities._context. Earlier: Invite friends (2026-09-25): read against routers/datasets.py, dataset_reads.py, dataset_filters.py, benchmarks-index.tsx and benchmark-detail.tsx; test_dataset_reads_api visitor tests and web benchmarks suites green. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
+  by: "remove-taxonomy-task-ceiling"
+  at: "2026-09-28T21:29:39Z"
+  details: "Taxonomy task ceiling (2026-09-28): removed MAX_TAXONOMY_CLASSIFICATION_TASKS (10,000) from task_taxonomy.py, its dispatch refusal in dataset_pipelines.start_run, and its bound on the frozen budget in dataset_activities.classify; the frozen per-run budget check stays. The missing-key refusal in classify now names GE_API_TAXONOMY_OPENROUTER_API_KEY. Re-read the pipeline paragraph against those three files and rewrote it. Earlier: Exact-run stage (2026-09-28): JobSubmissionRead gains stage from sandbox_stage (GET /jobs/{job_id}); web job, runs and run-group wires share one sandboxStageSchema in runs-client.ts; ExactRunPending chips stage ?? status with stageTone. Read the schemas.py and openapi.json diff against this note: one nullable field on the job read; no taxonomy or publication model changed. Earlier: Re-read the full note and checked the changed leaderboard route, schema, service, client, and benchmark card. The response ranks only full rounds by the mean of one primary score per task and separately identifies the highest-coverage incomplete comparable round with links to its missing tasks. The judge catalog fix adds an optional credential id to the query key and hook without changing this contract. Dataset pipeline runs remain owner-only outside local because classification spends the owner's taxonomy key."
+  method: "Taxonomy task ceiling: orchestrator suite 97 passed; new API and orchestrator tests fail on origin/main and pass on the branch. Earlier: Exact-run stage: Attestation only, no body change. Earlier: Leaderboard diagnosis (2026-09-27): dataset-read suite 87 passed; benchmark UI suites 79 passed; client parsing test, ruff, mypy, TypeScript, eslint, production build, and isolated browser acceptance passed. Live APEX data showed 239/240 Sonnet xhigh tasks and linked the sole missing task. Judge catalog fix: attestation only, no body change. Earlier: Invite friends (2026-09-25): read against dataset_activities._context. Earlier: Invite friends (2026-09-25): read against routers/datasets.py, dataset_reads.py, dataset_filters.py, benchmarks-index.tsx and benchmark-detail.tsx; test_dataset_reads_api visitor tests and web benchmarks suites green. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -190,10 +190,11 @@ requester demoted after enqueue is refused as a terminal pipeline failure before
 a cached report can be reused or a classifier can be called.
 
 Dispatch freezes the admitted definition's task count into Temporal history as
-the classification task budget. Definitions above the platform ceiling of
-10,000 tasks are refused before dispatch, including forced runs. Classification
-then validates the curated manifest against both the frozen budget and the same
-platform ceiling before reusing a cached report or calling either model route.
+the classification task budget; no platform ceiling bounds that count.
+Classification then validates the curated manifest against the frozen budget
+before reusing a cached report or calling either model route. A dataset worker
+without `GE_API_TAXONOMY_OPENROUTER_API_KEY` fails the run as the non-retryable
+`taxonomy_classifier_not_configured`, and the failure message names that key.
 
 ## Benchmark discovery
 
