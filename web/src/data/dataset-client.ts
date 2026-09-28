@@ -32,7 +32,12 @@ import {
   gateWireSchema,
   mapCriteria,
 } from "./authoring-client";
-import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
+import {
+  credentialSourceWireSchema,
+  taskPageWireSchema,
+  taskReadWireSchema,
+  trialWireSchema,
+} from "./client";
 import { listTrials as listCorpusTrials } from "./real";
 import {
   evaluationConfigurationFromWire,
@@ -186,17 +191,46 @@ export interface DatasetLeaderboardRow {
   readonly importedTaskCount: number;
 }
 
+export interface DatasetLeaderboardMissingTask {
+  readonly taskId: string;
+  readonly name: string;
+}
+
+export interface DatasetLeaderboardProgress {
+  readonly configuration: DatasetLeaderboardProgressConfiguration;
+  readonly roundNumber: number;
+  readonly coveredTaskCount: number;
+  readonly taskCount: number;
+  readonly latestCompletedAt: string;
+  readonly missingTaskTotal: number;
+  readonly missingTaskLimit: number;
+  readonly missingTaskOffset: number;
+  readonly missingTasks: readonly DatasetLeaderboardMissingTask[];
+}
+
+export interface DatasetLeaderboardProgressConfiguration
+  extends EvaluationConfiguration {
+  readonly credentialSource: z.infer<typeof credentialSourceWireSchema>;
+  readonly judge: EvaluationConfiguration["judge"] & {
+    readonly credentialSource: z.infer<typeof credentialSourceWireSchema> | null;
+    readonly credentialProvider: string | null;
+  };
+}
+
 export interface DatasetLeaderboardPage {
   readonly items: readonly DatasetLeaderboardRow[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
   readonly taskCount: number;
+  readonly nearestIncompleteRound: DatasetLeaderboardProgress | null;
 }
 
 export interface DatasetLeaderboardQuery {
   readonly limit?: number;
   readonly offset?: number;
+  readonly missingLimit?: number;
+  readonly missingOffset?: number;
 }
 
 /** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
@@ -245,6 +279,15 @@ const datasetDetailWireSchema = datasetWireSchema.extend({
   created_at: z.string().datetime({ offset: true }),
 });
 
+const datasetLeaderboardProgressConfigurationWireSchema =
+  evaluationConfigurationWireSchema.extend({
+    credential_source: credentialSourceWireSchema,
+    judge: evaluationConfigurationWireSchema.shape.judge.extend({
+      credential_source: credentialSourceWireSchema.nullable().default(null),
+      credential_provider: z.string().nullable().default(null),
+    }),
+  });
+
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
     configuration: evaluationConfigurationWireSchema,
@@ -263,7 +306,36 @@ const datasetLeaderboardWireSchema = z.object({
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
   task_count: z.number().int().nonnegative(),
+  nearest_incomplete_round: z.object({
+    configuration: datasetLeaderboardProgressConfigurationWireSchema,
+    round_number: z.number().int().positive(),
+    covered_task_count: z.number().int().positive(),
+    task_count: z.number().int().positive(),
+    latest_completed_at: z.string().datetime({ offset: true }),
+    missing_task_total: z.number().int().positive(),
+    missing_task_limit: z.number().int().positive(),
+    missing_task_offset: z.number().int().nonnegative(),
+    missing_tasks: z.array(z.object({
+      task_id: z.string().uuid(),
+      name: z.string().min(1),
+    })),
+  }).nullable().optional(),
 });
+
+function leaderboardProgressConfigurationFromWire(
+  wire: z.infer<typeof datasetLeaderboardProgressConfigurationWireSchema>,
+): DatasetLeaderboardProgressConfiguration {
+  const configuration = evaluationConfigurationFromWire(wire);
+  return {
+    ...configuration,
+    credentialSource: wire.credential_source,
+    judge: {
+      ...configuration.judge,
+      credentialSource: wire.judge.credential_source,
+      credentialProvider: wire.judge.credential_provider,
+    },
+  };
+}
 
 function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummary {
   return {
@@ -534,6 +606,8 @@ export async function fetchDatasetLeaderboard(
   const params = new URLSearchParams({
     limit: String(query.limit ?? 20),
     offset: String(query.offset ?? 0),
+    missing_limit: String(query.missingLimit ?? 20),
+    missing_offset: String(query.missingOffset ?? 0),
   });
   const payload = await proposedJson(
     `/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`,
@@ -546,6 +620,22 @@ export async function fetchDatasetLeaderboard(
     limit: page.limit,
     offset: page.offset,
     taskCount: page.task_count,
+    nearestIncompleteRound: page.nearest_incomplete_round ? {
+      configuration: leaderboardProgressConfigurationFromWire(
+        page.nearest_incomplete_round.configuration,
+      ),
+      roundNumber: page.nearest_incomplete_round.round_number,
+      coveredTaskCount: page.nearest_incomplete_round.covered_task_count,
+      taskCount: page.nearest_incomplete_round.task_count,
+      latestCompletedAt: page.nearest_incomplete_round.latest_completed_at,
+      missingTaskTotal: page.nearest_incomplete_round.missing_task_total,
+      missingTaskLimit: page.nearest_incomplete_round.missing_task_limit,
+      missingTaskOffset: page.nearest_incomplete_round.missing_task_offset,
+      missingTasks: page.nearest_incomplete_round.missing_tasks.map((task) => ({
+        taskId: task.task_id,
+        name: task.name,
+      })),
+    } : null,
     items: page.items.map((row) => ({
       configuration: evaluationConfigurationFromWire(row.configuration),
       roundNumber: row.round_number,

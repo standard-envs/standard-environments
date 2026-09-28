@@ -550,17 +550,70 @@ describe("fetchDatasetLeaderboard", () => {
       offset: 0,
       dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
       task_count: 240,
+      nearest_incomplete_round: {
+        configuration: {
+          digest: DIGEST,
+          model_provider: "anthropic",
+          model_name: "claude-sonnet-5",
+          model_quantization: null,
+          harness: "claude-code",
+          harness_version: "2.1.266",
+          reasoning_effort: "xhigh",
+          agent_options: {},
+          credential_source: "byo_oauth",
+          judge: {
+            backend: "claude-code",
+            model: "claude-haiku-4-5-20251001",
+            effort: "provider_default",
+            model_quantization: null,
+            credential_source: "byo_api_key",
+            credential_provider: "anthropic",
+          },
+        },
+        round_number: 1,
+        covered_task_count: 239,
+        task_count: 240,
+        latest_completed_at: "2026-09-22T10:00:00Z",
+        missing_task_total: 1,
+        missing_task_limit: 20,
+        missing_task_offset: 0,
+        missing_tasks: [{
+          task_id: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+          name: "apex-agents-v1.1/128-jr-1-f7f95d92",
+        }],
+      },
     }));
     vi.stubGlobal("fetch", fetch);
 
     await expect(fetchDatasetLeaderboard(
       "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
       undefined,
-      { limit: 5, offset: 10 },
+      { limit: 5, offset: 10, missingLimit: 2, missingOffset: 4 },
     )).resolves.toMatchObject({
       total: 1,
       limit: 20,
       offset: 0,
+      nearestIncompleteRound: {
+        roundNumber: 1,
+        coveredTaskCount: 239,
+        taskCount: 240,
+        missingTaskTotal: 1,
+        missingTaskLimit: 20,
+        missingTaskOffset: 0,
+        missingTasks: [{
+          taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+          name: "apex-agents-v1.1/128-jr-1-f7f95d92",
+        }],
+        configuration: {
+          harnessVersion: "2.1.266",
+          reasoningEffort: "xhigh",
+          credentialSource: "byo_oauth",
+          judge: {
+            credentialSource: "byo_api_key",
+            credentialProvider: "anthropic",
+          },
+        },
+      },
       items: [{
         roundNumber: 2,
         costCoveredTasks: 200,
@@ -576,7 +629,7 @@ describe("fetchDatasetLeaderboard", () => {
       }],
     });
     expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/leaderboard?limit=5&offset=10"),
+      expect.stringContaining("/leaderboard?limit=5&offset=10&missing_limit=2&missing_offset=4"),
       expect.objectContaining({ method: "GET" }),
     );
   });

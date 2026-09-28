@@ -3431,6 +3431,26 @@
         "title": "DatasetLeaderboardJudgeConfigurationRead",
         "type": "object"
       },
+      "DatasetLeaderboardMissingTaskRead": {
+        "description": "One task absent from the closest comparable round.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "name"
+        ],
+        "title": "DatasetLeaderboardMissingTaskRead",
+        "type": "object"
+      },
       "DatasetLeaderboardPage": {
         "properties": {
           "dataset_id": {
@@ -3448,6 +3468,16 @@
           "limit": {
             "title": "Limit",
             "type": "integer"
+          },
+          "nearest_incomplete_round": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "offset": {
             "title": "Offset",
@@ -3472,6 +3502,190 @@
           "task_count"
         ],
         "title": "DatasetLeaderboardPage",
+        "type": "object"
+      },
+      "DatasetLeaderboardProgressConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Full reproducible identity for a caller-owned incomplete round.",
+        "properties": {
+          "agent_options": {
+            "additionalProperties": true,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "title": "Harness Version",
+            "type": "string"
+          },
+          "judge": {
+            "$ref": "#/components/schemas/DatasetLeaderboardProgressJudgeConfigurationRead"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "reasoning_effort": {
+            "title": "Reasoning Effort",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "model_provider",
+          "model_name",
+          "harness",
+          "harness_version",
+          "reasoning_effort",
+          "judge",
+          "credential_source"
+        ],
+        "title": "DatasetLeaderboardProgressConfigurationRead",
+        "type": "object"
+      },
+      "DatasetLeaderboardProgressJudgeConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Judge identity needed to continue a caller-owned round.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "credential_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effort": {
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          }
+        },
+        "required": [
+          "backend",
+          "model",
+          "effort"
+        ],
+        "title": "DatasetLeaderboardProgressJudgeConfigurationRead",
+        "type": "object"
+      },
+      "DatasetLeaderboardProgressRead": {
+        "description": "The comparable incomplete round nearest to full dataset coverage.",
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardProgressConfigurationRead"
+          },
+          "covered_task_count": {
+            "minimum": 1.0,
+            "title": "Covered Task Count",
+            "type": "integer"
+          },
+          "latest_completed_at": {
+            "format": "date-time",
+            "title": "Latest Completed At",
+            "type": "string"
+          },
+          "missing_task_limit": {
+            "minimum": 1.0,
+            "title": "Missing Task Limit",
+            "type": "integer"
+          },
+          "missing_task_offset": {
+            "minimum": 0.0,
+            "title": "Missing Task Offset",
+            "type": "integer"
+          },
+          "missing_task_total": {
+            "minimum": 1.0,
+            "title": "Missing Task Total",
+            "type": "integer"
+          },
+          "missing_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardMissingTaskRead"
+            },
+            "title": "Missing Tasks",
+            "type": "array"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "task_count": {
+            "minimum": 1.0,
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configuration",
+          "round_number",
+          "covered_task_count",
+          "task_count",
+          "latest_completed_at",
+          "missing_task_total",
+          "missing_task_limit",
+          "missing_task_offset",
+          "missing_tasks"
+        ],
+        "title": "DatasetLeaderboardProgressRead",
         "type": "object"
       },
       "DatasetLeaderboardRow": {
@@ -17060,7 +17274,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Strictly comparable full-coverage rounds; contributor identity is absent.",
+        "description": "Public complete rounds plus the caller's nearest completable round.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {
@@ -17092,6 +17306,28 @@
               "default": 0,
               "minimum": 0,
               "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Missing Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Missing Offset",
               "type": "integer"
             }
           }

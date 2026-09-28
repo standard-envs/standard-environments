@@ -498,7 +498,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
             job,
             task,
             seed=f"first-{index}",
-            value=0.8,
+            value=(0.2, 0.8)[index],
             config_version="1.0.0",
             finished_at=first_time,
             cost_usd=1.0 if index == 0 else None,
@@ -521,6 +521,25 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     empty = await client.get(url, headers=as_user(READER))
     assert empty.status_code == 200, empty.text
     assert empty.json()["items"] == []
+    progress = empty.json()["nearest_incomplete_round"]
+    assert (progress["covered_task_count"], progress["task_count"]) == (2, 3)
+    assert progress["round_number"] == 1
+    assert progress["configuration"]["harness_version"] == "1.0.0"
+    assert progress["configuration"]["digest"] == _digest("evaluation-1.0.0")
+    assert progress["configuration"]["credential_source"] == "platform"
+    assert progress["configuration"]["judge"]["credential_source"] == "platform"
+    assert progress["configuration"]["judge"]["credential_provider"] == "openai"
+    assert (
+        progress["missing_task_total"],
+        progress["missing_task_limit"],
+        progress["missing_task_offset"],
+    ) == (1, 20, 0)
+    assert progress["missing_tasks"] == [
+        {
+            "task_id": str(memberships[2].task_id),
+            "name": memberships[2].harbor_name,
+        }
+    ]
 
     completing = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
     completing_trial = await _score(
@@ -528,7 +547,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         completing,
         tasks[2],
         seed="first-2",
-        value=0.8,
+        value=1.0,
         config_version="1.0.0",
         finished_at=first_time,
         cost_usd=3.0,
@@ -559,7 +578,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         regrade,
         tasks[0],
         seed="first-0-regrade",
-        value=0.8,
+        value=0.2,
         config_version="1.0.0",
         finished_at=first_time,
         cost_usd=1.0,
@@ -573,7 +592,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         second_regrade,
         tasks[0],
         seed="first-0-second-regrade",
-        value=0.8,
+        value=0.2,
         config_version="1.0.0",
         finished_at=first_time + timedelta(days=3),
         cost_usd=1.0,
@@ -613,7 +632,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert (page["task_count"], page["total"]) == (3, 3)
     first, second, third = page["items"]
     assert first["round_number"] == 1
-    assert first["score"] == pytest.approx(0.8)
+    assert first["score"] == pytest.approx(2 / 3)
     assert first["configuration"]["harness_version"] == "1.0.0"
     assert first["configuration"]["reasoning_effort"] == "high"
     assert first["configuration"]["digest"].startswith("sha256:")
@@ -663,6 +682,12 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     ]
     assert len(leaderboard_statements) == 1
     assert " LIMIT " in leaderboard_statements[0]
+    assert (
+        "ORDER BY missing_task_window.missing_task_ordinal" in leaderboard_statements[0]
+    )
+    assert (
+        sum("numbered_community_trials" in statement for statement in statements) == 1
+    )
 
     past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
     assert past_end.status_code == 200, past_end.text
@@ -725,6 +750,170 @@ async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
     assert page["total"] == 1
     assert page["items"][0]["round_number"] == 1
     assert page["items"][0]["attempt_count"] == 4
+
+
+async def test_incomplete_round_progress_is_scoped_to_the_current_submitter(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    for index, task in enumerate(tasks[:2]):
+        stranger_job = await _run(
+            session, task, status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+        )
+        await _score(
+            session,
+            stranger_job,
+            task,
+            seed=f"stranger-progress-{index}",
+            config_version="1.0.0",
+        )
+    reader_job = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        reader_job,
+        tasks[0],
+        seed="reader-progress",
+        config_version="2.0.0",
+    )
+
+    progress = (
+        await client.get(
+            f"/datasets/{two_publications['alpha']}/leaderboard",
+            headers=as_user(READER),
+        )
+    ).json()["nearest_incomplete_round"]
+
+    assert progress["covered_task_count"] == 1
+    assert progress["configuration"]["harness_version"] == "2.0.0"
+    assert {task["task_id"] for task in progress["missing_tasks"]} == {
+        str(memberships[1].task_id),
+        str(memberships[2].task_id),
+    }
+
+
+async def test_incomplete_round_missing_tasks_are_paginated(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    task = await session.get(Task, memberships[0].task_id)
+    assert task is not None
+    job = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        job,
+        task,
+        seed="paged-progress",
+        config_version="1.0.0",
+    )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        params={"missing_limit": 1, "missing_offset": 1},
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    progress = response.json()["nearest_incomplete_round"]
+    assert (
+        progress["missing_task_total"],
+        progress["missing_task_limit"],
+        progress["missing_task_offset"],
+    ) == (2, 1, 1)
+    assert progress["missing_tasks"] == [
+        {
+            "task_id": str(memberships[2].task_id),
+            "name": memberships[2].harbor_name,
+        }
+    ]
+
+
+async def test_incomplete_round_excludes_owner_visible_nonpublic_tasks(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    tasks[-1].visibility = TaskVisibility.PRIVATE
+    tasks[-1].contributor_id = READER
+    for index, task in enumerate(tasks[:2]):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"owner-visible-private-{index}",
+            config_version="1.0.0",
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["nearest_incomplete_round"] is None
+
+
+async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    started_at = datetime(2026, 9, 20, tzinfo=UTC)
+    for round_index in range(3):
+        for task_index, task in enumerate(tasks[:2]):
+            job = await _run(session, task, status=RunStatus.SUCCEEDED)
+            await _score(
+                session,
+                job,
+                task,
+                seed=f"coverage-tie-{round_index}-{task_index}",
+                config_version="1.0.0",
+                finished_at=started_at + timedelta(minutes=round_index),
+            )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    progress = response.json()["nearest_incomplete_round"]
+    assert progress["covered_task_count"] == 2
+    assert progress["round_number"] == 1
+    assert progress["missing_tasks"] == [
+        {
+            "task_id": str(memberships[2].task_id),
+            "name": memberships[2].harbor_name,
+        }
+    ]
 
 
 async def test_leaderboard_preserves_import_provenance_after_regrade(
@@ -844,16 +1033,28 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
     async def exists(_session, _dataset_id) -> bool:
         return True
 
-    async def leaderboard(_session, _dataset_id, *, limit, offset):
+    async def leaderboard(
+        _session,
+        seen_principal,
+        _dataset_id,
+        *,
+        limit,
+        offset,
+        missing_limit,
+        missing_offset,
+    ):
         nonlocal calls, active, maximum_active
-        assert (limit, offset) == (20, 0)
+        assert seen_principal == principal
+        assert (limit, offset, missing_limit, missing_offset) == (20, 0, 20, 0)
         calls += 1
         active += 1
         maximum_active = max(maximum_active, active)
         entered.set()
         await release.wait()
         active -= 1
-        return SimpleNamespace(rows=[], total=0, task_count=0)
+        return SimpleNamespace(
+            rows=[], total=0, task_count=0, nearest_incomplete_round=None
+        )
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
     monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
@@ -885,7 +1086,17 @@ async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
     async def exists(_session, _dataset_id) -> bool:
         return True
 
-    async def leaderboard(_session, _dataset_id, *, limit, offset):
+    async def leaderboard(
+        _session,
+        _principal,
+        _dataset_id,
+        *,
+        limit,
+        offset,
+        missing_limit,
+        missing_offset,
+    ):
+        del limit, offset, missing_limit, missing_offset
         await asyncio.sleep(1)
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
@@ -966,6 +1177,13 @@ async def test_leaderboard_does_not_backfill_failed_attempt_ordinals_for_one_sub
 
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
+    progress = response.json()["nearest_incomplete_round"]
+    assert progress["round_number"] == 2
+    assert progress["covered_task_count"] == 1
+    assert {task["task_id"] for task in progress["missing_tasks"]} == {
+        str(memberships[1].task_id),
+        str(memberships[2].task_id),
+    }
 
 
 async def test_leaderboard_failures_do_not_shift_another_submitters_round(
@@ -1173,6 +1391,7 @@ async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
         assert response.status_code == 200, response.text
         assert response.json()["items"] == []
         assert response.json()["task_count"] == 3
+        assert response.json()["nearest_incomplete_round"] is None
 
 
 async def test_leaderboard_excludes_non_run_job_kinds(

@@ -9,6 +9,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
+  type DatasetLeaderboardProgress,
   knownLicense,
   type DatasetSummary,
 } from "@/data/dataset-client";
@@ -17,11 +18,9 @@ import {
   useDatasetLeaderboard,
   useDatasets,
 } from "@/data/hooks";
-import { useRuns } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
-import { CompletedRunsTable } from "./completed-runs-table";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -222,10 +221,9 @@ export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   return (
     <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
       <p className="mb-3 text-faint">
-        The leaderboard ranks complete benchmark snapshots. Individual completed graded runs are listed separately by date and do not affect the ranking.
+        Each completed round uses one score per task and ranks by its mean score.
       </p>
       <CompleteSnapshotLeaderboard datasetId={datasetId} />
-      <CompletedRunActivity datasetId={datasetId} />
     </div>
   );
 }
@@ -233,10 +231,13 @@ export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const [offset, setOffset] = useState(0);
+  const [missingOffset, setMissingOffset] = useState(0);
   const pageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
     limit: pageSize,
     offset,
+    missingLimit: pageSize,
+    missingOffset,
   });
   if (leaderboard.isPending) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
@@ -252,17 +253,18 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const first = shown === 0 ? 0 : page.offset + 1;
   const last = page.offset + shown;
   const pageSummary = shown === 0
-    ? `0 of ${page.total} complete snapshots`
-    : `${first}–${last} of ${page.total} complete snapshots`;
+    ? `0 of ${page.total} completed rounds`
+    : `${first}–${last} of ${page.total} completed rounds`;
   return (
-    <section aria-label="Complete benchmark snapshots" className="mb-6">
-      <h3 className="mb-2 text-faint">Complete benchmark snapshots</h3>
+    <>
+      <section aria-label="Completed benchmark rounds" className="mb-6">
+      <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
       {shown > 0 ? (
         <div className="overflow-x-auto">
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
             <thead className="text-faint">
               <tr>
-                {["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Snapshot", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
+                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -308,7 +310,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           </table>
         </div>
       ) : (
-        <p className="py-2 text-faint">No complete comparable snapshots yet.</p>
+        <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
       )}
       <nav aria-label="Leaderboard pages" className="flex items-center justify-end gap-2 px-2 pt-3 text-faint">
         <span>{pageSummary}</span>
@@ -319,64 +321,96 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           Next leaderboard
         </Button>
       </nav>
-    </section>
+      </section>
+      {page.nearestIncompleteRound ? (
+        <IncompleteRoundProgress
+          progress={page.nearestIncompleteRound}
+          onMissingOffsetChange={setMissingOffset}
+        />
+      ) : null}
+    </>
   );
 }
 
-function CompletedRunActivity({ datasetId }: { datasetId: string }) {
-  const { identity } = useIdentity();
-  const [offset, setOffset] = useState(0);
-  const pageSize = 20;
-  const runs = useRuns(identity.userId, {
-    dataset: datasetId,
-    gradedOnly: true,
-    sort: "submitted_at",
-    order: "desc",
-    limit: pageSize,
-    offset,
-  });
-  if (runs.isPending) {
-    return <p className="py-3 text-faint">Loading completed run activity…</p>;
-  }
-  if (runs.error) {
-    return <p role="alert" className="py-3 text-err">{runs.error.message}</p>;
-  }
-  if (!runs.data) {
-    return <p className="py-3 text-faint">Completed graded run activity unavailable.</p>;
-  }
-  const page = runs.data;
-  const shown = page.items.length;
-  const first = shown === 0 ? 0 : page.offset + 1;
-  const last = page.offset + shown;
-  const pageSummary = `${first}–${last} of ${page.total}`;
+function IncompleteRoundProgress({
+  progress,
+  onMissingOffsetChange,
+}: {
+  progress: DatasetLeaderboardProgress;
+  onMissingOffsetChange: (offset: number) => void;
+}) {
+  const missingCount = progress.missingTaskTotal;
+  const configuration = progress.configuration;
+  const options = Object.entries(configuration.agentOptions)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
+    .join(", ") || "default";
+  const missingShown = progress.missingTasks.length;
+  const missingFirst = missingShown === 0 ? 0 : progress.missingTaskOffset + 1;
+  const missingLast = progress.missingTaskOffset + missingShown;
   return (
-    <section aria-label="Completed graded run activity">
-      <h3 className="mb-2 text-faint">Completed graded run activity</h3>
-      {shown > 0 ? (
-        <CompletedRunsTable runs={page.items} ariaLabel="Completed graded run activity" showTask />
-      ) : (
-        <p className="py-2 text-faint">No completed graded runs yet.</p>
-      )}
-      <nav
-        aria-label="Completed run activity pages"
-        className="flex items-center justify-end gap-2 px-2 pt-3 text-faint"
-      >
-        <span>{pageSummary}</span>
-        <Button
-          size="sm"
-          disabled={page.offset === 0}
-          onClick={() => setOffset(Math.max(0, page.offset - page.limit))}
-        >
-          Previous activity
-        </Button>
-        <Button
-          size="sm"
-          disabled={shown === 0 || last >= page.total}
-          onClick={() => setOffset(page.offset + page.limit)}
-        >
-          Next activity
-        </Button>
-      </nav>
+    <section aria-label="Your closest incomplete benchmark round">
+      <h3 className="mb-2 text-faint">Your closest incomplete round</h3>
+      <p>
+        {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
+      </p>
+      <p className="mt-1 text-faint">
+        {configuration.modelProvider}/{configuration.modelName}
+        {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
+        {` · ${configuration.harness} ${configuration.harnessVersion}`}
+        {` · ${configuration.reasoningEffort} · round #${progress.roundNumber}`}
+      </p>
+      {configuration.credentialSource ? (
+        <p className="mt-1 text-faint">
+          {`Credential route: ${configuration.credentialSource}`}
+          {configuration.judge.credentialSource
+            ? ` · Judge route: ${configuration.judge.credentialSource}`
+            : ""}
+          {configuration.judge.credentialProvider
+            ? ` (${configuration.judge.credentialProvider})`
+            : ""}
+        </p>
+      ) : null}
+      <p className="mt-1 text-faint">
+        {`Judge: ${configuration.judge.backend}/${configuration.judge.model}`}
+        {configuration.judge.modelQuantization ? ` · ${configuration.judge.modelQuantization}` : ""}
+        {` · ${configuration.judge.effort} · Options: ${options}`}
+      </p>
+      <details className="mt-2" open={missingCount <= 10}>
+        <summary className="cursor-pointer text-accent">
+          {missingCount} missing task{missingCount === 1 ? "" : "s"}
+        </summary>
+        <ul className="mt-2 space-y-1 pl-4">
+          {progress.missingTasks.map((task) => (
+            <li key={task.taskId}>
+              <Link className="underline" href={`/tasks/${task.taskId}`}>
+                {task.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <nav aria-label="Missing task pages" className="mt-3 flex items-center gap-2 text-faint">
+          <span>
+            {missingShown === 0
+              ? `0 of ${missingCount} missing tasks`
+              : `${missingFirst}–${missingLast} of ${missingCount} missing tasks`}
+          </span>
+          <Button
+            size="sm"
+            disabled={progress.missingTaskOffset === 0}
+            onClick={() => onMissingOffsetChange(Math.max(0, progress.missingTaskOffset - progress.missingTaskLimit))}
+          >
+            Previous missing tasks
+          </Button>
+          <Button
+            size="sm"
+            disabled={missingShown === 0 || missingLast >= missingCount}
+            onClick={() => onMissingOffsetChange(progress.missingTaskOffset + progress.missingTaskLimit)}
+          >
+            Next missing tasks
+          </Button>
+        </nav>
+      </details>
     </section>
   );
 }

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
-import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { IdentityProvider, VISITOR } from "@/lib/identity";
@@ -68,39 +67,6 @@ const DERIVED: DatasetSummary = {
 
 function collection(...items: DatasetSummary[]) {
   return { items, total: items.length };
-}
-
-function completedRun(overrides: Partial<Run> = {}): Run {
-  return {
-    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-    taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
-    taskName: "world131-ib-05",
-    org: "apex-agents",
-    dataset: "apex-agents/apex-agents",
-    agent: "codex",
-    model: "openai/gpt-5.5",
-    reasoningEfforts: ["xhigh"],
-    status: "succeeded",
-    cancelRequestedAt: null,
-    reward: 0.73,
-    costUsd: 18.5,
-    lastError: null,
-    failureStage: null,
-    failureReason: null,
-    failureRetryable: null,
-    retryOfJobId: null,
-    retryOfTrialId: null,
-    replacedByJobId: null,
-    replacedByJobStatus: null,
-    submittedAt: "2026-09-22T09:00:00Z",
-    startedAt: "2026-09-22T09:00:00Z",
-    finishedAt: "2026-09-22T10:00:00Z",
-    submittedBy: "dev-contributor",
-    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
-    evaluationConfigurations: [],
-    evaluationConfigurationUnresolvedCount: 1,
-    ...overrides,
-  };
 }
 
 beforeEach(() => {
@@ -186,7 +152,7 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("0 scored runs")).toBeInTheDocument();
   });
 
-  it("keeps complete snapshot rankings separate from completed run activity", async () => {
+  it("shows only the aggregate leaderboard on a benchmark card", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
@@ -194,6 +160,38 @@ describe("BenchmarksPage", () => {
       limit: 20,
       offset: 0,
       taskCount: 480,
+      nearestIncompleteRound: {
+        configuration: {
+          digest: `sha256:${"b".repeat(64)}`,
+          modelProvider: "anthropic",
+          modelName: "claude-sonnet-5",
+          modelQuantization: null,
+          harness: "claude-code",
+          harnessVersion: "2.1.266",
+          reasoningEffort: "xhigh",
+          agentOptions: { reasoning_effort: "xhigh" },
+          credentialSource: "byo_oauth",
+          judge: {
+            backend: "claude-code",
+            model: "claude-haiku-4-5-20251001",
+            effort: "provider_default",
+            modelQuantization: null,
+            credentialSource: "byo_api_key",
+            credentialProvider: "anthropic",
+          },
+        },
+        roundNumber: 2,
+        coveredTaskCount: 479,
+        taskCount: 480,
+        latestCompletedAt: "2026-09-23T10:00:00Z",
+        missingTaskTotal: 1,
+        missingTaskLimit: 20,
+        missingTaskOffset: 0,
+        missingTasks: [{
+          taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+          name: "128-jr-1-f7f95d92",
+        }],
+      },
       items: [{
         configuration: {
           digest: `sha256:${"a".repeat(64)}`,
@@ -224,75 +222,44 @@ describe("BenchmarksPage", () => {
       }],
     };
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(leaderboardPage);
-    const activityPage: runsApi.RunPage = {
-      total: 22,
-      limit: 20,
-      offset: 0,
-      items: [
-        completedRun({
-          jobId: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
-          taskId: "00000002-ccea-4887-b7f7-d8e53cd0d2f3",
-          taskName: "world132-ib-06",
-          agent: "claude-code",
-          model: "anthropic/claude-sonnet-5",
-          reasoningEfforts: ["provider_default"],
-          reward: 0.72,
-          costUsd: null,
-          startedAt: null,
-          finishedAt: null,
-          trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
-          evaluationConfigurationUnresolvedCount: 0,
-        }),
-        completedRun(),
-      ],
-    };
-    const activity = vi.spyOn(runsApi, "fetchRuns").mockImplementation(
-      async (query) => ({ ...activityPage, offset: query?.offset ?? 0 }),
-    );
+    const activity = vi.spyOn(runsApi, "fetchRuns");
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
     expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "Completed graded run activity" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Completed graded run activity" })).not.toBeInTheDocument();
     expect(screen.getByText("0.730")).toBeInTheDocument();
     expect(screen.getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
     expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
-    expect(screen.getByText("1–1 of 1 complete snapshots")).toBeInTheDocument();
-    expect(screen.getByText("provider default")).toBeInTheDocument();
-    expect(screen.getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
-    expect(screen.getByText("apex-agents/world131-ib-05")).toBeInTheDocument();
-    expect(screen.getByText("$18.50")).toBeInTheDocument();
-    expect(screen.getByText("60m 0s")).toBeInTheDocument();
-    expect(screen.getByText("1–2 of 22")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Next activity" }));
-    await vi.waitFor(() => expect(activity).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        dataset: APEX_AGENTS.id,
-        gradedOnly: true,
-        sort: "submitted_at",
-        order: "desc",
-        limit: 20,
-        offset: 20,
-      }),
-      expect.anything(),
-    ));
-    expect(await screen.findByText("21–22 of 22")).toBeInTheDocument();
+    expect(screen.getByText("1–1 of 1 completed rounds")).toBeInTheDocument();
+    expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
+    expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
+      'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default · Options: reasoning_effort="xhigh"',
+    );
+    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
+      "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",
+    );
+    expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
+      "href",
+      "/tasks/d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+    );
+    expect(activity).not.toHaveBeenCalled();
   });
 
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(undefined);
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(undefined);
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
     expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
-    expect(screen.getByText("Completed graded run activity unavailable.")).toBeInTheDocument();
   });
 
   it("shows a leaderboard request error inline", async () => {
@@ -301,16 +268,12 @@ describe("BenchmarksPage", () => {
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockRejectedValue(
       new Error("leaderboard failed"),
     );
-    vi.spyOn(runsApi, "fetchRuns").mockRejectedValue(
-      new Error("activity failed"),
-    );
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
-    expect(await screen.findAllByRole("alert")).toHaveLength(2);
-    expect(screen.getAllByRole("alert")[0]).toHaveTextContent("leaderboard failed");
-    expect(screen.getAllByRole("alert")[1]).toHaveTextContent("activity failed");
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("leaderboard failed");
   });
 
   it("uses the server total instead of the number of loaded cards", async () => {
@@ -491,13 +454,14 @@ describe("BenchmarksPage", () => {
 });
 
 describe("BenchmarksPage for a visitor", () => {
-  it("shows the leaderboard and run activity, sends task links to sign-in and makes no member reads", async () => {
+  it("shows the leaderboard without run activity or member reads", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
-      total: 0, limit: 20, offset: 0, taskCount: 480, items: [],
+      total: 0, limit: 20, offset: 0, taskCount: 480,
+      nearestIncompleteRound: null, items: [],
     });
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({ total: 1, limit: 20, offset: 0, items: [completedRun()] });
+    const runs = vi.spyOn(runsApi, "fetchRuns");
     const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
     const active = vi.spyOn(runsApi, "fetchActiveRuns");
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch");
@@ -513,11 +477,8 @@ describe("BenchmarksPage for a visitor", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
-    const task = await screen.findByRole("link", { name: "apex-agents/world131-ib-05" });
-    expect(task).toHaveAttribute(
-      "href",
-      `/auth/sign-in?returnTo=${encodeURIComponent("/tasks/00000001-ccea-4887-b7f7-d8e53cd0d2f3/inspect")}`,
-    );
+    expect(await screen.findByRole("region", { name: "Completed benchmark rounds" })).toBeInTheDocument();
+    expect(runs).not.toHaveBeenCalled();
     expect(corpus).not.toHaveBeenCalled();
     expect(active).not.toHaveBeenCalled();
     expect(batch).not.toHaveBeenCalled();

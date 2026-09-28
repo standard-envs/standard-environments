@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-27T23:25:21Z"
+timestamp: "2026-09-28T14:44:58Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -28,9 +28,9 @@ sources:
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   by: "controller"
-  at: "2026-09-27T23:25:21Z"
-  details: "Judge catalog fix: web/src/data/hooks.ts gained an optional credential id on the judge-catalog query key and useJudgeCatalog; re-read against hooks.ts, and nothing this note documents changed. Earlier: Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, migration, and benchmark filters. The rollout freezes the full apply scope, retries unresolved canary tasks before fresh ones, keeps frozen task IDs eligible across publication changes, partitions duplicate Harbor names for persistence, accounts for delayed provider usage, records source provenance, and owns reconciled classifications through a durable operation ID. Earlier (main): Dataset pipeline runs are owner-only outside local because classification spends the owner's taxonomy key."
-  method: "judge catalog fix: attestation only, no body change. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time. Earlier (main): Invite friends (2026-09-25): read against dataset_activities._context. Earlier: Invite friends (2026-09-25): read against routers/datasets.py, dataset_reads.py, dataset_filters.py, benchmarks-index.tsx and benchmark-detail.tsx; test_dataset_reads_api visitor tests and web benchmarks suites green. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
+  at: "2026-09-28T14:44:58Z"
+  details: "Re-read the full note and checked the changed leaderboard route, schema, service, client, and benchmark card. The response ranks only full rounds by the mean of one primary score per task and separately identifies the highest-coverage incomplete comparable round with links to its missing tasks. The judge catalog fix adds an optional credential id to the query key and hook without changing this contract. Dataset pipeline runs remain owner-only outside local because classification spends the owner's taxonomy key."
+  method: "Leaderboard diagnosis (2026-09-27): dataset-read suite 87 passed; benchmark UI suites 79 passed; client parsing test, ruff, mypy, TypeScript, eslint, production build, and isolated browser acceptance passed. Live APEX data showed 239/240 Sonnet xhigh tasks and linked the sole missing task. Judge catalog fix: attestation only, no body change. Earlier: Invite friends (2026-09-25): read against dataset_activities._context. Earlier: Invite friends (2026-09-25): read against routers/datasets.py, dataset_reads.py, dataset_filters.py, benchmarks-index.tsx and benchmark-detail.tsx; test_dataset_reads_api visitor tests and web benchmarks suites green. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -251,8 +251,16 @@ are a dated development-database snapshot, not fixed acceptance totals.
 
 Each benchmark card can open a read-only community leaderboard for that exact
 publication. The endpoint keeps the publication's pinned task set and visibility
-rules: only public, complete snapshots spanning every required task are shown,
-and opening the table does not create a run, alter membership, or publish data.
+rules: only public, complete rounds spanning every required task are ranked,
+and each score is the mean of one primary score per task. For a signed-in caller,
+the response also identifies that submitter's highest-coverage round that remains
+completable by fresh launches, preferring the earliest reachable round when
+coverage ties. A non-public or hidden missing task, or a failed attempt that
+already consumed the required ordinal, excludes the candidate. That private
+progress projection includes the coarse agent and judge credential routes and
+persisted digest needed to reproduce the round, but no credential id or secret.
+Opening the table
+or a missing-task link does not create a run, alter membership, or publish data.
 Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort and judge selectors, so catalog metadata is not used to guess
 whether two historical evaluations are comparable. Snapshot sequencing is also
@@ -268,7 +276,12 @@ fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
 The inline table pages through the endpoint's complete-round total so rows after
-the first bounded response remain reachable from the benchmark card.
+the first bounded response remain reachable from the benchmark card. Its personal
+incomplete-round section shows judge selectors and agent options, reports the
+exact missing total, and pages visible task links independently so a contributor
+can launch only the work needed to complete that configuration. An open panel
+refreshes when its browser window regains focus so completed work is not left in
+the missing list.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups

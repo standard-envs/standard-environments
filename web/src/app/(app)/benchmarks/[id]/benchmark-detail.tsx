@@ -77,7 +77,7 @@ export function BenchmarkDetail({
   );
 }
 
-/** A visitor sees the benchmark, its leaderboard and its completed runs; no tasks. */
+/** A visitor sees the benchmark and its completed-round leaderboard; no tasks. */
 function VisitorBenchmarkDetail({ datasetId }: { datasetId: string }) {
   const dataset = useDataset(datasetId, "");
   return (
@@ -508,7 +508,7 @@ function BenchmarkDetailForDataset({
               Select entire benchmark ({totalTaskCount} tasks)
             </Button>
           ) : null}
-          {pageGradedTaskIds.length > 0 ? (
+          {selectedTaskCount === 0 && pageGradedTaskIds.length > 0 ? (
             <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
               {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
             </Button>
@@ -524,6 +524,18 @@ function BenchmarkDetailForDataset({
           selectedTaskCount={selectedTaskCount}
           totalTaskCount={totalTaskCount}
         />
+      ) : null}
+
+      {selectedTaskCount > 0 && pageGradedTaskIds.length > 0 ? (
+        <div
+          role="group"
+          aria-label="Selected task run results"
+          className="flex items-center justify-end border-b border-border-soft px-3.5 py-2"
+        >
+          <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
+            {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
+          </Button>
+        </div>
       ) : null}
 
       {!wholeBenchmarkSelected &&

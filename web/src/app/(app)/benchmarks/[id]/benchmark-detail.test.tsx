@@ -976,7 +976,7 @@ describe("BenchmarkDetail", () => {
     );
   });
 
-  it("shows every graded run on the visible page without selecting tasks", async () => {
+  it("keeps show-all graded runs beside the table while tasks are selected", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const tasks = [task(1), task(2)];
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -1002,13 +1002,20 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    const selectedRunResults = screen.getByRole("group", {
+      name: "Selected task run results",
+    });
+    expect(screen.getAllByRole("button", { name: "Show all graded runs" })).toHaveLength(1);
+    await user.click(within(selectedRunResults).getByRole("button", {
+      name: "Show all graded runs",
+    }));
 
     expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 5, expect.anything());
     expect(individual).not.toHaveBeenCalled();
-    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeInTheDocument();
 
@@ -1962,12 +1969,13 @@ describe("BenchmarkDetail runs tab", () => {
 });
 
 describe("BenchmarkDetail for a visitor", () => {
-  it("shows the leaderboard and completed runs and makes none of the member reads", async () => {
+  it("shows the leaderboard and makes none of the run or member reads", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "mercor", "apex-agents"),
     );
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
-      total: 0, limit: 20, offset: 0, taskCount: 480, items: [],
+      total: 0, limit: 20, offset: 0, taskCount: 480,
+      nearestIncompleteRound: null, items: [],
     });
     const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -1980,9 +1988,8 @@ describe("BenchmarkDetail for a visitor", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByRole("region", { name: "Complete benchmark snapshots" })).toBeInTheDocument();
-    expect(await screen.findByText("No completed graded runs yet.")).toBeInTheDocument();
-    expect(runsApi.fetchRuns).toHaveBeenCalled();
+    expect(await screen.findByRole("region", { name: "Completed benchmark rounds" })).toBeInTheDocument();
+    expect(runsApi.fetchRuns).not.toHaveBeenCalled();
     expect(corpus).not.toHaveBeenCalled();
     expect(datasetApi.fetchBenchmarkTaxonomyFacets).not.toHaveBeenCalled();
     expect(datasetApi.fetchBenchmarkTaskNames).not.toHaveBeenCalled();

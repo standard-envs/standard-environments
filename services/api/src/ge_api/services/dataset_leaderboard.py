@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -16,21 +16,30 @@ from ge_api.db.tables import (
     CliJobImport,
     Job,
     JobSubmission,
+    Task,
     Trial,
     TrialReward,
 )
 from ge_api.schemas import (
     DatasetLeaderboardConfigurationRead,
+    DatasetLeaderboardMissingTaskRead,
+    DatasetLeaderboardProgressConfigurationRead,
+    DatasetLeaderboardProgressRead,
     DatasetLeaderboardRow,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_api.services.visibility import public_task_trial_clause
+from ge_api.services.visibility import (
+    public_task_clause,
+    public_task_trial_clause,
+    visible_to,
+)
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 _CONFIGURATION_KEYS = (
@@ -62,6 +71,7 @@ class DatasetLeaderboard:
     rows: list[DatasetLeaderboardRow]
     total: int
     task_count: int
+    nearest_incomplete_round: DatasetLeaderboardProgressRead | None
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
@@ -136,10 +146,13 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
 
 async def dataset_leaderboard(
     session: AsyncSession,
+    principal: Principal | None,
     dataset_id: UUID,
     *,
     limit: int,
     offset: int,
+    missing_limit: int,
+    missing_offset: int,
 ) -> DatasetLeaderboard:
     """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
     task_count = int(
@@ -151,7 +164,7 @@ async def dataset_leaderboard(
         or 0
     )
     if task_count == 0:
-        return DatasetLeaderboard([], 0, 0)
+        return DatasetLeaderboard([], 0, 0, None)
 
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = (
@@ -424,31 +437,186 @@ async def dataset_leaderboard(
             eligible.c.round_submitter,
             eligible.c.round_number,
         )
-        .having(sa.func.count() == task_count)
+        .cte("community_rounds")
+    )
+    numbered_attempts = (
+        sa.select(
+            numbered.c.config_digest,
+            numbered.c.round_submitter,
+            numbered.c.task_id,
+            sa.func.max(numbered.c.round_number).label("max_round_number"),
+        )
+        .group_by(
+            numbered.c.config_digest,
+            numbered.c.round_submitter,
+            numbered.c.task_id,
+        )
+        .cte("community_task_attempt_ordinals")
+    )
+    complete_rounds = (
+        sa.select(rounds)
+        .where(rounds.c.covered_tasks == task_count)
         .cte("complete_community_rounds")
     )
     round_total = (
         sa.select(sa.func.count().label("total"))
-        .select_from(rounds)
+        .select_from(complete_rounds)
         .cte("community_round_total")
     )
     page = (
-        sa.select(rounds)
+        sa.select(complete_rounds)
         .order_by(
-            rounds.c.score.desc(),
-            rounds.c.completed_at.desc(),
-            rounds.c.config_digest,
-            rounds.c.round_submitter.asc().nulls_last(),
-            rounds.c.round_number,
+            complete_rounds.c.score.desc(),
+            complete_rounds.c.completed_at.desc(),
+            complete_rounds.c.config_digest,
+            complete_rounds.c.round_submitter.asc().nulls_last(),
+            complete_rounds.c.round_number,
         )
         .limit(limit)
         .offset(offset)
         .lateral("community_round_page")
     )
+    candidate_eligible = eligible.alias("candidate_eligible_trial")
+    candidate_attempts = numbered_attempts.alias("candidate_task_attempts")
+    # CanonicalDatasetTask.environment_type records bundle topology, not the
+    # evaluation_config environment. The runner chooses environment.type and
+    # source_build for the lane, so comparing the fields would hide rounds that
+    # a fresh launch on the same lane can complete.
+    blocking_missing_task = (
+        sa.select(1)
+        .select_from(CanonicalDatasetTask)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CanonicalDatasetTask.task_id,
+                Task.digest == CanonicalDatasetTask.task_digest,
+            ),
+        )
+        .outerjoin(
+            candidate_eligible,
+            sa.and_(
+                candidate_eligible.c.config_digest == rounds.c.config_digest,
+                candidate_eligible.c.round_submitter == rounds.c.round_submitter,
+                candidate_eligible.c.round_number == rounds.c.round_number,
+                candidate_eligible.c.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .outerjoin(
+            candidate_attempts,
+            sa.and_(
+                candidate_attempts.c.config_digest == rounds.c.config_digest,
+                candidate_attempts.c.round_submitter == rounds.c.round_submitter,
+                candidate_attempts.c.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            candidate_eligible.c.task_id.is_(None),
+            sa.or_(
+                ~public_task_clause(),
+                ~visible_to(principal),
+                sa.func.coalesce(candidate_attempts.c.max_round_number, 0)
+                >= rounds.c.round_number,
+            ),
+        )
+        .correlate(rounds)
+        .exists()
+    )
+    progress_filters: list[sa.ColumnElement[bool]] = [
+        rounds.c.covered_tasks < task_count
+    ]
+    if principal is None:
+        progress_filters.append(sa.false())
+    else:
+        progress_filters.extend(
+            (
+                rounds.c.round_submitter == f"user:{principal.user_id}",
+                ~blocking_missing_task,
+            )
+        )
+    nearest = (
+        sa.select(rounds)
+        .where(*progress_filters)
+        .order_by(
+            rounds.c.covered_tasks.desc(),
+            rounds.c.round_number,
+            rounds.c.completed_at.desc(),
+            rounds.c.config_digest,
+            rounds.c.round_submitter,
+        )
+        .limit(1)
+        .cte("nearest_incomplete_community_round")
+    )
+    missing_eligible = eligible.alias("missing_eligible_trial")
+    missing_window = (
+        sa.select(
+            CanonicalDatasetTask.task_id.label("missing_task_id"),
+            CanonicalDatasetTask.harbor_name.label("missing_task_name"),
+            CanonicalDatasetTask.ordinal.label("missing_task_ordinal"),
+        )
+        .select_from(CanonicalDatasetTask)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CanonicalDatasetTask.task_id,
+                Task.digest == CanonicalDatasetTask.task_digest,
+            ),
+        )
+        .join(
+            nearest,
+            sa.true(),
+        )
+        .outerjoin(
+            missing_eligible,
+            sa.and_(
+                missing_eligible.c.config_digest == nearest.c.config_digest,
+                missing_eligible.c.round_submitter == nearest.c.round_submitter,
+                missing_eligible.c.round_number == nearest.c.round_number,
+                missing_eligible.c.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            missing_eligible.c.task_id.is_(None),
+            public_task_clause(),
+            visible_to(principal),
+        )
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(missing_limit)
+        .offset(missing_offset)
+        .subquery("missing_task_window")
+    )
+    missing_tasks = (
+        sa.select(
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "task_id",
+                        missing_window.c.missing_task_id,
+                        "name",
+                        missing_window.c.missing_task_name,
+                    ),
+                    missing_window.c.missing_task_ordinal,
+                )
+            )
+        )
+        .select_from(missing_window)
+        .scalar_subquery()
+    )
     result = await session.execute(
-        sa.select(round_total.c.total, *page.c)
+        sa.select(
+            round_total.c.total,
+            *page.c,
+            nearest.c.config_digest.label("progress_config_digest"),
+            nearest.c.config.label("progress_config"),
+            nearest.c.round_number.label("progress_round_number"),
+            nearest.c.covered_tasks.label("progress_covered_tasks"),
+            nearest.c.completed_at.label("progress_completed_at"),
+            missing_tasks.label("progress_missing_tasks"),
+        )
         .select_from(round_total)
         .outerjoin(page, sa.true())
+        .outerjoin(nearest, sa.true())
         .order_by(
             page.c.score.desc(),
             page.c.completed_at.desc(),
@@ -465,29 +633,7 @@ async def dataset_leaderboard(
         # join; no leaderboard item does.
         if row["config_digest"] is None:
             continue
-        document = row["config"]
-        judge = document["judge"]
-        public_document: dict[str, Any] = {
-            "model_provider": document["model_provider"],
-            "model_name": document["model_name"],
-            "model_quantization": document.get("model_quantization"),
-            "harness": document["harness"],
-            "harness_version": document["harness_version"],
-            "reasoning_effort": document["reasoning_effort"],
-            "agent_options": document["agent_options"],
-            "judge": {
-                "backend": judge["backend"],
-                "model": judge["model"],
-                "effort": judge["effort"],
-                "model_quantization": judge.get("model_quantization"),
-            },
-        }
-        configuration = DatasetLeaderboardConfigurationRead.model_validate(
-            {
-                "digest": public_evaluation_configuration_digest(public_document),
-                **public_document,
-            }
-        )
+        configuration = _public_configuration(row["config"])
         rows.append(
             DatasetLeaderboardRow(
                 configuration=configuration,
@@ -509,4 +655,78 @@ async def dataset_leaderboard(
                 imported_task_count=row["imported_task_count"],
             )
         )
-    return DatasetLeaderboard(rows, total, task_count)
+    nearest_incomplete_round = None
+    if result_rows and result_rows[0]["progress_config"] is not None:
+        candidate = result_rows[0]
+        nearest_incomplete_round = DatasetLeaderboardProgressRead(
+            configuration=_progress_configuration(
+                candidate["progress_config"], candidate["progress_config_digest"]
+            ),
+            round_number=candidate["progress_round_number"],
+            covered_task_count=candidate["progress_covered_tasks"],
+            task_count=task_count,
+            latest_completed_at=candidate["progress_completed_at"],
+            missing_task_total=task_count - candidate["progress_covered_tasks"],
+            missing_task_limit=missing_limit,
+            missing_task_offset=missing_offset,
+            missing_tasks=[
+                DatasetLeaderboardMissingTaskRead.model_validate(task)
+                for task in candidate["progress_missing_tasks"] or []
+            ],
+        )
+    return DatasetLeaderboard(rows, total, task_count, nearest_incomplete_round)
+
+
+def _progress_configuration(
+    document: dict[str, Any], digest: str
+) -> DatasetLeaderboardProgressConfigurationRead:
+    """Project the route identity needed to continue the caller's own round."""
+    judge = document["judge"]
+    return DatasetLeaderboardProgressConfigurationRead.model_validate(
+        {
+            "digest": digest,
+            "model_provider": document["model_provider"],
+            "model_name": document["model_name"],
+            "model_quantization": document.get("model_quantization"),
+            "harness": document["harness"],
+            "harness_version": document["harness_version"],
+            "reasoning_effort": document["reasoning_effort"],
+            "agent_options": document["agent_options"],
+            "credential_source": document["credential_source"],
+            "judge": {
+                "backend": judge["backend"],
+                "model": judge["model"],
+                "effort": judge["effort"],
+                "model_quantization": judge.get("model_quantization"),
+                "credential_source": judge.get("credential_source"),
+                "credential_provider": judge.get("credential_provider"),
+            },
+        }
+    )
+
+
+def _public_configuration(
+    document: dict[str, Any],
+) -> DatasetLeaderboardConfigurationRead:
+    judge = document["judge"]
+    public_document: dict[str, Any] = {
+        "model_provider": document["model_provider"],
+        "model_name": document["model_name"],
+        "model_quantization": document.get("model_quantization"),
+        "harness": document["harness"],
+        "harness_version": document["harness_version"],
+        "reasoning_effort": document["reasoning_effort"],
+        "agent_options": document["agent_options"],
+        "judge": {
+            "backend": judge["backend"],
+            "model": judge["model"],
+            "effort": judge["effort"],
+            "model_quantization": judge.get("model_quantization"),
+        },
+    }
+    return DatasetLeaderboardConfigurationRead.model_validate(
+        {
+            "digest": public_evaluation_configuration_digest(public_document),
+            **public_document,
+        }
+    )
