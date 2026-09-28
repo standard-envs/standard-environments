@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mTLS for the hosted Temporal frontend: `init` puts the CA and server certificate in Secret
-# Manager once; `client <name> <dir>` mints one process's client certificate into <dir>.
+# mTLS for hosted Temporal: `init` stores the CA and server pair once; `client <name> <dir>`
+# mints a client pair into <dir>, `client-secret <name>` into one secret <prefix>-client-<name>.
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT (the GCP project id)}"
@@ -76,8 +76,19 @@ GE_TEMPORAL__TLS_KEY_FILE=${dir}/${name}-key.pem
 GE_TEMPORAL__TLS_SERVER_NAME=${SERVER_NAME}
 ENV
     ;;
+  client-secret)
+    name="${2:?usage: tls.sh client-secret <name>}"
+    get "${p}-ca-cert" "${work}/ca.pem"
+    get "${p}-ca-key" "${work}/ca-key.pem"
+    # The key exists only in the mode-0700 work dir the trap removes. One version holds
+    # certificate and key, so a failed rerun can never leave a mismatched pair.
+    mint "${name}" "${work}/${name}" "${leaf}extendedKeyUsage=clientAuth\n"
+    cat "${work}/${name}.pem" "${work}/${name}-key.pem" >"${work}/${name}-pair.pem"
+    put "${p}-client-${name}" "${work}/${name}-pair.pem"
+    echo "tls: client certificate and key for ${name} in ${p}-client-${name}"
+    ;;
   *)
-    echo "usage: tls.sh init | tls.sh client <name> <dir>" >&2
+    echo "usage: tls.sh init | tls.sh client <name> <dir> | tls.sh client-secret <name>" >&2
     exit 2
     ;;
 esac

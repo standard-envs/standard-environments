@@ -19,17 +19,17 @@ sources:
   - "services/api/src/ge_api/deps.py"
   - "web/src/lib/auth-config.ts"
   - "web/src/lib/api-transport.ts"
-  - "infra/control-plane/dev/hosted_vm.tf"
-  - "infra/hosted-vm/compose.yaml"
+  - "infra/control-plane/dev/main_vm.tf"
+  - "infra/main-vm/compose.yaml"
 verified:
-  by: "controller"
-  at: "2026-09-27T22:00:00Z"
-  details: "The laptop-and-VM consequence now names the PR 503 race (two control-queue workers or two Temporal servers starting workflows for the same rows) instead of lease claims."
-  method: "Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  by: "claude/main-vm-2-infra"
+  at: "2026-09-28T18:30:00Z"
+  details: "Decision 4 and the vault consequence are amended by the main-VM plan: the VM is the e2-standard-2 main VM on hosted Temporal behind a Cloudflare tunnel, with the KMS vault; the rest of the decision stands."
+  method: "Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"
-  - "okf/runbooks/hosted-dev-vm.md"
+  - "okf/runbooks/main-vm.md"
   - "okf/architectures/gcp-control-plane.md"
 depends_on:
   - "okf/runbooks/workos-auth-foundation.md"
@@ -39,7 +39,7 @@ depends_on:
 
 ## Status
 
-Accepted.
+Accepted. Decision 4 amended 2026-09-28 by the main-VM plan (see Amendment).
 
 ## Date
 
@@ -78,6 +78,12 @@ an operator-level friend must not be able to spend them.
    terminates TLS. Both images build on beast from digest-pinned bases mirrored
    in Artifact Registry. The hosted API launches trials only on `gcpbatch`
    (`RunnerSettings.allowed_lanes`).
+
+**Amendment (2026-09-28).** The friends VM and production are one machine, the
+e2-standard-2 `ge-dev-main` ([runbook](../runbooks/main-vm.md)). It has no external IP
+and no Caddy: a Cloudflare tunnel on the host is the edge. The worker uses the hosted
+Temporal server over VPC peering, the orchestrator runs on beast, and credentials are
+in the KMS vault instead of the file vault on a snapshotted disk.
 
 ## Alternatives considered
 

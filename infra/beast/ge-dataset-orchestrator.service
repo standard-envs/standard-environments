@@ -1,0 +1,16 @@
+# Beast's dataset worker on hosted Temporal (KTD6), native because builds need beast's docker;
+# a user unit run from the release worktree %h/ge-release (okf/runbooks/main-vm.md).
+[Unit]
+Description=GE dataset orchestrator (hosted Temporal)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/ge-release
+# Overrides the checkout's .env: environment variables win over the dotenv file.
+EnvironmentFile=%h/.config/ge/orchestrator.env
+ExecStart=%h/ge-release/.venv/bin/python -m ge_orchestrator.main
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

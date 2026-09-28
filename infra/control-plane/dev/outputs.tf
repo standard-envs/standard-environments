@@ -46,15 +46,22 @@ output "migration_workload_identity_provider" {
   value = google_iam_workload_identity_pool_provider.github_migrations.name
 }
 
-output "hosted_vm_ip" {
-  description = "Point the hosted hostname's A record here."
-  value       = one([for address in google_compute_address.hosted_vm : address.address])
+output "main_vm_instance" {
+  value = one([for vm in google_compute_instance.main_vm : vm.name])
 }
 
-output "hosted_vm_name" {
-  value = one([for vm in google_compute_instance.hosted_vm : vm.name])
+output "main_vm_zone" {
+  value = local.main_vm_zone
 }
 
-output "hosted_vm_zone" {
-  value = one([for vm in google_compute_instance.hosted_vm : vm.zone])
+output "main_vm_release_bucket" {
+  value = one([for bucket in google_storage_bucket.main_vm_release : bucket.name])
+}
+
+output "deployer_service_account" {
+  value = one([for account in google_service_account.deployer : account.email])
+}
+
+output "deploy_workload_identity_provider" {
+  value = one([for provider in google_iam_workload_identity_pool_provider.github_deploy : provider.name])
 }

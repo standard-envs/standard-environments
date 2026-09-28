@@ -125,6 +125,23 @@ resource "google_compute_firewall" "allow_iap" {
   }
 }
 
+# Peered application VPCs reach the frontend only; the deny below covers the rest.
+resource "google_compute_firewall" "allow_clients" {
+  count         = length(var.allowed_client_cidrs) > 0 ? 1 : 0
+  name          = "${local.name}-allow-clients"
+  project       = var.project_id
+  network       = google_compute_network.this.name
+  direction     = "INGRESS"
+  priority      = 1000
+  source_ranges = var.allowed_client_cidrs
+  target_tags   = [local.network_tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["7233"]
+  }
+}
+
 resource "google_compute_firewall" "deny_ingress" {
   name          = "${local.name}-deny-ingress"
   project       = var.project_id

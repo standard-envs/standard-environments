@@ -34,6 +34,17 @@ class CatalogSyncReport:
     blocked: int
 
 
+@dataclass(frozen=True, slots=True)
+class SyncedCatalog:
+    active: int
+    blocked: int
+    catalog_digest: str
+
+
+class CatalogSyncClient(Protocol):
+    async def sync_catalog(self) -> SyncedCatalog: ...
+
+
 class DatasetWorkflowClient(Protocol):
     async def start(
         self,

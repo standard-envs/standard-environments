@@ -25,3 +25,15 @@ output "tls_secret_prefix" {
 output "tls_secrets_server_reads" {
   value = [for name, grant in google_secret_manager_secret_iam_member.server_reads_tls : "${local.tls_secret_prefix}-${name}"]
 }
+
+output "network_self_link" {
+  value = google_compute_network.this.self_link
+}
+
+output "internal_ip" {
+  value = google_compute_instance.server.network_interface[0].network_ip
+}
+
+output "client_firewall_ranges" {
+  value = flatten([for rule in google_compute_firewall.allow_clients : tolist(rule.source_ranges)])
+}

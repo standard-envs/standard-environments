@@ -1,16 +1,30 @@
-# The hosted dev stack on one VM (invite friends, KTD6). Host networking: web and
-# API bind loopback, and only Caddy on the host answers 80/443. `deploy.env`
-# names the images by digest; the two env files come from Secret Manager at boot.
+# The main VM's stack (KTD1). Host networking: web and API bind loopback, and the
+# host's cloudflared tunnel is the only way in. ge-release.sh writes deploy.env.
 name: ge
+
+x-logging: &logging
+  driver: gcplogs
+  options:
+    labels: com.docker.compose.service
 
 x-control-plane: &control-plane
   image: ${GE_CONTROL_PLANE_IMAGE:?set in deploy.env}
   network_mode: host
   restart: unless-stopped
+  logging: *logging
   env_file: /etc/ge/control-plane.env
   volumes:
     - /mnt/ge-data:/data
     - /run/ge-cloudsql:/cloudsql
+
+# Each process presents its own certificate (KTD3); startup.sh places the pairs.
+x-temporal: &temporal
+  GE_TEMPORAL__ENDPOINT: ${GE_TEMPORAL_ENDPOINT:?set in deploy.env}
+  GE_TEMPORAL__NAMESPACE: ge-dev
+  GE_TEMPORAL__TLS_SERVER_NAME: ge-temporal
+  GE_TEMPORAL__TLS_CA_FILE: /etc/ge/temporal/ca.pem
+  GE_TEMPORAL__TLS_CERT_FILE: /etc/ge/temporal/client.pem
+  GE_TEMPORAL__TLS_KEY_FILE: /etc/ge/temporal/client-key.pem
 
 services:
   cloud-sql-proxy:
@@ -21,31 +35,25 @@ services:
       - --auto-iam-authn
       - ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
 
-  temporal:
-    <<: *control-plane
-    command:
-      - scripts/temporal-dev.sh
-      - server
-      - start-dev
-      - --db-filename=/data/temporal/temporal.db
-      - --ip=127.0.0.1
-      - --namespace=default
-      - --headless
-
   api:
     <<: *control-plane
     depends_on: [cloud-sql-proxy]
+    environment: *temporal
+    volumes:
+      - /mnt/ge-data:/data
+      - /run/ge-cloudsql:/cloudsql
+      - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
     command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
 
   worker:
     <<: *control-plane
     depends_on: [cloud-sql-proxy]
+    environment: *temporal
+    volumes:
+      - /mnt/ge-data:/data
+      - /run/ge-cloudsql:/cloudsql
+      - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
     command: [python, -m, ge_worker.main]
-
-  orchestrator:
-    <<: *control-plane
-    depends_on: [cloud-sql-proxy, temporal]
-    command: [python, -m, ge_orchestrator.main]
 
   # A failed pass logs and waits for the next; People shows the sync as stale.
   identity-sync:
@@ -62,6 +70,11 @@ services:
   web:
     image: ${GE_WEB_IMAGE:?set in deploy.env}
     network_mode: host
+    # The uid startup.sh's web-egress table denies the metadata token; no way to change it.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    logging: *logging
     env_file: /etc/ge/web.env
     depends_on: [api]

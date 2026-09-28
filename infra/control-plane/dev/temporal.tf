@@ -6,6 +6,7 @@ module "temporal_server" {
   zone                    = "${var.region}-b"
   environment_name        = "dev"
   cloud_sql_instance_name = module.ge_database.instance_name
+  allowed_client_cidrs    = [local.app_subnet_cidr]
 
   depends_on = [google_project_service.required]
 }

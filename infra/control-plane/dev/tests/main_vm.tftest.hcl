@@ -1,0 +1,203 @@
+mock_provider "google" {}
+
+override_resource {
+  target          = google_iam_workload_identity_pool.github_migrations
+  override_during = plan
+  values = {
+    name = "projects/test/locations/global/workloadIdentityPools/ge-dev-github"
+  }
+}
+
+override_resource {
+  target          = module.ge_database.google_service_account.runtime
+  override_during = plan
+  values = {
+    email = "ge-dev-runtime@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/ge-dev-runtime@test.iam.gserviceaccount.com"
+  }
+}
+
+run "main_vm_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(google_compute_instance.main_vm) == 0 && length(google_service_account.deployer) == 0
+    error_message = "A plan of this root must not create the main VM or its deployer until main_vm_enabled is set."
+  }
+}
+
+run "main_vm_security_contract" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+  }
+
+  assert {
+    condition     = length(google_compute_instance.main_vm["ge-dev-main"].network_interface[0].access_config) == 0
+    error_message = "The main VM has no external IP; egress is Cloud NAT and ingress IAP only."
+  }
+
+  assert {
+    condition = alltrue([
+      for allow in google_compute_firewall.app_iap_ssh.allow :
+      allow.protocol == "tcp" && toset(allow.ports) == toset(["22"])
+    ]) && google_compute_firewall.app_iap_ssh.source_ranges == toset(["35.235.240.0/20"])
+    error_message = "The only ingress to the app VPC is SSH from Google's IAP range."
+  }
+
+  assert {
+    condition     = google_compute_instance.main_vm["ge-dev-main"].service_account[0].email == "ge-dev-runtime@test.iam.gserviceaccount.com"
+    error_message = "The VM runs as the GE runtime account, never the default compute account."
+  }
+
+  assert {
+    condition     = google_compute_instance.main_vm["ge-dev-main"].machine_type == "e2-standard-2"
+    error_message = "The main VM is the e2-standard-2 of KTD1."
+  }
+
+  assert {
+    condition = (
+      google_compute_instance.main_vm["ge-dev-main"].metadata["enable-oslogin"] == "TRUE"
+      && google_compute_instance.main_vm["ge-dev-main"].metadata["enable-guest-attributes"] == "TRUE"
+      && !contains(keys(google_compute_instance.main_vm["ge-dev-main"].metadata), "ge-release")
+    )
+    error_message = "OS Login and guest attributes are on, and no release is set at create."
+  }
+
+  assert {
+    condition = alltrue([
+      google_compute_instance.main_vm["ge-dev-main"].metadata["ge-compose"] == file("${path.module}/../../main-vm/compose.yaml"),
+      google_compute_instance.main_vm["ge-dev-main"].metadata["ge-release-script"] == file("${path.module}/../../main-vm/ge-release.sh"),
+      !strcontains(google_compute_instance.main_vm["ge-dev-main"].metadata["ge-compose"], "caddy"),
+    ])
+    error_message = "The VM receives its compose file and release watcher from this checkout, with no Caddy."
+  }
+
+  assert {
+    condition     = google_compute_disk.main_vm_scratch["ge-dev-main"].size == 50
+    error_message = "The VM's only extra disk is the 50 GiB scratch of caches; no root attachment snapshots it."
+  }
+
+  assert {
+    condition = toset([
+      for name, binding in google_secret_manager_secret_iam_member.main_vm_reads : name
+      ]) == toset([
+      "env-control-plane", "env-web", "tunnel", "temporal-ca",
+      "temporal-main-api", "temporal-main-worker",
+    ])
+    error_message = "The runtime account reads its env, tunnel and Temporal client secrets, and never the CA key or beast's pair."
+  }
+
+  assert {
+    condition     = module.temporal_server.client_firewall_ranges == ["10.123.0.0/24"]
+    error_message = "The Temporal frontend admits the app subnet, on 7233 only."
+  }
+}
+
+run "deployer_contract" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+  }
+
+  assert {
+    condition = toset(google_project_iam_custom_role.deployer["ge-dev-main"].permissions) == toset([
+      "compute.instances.getGuestAttributes",
+    ])
+    error_message = "On the VM, the deployer only reads the watcher's report; it cannot set metadata, so it cannot touch startup-script."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.deployer_writes_release["ge-dev-main"].bucket == google_storage_bucket.main_vm_release["ge-dev-main"].name
+      && google_storage_bucket_iam_member.deployer_writes_release["ge-dev-main"].role == "roles/storage.objectUser"
+      && google_storage_bucket_iam_member.main_vm_reads_release["ge-dev-main"].role == "roles/storage.objectViewer"
+      && google_storage_bucket_iam_member.main_vm_reads_release["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+    )
+    error_message = "The deployer writes the release bucket and the VM only reads it, so the app's own identity cannot pick its release."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.main_vm_release["ge-dev-main"].public_access_prevention == "enforced"
+      && google_storage_bucket.main_vm_release["ge-dev-main"].uniform_bucket_level_access
+      && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-release-bucket"] == google_storage_bucket.main_vm_release["ge-dev-main"].name
+    )
+    error_message = "The release bucket is private, and startup.sh learns its name from Terraform's metadata."
+  }
+
+  assert {
+    condition = alltrue([
+      strcontains(google_iam_workload_identity_pool_provider.github_deploy["ge-dev-main"].attribute_condition, "assertion.ref == 'refs/heads/main'"),
+      strcontains(google_iam_workload_identity_pool_provider.github_deploy["ge-dev-main"].attribute_condition, ":environment:production'"),
+      strcontains(google_iam_workload_identity_pool_provider.github_deploy["ge-dev-main"].attribute_condition, "/.github/workflows/deploy.yml@refs/heads/main'"),
+    ])
+    error_message = "Only the Deploy workflow on main, in production, may act as the deployer."
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool.github_deploy["ge-dev-main"].workload_identity_pool_id != google_iam_workload_identity_pool.github_migrations.workload_identity_pool_id
+    error_message = "The deploy provider has its own pool, so no deploy token can act as the migrator."
+  }
+}
+
+run "every_api_is_enabled_through_the_one_registry" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for api in ["compute.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com", "cloudkms.googleapis.com"] :
+      google_project_service.required[api].service == api
+    ])
+    error_message = "The main VM's and the vault's APIs are rows in local.required_apis, not a second resource for the same service."
+  }
+}
+
+run "the_connection_alert_reaches_an_operator_when_one_is_named" {
+  command = plan
+
+  variables {
+    main_vm_enabled     = true
+    main_vm_alert_email = "ops@example.com"
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.cloud_sql_connections["ge-dev-main"].notification_channels) == 1
+      && google_monitoring_notification_channel.main_vm_alerts["ops@example.com"].labels.email_address == "ops@example.com"
+    )
+    error_message = "With main_vm_alert_email set, the 300-connection alert emails that address."
+  }
+}
+
+run "the_operator_can_release_by_hand" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.operator_writes_release["ge-dev-main"].role == "roles/storage.objectUser"
+      && google_storage_bucket_iam_member.operator_writes_release["ge-dev-main"].member == var.operator_impersonator_member
+      && google_compute_instance_iam_member.operator_reads_release_report["ge-dev-main"].member == var.operator_impersonator_member
+      && google_compute_instance_iam_member.operator_reads_release_report["ge-dev-main"].instance_name == "ge-dev-main"
+    )
+    error_message = "mise run main-vm:release runs as the operator, who needs the deployer's two rights and nothing more."
+  }
+}
+
+run "vault_keeps_no_copy_of_a_revoked_secret" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket.vault.versioning[0].enabled == false
+      && google_storage_bucket.vault.soft_delete_policy[0].retention_duration_seconds == 0
+    )
+    error_message = "Deleting a vault object removes it: no old generation, no soft-deleted copy."
+  }
+}

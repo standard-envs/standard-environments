@@ -17,6 +17,9 @@ from temporalio.exceptions import (
 )
 from temporalio.workflow import ParentClosePolicy
 
+with workflow.unsafe.imports_passed_through():
+    from ge_api.services import dataset_queue
+
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
 _RETRY_POLICY = RetryPolicy(
@@ -124,6 +127,27 @@ async def _start_image_publish(request: DatasetWorkflowInput) -> None:
         return
 
 
+@dataclass(frozen=True)
+class CatalogSyncResult:
+    active: int
+    blocked: int
+    catalog_digest: str
+
+
+@workflow.defn
+class CatalogSyncWorkflow:
+    """Reads the catalog where the dataset worker runs; one attempt per click."""
+
+    @workflow.run
+    async def run(self) -> CatalogSyncResult:
+        return await workflow.execute_activity(
+            "dataset_catalog_sync",
+            start_to_close_timeout=dataset_queue.CATALOG_SYNC_ACTIVITY_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=1),
+            result_type=CatalogSyncResult,
+        )
+
+
 @workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
@@ -210,6 +234,8 @@ class DatasetPublishWorkflow:
 
 
 __all__ = [
+    "CatalogSyncResult",
+    "CatalogSyncWorkflow",
     "ClassificationResult",
     "CurationResult",
     "DatasetCancellationInput",

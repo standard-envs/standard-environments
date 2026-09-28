@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Main VM boot script (infra/control-plane/dev/main_vm.tf), idempotent: Docker, cloudflared,
+# the scratch disk, env files and Temporal pairs from Secret Manager, then ge-release.
+set -euo pipefail
+
+readonly DATA_DEVICE=/dev/disk/by-id/google-ge-data
+readonly DATA_ROOT=/mnt/ge-data
+readonly RUNTIME_UID=65532
+readonly CLOUDFLARED_VERSION=2026.9.1
+readonly CLOUDFLARED_SHA256=3be76adc4185d36a0bfb4c2dd8663292f0ed363797f2180333b513b43c81d419
+metadata() {
+  curl -fsS -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
+}
+secret() { gcloud secrets versions access latest --secret="$1"; }
+
+if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null; then
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
+    -o /etc/apt/keyrings/docker.asc
+  echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+    >/etc/apt/sources.list.d/docker.list
+  apt-get update
+  # Docker's repo floats; each pin was at least 14 days old when chosen. jq and nftables
+  # stay unpinned (PR 525 review): Debian's mirrors carry only a package's current
+  # version, so a pin would stop boot at its next security update, and bookworm
+  # stable changes them for security fixes only, as for nftables on the Temporal server.
+  apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
+    docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
+fi
+
+# web (uid 1000) shares the host network: it gets DNS from the metadata server but
+# never its token, and the table loads before docker restarts any container.
+install -d -m 0700 /etc/ge
+cat >/etc/ge/web-egress.nft <<'NFT'
+table inet ge_web_egress
+delete table inet ge_web_egress
+table inet ge_web_egress {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid 1000 ip daddr 169.254.169.254 tcp dport != 53 reject with tcp reset
+  }
+}
+NFT
+cat >/etc/systemd/system/ge-web-egress.service <<'UNIT'
+[Unit]
+Description=No metadata token for the web container
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/ge/web-egress.nft
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable ge-web-egress
+systemctl restart ge-web-egress
+
+# Cloudflare's own release package, pinned like the image's cloud-sql-proxy (KTD8).
+if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then
+  deb="$(mktemp --suffix=.deb)"
+  curl -fsSL --proto '=https' -o "${deb}" \
+    "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64.deb"
+  echo "${CLOUDFLARED_SHA256}  ${deb}" | sha256sum -c -
+  apt-get install -y "${deb}"
+  rm -f "${deb}"
+fi
+
+if ! blkid "${DATA_DEVICE}" >/dev/null; then
+  mkfs.ext4 -m 0 -F "${DATA_DEVICE}"
+fi
+install -d "${DATA_ROOT}"
+mountpoint -q "${DATA_ROOT}" || mount -o discard,defaults "${DATA_DEVICE}" "${DATA_ROOT}"
+grep -q "${DATA_ROOT}" /etc/fstab \
+  || echo "${DATA_DEVICE} ${DATA_ROOT} ext4 discard,defaults,nofail 0 2" >>/etc/fstab
+chown "${RUNTIME_UID}:${RUNTIME_UID}" "${DATA_ROOT}"
+install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0700 /run/ge-cloudsql
+
+# The two env files are whole Secret Manager secrets the operator sets.
+umask 077
+install -d -m 0700 /etc/ge
+for name in control-plane web; do
+  secret "ge-main-${name}-env" >"/etc/ge/${name}.env.new"
+  mv "/etc/ge/${name}.env.new" "/etc/ge/${name}.env"
+done
+
+# One client pair per process, readable only by the containers' uid (KTD3).
+tls_prefix="$(metadata ge-temporal-tls-prefix)"
+for client in main-api main-worker; do
+  dir="/etc/ge/temporal/${client}"
+  install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 "${dir}"
+  secret "${tls_prefix}-ca-cert" >"${dir}/ca.pem.new"
+  # One secret version holds the pair, so the certificate and key always match. Clients
+  # read these at startup, which is why rotation ends in a VM restart (temporal-server
+  # runbook), not a rerun of this script (PR 525 review).
+  pair="$(secret "${tls_prefix}-client-${client}")"
+  awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' <<<"${pair}" >"${dir}/client.pem.new"
+  awk '/BEGIN PRIVATE KEY/,/END PRIVATE KEY/' <<<"${pair}" >"${dir}/client-key.pem.new"
+  for file in ca.pem client.pem client-key.pem; do
+    chown "${RUNTIME_UID}:${RUNTIME_UID}" "${dir}/${file}.new"
+    chmod 0400 "${dir}/${file}.new"
+    mv "${dir}/${file}.new" "${dir}/${file}"
+  done
+done
+
+gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
+
+# The tunnel's ingress (hostname to 127.0.0.1:3000) lives in Cloudflare with the token.
+install -d -m 0700 /etc/cloudflared
+if secret ge-main-cloudflared-token >/etc/cloudflared/token.new 2>/dev/null; then
+  mv /etc/cloudflared/token.new /etc/cloudflared/token
+  cat >/etc/systemd/system/cloudflared.service <<'UNIT'
+[Unit]
+Description=Cloudflare Tunnel to the GE web server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=token:/etc/cloudflared/token
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file ${CREDENTIALS_DIRECTORY}/token
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  tunnel=1
+else
+  # A failed read leaves an installed token and its running tunnel alone (PR 525
+  # review): a Secret Manager blip must not take the site down. To stop the tunnel,
+  # revoke its token in Cloudflare, which disconnects it wherever it runs.
+  rm -f /etc/cloudflared/token.new
+  echo "startup: no readable ge-main-cloudflared-token version; the tunnel is left as it was" >&2
+  tunnel=0
+fi
+
+# What a release trusts besides its digests, fixed at boot (see ge-release.sh).
+install -d -m 0700 /opt/ge
+metadata ge-compose >/opt/ge/compose.yaml.new
+mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml
+project="$(curl -fsS -H "Metadata-Flavor: Google" \
+  http://metadata.google.internal/computeMetadata/v1/project/project-id)"
+printf '%s\n' "GE_REGISTRY=$(metadata ge-registry-host)/${project}/ge" \
+  "GE_CLOUD_SQL_INSTANCE=$(metadata ge-cloud-sql-instance)" \
+  "GE_TEMPORAL_ENDPOINT=$(metadata ge-temporal-endpoint)" \
+  "GE_RELEASE_BUCKET=$(metadata ge-release-bucket)" >/etc/ge/release.conf.new
+mv /etc/ge/release.conf.new /etc/ge/release.conf
+
+metadata ge-release-script >/usr/local/bin/ge-release.new
+chmod 0755 /usr/local/bin/ge-release.new
+mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release
+cat >/etc/systemd/system/ge-release.service <<'UNIT'
+[Unit]
+Description=Apply each GE release written to the release bucket
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/ge-release
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+if ((tunnel)); then
+  systemctl enable cloudflared
+  systemctl restart cloudflared
+fi
+systemctl enable ge-release
+systemctl restart ge-release

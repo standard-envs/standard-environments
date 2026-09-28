@@ -27,6 +27,10 @@ def readiness_blocker(readiness: str) -> str | None:
     return READINESS_BLOCKERS.get(readiness)
 
 
+#: The ApplicationError type beast's `dataset_catalog_sync` raises for a refusal.
+CATALOG_CHECKOUT_REFUSED = "catalog_checkout_refused"
+
+
 class CatalogCheckoutRefused(RuntimeError):
     def __init__(self, code: str, detail: str | None = None) -> None:
         self.code = code
@@ -234,6 +238,7 @@ def maintenance_blockers(entry: CatalogPipelineEntry) -> tuple[str, ...]:
 
 
 __all__ = [
+    "CATALOG_CHECKOUT_REFUSED",
     "CatalogCheckoutRefused",
     "CatalogPipelineEntry",
     "ParsedCatalogSnapshot",

@@ -8,6 +8,9 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
+with workflow.unsafe.imports_passed_through():
+    from ge_api.services import dataset_queue
+
 _INVENTORY_TIMEOUT = timedelta(hours=2)
 #: A cold `build.sh` can take an hour; the heartbeat proves it is still going.
 _PUBLISH_TIMEOUT = timedelta(hours=4)
@@ -55,6 +58,26 @@ class DatasetImagesResult:
     published: list[ImagePublished] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ImageLivenessInput:
+    references: list[str] = field(default_factory=list)
+
+
+@workflow.defn
+class ImageLivenessWorkflow:
+    """The submit-time registry probe, run where docker and registry auth live."""
+
+    @workflow.run
+    async def run(self, request: ImageLivenessInput) -> list[str]:
+        return await workflow.execute_activity(
+            "image_liveness",
+            request,
+            start_to_close_timeout=dataset_queue.IMAGE_LIVENESS_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=1),
+            result_type=list[str],
+        )
+
+
 @workflow.defn
 class DatasetImagesWorkflow:
     @workflow.run
@@ -99,6 +122,8 @@ __all__ = [
     "DatasetImagesResult",
     "DatasetImagesWorkflow",
     "ImageInventory",
+    "ImageLivenessInput",
+    "ImageLivenessWorkflow",
     "ImagePublishRequest",
     "ImagePublished",
 ]

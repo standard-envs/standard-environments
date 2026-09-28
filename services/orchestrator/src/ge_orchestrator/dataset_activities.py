@@ -37,7 +37,13 @@ from ge_api.services.dataset_admission import (
     parse_source_publication_date,
     validate_dataset_admission,
 )
+from ge_api.services.dataset_catalog import (
+    CATALOG_CHECKOUT_REFUSED,
+    CatalogCheckoutRefused,
+    load_catalog_snapshot,
+)
 from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES
+from ge_api.services.dataset_pipelines import replace_catalog_snapshot
 from ge_api.services.dataset_source_metadata import (
     resolve_source_metadata,
     source_upstream_url,
@@ -72,6 +78,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 
 from .dataset_workflow import (
+    CatalogSyncResult,
     ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
@@ -1064,8 +1071,27 @@ class DatasetActivities:
             finished_at=datetime.now(UTC),
         )
 
+    @activity.defn(name="dataset_catalog_sync")
+    async def catalog_sync(self) -> CatalogSyncResult:
+        try:
+            snapshot = await asyncio.to_thread(
+                load_catalog_snapshot, self._settings.dataset_catalog_root
+            )
+        except CatalogCheckoutRefused as exc:
+            raise ApplicationError(
+                str(exc),
+                exc.code,
+                exc.detail,
+                type=CATALOG_CHECKOUT_REFUSED,
+                non_retryable=True,
+            ) from exc
+        async with session_scope(self._settings) as session:
+            report = await replace_catalog_snapshot(session, snapshot)
+        return CatalogSyncResult(report.active, report.blocked, snapshot.catalog_digest)
+
     def all(self) -> list[Callable[..., object]]:
         return [
+            self.catalog_sync,
             self.prepare,
             self.convert,
             self.curate,

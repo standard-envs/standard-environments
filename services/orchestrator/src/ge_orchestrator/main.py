@@ -12,9 +12,9 @@ from ge_api.services.temporal_control import connect_temporal
 from ge_core.config import get_settings
 
 from .dataset_activities import DatasetActivities
-from .dataset_workflow import DatasetPublishWorkflow
+from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow
 from .image_activities import ImageActivities
-from .image_workflow import DatasetImagesWorkflow
+from .image_workflow import DatasetImagesWorkflow, ImageLivenessWorkflow
 
 logger = logging.getLogger("ge_orchestrator")
 
@@ -35,7 +35,12 @@ async def run() -> None:
     worker = Worker(
         client,
         task_queue=settings.dataset_task_queue,
-        workflows=[DatasetPublishWorkflow, DatasetImagesWorkflow],
+        workflows=[
+            DatasetPublishWorkflow,
+            DatasetImagesWorkflow,
+            CatalogSyncWorkflow,
+            ImageLivenessWorkflow,
+        ],
         activities=[*activities.all(), *images.all()],
     )
     logger.info(

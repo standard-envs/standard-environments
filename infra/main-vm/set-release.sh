@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Writes the main VM's release to gs://<bucket>/release.json and waits for ge-release.sh
+# to report that generation. Usage: set-release.sh <instance> <zone> <bucket> <release JSON | none>
+set -euo pipefail
+
+usage="usage: set-release.sh <instance> <zone> <bucket> <release JSON | none>"
+instance="${1:?${usage}}"
+zone="${2:?${usage}}"
+bucket="${3:?${usage}}"
+release="${4:?${usage}}"
+readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
+readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-600}"
+
+attribute() {
+  gcloud compute instances get-guest-attributes "${instance}" --zone "${zone}" \
+    --query-path="ge/$1" --format='value(value)' 2>/dev/null || true
+}
+
+if [[ "${release}" == none ]]; then
+  expect=none
+else
+  expect="$(jq -er '.commit' <<<"${release}")" || { echo "${usage}" >&2; exit 2; }
+fi
+response="$(mktemp)" auth="$(mktemp)"
+trap 'rm -f "${response}" "${auth}"' EXIT
+# From a mode-0600 file, not argv, so the token stays out of `ps`.
+printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" >"${auth}"
+
+# The write carries the generation read here (0: only if absent), so a release written
+# meanwhile, from the Mac or the nightly job, is refused rather than replaced.
+status="$(curl -sS -o "${response}" -w '%{http_code}' -H @"${auth}" \
+  "${STORAGE}/storage/v1/b/${bucket}/o/release.json?fields=generation")"
+case "${status}" in
+  200) current="$(jq -er .generation "${response}")" ;;
+  404) current=0 ;;
+  *) echo "set-release: reading gs://${bucket}/release.json answered HTTP ${status}" >&2; exit 1 ;;
+esac
+status="$(curl -sS -o "${response}" -w '%{http_code}' -H @"${auth}" \
+  -H "Content-Type: text/plain" --data-binary "${release}" \
+  "${STORAGE}/upload/storage/v1/b/${bucket}/o?uploadType=media&name=release.json&ifGenerationMatch=${current}&fields=generation")"
+case "${status}" in
+  200) generation="$(jq -er .generation "${response}")" ;;
+  412) echo "set-release: another release was written to gs://${bucket} meanwhile; nothing was set" >&2; exit 1 ;;
+  *) echo "set-release: writing gs://${bucket}/release.json answered HTTP ${status}" >&2; exit 1 ;;
+esac
+
+deadline=$((SECONDS + TIMEOUT))
+while ((SECONDS < deadline)); do
+  if [[ "$(attribute release-generation)" == "${generation}" ]]; then
+    report="$(attribute release)"
+    echo "${report}"
+    [[ "${report}" == "${expect} healthy" || "${report}" == "none stopped" ]]
+    exit
+  fi
+  sleep "${GE_RELEASE_POLL_SECONDS:-5}"
+done
+echo "set-release: ${instance} did not report ${expect} within ${TIMEOUT}s" >&2
+exit 1

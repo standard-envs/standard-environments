@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated
 from uuid import UUID
 
@@ -18,9 +17,9 @@ from ge_api.schemas import (
 )
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
-    load_catalog_snapshot,
 )
 from ge_api.services.dataset_pipelines import (
+    CatalogSyncClient,
     DatasetWorkflowClient,
     PipelineBlocked,
     PipelineCancellationDispatchFailed,
@@ -30,7 +29,6 @@ from ge_api.services.dataset_pipelines import (
     PipelineWorkflowDispatchFailed,
     list_definitions,
     list_runs,
-    replace_catalog_snapshot,
     request_cancel,
     start_run,
 )
@@ -51,30 +49,31 @@ def get_dataset_workflow_client(request: Request) -> DatasetWorkflowClient:
 
 
 WorkflowClient = Annotated[DatasetWorkflowClient, Depends(get_dataset_workflow_client)]
+SyncClient = Annotated[CatalogSyncClient, Depends(get_dataset_workflow_client)]
 
 
 @router.post("/sync", response_model=DatasetCatalogSyncRead)
 async def sync_dataset_pipeline_catalog(
     principal: Admin,
-    session: DbSession,
-    settings: ApiConfig,
+    workflow: SyncClient,
 ) -> DatasetCatalogSyncRead:
     del principal
     try:
-        snapshot = await asyncio.to_thread(
-            load_catalog_snapshot,
-            settings.dataset_catalog_root,
-        )
+        synced = await workflow.sync_catalog()
     except CatalogCheckoutRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": exc.code, "detail": exc.detail},
         ) from exc
-    report = await replace_catalog_snapshot(session, snapshot)
+    except PipelineWorkflowDispatchFailed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "workflow_dispatch_failed"},
+        ) from exc
     return DatasetCatalogSyncRead(
-        active=report.active,
-        blocked=report.blocked,
-        catalog_digest=snapshot.catalog_digest,
+        active=synced.active,
+        blocked=synced.blocked,
+        catalog_digest=synced.catalog_digest,
     )
 
 

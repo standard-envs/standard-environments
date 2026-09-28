@@ -1,9 +1,11 @@
 locals {
   required_apis = toset([
+    "cloudkms.googleapis.com",
     "compute.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
     "iap.googleapis.com",
+    "monitoring.googleapis.com",
     "secretmanager.googleapis.com",
     "sqladmin.googleapis.com",
     "sts.googleapis.com",
@@ -15,6 +17,25 @@ resource "google_project_service" "required" {
   project            = var.project_id
   service            = each.value
   disable_on_destroy = false
+}
+
+# PR 525 review: the vault's and the main VM's APIs became rows above. Their old
+# addresses are moved or forgotten, never destroyed.
+moved {
+  from = google_project_service.vault
+  to   = google_project_service.required["cloudkms.googleapis.com"]
+}
+
+moved {
+  from = google_project_service.main_vm["monitoring.googleapis.com"]
+  to   = google_project_service.required["monitoring.googleapis.com"]
+}
+
+removed {
+  from = google_project_service.main_vm
+  lifecycle {
+    destroy = false
+  }
 }
 
 module "ge_database" {
