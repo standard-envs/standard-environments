@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from ge_core.adapters.openrouter_taxonomy import (
+    TAXONOMY_REQUEST_ATTEMPTS,
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
@@ -562,7 +563,12 @@ class _Sleeps:
 
 def _jev(http: httpx.AsyncClient, sleeps: _Sleeps, **kwargs: Any):
     return OpenRouterJevTaxonomyClassifier(
-        http, api_key=API_KEY, sleep=sleeps, jitter=lambda: 1.0, **kwargs
+        http,
+        api_key=API_KEY,
+        sleep=sleeps,
+        jitter=lambda: 1.0,
+        max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
+        **kwargs,
     )
 
 
@@ -570,6 +576,30 @@ def _ok(request: httpx.Request) -> httpx.Response:
     return httpx.Response(
         200, json={"answers": _jev_answers(json.loads(request.content))}
     )
+
+
+@pytest.mark.asyncio
+async def test_default_classifier_makes_one_attempt_so_callers_count_every_call() -> (
+    None
+):
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("slow", request=request)
+        return _ok(request)
+
+    sleeps = _Sleeps()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        result = await OpenRouterJevTaxonomyClassifier(
+            http, api_key=API_KEY, sleep=sleeps
+        ).classify(_evidence())
+
+    assert result.error is ClassificationError.TRANSPORT
+    assert calls == 1
+    assert sleeps.delays == []
 
 
 @pytest.mark.asyncio

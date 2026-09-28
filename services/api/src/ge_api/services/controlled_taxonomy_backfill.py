@@ -776,6 +776,10 @@ async def backfill_controlled_taxonomy(
                 OPENROUTER_JEV_MODEL,
             )
         primary_response = await primary.classify(candidate.evidence)
+        if primary_response.credits_exhausted:
+            raise ControlledBackfillRetryableError(
+                "taxonomy provider credits exhausted"
+            )
         if primary_response.error is ClassificationError.RATE_LIMIT:
             raise ControlledBackfillRetryableError(
                 "taxonomy classifier rate limited the batch",
@@ -824,7 +828,10 @@ async def backfill_controlled_taxonomy(
                 False,
             )
         fallback_response = await fallback.classify(candidate.evidence)
-        if fallback_response.error is ClassificationError.RATE_LIMIT:
+        if (
+            fallback_response.error is ClassificationError.RATE_LIMIT
+            or fallback_response.credits_exhausted
+        ):
             partial = _ResolvedDecision(
                 first,
                 first.fallback_reason,
@@ -834,7 +841,9 @@ async def backfill_controlled_taxonomy(
                 not _missing_completed_cost(primary_response),
             )
             raise ControlledBackfillRetryableError(
-                "taxonomy classifier rate limited the batch",
+                "taxonomy provider credits exhausted"
+                if fallback_response.credits_exhausted
+                else "taxonomy classifier rate limited the batch",
                 tasks=(
                     _task_report(
                         candidate,

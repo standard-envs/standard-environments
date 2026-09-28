@@ -8,9 +8,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 from temporalio.exceptions import ApplicationError
 
+import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
+from ge_core.adapters.openrouter_taxonomy import TAXONOMY_REQUEST_ATTEMPTS
 from ge_core.task_taxonomy import (
     AxisDecision,
     ClassificationError,
@@ -31,9 +34,11 @@ from ge_orchestrator.taxonomy_classification import (
     TaxonomyReport,
     build_report,
     read_progress,
+    read_progress_results,
     read_report,
     require_report_matches_manifest,
     write_progress,
+    write_progress_results,
     write_report,
 )
 
@@ -624,6 +629,73 @@ async def test_activity_classifies_under_a_budget_of_any_size(
     result = await activities.classify(request)
 
     assert result.task_total == 2
+
+
+@pytest.mark.asyncio
+async def test_task_checkpoint_replaces_an_entry_from_an_older_classifier(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    progress = tmp_path / PROGRESS_NAME
+    result = report.tasks[0]
+    write_progress_results(progress, [result])
+    (entry,) = progress.glob(".cache-*.json")
+    older = json.loads(entry.read_bytes())
+    older["classifier_version"] = "openrouter-jev-1.12"
+    entry.write_text(json.dumps(older))
+    assert read_progress_results(progress) == ()
+
+    write_progress_results(progress, [result])
+
+    assert read_progress_results(progress) == (result,)
+
+
+@pytest.mark.asyncio
+async def test_activity_opts_its_openrouter_routes_into_request_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    built: list[dict[str, object]] = []
+
+    def route(client, **kwargs):
+        built.append(kwargs)
+        return FakeClassifier(_accepted_response())
+
+    monkeypatch.setattr(activities_module, "OpenRouterJevTaxonomyClassifier", route)
+    monkeypatch.setattr(
+        activities_module, "OpenRouterStructuredTaxonomyClassifier", route
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(
+            taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_openrouter_max_in_flight=4,
+        )
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+
+    await activities.classify(request)
+
+    assert [kwargs["max_attempts"] for kwargs in built] == [
+        TAXONOMY_REQUEST_ATTEMPTS
+    ] * 2
 
 
 @pytest.mark.asyncio
