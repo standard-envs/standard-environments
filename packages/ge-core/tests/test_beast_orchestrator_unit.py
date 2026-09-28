@@ -17,15 +17,16 @@ def _env_example() -> dict[str, str]:
     )
 
 
-def test_the_unit_runs_the_checkouts_orchestrator_with_the_override_file() -> None:
+def test_the_unit_runs_the_release_worktree_with_the_override_file() -> None:
     unit = configparser.ConfigParser(interpolation=None, strict=False)
     unit.read_string((BEAST / "ge-dataset-orchestrator.service").read_text())
 
     service = unit["Service"]
-    assert service["WorkingDirectory"] == "%h/Projects/general-environments"
+    # Its own worktree: a branch switch in the dev checkout never reaches the service.
+    assert service["WorkingDirectory"] == "%h/ge-release"
     assert service["EnvironmentFile"] == "%h/.config/ge/orchestrator.env"
     assert service["ExecStart"] == (
-        "%h/Projects/general-environments/.venv/bin/python -m ge_orchestrator.main"
+        "%h/ge-release/.venv/bin/python -m ge_orchestrator.main"
     )
 
 

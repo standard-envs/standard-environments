@@ -1,5 +1,6 @@
-# Beast's dataset worker on the hosted Temporal server (KTD6), run natively from
-# the checkout because image builds need beast's docker. Install as a user unit:
+# Beast's dataset worker on the hosted Temporal server (KTD6), run natively because
+# image builds need beast's docker. %h/ge-release is a worktree the deploy pins to a
+# release commit, apart from the checkout beast develops in. Install as a user unit:
 #   install -D -m 0644 infra/beast/ge-dataset-orchestrator.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now ge-dataset-orchestrator
 [Unit]
@@ -7,10 +8,10 @@ Description=GE dataset orchestrator (hosted Temporal)
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/Projects/general-environments
+WorkingDirectory=%h/ge-release
 # Overrides the checkout's .env: environment variables win over the dotenv file.
 EnvironmentFile=%h/.config/ge/orchestrator.env
-ExecStart=%h/Projects/general-environments/.venv/bin/python -m ge_orchestrator.main
+ExecStart=%h/ge-release/.venv/bin/python -m ge_orchestrator.main
 Restart=on-failure
 RestartSec=10
 

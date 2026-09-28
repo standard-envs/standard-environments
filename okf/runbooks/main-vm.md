@@ -184,12 +184,14 @@ credential ref, and restart the laptop from the `.env` saved at step 2.
 ## Beast's dataset worker
 
 Dataset publish, image builds, catalog sync and the submit-time registry probe run on
-beast's orchestrator, natively from `~/Projects/general-environments`, because image
-builds need beast's docker. It reaches the hosted server over the tailnet with its own
+beast's orchestrator, natively, because image builds need beast's docker. It runs
+from `~/ge-release`, a worktree of beast's checkout pinned to the release commit
+(`git worktree add --detach ~/ge-release <commit>`, `uv sync --frozen`, and `.env`
+symlinked from the checkout), so development on beast never changes what it runs. It reaches the hosted server over the tailnet with its own
 `beast-orchestrator` pair (`tls.sh client beast-orchestrator ~/.config/ge/temporal`).
 Install `infra/beast/ge-dataset-orchestrator.service` as a user unit, and put the
-overrides in `infra/beast/env.example` into `~/.config/ge/orchestrator.env`; the
-checkout's `.env` keeps the database proxy and catalog roots. With no poller on the
+overrides in `infra/beast/env.example` into `~/.config/ge/orchestrator.env`. Only one
+orchestrator may point at the hosted namespace: the dataset queue is shared, not per deployment. With no poller on the
 dataset queue, catalog sync answers 503 and liveness fails open.
 
 ## What the main VM does not run
