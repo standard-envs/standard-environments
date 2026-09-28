@@ -173,7 +173,7 @@ class PlacementObserver(Protocol):
         *,
         phase: str,
     ) -> SettledPlacement | None:
-        """Returns the candidate a shared decision already sits at when it is ahead."""
+        """Returns where a shared decision sits when it differs from this start."""
         ...
 
     async def attempt_ended(
@@ -186,6 +186,9 @@ class PlacementObserver(Protocol):
         phase: str,
         # The candidate actually chosen next; eligibility can skip candidates.
         next_candidate_index: int | None = None,
+        # The zone and shape a reservation insert named (stockout and held).
+        zone: str | None = None,
+        machine_type: str | None = None,
     ) -> SettledPlacement | None:
         """Returns where a shared decision settled: index and sized machine type."""
         ...

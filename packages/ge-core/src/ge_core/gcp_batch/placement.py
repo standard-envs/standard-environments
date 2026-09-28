@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
@@ -24,6 +26,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "PREEMPTIBLE_METRIC",
     "SHARED_CORE_VCPUS",
+    "STOCKOUT_TTL_SECONDS",
     "as_eligible",
     "binding_metric",
     "DEFAULT_US_PLACEMENTS",
@@ -84,6 +87,8 @@ PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
 #: `binding_metric`'s answer when a transient read left the sweep unconfirmed
 #: (fobcR, fodP9): callers wait on it rather than refuse.
 UNKNOWN_METRIC = "UNKNOWN"
+#: How long a zone's stock-out mark demotes it: one placement budget (2026-09-28).
+STOCKOUT_TTL_SECONDS = 1800
 #: Shared-core shapes expose no numeric suffix; vCPU count per GCP's machine docs.
 SHARED_CORE_VCPUS: dict[str, int] = {
     "e2-micro": 2,
@@ -146,6 +151,8 @@ class EligibleCandidate(BaseModel):
     available_vm_count: int = Field(default=1, ge=0)
     #: Set when `available_vm_count` is below the full ask; None on a full fit.
     pacing: QuotaPacing | None = None
+    #: The oldest stock-out mark when every zone carries one for this shape.
+    stocked_out_at: datetime | None = None
 
 
 def as_eligible(
@@ -438,6 +445,26 @@ def is_zero_wave(quota_paced: dict[str, Any] | None) -> bool:
     return quota_paced is not None and quota_paced.get("wave_size") == 0
 
 
+_EPOCH = datetime.min.replace(tzinfo=UTC)
+
+
+def _with_stockouts(
+    candidate: EligibleCandidate, stockouts: Mapping[tuple[str, str], datetime]
+) -> EligibleCandidate:
+    """Unmarked zones first in declared order, then marked ones oldest mark first;
+    the candidate is stocked out only when every zone is marked for its shape."""
+    marks = {z: stockouts.get((z, candidate.machine_type)) for z in candidate.zones}
+    unmarked = [z for z in candidate.zones if marks[z] is None]
+    marked = sorted(
+        (z for z in candidate.zones if marks[z] is not None),
+        key=lambda z: marks[z] or _EPOCH,
+    )
+    oldest = marks[marked[0]] if marked and not unmarked else None
+    return candidate.model_copy(
+        update={"zones": unmarked + marked, "stocked_out_at": oldest}
+    )
+
+
 async def group_eligible_candidates(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
@@ -446,9 +473,10 @@ async def group_eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
+    stockouts: Mapping[tuple[str, str], datetime] | None = None,
 ) -> list[EligibleCandidate]:
-    """Ranked by available_vm_count descending (183); each candidate carries the
-    try-list machine type that fits most there, ties in try-list order."""
+    """Ranked by available_vm_count descending (183) among unmarked candidates;
+    stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
     lists = [try_list(c, requested_machine_type) for c in settings.placements]
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
@@ -460,13 +488,28 @@ async def group_eligible_candidates(
             provisioning_model=provisioning_model,
             boot_disk_gb=boot_disk_gb,
         )
-        by_type[machine_type] = {e.index: e for e in found}
+        by_type[machine_type] = {
+            e.index: _with_stockouts(e, stockouts or {}) for e in found
+        }
     out: list[EligibleCandidate] = []
     for index, machine_types in enumerate(lists):
         candidates = [by_type[m][index] for m in machine_types if index in by_type[m]]
         if candidates:
-            out.append(max(candidates, key=lambda e: e.available_vm_count))
-    out.sort(key=lambda e: (-e.available_vm_count, e.index))
+            # An unmarked shape beats a marked one with more quota room.
+            out.append(
+                max(
+                    candidates,
+                    key=lambda e: (e.stocked_out_at is None, e.available_vm_count),
+                )
+            )
+    out.sort(
+        key=lambda e: (
+            e.stocked_out_at is not None,
+            e.stocked_out_at or _EPOCH,
+            -e.available_vm_count,
+            e.index,
+        )
+    )
     return out
 
 

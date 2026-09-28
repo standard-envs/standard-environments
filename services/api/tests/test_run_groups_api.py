@@ -5731,6 +5731,68 @@ async def test_run_group_serializes_quota_paced_from_its_placement_decision(
     assert waiting.json()["quota_paced"]["quota_console_url"] is None
 
 
+async def test_run_group_serializes_a_stockout_for_its_decided_region(
+    client, session, users
+) -> None:
+    """2026-09-28: the live decision (us-central1, n2, SSD-paced) with n2 stock-outs
+    in all four zones reports them, not a quota to raise; other marks are ignored."""
+    from ge_worker import store
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="stockout-serialize"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    session.add(
+        RunGroupPlacementDecision(
+            group_id=group_id,
+            candidate_index=2,
+            region="us-central1",
+            zone="us-central1-a",
+            machine_type="n2-standard-4",
+            quota_paced_metric="SSD_TOTAL_GB",
+            quota_paced_headroom=500.0,
+            quota_paced_limit=500.0,
+            quota_paced_wave_size=10,
+            quota_paced_group_size=17,
+        )
+    )
+    marks = [
+        *((f"us-central1-{z}", "n2-standard-4") for z in ("a", "b", "c", "f")),
+        ("us-central1-a", "c2d-standard-4"),  # another shape
+        ("us-east1-b", "n2-standard-4"),  # another region
+    ]
+    for zone, machine_type in marks:
+        await store.record_zone_stockout(
+            session,
+            zone=zone,
+            machine_type=machine_type,
+            reason_code="ZONE_RESOURCE_POOL_EXHAUSTED",
+            job_id=None,
+        )
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    stockout = detail.json()["stockout"]
+    assert stockout is not None
+    assert (stockout["machine_type"], stockout["region"]) == (
+        "n2-standard-4",
+        "us-central1",
+    )
+    assert stockout["zones"] == [
+        "us-central1-a",
+        "us-central1-b",
+        "us-central1-c",
+        "us-central1-f",
+    ]
+    assert stockout["last_seen_at"] is not None
+    assert detail.json()["quota_paced"]["metric"] == "SSD_TOTAL_GB"
+
+
 async def test_an_unknown_metric_never_links_to_the_console(
     client, session, users
 ) -> None:

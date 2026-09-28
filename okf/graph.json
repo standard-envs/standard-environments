@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T19:12:52.465875+00:00",
+    "extracted_at": "2026-09-28T22:11:18.045625+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -164,7 +164,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fecd45455a2c906b3ccc2da1d28ac84d3c4458aad3b9b5245973cb105206fec",
+        "sha256": "8e58fcfdb25e729b6a4aa4e9834ec3f9db4e064706692461659c6e364642b467",
         "word_count": 389,
         "verified_count": 1
       }
@@ -304,7 +304,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f0891deb2052650d0053aa91f93efa6c111a751de0a5342d3055cd3446c75d2d",
+        "sha256": "54f1cc0ca25fea2117a92cfd3e59876f2a6099680cafa281893f83fc9aa705ec",
         "word_count": 1184,
         "verified_count": 1
       }
@@ -584,7 +584,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d5a41508bf06671defa148c3a50f58826b4d977a81aa44877d37a0b5e8315a5d",
+        "sha256": "7f618f41bb57eefe72e922c3787de6eab0862dd2538e981fb070e134667ee82a",
         "word_count": 8732,
         "verified_count": 1,
         "generated": {
@@ -693,13 +693,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-28T15:13:31Z",
+      "timestamp": "2026-09-28T22:10:51Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "465451d77f5f21fc42e87e3110942831c527b3268030f21dc81baf1cedf60589",
-        "word_count": 1320,
+        "sha256": "6eba62481f3616f3fd7cba13d3fe39ecd7588223e3aeaa35ef3f74e6b8440459",
+        "word_count": 1340,
         "verified_count": 1
       }
     },
@@ -782,7 +782,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b7af9581381434ec7f5c6dd7a43221058c6601ca166bc03d94287690fe4b9440",
+        "sha256": "808e0fbec50c94cbf4780a50064ef4503613c7f0744b820e6ecbb5a448ba09de",
         "word_count": 6718,
         "verified_count": 1
       }
@@ -802,13 +802,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-28T22:11:17Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d68f0f27d0e3c5f9df1907a18100606d1b5dcb0e6dd74cad18a54447d8dd19fd",
-        "word_count": 8582,
+        "sha256": "8caffe79b7626eb3b671d37074f73e1a483da5a8c67fede2578eebe1c170875c",
+        "word_count": 8778,
         "verified_count": 1
       }
     },
@@ -926,8 +926,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "541575aca5d14a059a5fae6822c8e275a9b394f92d29aab7638fbb17417b1388",
-        "word_count": 3828,
+        "sha256": "c44e58b3b2024a91b62037fa7f248a409ede8e0121247e5b3cbbb1af87d7aadf",
+        "word_count": 3878,
         "verified_count": 1
       }
     },
@@ -1778,13 +1778,13 @@
       ],
       "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-25T20:00:00Z",
+      "timestamp": "2026-09-28T21:11:47Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e5f258ea76da3f12facf78dee79ff105e38545e3b42a244eacba60959091dc22",
-        "word_count": 4268,
+        "sha256": "4f779e8e6af60e92ed6699e1cdc02bef7ceb0bd8cf9227871146e2e8239c1acb",
+        "word_count": 4640,
         "verified_count": 1
       }
     },
@@ -13632,7 +13632,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 95,
+        "line_number": 97,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },
@@ -19870,7 +19870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 370,
+        "line_number": 402,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -19884,7 +19884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 433,
+        "line_number": 465,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

@@ -56,6 +56,7 @@ from ge_api.schemas import (
     RunGroupProgressRead,
     RunGroupQuotaPacedRead,
     RunGroupRead,
+    RunGroupStockoutRead,
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
     RunGroupTargetRead,
@@ -68,6 +69,7 @@ from ge_api.services.sandbox_stage import (
     run_group_phase_stage,
 )
 from ge_api.services.visibility import visible_to
+from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
     BenchmarkIdentity,
@@ -1367,16 +1369,20 @@ async def _run_group_reads(
     judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
         session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
     )
-    quota_paced_rows = await session.execute(
-        sa.select(
-            RunGroupPlacementDecision.group_id,
-            RunGroupPlacementDecision.quota_paced_metric,
-            RunGroupPlacementDecision.quota_paced_headroom,
-            RunGroupPlacementDecision.quota_paced_limit,
-            RunGroupPlacementDecision.quota_paced_wave_size,
-            RunGroupPlacementDecision.quota_paced_group_size,
-        ).where(RunGroupPlacementDecision.group_id.in_(group_ids))
-    )
+    quota_paced_rows = (
+        await session.execute(
+            sa.select(
+                RunGroupPlacementDecision.group_id,
+                RunGroupPlacementDecision.quota_paced_metric,
+                RunGroupPlacementDecision.quota_paced_headroom,
+                RunGroupPlacementDecision.quota_paced_limit,
+                RunGroupPlacementDecision.quota_paced_wave_size,
+                RunGroupPlacementDecision.quota_paced_group_size,
+                RunGroupPlacementDecision.region,
+                RunGroupPlacementDecision.machine_type,
+            ).where(RunGroupPlacementDecision.group_id.in_(group_ids))
+        )
+    ).all()
     quota_paced_by_group: dict[UUID, dict[str, Any] | None] = {
         group_id: (
             None
@@ -1389,10 +1395,14 @@ async def _run_group_reads(
                 "group_size": group_size,
             }
         )
-        for group_id, metric, headroom, limit, wave_size, group_size in (
+        for group_id, metric, headroom, limit, wave_size, group_size, _, _ in (
             quota_paced_rows
         )
     }
+    stockout_by_group = await _stockouts_by_group(
+        session,
+        {row.group_id: (row.region, row.machine_type) for row in quota_paced_rows},
+    )
     children = await session.execute(
         sa.select(
             current_jobs.c.group_id,
@@ -1688,6 +1698,7 @@ async def _run_group_reads(
                 else []
             ),
             quota_paced=_quota_paced(group, quota_paced_by_group.get(group.group_id)),
+            stockout=stockout_by_group.get(group.group_id),
         )
         for group in groups
     ]
@@ -1794,6 +1805,31 @@ def _quota_console_url(project_id: str | None, metric: str) -> str | None:
         "https://console.cloud.google.com/iam-admin/quotas"
         f"?project={project_id}&metric=compute.googleapis.com%2F{metric}"
     )
+
+
+async def _stockouts_by_group(
+    session: AsyncSession, decided: dict[UUID, tuple[str, str | None]]
+) -> dict[UUID, RunGroupStockoutRead]:
+    """Recent marks in each decision's region for its shape, reported as observed;
+    the API has no placement settings, so it never judges the region full."""
+    if not decided:
+        return {}
+    marks = await recent_zone_stockouts(session)
+    out: dict[UUID, RunGroupStockoutRead] = {}
+    for group_id, (region, machine_type) in decided.items():
+        found = [
+            (zone, at)
+            for (zone, shape), at in marks.items()
+            if shape == machine_type and zone.startswith(f"{region}-")
+        ]
+        if machine_type is not None and found:
+            out[group_id] = RunGroupStockoutRead(
+                machine_type=machine_type,
+                region=region,
+                zones=sorted(zone for zone, _ in found),
+                last_seen_at=max(at for _, at in found),
+            )
+    return out
 
 
 def _quota_paced(

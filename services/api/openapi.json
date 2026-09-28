@@ -10717,6 +10717,16 @@
             "title": "Selected Task Count",
             "type": "integer"
           },
+          "stockout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupStockoutRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "submitted_by": {
             "title": "Submitted By",
             "type": "string"
@@ -10795,6 +10805,39 @@
           "recovered_job_ids"
         ],
         "title": "RunGroupResultRecoveryRead",
+        "type": "object"
+      },
+      "RunGroupStockoutRead": {
+        "description": "Recent reservation inserts in the decided region found no stock for the\ndecided shape; placement ranks those zones last while the marks are recent.",
+        "properties": {
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "machine_type": {
+            "title": "Machine Type",
+            "type": "string"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "zones": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "machine_type",
+          "region",
+          "zones",
+          "last_seen_at"
+        ],
+        "title": "RunGroupStockoutRead",
         "type": "object"
       },
       "RunGroupSubmitRequest": {

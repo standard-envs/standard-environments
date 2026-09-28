@@ -1849,6 +1849,7 @@ describe("BenchmarkDetail runs tab", () => {
           costUsd: null,
           harborAggregates: [],
           quotaPaced: null,
+          stockout: null,
         },
       ],
       total: 1,
