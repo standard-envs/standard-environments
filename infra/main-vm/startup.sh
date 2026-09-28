@@ -14,7 +14,7 @@ metadata() {
 }
 secret() { gcloud secrets versions access latest --secret="$1"; }
 
-if ! command -v docker >/dev/null || ! command -v jq >/dev/null; then
+if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
     -o /etc/apt/keyrings/docker.asc
@@ -24,8 +24,38 @@ if ! command -v docker >/dev/null || ! command -v jq >/dev/null; then
   # Docker's repo floats; each pin was at least 14 days old when chosen.
   apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
     docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
-    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
 fi
+
+# web (uid 1000) shares the host network: it gets DNS from the metadata server but
+# never its token, and the table loads before docker restarts any container.
+install -d -m 0700 /etc/ge
+cat >/etc/ge/web-egress.nft <<'NFT'
+table inet ge_web_egress
+delete table inet ge_web_egress
+table inet ge_web_egress {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid 1000 ip daddr 169.254.169.254 tcp dport != 53 reject with tcp reset
+  }
+}
+NFT
+cat >/etc/systemd/system/ge-web-egress.service <<'UNIT'
+[Unit]
+Description=No metadata token for the web container
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/ge/web-egress.nft
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable ge-web-egress
+systemctl restart ge-web-egress
 
 # Cloudflare's own release package, pinned like the image's cloud-sql-proxy (KTD8).
 if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then

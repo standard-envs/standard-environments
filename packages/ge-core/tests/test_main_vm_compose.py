@@ -53,13 +53,19 @@ def test_every_container_logs_to_cloud_logging_by_service() -> None:
         }, name
 
 
+# Debian stable's own packages, unpinned like nftables on the Temporal server.
+DEBIAN_PACKAGES = {"jq", "nftables"}
+
+
 def test_startup_installs_docker_packages_at_pinned_versions() -> None:
     """PR 525 review: Docker's apt repo floats, so a fresh VM pins each package."""
     text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text().replace("\\\n", " ")
     install = re.search(r"apt-get install -y --no-install-recommends (.+)", text)
     assert install, "startup.sh no longer installs Docker with apt"
     packages = dict(
-        word.partition("=")[::2] for word in install.group(1).split() if word != "jq"
+        word.partition("=")[::2]
+        for word in install.group(1).split()
+        if word not in DEBIAN_PACKAGES
     )
     assert set(packages) == {
         "docker-ce",
@@ -68,3 +74,37 @@ def test_startup_installs_docker_packages_at_pinned_versions() -> None:
         "docker-compose-plugin",
     }
     assert all(version.endswith("~debian.12~bookworm") for version in packages.values())
+
+
+def _startup_heredoc(path: str) -> str:
+    text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    match = re.search(
+        rf"cat >{re.escape(path)} <<'(\w+)'\n(.*?)\n\1\n", text, re.DOTALL
+    )
+    assert match, f"startup.sh no longer writes {path}"
+    return match.group(2)
+
+
+def test_the_public_web_container_cannot_fetch_the_vm_token() -> None:
+    """PR 525 review: web shares the host network, so without this any code running
+    in it could take the runtime account's token from metadata and read the vault."""
+    web = _services()["web"]
+    uid = web["user"].split(":")[0]
+    assert web["cap_drop"] == ["ALL"]
+    assert web["security_opt"] == ["no-new-privileges:true"]
+
+    ruleset = _startup_heredoc("/etc/ge/web-egress.nft")
+    assert (
+        f"meta skuid {uid} ip daddr 169.254.169.254 "
+        "tcp dport != 53 reject with tcp reset" in ruleset
+    )
+    unit = _startup_heredoc("/etc/systemd/system/ge-web-egress.service")
+    assert "Before=docker.service" in unit
+    assert "ExecStart=/usr/sbin/nft -f /etc/ge/web-egress.nft" in unit
+
+
+def test_only_web_runs_as_the_blocked_uid() -> None:
+    web_uid = _services()["web"]["user"].split(":")[0]
+    for name, service in _services().items():
+        if name != "web":
+            assert str(service.get("user", "65532")).split(":")[0] != web_uid, name

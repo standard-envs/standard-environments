@@ -70,6 +70,10 @@ services:
   web:
     image: ${GE_WEB_IMAGE:?set in deploy.env}
     network_mode: host
+    # The uid startup.sh's web-egress table denies the metadata token; no way to change it.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     logging: *logging
     env_file: /etc/ge/web.env

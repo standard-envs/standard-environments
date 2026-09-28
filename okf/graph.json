@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T21:19:31.751990+00:00",
+    "extracted_at": "2026-09-28T21:39:49.916729+00:00",
     "root_path": ".",
     "node_count": 421,
     "edge_count": 998,
@@ -1674,8 +1674,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e24d1f2bc3f7a298f2428b26d2a2380b396656212bb47ae4fc4296a3177695a",
-        "word_count": 1332,
+        "sha256": "f29ce9d414acf847ca68cdaedaf8f1aa22f6e349fcc4032933f7f393927655f8",
+        "word_count": 1374,
         "verified_count": 1
       }
     },
@@ -19517,7 +19517,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 90,
+        "line_number": 91,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19531,7 +19531,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 170,
+        "line_number": 171,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
