@@ -12,6 +12,7 @@ import secrets as _secrets
 from collections.abc import AsyncIterator
 from typing import Any
 
+import google_crc32c
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -57,17 +58,15 @@ class KmsSecretStore:
         message = f"KMS {verb} on {self._key}: {error.get('message', 'no detail')}"
         if response.status_code == 403:
             raise PermissionError(message)
-        # Only a refused authentication tag means "not this reference's ciphertext";
-        # a malformed request, a disabled key version or an outage must fail closed.
-        if (
-            verb == "decrypt"
-            and error.get("status") == "INVALID_ARGUMENT"
-            and str(error.get("message", "")).startswith("Decryption failed")
-        ):
-            raise ValueError(message)
+        # Every other failure, a key wrapped for another reference included, fails
+        # closed: a masking path must never read a live secret as absent.
         raise RuntimeError(message)
 
     # -- put -------------------------------------------------------------
+
+    @staticmethod
+    def _crc(data: bytes) -> str:
+        return str(google_crc32c.value(data))
 
     def reference_for(self, scope: str) -> str:
         if not scope:
@@ -86,9 +85,20 @@ class KmsSecretStore:
             "encrypt",
             {
                 "plaintext": base64.b64encode(data_key).decode(),
+                "plaintextCrc32c": self._crc(data_key),
                 "additionalAuthenticatedData": base64.b64encode(ref.encode()).decode(),
+                "additionalAuthenticatedDataCrc32c": self._crc(ref.encode()),
             },
         )
+        # Google's integrity contract: a wrapped key corrupted in transit is never
+        # stored, since it would make the secret unrecoverable.
+        if not (
+            wrapped.get("verifiedPlaintextCrc32c") is True
+            and wrapped.get("verifiedAdditionalAuthenticatedDataCrc32c") is True
+            and wrapped.get("ciphertextCrc32c")
+            == self._crc(base64.b64decode(wrapped["ciphertext"]))
+        ):
+            raise RuntimeError(f"KMS encrypt for {ref} failed its CRC32C checks")
         envelope = {
             "key_version": wrapped["name"],
             "wrapped_key": wrapped["ciphertext"],
@@ -110,22 +120,23 @@ class KmsSecretStore:
             envelope = json.loads(await self._objects.read(_PREFIX + hexname))
         except NamedObjectMissing:
             raise SecretNotFound(ref) from None
+        opened = await asyncio.to_thread(
+            self._call,
+            "decrypt",
+            {
+                "ciphertext": envelope["wrapped_key"],
+                "ciphertextCrc32c": self._crc(
+                    base64.b64decode(envelope["wrapped_key"])
+                ),
+                "additionalAuthenticatedData": base64.b64encode(ref.encode()).decode(),
+                "additionalAuthenticatedDataCrc32c": self._crc(ref.encode()),
+            },
+        )
+        data_key = base64.b64decode(opened["plaintext"])
+        if opened.get("plaintextCrc32c") != self._crc(data_key):
+            raise RuntimeError(f"KMS decrypt for {ref} failed its CRC32C check")
         try:
-            opened = await asyncio.to_thread(
-                self._call,
-                "decrypt",
-                {
-                    "ciphertext": envelope["wrapped_key"],
-                    "additionalAuthenticatedData": base64.b64encode(
-                        ref.encode()
-                    ).decode(),
-                },
-            )
-        except ValueError:
-            # A data key wrapped for another reference's name: refused, never returned.
-            raise SecretNotFound(ref) from None
-        try:
-            plaintext = AESGCM(base64.b64decode(opened["plaintext"])).decrypt(
+            plaintext = AESGCM(data_key).decrypt(
                 base64.b64decode(envelope["nonce"]),
                 base64.b64decode(envelope["ciphertext"]),
                 ref.encode(),

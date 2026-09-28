@@ -115,6 +115,13 @@ def read_manifest(directory: Path) -> tuple[CodeWheel, ...]:
     """The wheels a deployed image carries, each checked against its digest."""
     try:
         rows = json.loads((directory / MANIFEST_NAME).read_text())["wheels"]
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict)
+            and isinstance(row.get("filename"), str)
+            and isinstance(row.get("digest"), str)
+            for row in rows
+        ):
+            raise ValueError("wheels must be a list of {filename, digest} strings")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CodeBundleUnavailable(
             f"GE_RUNNER__CODE_WHEELS_DIR={directory} has no readable manifest: {exc}"

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import google_crc32c
 import pytest
 
 from ge_core.adapters.kms_secrets import KmsSecretStore
@@ -21,6 +22,10 @@ FIXTURE = json.loads(
     ).read_text()
 )
 KEY = "projects/p/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault"
+
+
+def _crc(data: bytes) -> str:
+    return str(google_crc32c.value(data))
 
 
 class _Response:
@@ -72,9 +77,17 @@ class FakeKms:
                         }
                     },
                 )
-            body = dict(FIXTURE["encrypt"]["body"])
-            token = base64.b64encode(f"ct-{len(self._sealed)}".encode()).decode()
+            body = dict(FIXTURE["encrypt_with_crc"]["body"])
+            raw = f"ct-{len(self._sealed)}".encode()
+            token = base64.b64encode(raw).decode()
             body["ciphertext"] = token
+            body["ciphertextCrc32c"] = _crc(raw)
+            body["verifiedPlaintextCrc32c"] = json.get("plaintextCrc32c") == _crc(
+                base64.b64decode(json["plaintext"])
+            )
+            body["verifiedAdditionalAuthenticatedDataCrc32c"] = json.get(
+                "additionalAuthenticatedDataCrc32c"
+            ) == _crc(base64.b64decode(json["additionalAuthenticatedData"]))
             self._sealed[token] = (
                 base64.b64decode(json["plaintext"]),
                 json["additionalAuthenticatedData"],
@@ -83,8 +96,9 @@ class FakeKms:
         plaintext, aad = self._sealed.get(json["ciphertext"], (b"", ""))
         if aad != json["additionalAuthenticatedData"]:
             return _Response(400, FIXTURE["decrypt_wrong_aad"]["body"])
-        body = dict(FIXTURE["decrypt"]["body"])
+        body = dict(FIXTURE["decrypt_with_crc"]["body"])
         body["plaintext"] = base64.b64encode(plaintext).decode()
+        body["plaintextCrc32c"] = _crc(plaintext)
         return _Response(200, body)
 
 
@@ -145,7 +159,8 @@ async def test_ciphertext_moved_to_another_name_does_not_decrypt(
         f"secrets/{'f' * 32}", await objects.read(f"secrets/{ref.removeprefix('kms:')}")
     )
 
-    with pytest.raises(SecretNotFound):
+    # Fails closed: a masking path must never read a live secret as absent.
+    with pytest.raises(RuntimeError):
         await store.get(other)
 
 
@@ -177,6 +192,16 @@ def test_the_kms_backend_requires_its_key_and_bucket() -> None:
 
     with pytest.raises(ValidationError, match="vault_bucket"):
         SecretsSettings(backend="kms", kms_key=KEY)
+
+
+def test_a_malformed_kms_key_is_refused_at_settings_time() -> None:
+    """Not an IndexError later, deep inside the factory."""
+    from pydantic import ValidationError
+
+    from ge_core.config import SecretsSettings
+
+    with pytest.raises(ValidationError, match="cryptoKeys"):
+        SecretsSettings(backend="kms", kms_key="ge-dev-vault", vault_bucket="b")
 
 
 class _NotJson(_Response):
@@ -291,4 +316,39 @@ async def test_a_tampered_body_is_an_error_never_a_missing_secret(
     await objects.write(name, json.dumps(envelope).encode())
 
     with pytest.raises(RuntimeError, match="authentication"):
+        await store.get(ref)
+
+
+class _CorruptingKms(FakeKms):
+    """Answers 200 but with bytes that do not match their CRC32C."""
+
+    def __init__(self, verb: str) -> None:
+        super().__init__()
+        self._verb = verb
+
+    def post(self, url: str, json: dict[str, Any], timeout: float) -> _Response:
+        response = super().post(url, json, timeout)
+        if url.endswith(f":{self._verb}") and response.status_code == 200:
+            body = dict(response._body)
+            field = "ciphertextCrc32c" if self._verb == "encrypt" else "plaintextCrc32c"
+            body[field] = str(int(body[field]) ^ 1)
+            return _Response(200, body)
+        return response
+
+
+async def test_a_corrupted_encrypt_response_is_never_stored(tmp_path: Path) -> None:
+    store, objects = _store(tmp_path, _CorruptingKms("encrypt"))
+
+    with pytest.raises(RuntimeError, match="CRC32C"):
+        await store.put("sk-live-secret")
+
+    assert [name async for name in objects.names("secrets/")] == []
+
+
+async def test_a_corrupted_decrypt_response_is_an_error(tmp_path: Path) -> None:
+    kms = _CorruptingKms("decrypt")
+    store, _ = _store(tmp_path, kms)
+    ref = await store.put("sk-live-secret")
+
+    with pytest.raises(RuntimeError, match="CRC32C"):
         await store.get(ref)

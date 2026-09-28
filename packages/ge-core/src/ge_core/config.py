@@ -613,6 +613,9 @@ class RelaySettings(BaseModel):
         return self.public_host is not None
 
 
+_KMS_KEY = re.compile(r"projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+")
+
+
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
     #: Ask the provider whether a credential still works before a run spends a VM.
@@ -648,6 +651,12 @@ class SecretsSettings(BaseModel):
         ):
             raise ValueError(
                 "the kms secrets backend requires kms_key and vault_bucket"
+            )
+        if self.backend is SecretsBackend.KMS and not _KMS_KEY.fullmatch(
+            self.kms_key or ""
+        ):
+            raise ValueError(
+                "kms_key must be projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>"
             )
         return self
 

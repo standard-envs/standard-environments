@@ -230,3 +230,20 @@ def test_a_missing_prebuilt_directory_names_the_setting(
             runner_code.process_wheels()
     finally:
         runner_code.process_wheels.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    ['{"wheels": {"a": 1}}', '{"wheels": [{"filename": "a.whl"}]}', '{"wheels": [3]}'],
+    ids=["not-a-list", "row-without-digest", "row-not-an-object"],
+)
+def test_a_malformed_manifest_is_unavailable_code_not_a_crash(
+    tmp_path: Path, manifest: str
+) -> None:
+    """The worker logs unavailable code and keeps starting; any other error stops it."""
+    from ge_core import runner_code
+
+    (tmp_path / runner_code.MANIFEST_NAME).write_text(manifest)
+
+    with pytest.raises(runner_code.CodeBundleUnavailable, match="manifest"):
+        runner_code.read_manifest(tmp_path)
