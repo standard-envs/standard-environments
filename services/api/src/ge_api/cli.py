@@ -196,6 +196,7 @@ from ge_api.services.ingest import (
     ingest_dataset,
     ingest_job,
 )
+from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
@@ -622,6 +623,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Remove a job's folder once its shipped digest is verified, "
         "instead of uploading unshipped ones.",
+    )
+
+    retag = sub.add_parser(
+        "retag-deployment",
+        help="Move every job row one stack owns to another (cutover; stop both first).",
+    )
+    retag.add_argument("--from", dest="source", required=True)
+    retag.add_argument("--to", dest="target", required=True)
+    retag.add_argument(
+        "--dry-run", action="store_true", help="Count the rows, change nothing."
     )
 
     content_store_sweep = sub.add_parser(
@@ -3555,6 +3566,24 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failed_job_ids else 0
 
 
+async def _run_retag_deployment(args: argparse.Namespace) -> int:
+    """KTD13: hand a stopped stack's job rows to the stack replacing it."""
+    try:
+        async with session_scope() as session:
+            report = await retag_job_deployment(
+                session, source=args.source, target=args.target, dry_run=args.dry_run
+            )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    verb = "would move" if args.dry_run else "moved"
+    print(
+        f"deployment {args.source} -> {args.target}: {verb} rows={report.rows} "
+        f"active={report.active}"
+    )
+    return 0
+
+
 async def _run_content_store_sweep(args: argparse.Namespace) -> int:
     """459: report or reclaim purged runs' trees in every configured store."""
     if args.limit is not None and args.limit <= 0:
@@ -4480,6 +4509,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_docker_output_backfill(args)
         if args.command == "content-store-sweep":
             return await _run_content_store_sweep(args)
+        if args.command == "retag-deployment":
+            return await _run_retag_deployment(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":

@@ -1164,6 +1164,40 @@ async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
     assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
 
 
+async def test_automatic_retry_sweep_evaluates_only_its_own_deployments_sources(
+    client, session, users
+) -> None:
+    """KTD13: a stack sharing the database never retries another stack's job."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-deployment")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 2, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.deployment = "prod"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    elsewhere = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10, deployment="local-djb"
+    )
+    own = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10, deployment="prod"
+    )
+
+    assert elsewhere.evaluated == 0
+    assert (own.evaluated, own.created) == (1, 1)
+
+
 async def test_automatic_retry_of_a_child_that_died_while_held_keeps_the_hold(
     client, session, users
 ) -> None:
@@ -7624,8 +7658,13 @@ async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
             .where(RunGroupJob.group_id == group_id)
         )
     )
+    from types import SimpleNamespace
+
+    from ge_core.config import Settings
+
     service = object.__new__(JobService)
     service._settings = WorkerSettings(kinds=["harbor_run"])
+    service._services = SimpleNamespace(settings=Settings())
     # Each job's workflow marks it waiting for capacity before admission.
     from ge_worker.testing import make_admissible
 

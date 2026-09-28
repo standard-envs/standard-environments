@@ -32,6 +32,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.job_env_sql import render_exact_selector_check
+from ge_core.config import get_settings
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
@@ -208,6 +209,10 @@ class JobProviderPhase(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="provider_phases")
 
 
+def _current_deployment() -> str:
+    return get_settings().deployment
+
+
 class JobSubmission(Base):
     """One job we accepted, from queue to completion."""
 
@@ -271,6 +276,7 @@ class JobSubmission(Base):
         # The dispatcher's start pass: live rows that have no workflow yet.
         sa.Index(
             "ix_job_submissions_needs_workflow",
+            "deployment",
             "submitted_at",
             postgresql_where=sa.text(
                 "orchestration = 'temporal' AND workflow_run_id IS NULL "
@@ -342,6 +348,10 @@ class JobSubmission(Base):
     #: `external` rows record runs we did not launch; no workflow adopts them.
     orchestration: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="temporal", server_default="temporal"
+    )
+    #: The stack whose dispatcher and sweeps own this row (`Settings.deployment`).
+    deployment: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default=_current_deployment, server_default="local"
     )
     #: The `job-<job_id>` run driving this row; NULL means it needs one started.
     workflow_run_id: Mapped[str | None] = mapped_column(sa.Text)

@@ -289,6 +289,7 @@ def make_service(
     secrets=None,
     storage=None,
     trial_watcher=None,
+    deployment_name=None,
 ) -> JobService:
     """A `JobService` bound to the test session.
 
@@ -297,7 +298,9 @@ def make_service(
     """
     from ge_core.adapters.factory import build_services
 
-    real = build_services(Settings(gcpbatch=GcpBatchSettings()))
+    real = build_services(
+        Settings(gcpbatch=GcpBatchSettings(), deployment_name=deployment_name)
+    )
     # `replace` rather than a field-by-field `Services(...)`: the container gains
     # ports over time, and a literal constructor here goes red the day someone
     # adds one, for reasons that have nothing to do with durability.
@@ -3246,8 +3249,11 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
         gateway_route_lifecycle,
         image_liveness,
         source_job_ids=None,
+        deployment=None,
     ):
-        calls.append((session_arg, now, limit, gateway_route_lifecycle, image_liveness))
+        calls.append(
+            (session_arg, now, limit, gateway_route_lifecycle, image_liveness, deployment)
+        )
         return SimpleNamespace(evaluated=2, created=1, exhausted=1, refused=0)
 
     monkeypatch.setattr(
@@ -3268,6 +3274,7 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     # The liveness checker is threaded to the scheduler (PR 230); None here only
     # because GE_API_IMAGE_LIVENESS_CHECK is off in tests.
     assert calls[0][4] is None
+    assert calls[0][5] == service.deployment
 
 
 async def test_finish_evaluates_only_its_own_failed_source(

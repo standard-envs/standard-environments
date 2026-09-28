@@ -7182,6 +7182,33 @@ async def test_submit_task_job_holds_a_pending_image_publish(
     assert job.wait_reason == "image_publish"
 
 
+async def test_a_submitted_job_is_stamped_with_this_stacks_deployment(
+    api_app, session, task, monkeypatch
+) -> None:
+    """KTD13: the stack that accepted a job owns it; its dispatcher is the one
+    that starts it, whichever stacks share the database."""
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv("GE_DEPLOYMENT_NAME", "local-djb")
+    get_settings.cache_clear()
+
+    job = await submit_task_job(
+        session,
+        task,
+        meter=api_app.state.services.meter,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await session.flush()
+
+    stored = await session.scalar(
+        sa.select(JobSubmission.deployment).where(JobSubmission.job_id == job.job_id)
+    )
+    assert stored == "local-djb"
+
+
 async def test_submit_task_job_without_a_pending_publish_is_not_held(
     api_app, session, task, tmp_path
 ) -> None:

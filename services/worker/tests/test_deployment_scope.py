@@ -1,0 +1,203 @@
+"""Two stacks on one database each act only on their own job rows (KTD13).
+
+The owner's localhost may share the production database; its dispatcher, sweeps
+and host-lane admission must never touch a `prod` row, and the reverse."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import sqlalchemy as sa
+from temporalio.service import RPCError, RPCStatusCode
+from temporalio.testing import ActivityEnvironment
+from test_durability import FakeRunner, make_service
+
+from ge_api.db.tables import JobSubmission
+from ge_core.config import TemporalSettings
+from ge_core.ports.runner import RunStatus
+from ge_worker import store
+from ge_worker.activities import JobActivities
+from ge_worker.settings import WorkerSettings
+from ge_worker.testing import bind_all, make_admissible, run_id_for
+
+HOST_QUEUE = "ge-runs-local-test"
+LOCAL = "local-djb"
+
+
+class RecordingClient:
+    """Records starts and signals; every workflow it is asked about is gone."""
+
+    def __init__(self) -> None:
+        self.started: list[str] = []
+        self.signalled: list[str] = []
+
+    async def start_workflow(self, _workflow: str, _arg: object, **kwargs: object):
+        self.started.append(str(kwargs["id"]))
+
+    def get_workflow_handle(self, workflow_id: str) -> _Handle:
+        return _Handle(self, workflow_id)
+
+
+class _Handle:
+    def __init__(self, client: RecordingClient, workflow_id: str) -> None:
+        self._client = client
+        self._id = workflow_id
+
+    async def signal(self, _name: str) -> None:
+        self._client.signalled.append(self._id)
+
+    async def describe(self) -> None:
+        raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+
+
+async def _two_rows(session, service) -> tuple[JobSubmission, JobSubmission]:
+    """One row this service's deployment owns and one `prod` row, both unowned."""
+    mine = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    theirs = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    mine.deployment = LOCAL
+    theirs.deployment = "prod"
+    await session.commit()
+    return mine, theirs
+
+
+def _activities(service, client: RecordingClient) -> JobActivities:
+    return JobActivities(service, client, TemporalSettings(), host_queue=HOST_QUEUE)  # type: ignore[arg-type]
+
+
+async def test_the_start_pass_starts_only_this_deployments_rows(session, users) -> None:
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    mine, _theirs = await _two_rows(session, service)
+    client = RecordingClient()
+
+    started = await ActivityEnvironment().run(
+        _activities(service, client).start_workflows
+    )
+
+    assert started == 1
+    assert client.started == [f"job-{mine.job_id}"]
+
+
+async def test_orphan_reconcile_never_releases_another_deployments_row(
+    session, users
+) -> None:
+    """A local Temporal server has never heard of a hosted workflow; an unscoped
+    sweep would clear every hosted owner and the hosted dispatcher restarts them."""
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    mine, theirs = await _two_rows(session, service)
+    for row in (mine, theirs):
+        row.workflow_run_id = run_id_for(row.job_id)
+    await session.commit()
+
+    released = await _activities(service, RecordingClient()).reconcile_orphans()
+
+    await session.refresh(mine)
+    await session.refresh(theirs)
+    assert released == 1
+    assert mine.workflow_run_id is None
+    assert theirs.workflow_run_id == run_id_for(theirs.job_id)
+
+
+async def test_cancellations_are_delivered_only_to_this_deployments_rows(
+    session, users
+) -> None:
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    mine, theirs = await _two_rows(session, service)
+    now = datetime.now(UTC)
+    for row in (mine, theirs):
+        row.workflow_run_id = run_id_for(row.job_id)
+        row.cancel_requested_at = now
+    await session.commit()
+    client = RecordingClient()
+
+    woken = await ActivityEnvironment().run(
+        _activities(service, client).deliver_cancellations
+    )
+
+    assert woken == 1
+    assert client.signalled == [f"job-{mine.job_id}"]
+
+
+async def test_admission_claims_only_this_deployments_waiting_rows(
+    session, users
+) -> None:
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    mine, theirs = await _two_rows(session, service)
+    await make_admissible(session)
+    await session.commit()
+
+    admitted = await service.admit()
+
+    assert admitted == [mine.job_id]
+    await session.refresh(theirs)
+    assert theirs.status is RunStatus.PENDING
+
+
+async def test_host_lane_capacity_counts_only_this_deployments_running_rows(
+    session, users
+) -> None:
+    """A `prod` docker row running elsewhere holds none of this stack's slots."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        WorkerSettings(max_running_jobs=1),
+        deployment_name=LOCAL,
+    )
+    mine, theirs = await _two_rows(session, service)
+    theirs.status = RunStatus.RUNNING
+    theirs.workflow_run_id = run_id_for(theirs.job_id)
+    await make_admissible(session)
+    await session.commit()
+
+    assert await service.admit() == [mine.job_id]
+
+
+async def test_the_vm_count_stays_global_while_the_host_count_is_scoped(
+    session, users
+) -> None:
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    mine, theirs = await _two_rows(session, service)
+    for row in (mine, theirs):
+        row.status = RunStatus.RUNNING
+        row.environment = "gcpbatch"
+    await session.commit()
+
+    assert await store.running_count(session, environments=["gcpbatch"]) == 2
+    assert (
+        await store.running_count(session, environments=["gcpbatch"], deployment=LOCAL)
+        == 1
+    )
+
+
+async def test_the_test_driver_binds_only_what_the_start_pass_would(
+    session, users
+) -> None:
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    mine, _theirs = await _two_rows(session, service)
+
+    assert list(await bind_all(service)) == [mine.job_id]
+
+
+async def test_a_row_written_without_a_deployment_takes_the_stack_default(
+    session, users
+) -> None:
+    job = await make_service(session, FakeRunner(), WorkerSettings()).submit(
+        session, {"jobs": []}, submitted_by="dev-contributor"
+    )
+    await session.commit()
+
+    stored = await session.scalar(
+        sa.select(JobSubmission.deployment).where(JobSubmission.job_id == job.job_id)
+    )
+    assert stored == "local"

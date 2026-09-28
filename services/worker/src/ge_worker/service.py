@@ -879,6 +879,7 @@ class JobService:
             sa.select(JobSubmission)
             .join(JobGatewayRoute)
             .where(
+                JobSubmission.deployment == self.deployment,
                 JobGatewayRoute.released_at.is_(None),
                 JobSubmission.status.in_(
                     (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
@@ -3718,6 +3719,7 @@ class JobService:
             claim_kinds=self._settings.kinds,
             claim_environments=self._served_environments(),
             skip_job_ids=skipped,
+            deployment=self.deployment,
         )
 
     async def _joint_admission(
@@ -3726,7 +3728,9 @@ class JobService:
         """Studio lanes and group caps allocated together (433): a job the group
         blocks is left out of Studio's pass, so its lane goes to the next job."""
         runner_cap = self._services.settings.runner.n_concurrent_trials
-        cap_alone = await run_group_concurrency_for_tick(session, runner_cap=runner_cap)
+        cap_alone = await run_group_concurrency_for_tick(
+            session, runner_cap=runner_cap, deployment=self.deployment
+        )
         # A cap RUNNING trials already fill blocks a job whatever else happens,
         # so skip those up front instead of one per pass (433 Codex P1).
         skipped: set[UUID] = set(cap_alone.cap_full_job_ids)
@@ -3735,7 +3739,10 @@ class JobService:
         for _passes in range(await self._joint_admission_bound(session)):
             studio = await self._studio_pass(session, skipped, loads=False)
             group = await run_group_concurrency_for_tick(
-                session, runner_cap=runner_cap, studio=studio
+                session,
+                runner_cap=runner_cap,
+                studio=studio,
+                deployment=self.deployment,
             )
             newly = {
                 job_id for job_id in group.blocked_job_ids if job_id not in skipped
@@ -3753,7 +3760,7 @@ class JobService:
             studio.blocked_job_ids.append(job_id)
             studio.wait_reasons[job_id] = "waiting for its run group's concurrency cap"
         group = await run_group_concurrency_for_tick(
-            session, runner_cap=runner_cap, studio=studio
+            session, runner_cap=runner_cap, studio=studio, deployment=self.deployment
         )
         return (
             studio,
@@ -3817,7 +3824,7 @@ class JobService:
             .outerjoin(running, running.c.group_id == membership.c.group_id)
             .where(
                 JobSubmission.environment == RunnerEnvironment.AWSBATCH.value,
-                *store.claim_readiness_conditions(datetime.now(UTC)),
+                *store.claim_readiness_conditions(datetime.now(UTC), self.deployment),
                 JobSubmission.kind.in_(self._settings.kinds),
             )
             .subquery()
@@ -3940,6 +3947,11 @@ class JobService:
     @property
     def heartbeat_seconds(self) -> float:
         return self._settings.activity_heartbeat_seconds
+
+    @property
+    def deployment(self) -> str:
+        """The stack whose job rows this worker's dispatcher and sweeps own."""
+        return self._services.settings.deployment
 
     @property
     def allowed_lanes(self) -> frozenset[str] | None:
@@ -4201,6 +4213,7 @@ class JobService:
                 session,
                 watcher=self._trial_watcher,
                 retry_in_seconds=self._settings.retry_backoff_seconds,
+                deployment=self.deployment,
             )
             await session.commit()
             return recovered
@@ -4232,6 +4245,7 @@ class JobService:
                 get_api_settings(), self._services.settings
             ),
             source_job_ids=source_job_ids,
+            deployment=self.deployment,
         )
         if result.evaluated:
             logger.info(
@@ -4289,8 +4303,13 @@ class JobService:
                 )
                 # Local and remote lanes have separate caps (121): a Batch job
                 # holds its slot for the VM's lifetime and never uses docker.
+                # Host lanes are this stack's own machine; the VM ceiling below
+                # is one GCP quota, so it counts every deployment's rows.
                 running_local = await store.running_count(
-                    session, kinds=self._settings.kinds, environments=[local]
+                    session,
+                    kinds=self._settings.kinds,
+                    environments=[local],
+                    deployment=self.deployment,
                 )
                 cap_local = max(0, self._settings.max_running_jobs - running_local)
                 local_kinds = (
@@ -4345,6 +4364,7 @@ class JobService:
                             kinds=local_kinds,
                             environments=[local],
                             exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
                         )
                         if claimed is not None:
                             cap_local -= 1
@@ -4354,6 +4374,7 @@ class JobService:
                             kinds=claim_kinds,
                             environments=remote,
                             exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
                         )
                         if claimed is not None:
                             cap_remote -= 1
@@ -4391,6 +4412,7 @@ class JobService:
                             kinds=claim_kinds,
                             environments=[RunnerEnvironment.AWSBATCH.value],
                             job_ids=eligible_aws,
+                            deployment=self.deployment,
                         )
                         if claimed is None:
                             break

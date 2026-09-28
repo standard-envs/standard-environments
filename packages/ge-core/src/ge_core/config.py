@@ -646,6 +646,9 @@ class Settings(BaseSettings):
     )
 
     environment_name: str = "local"  # "local" | "staging" | "prod", for logging
+    #: Which job rows this stack's dispatcher and sweeps own; unset is
+    #: `environment_name`. Two stacks sharing one database need different names.
+    deployment_name: str | None = Field(default=None, min_length=1)
     data_dir: Path = Field(default_factory=_default_data_dir)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     identity: IdentitySettings = Field(default_factory=IdentitySettings)
@@ -734,6 +737,11 @@ class Settings(BaseSettings):
     def is_local_environment(self) -> bool:
         """The laptop stack, where every identity is a dev fixture of the owner's."""
         return self.environment_name.casefold() == "local"
+
+    @property
+    def deployment(self) -> str:
+        """The name stamped on this stack's job rows (`job_submissions.deployment`)."""
+        return self.deployment_name or self.environment_name
 
     @property
     def secrets_root(self) -> Path:

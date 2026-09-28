@@ -187,8 +187,10 @@ class JobActivities:
     @boundary
     async def start_workflows(self) -> int:
         """Start a workflow for each row that has none; a repeat start is a no-op.
-        A lane the deployment's allowlist leaves out stays unowned here."""
+        A lane the deployment's allowlist leaves out stays unowned here, and so
+        does a row another deployment owns."""
         query = sa.select(JobSubmission.job_id, JobSubmission.environment).where(
+            JobSubmission.deployment == self._service.deployment,
             JobSubmission.orchestration == "temporal",
             JobSubmission.workflow_run_id.is_(None),
             JobSubmission.status.in_(_ACTIVE),
@@ -234,6 +236,7 @@ class JobActivities:
                 await session.scalars(
                     sa.select(JobSubmission.job_id)
                     .where(
+                        JobSubmission.deployment == self._service.deployment,
                         JobSubmission.workflow_run_id.is_not(None),
                         JobSubmission.cancel_requested_at.is_not(None),
                         JobSubmission.cancellation_started_at.is_(None),
@@ -268,7 +271,8 @@ class JobActivities:
 
     async def reconcile_orphans(self) -> int:
         """Release rows whose workflow is gone, so the dispatcher restarts them;
-        every owned row is checked, a page at a time."""
+        every owned row of this deployment is checked, a page at a time. Another
+        deployment's workflows live on another server, where these are unknown."""
         released = 0
         after: UUID | None = None
         while True:
@@ -277,6 +281,7 @@ class JobActivities:
                     await session.execute(
                         sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
                         .where(
+                            JobSubmission.deployment == self._service.deployment,
                             JobSubmission.orchestration == "temporal",
                             JobSubmission.workflow_run_id.is_not(None),
                             JobSubmission.status.in_(_ACTIVE),

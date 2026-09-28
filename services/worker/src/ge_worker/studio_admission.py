@@ -164,7 +164,9 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
     return dict(used)
 
 
-async def _candidate_endpoint_ids(session: AsyncSession) -> set[UUID]:
+async def _candidate_endpoint_ids(
+    session: AsyncSession, deployment: str | None = None
+) -> set[UUID]:
     rows = await session.execute(
         sa.select(EndpointModel.endpoint_id)
         .select_from(JobSubmission)
@@ -172,7 +174,7 @@ async def _candidate_endpoint_ids(session: AsyncSession) -> set[UUID]:
         .join(EndpointModel, _ALIAS_MATCH)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
         .where(
-            *claim_readiness_conditions(datetime.now(UTC)),
+            *claim_readiness_conditions(datetime.now(UTC), deployment),
             ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
         )
         .distinct()
@@ -426,6 +428,7 @@ async def studio_admission_for_tick(
     claim_kinds: Collection[str] | None = None,
     claim_environments: Collection[str] | None = None,
     skip_job_ids: Collection[UUID] | None = None,
+    deployment: str | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -443,11 +446,12 @@ async def studio_admission_for_tick(
 
     `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
     caller that blocks it for another reason frees its capacity (433).
+    `deployment` limits candidates to one stack's rows; lanes stay shared.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
             session,
-            await _candidate_endpoint_ids(session),
+            await _candidate_endpoint_ids(session, deployment),
             store=store,
             settings=settings,
             resolver=resolver,
@@ -491,7 +495,7 @@ async def studio_admission_for_tick(
             .join(EndpointModel, _ALIAS_MATCH)
             .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
             .where(
-                *claim_readiness_conditions(datetime.now(UTC)),
+                *claim_readiness_conditions(datetime.now(UTC), deployment),
                 ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
                 *(
                     [JobSubmission.environment.in_(list(claim_environments))]

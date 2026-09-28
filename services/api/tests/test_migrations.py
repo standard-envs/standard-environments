@@ -4502,3 +4502,59 @@ def test_temporal_job_execution_downgrade_returns_admitted_reservations_to_lease
                 {"a": admitted, "b": corpus},
             )
         engine.dispose()
+
+
+def test_job_deployment_migration_tags_existing_rows_and_downgrades(
+    migrated_database: str,
+) -> None:
+    """KTD13: every row before the column came from the laptop stack (`local`), so
+    its dispatcher keeps its in-flight jobs until the cutover retags them."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    job_id = uuid4()
+    try:
+        command.downgrade(config, "470a1b2c3d4e")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, kind, status, environment, "
+                    "harbor_job_config) VALUES (:job_id, 'harbor_run', "
+                    "CAST('pending' AS run_status), 'docker', '{}')"
+                ),
+                {"job_id": job_id},
+            )
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            deployment = connection.scalar(
+                sa.text("SELECT deployment FROM job_submissions WHERE job_id = :j"),
+                {"j": job_id},
+            )
+            index = connection.scalar(
+                sa.text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE indexname = 'ix_job_submissions_needs_workflow'"
+                )
+            )
+        assert deployment == "local"
+        assert "(deployment, submitted_at)" in index
+
+        command.downgrade(config, "470a1b2c3d4e")
+        with engine.connect() as connection:
+            columns = {
+                row[0]
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name = 'job_submissions'"
+                    )
+                )
+            }
+        assert "deployment" not in columns
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :j"),
+                {"j": job_id},
+            )
+        engine.dispose()
