@@ -171,7 +171,7 @@ def _prebuilt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **names: bytes) -
 def test_a_deployed_worker_ships_the_wheels_its_image_carries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """KTD7: an image has no `.git`, so the wheels built with it are the code."""
+    """An image has no `.git`, so the wheels built with it are the code."""
     import subprocess
 
     from ge_core import runner_code

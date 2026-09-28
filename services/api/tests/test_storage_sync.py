@@ -1,4 +1,4 @@
-"""Retiring the laptop's legacy CAS (U5): every digest it holds, or every one a
+"""Retiring the laptop's legacy CAS: every digest it holds, or every one a
 row reaches, is copied into the configured store and verified by digest."""
 
 from __future__ import annotations

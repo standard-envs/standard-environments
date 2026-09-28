@@ -88,7 +88,7 @@ def _stage_control_plane(context: Path) -> None:
 
 
 def _stage_runner_code(context: Path) -> None:
-    """The wheels batch VMs install, built from this commit (KTD7): an image has
+    """The wheels batch VMs install, built from this commit: an image has
     no checkout for the worker to build them from."""
     out = context / "runner-code"
     out.mkdir()

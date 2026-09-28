@@ -1,4 +1,4 @@
-"""One process per deployment serves `control`, on any host (KTD4): a session
+"""One process per deployment serves `control`, on any host: a session
 advisory lock held on its own connection, since the flock only sees one host."""
 
 from __future__ import annotations

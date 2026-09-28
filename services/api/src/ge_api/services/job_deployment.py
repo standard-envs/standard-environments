@@ -1,4 +1,4 @@
-"""Move one stack's job rows to another stack (KTD13), as a cutover does."""
+"""Move one stack's job rows to another stack, as a cutover does."""
 
 from __future__ import annotations
 

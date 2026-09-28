@@ -242,7 +242,7 @@ def build_job_queue(settings: Settings) -> JobQueue:
 
 def build_secret_store(settings: Settings) -> EnumerableSecretStore:
     """Where credential plaintext lives (SPEC 8.4j, R14): mode-0600 files on this
-    host, or KMS-encrypted objects in the vault bucket (KTD5)."""
+    host, or KMS-encrypted objects in the vault bucket."""
     match settings.secrets.backend:
         case SecretsBackend.FILE:
             return LocalFileSecretStore(settings.secrets_root)

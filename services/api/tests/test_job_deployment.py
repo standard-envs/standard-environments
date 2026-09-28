@@ -1,4 +1,4 @@
-"""Retagging a stack's job rows at cutover (KTD13), so the new stack's
+"""Retagging a stack's job rows at cutover, so the new stack's
 dispatcher and sweeps adopt them."""
 
 from __future__ import annotations

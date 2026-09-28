@@ -1,4 +1,4 @@
-"""Two stacks on one database each act only on their own job rows (KTD13).
+"""Two stacks on one database each act only on their own job rows.
 
 The owner's localhost may share the production database; its dispatcher, sweeps
 and host-lane admission must never touch a `prod` row, and the reverse."""

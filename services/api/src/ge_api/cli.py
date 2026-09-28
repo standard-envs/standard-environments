@@ -3602,7 +3602,7 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_storage_sync(args: argparse.Namespace) -> int:
-    """U5: exits 1 while any digest is corrupt or lost, so a clean run is the proof."""
+    """Exits 1 while any digest is corrupt or lost, so a clean run is the proof."""
     if not args.from_root.is_dir():
         print(f"error: {args.from_root} is not a directory", file=sys.stderr)
         return 2
@@ -3627,7 +3627,7 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
 
 
 async def _run_retag_deployment(args: argparse.Namespace) -> int:
-    """KTD13: hand a stopped stack's job rows to the stack replacing it."""
+    """Hand a stopped stack's job rows to the stack replacing it."""
     try:
         async with session_scope() as session:
             report = await retag_job_deployment(
@@ -4289,7 +4289,7 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
 
 
 async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:
-    """KTD5: move the vault between backends with zero loss; prints counts only."""
+    """Move the vault between backends with zero loss; prints counts only."""
     if args.source == args.target:
         print("error: --from and --to must differ", file=sys.stderr)
         return 2

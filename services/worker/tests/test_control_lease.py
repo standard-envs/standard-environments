@@ -1,5 +1,5 @@
-"""Exactly one process per deployment serves `control`, whatever host it is on
-(KTD4); the work-dir flock alone lets a second host start a second dispatcher."""
+"""Exactly one process per deployment serves `control`, whatever host it is on;
+the work-dir flock alone lets a second host start a second dispatcher."""
 
 from __future__ import annotations
 

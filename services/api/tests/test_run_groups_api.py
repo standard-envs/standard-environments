@@ -1167,7 +1167,7 @@ async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
 async def test_automatic_retry_sweep_evaluates_only_its_own_deployments_sources(
     client, session, users
 ) -> None:
-    """KTD13: a stack sharing the database never retries another stack's job."""
+    """A stack sharing the database never retries another stack's job."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="automatic-retry-deployment")
     run = request["run"]

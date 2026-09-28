@@ -1,4 +1,4 @@
-"""Copy what one content store holds and another lacks, verified by digest (U5):
+"""Copy what one content store holds and another lacks, verified by digest:
 the laptop's legacy CAS is retired only once every digest it owes is in GCS."""
 
 from __future__ import annotations

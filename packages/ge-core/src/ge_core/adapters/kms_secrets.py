@@ -1,5 +1,5 @@
 """Cloud secret store: one object per secret, KMS-encrypted with its reference as
-additional data so ciphertext copied under another name never decrypts (KTD5)."""
+additional data so ciphertext copied under another name never decrypts."""
 
 from __future__ import annotations
 

@@ -7185,7 +7185,7 @@ async def test_submit_task_job_holds_a_pending_image_publish(
 async def test_a_submitted_job_is_stamped_with_this_stacks_deployment(
     api_app, session, task, monkeypatch
 ) -> None:
-    """KTD13: the stack that accepted a job owns it; its dispatcher is the one
+    """The stack that accepted a job owns it; its dispatcher is the one
     that starts it, whichever stacks share the database."""
     from ge_core.config import get_settings
 

@@ -1,4 +1,4 @@
-"""The cloud vault (KTD5): each secret KMS-encrypted with its reference as
+"""The cloud vault: each secret KMS-encrypted with its reference as
 additional data, one object per secret. Responses are the ones P1 recorded live
 against `ge-dev-vault` on 2026-09-28."""
 

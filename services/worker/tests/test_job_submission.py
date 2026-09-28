@@ -3103,7 +3103,7 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
 async def test_route_sweep_leaves_another_deployments_route_alone(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """KTD13: the stack that ran a job releases its route, not a stack that
+    """The stack that ran a job releases its route, not a stack that
     merely shares the database."""
     lifecycle = RecordingGatewayRoutes()
     service = make_service(

@@ -1,4 +1,4 @@
-"""Moving every secret between vault backends with no loss (KTD5, U3): copy,
+"""Moving every secret between vault backends with no loss: copy,
 read back, and only then rewrite the references in one transaction."""
 
 from __future__ import annotations

@@ -4507,7 +4507,7 @@ def test_temporal_job_execution_downgrade_returns_admitted_reservations_to_lease
 def test_job_deployment_migration_tags_existing_rows_and_downgrades(
     migrated_database: str,
 ) -> None:
-    """KTD13: every row before the column came from the laptop stack (`local`), so
+    """Every row before the column came from the laptop stack (`local`), so
     its dispatcher keeps its in-flight jobs until the cutover retags them."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
