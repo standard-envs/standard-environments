@@ -620,11 +620,29 @@ class SecretsSettings(BaseModel):
     #: deployment; it is not a secret in the credential sense (a fingerprint is
     #: not reversible with it) but it is not public either.
     fingerprint_salt: str = "ge-local-dev-fingerprint-salt"
+    #: `kms` only: the Cloud KMS key resource name and the bucket holding ciphertext.
+    kms_key: str | None = None
+    vault_bucket: str | None = None
     #: The vault's owner before there is auth (D2). One main user, per the
     #: pulled-forward scope of ticket 101 -- the `dev_default_user_id` above is
     #: the request-path equivalent, and these agree by default so the CLI
     #: import and the web settings page address the same person.
     default_user_id: str = "dev-contributor"
+
+    @model_validator(mode="after")
+    def kms_requires_key_and_bucket(self) -> SecretsSettings:
+        if self.backend is SecretsBackend.KMS and not (
+            self.kms_key and self.vault_bucket
+        ):
+            raise ValueError(
+                "the kms secrets backend requires kms_key and vault_bucket"
+            )
+        return self
+
+    @property
+    def kms_project(self) -> str:
+        """The project named in `kms_key` (`projects/<p>/locations/...`)."""
+        return (self.kms_key or "").split("/")[1]
 
 
 #: Ticket 424 follow-up (Codex security review, PR 423): the per-credential

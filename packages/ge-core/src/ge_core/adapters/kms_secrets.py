@@ -1,0 +1,113 @@
+"""Cloud secret store: one object per secret, KMS-encrypted with its reference as
+additional data so ciphertext copied under another name never decrypts (KTD5)."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import re
+import secrets as _secrets
+from collections.abc import AsyncIterator
+from typing import Any
+
+from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
+from ge_core.ports.secrets import SecretNotFound
+
+__all__ = ["KmsSecretStore"]
+
+#: `kms:<32 hex>`; the hex matches the file store's, so a migration keeps it.
+_REF_PATTERN = re.compile(r"^kms:[0-9a-f]{32}$")
+_PREFIX = "secrets/"
+_KMS = "https://cloudkms.googleapis.com/v1"
+_TIMEOUT_SECONDS = 30.0
+
+
+class KmsSecretStore:
+    """`SecretStore` backed by Cloud KMS and a named-object bucket."""
+
+    #: `session` is a `google.auth.transport.requests.AuthorizedSession` in
+    #: production; only its `post(url, json=, timeout=)` is used.
+    def __init__(self, *, key: str, objects: NamedObjectStore, session: Any) -> None:
+        self._key = key
+        self._objects = objects
+        self._session = session
+
+    @staticmethod
+    def _hex(ref: str) -> str:
+        if not _REF_PATTERN.match(ref):
+            raise SecretNotFound(ref)
+        return ref.removeprefix("kms:")
+
+    def _call(self, verb: str, body: dict[str, str]) -> dict[str, Any]:
+        response = self._session.post(
+            f"{_KMS}/{self._key}:{verb}", json=body, timeout=_TIMEOUT_SECONDS
+        )
+        payload = response.json()
+        if response.status_code == 200:
+            return payload
+        error = payload.get("error", {}) if isinstance(payload, dict) else {}
+        message = f"KMS {verb} on {self._key}: {error.get('message', 'no detail')}"
+        if response.status_code == 403:
+            raise PermissionError(message)
+        if response.status_code == 400 and verb == "decrypt":
+            raise ValueError(message)
+        raise RuntimeError(message)
+
+    # -- put -------------------------------------------------------------
+
+    def reference_for(self, scope: str) -> str:
+        if not scope:
+            raise ValueError("secret scope must be nonempty")
+        return f"kms:{hashlib.blake2b(scope.encode(), digest_size=16).hexdigest()}"
+
+    async def put_at(self, ref: str, secret: str) -> None:
+        hexname = self._hex(ref)
+        sealed = await asyncio.to_thread(
+            self._call,
+            "encrypt",
+            {
+                "plaintext": base64.b64encode(secret.encode()).decode(),
+                "additionalAuthenticatedData": base64.b64encode(ref.encode()).decode(),
+            },
+        )
+        envelope = {"key_version": sealed["name"], "ciphertext": sealed["ciphertext"]}
+        await self._objects.write(_PREFIX + hexname, json.dumps(envelope).encode())
+
+    async def put(self, secret: str) -> str:
+        ref = f"kms:{_secrets.token_hex(16)}"
+        await self.put_at(ref, secret)
+        return ref
+
+    # -- get / delete -----------------------------------------------------
+
+    async def get(self, ref: str) -> str:
+        hexname = self._hex(ref)
+        try:
+            envelope = json.loads(await self._objects.read(_PREFIX + hexname))
+        except NamedObjectMissing:
+            raise SecretNotFound(ref) from None
+        try:
+            opened = await asyncio.to_thread(
+                self._call,
+                "decrypt",
+                {
+                    "ciphertext": envelope["ciphertext"],
+                    "additionalAuthenticatedData": base64.b64encode(
+                        ref.encode()
+                    ).decode(),
+                },
+            )
+        except ValueError:
+            # Ciphertext under another reference's name: refused, never returned.
+            raise SecretNotFound(ref) from None
+        return base64.b64decode(opened["plaintext"]).decode()
+
+    async def delete(self, ref: str) -> None:
+        await self._objects.delete_prefix(_PREFIX + self._hex(ref))
+
+    async def iter_refs(self) -> AsyncIterator[str]:
+        """Every reference with material behind it, for the orphan sweep."""
+        async for name in self._objects.names(_PREFIX):
+            yield "kms:" + name.removeprefix(_PREFIX)

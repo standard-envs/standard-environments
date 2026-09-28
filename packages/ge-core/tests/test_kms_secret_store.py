@@ -1,0 +1,164 @@
+"""The cloud vault (KTD5): each secret KMS-encrypted with its reference as
+additional data, one object per secret. Responses are the ones P1 recorded live
+against `ge-dev-vault` on 2026-09-28."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ge_core.adapters.kms_secrets import KmsSecretStore
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.ports.secrets import SecretNotFound
+
+FIXTURE = json.loads(
+    (
+        Path(__file__).parent / "fixtures" / "kms-encrypt-decrypt-2026-09-28.json"
+    ).read_text()
+)
+KEY = "projects/p/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault"
+
+
+class _Response:
+    def __init__(self, status: int, body: dict) -> None:
+        self.status_code = status
+        self._body = body
+
+    def json(self) -> dict:
+        return self._body
+
+
+class FakeKms:
+    """A KMS that keeps plaintext by (ciphertext, aad), answering in the recorded
+    response shapes; a decrypt under other additional data fails as KMS does."""
+
+    def __init__(self, *, deny: bool = False) -> None:
+        self.requests: list[tuple[str, dict]] = []
+        self._sealed: dict[str, tuple[bytes, str]] = {}
+        self._deny = deny
+
+    def post(self, url: str, json: dict[str, Any], timeout: float) -> _Response:
+        self.requests.append((url, json))
+        if self._deny:
+            return _Response(
+                403,
+                {
+                    "error": {
+                        "code": 403,
+                        "status": "PERMISSION_DENIED",
+                        "message": "Permission "
+                        "'cloudkms.cryptoKeyVersions.useToEncrypt' denied",
+                    }
+                },
+            )
+        if url.endswith(":encrypt"):
+            body = dict(FIXTURE["encrypt"]["body"])
+            token = base64.b64encode(f"ct-{len(self._sealed)}".encode()).decode()
+            body["ciphertext"] = token
+            self._sealed[token] = (
+                base64.b64decode(json["plaintext"]),
+                json["additionalAuthenticatedData"],
+            )
+            return _Response(200, body)
+        plaintext, aad = self._sealed.get(json["ciphertext"], (b"", ""))
+        if aad != json["additionalAuthenticatedData"]:
+            return _Response(400, FIXTURE["decrypt_wrong_aad"]["body"])
+        body = dict(FIXTURE["decrypt"]["body"])
+        body["plaintext"] = base64.b64encode(plaintext).decode()
+        return _Response(200, body)
+
+
+def _store(
+    tmp_path: Path, kms: FakeKms
+) -> tuple[KmsSecretStore, LocalNamedObjectStore]:
+    objects = LocalNamedObjectStore(tmp_path / "vault")
+    return KmsSecretStore(key=KEY, objects=objects, session=kms), objects
+
+
+async def test_put_then_get_returns_the_secret_and_stores_only_ciphertext(
+    tmp_path: Path,
+) -> None:
+    kms = FakeKms()
+    store, objects = _store(tmp_path, kms)
+
+    ref = await store.put("sk-live-secret")
+
+    assert ref.startswith("kms:") and len(ref) == 36
+    assert await store.get(ref) == "sk-live-secret"
+    stored = await objects.read(f"secrets/{ref.removeprefix('kms:')}")
+    assert b"sk-live-secret" not in stored
+    url, body = kms.requests[0]
+    assert url == f"https://cloudkms.googleapis.com/v1/{KEY}:encrypt"
+    assert base64.b64decode(body["additionalAuthenticatedData"]).decode() == ref
+
+
+async def test_a_scoped_reference_keeps_the_file_stores_hex(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path, FakeKms())
+    local = LocalFileSecretStore(tmp_path / "files")
+
+    ref = store.reference_for("route:job-1")
+
+    assert ref == "kms:" + local.reference_for("route:job-1").removeprefix("file:")
+    await store.put_at(ref, "scoped")
+    assert await store.get(ref) == "scoped"
+
+
+@pytest.mark.parametrize("ref", ["file:" + "a" * 32, "../x", "kms:short"])
+async def test_a_reference_this_store_did_not_issue_is_refused_offline(
+    tmp_path: Path, ref: str
+) -> None:
+    kms = FakeKms()
+    store, _ = _store(tmp_path, kms)
+
+    with pytest.raises(SecretNotFound):
+        await store.get(ref)
+    assert kms.requests == []
+
+
+async def test_ciphertext_moved_to_another_name_does_not_decrypt(
+    tmp_path: Path,
+) -> None:
+    store, objects = _store(tmp_path, FakeKms())
+    ref = await store.put("secret")
+    other = "kms:" + "f" * 32
+    await objects.write(
+        f"secrets/{'f' * 32}", await objects.read(f"secrets/{ref.removeprefix('kms:')}")
+    )
+
+    with pytest.raises(SecretNotFound):
+        await store.get(other)
+
+
+async def test_a_denied_key_names_the_key_and_the_permission(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path, FakeKms(deny=True))
+
+    with pytest.raises(PermissionError, match="ge-dev-vault.*useToEncrypt"):
+        await store.put("secret")
+
+
+async def test_deleting_a_missing_reference_is_a_no_op(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path, FakeKms())
+
+    await store.delete("kms:" + "0" * 32)
+
+
+async def test_every_stored_reference_is_listed(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path, FakeKms())
+    first = await store.put("one")
+    second = await store.put("two")
+
+    assert sorted([ref async for ref in store.iter_refs()]) == sorted([first, second])
+
+
+def test_the_kms_backend_requires_its_key_and_bucket() -> None:
+    from pydantic import ValidationError
+
+    from ge_core.config import SecretsSettings
+
+    with pytest.raises(ValidationError, match="vault_bucket"):
+        SecretsSettings(backend="kms", kms_key=KEY)
