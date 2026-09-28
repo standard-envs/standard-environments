@@ -1,0 +1,217 @@
+"""scripts/deploy_decide.py and .github/workflows/deploy.yml (KTD9)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location(
+        "deploy_decide", ROOT / "scripts" / "deploy_decide.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    (tmp_path / "README.md").write_text("x\n")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    return tmp_path
+
+
+def _commit(repo: Path, *paths: str) -> str:
+    for path in paths:
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{path}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, "okf/runbooks/x.md", ".github/workflows/ci.yml")
+
+    assert mod.should_deploy(base, head, cwd=repo) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["services/api/src/ge_api/main.py", "web/src/app/page.tsx", "uv.lock"],
+)
+def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, path)
+
+    assert mod.should_deploy(base, head, cwd=repo) is True
+
+
+def test_boot_time_vm_files_roll_out_through_terraform_not_a_deploy(
+    repo: Path,
+) -> None:
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, "infra/main-vm/compose.yaml")
+
+    assert mod.should_deploy(base, head, cwd=repo) is False
+
+
+def test_with_no_production_deployment_on_record_it_deploys(repo: Path) -> None:
+    mod = _load()
+
+    assert mod.should_deploy("", _git(repo, "rev-parse", "HEAD"), cwd=repo) is True
+
+
+def test_a_rollback_to_another_database_head_is_refused_with_the_runbook(
+    tmp_path: Path,
+) -> None:
+    mod = _load()
+    target = tmp_path / "target.json"
+    current = tmp_path / "current.json"
+    target.write_text(json.dumps({"commit": "1111111", "alembic_head": "aaa"}))
+    current.write_text(json.dumps({"commit": "2222222", "alembic_head": "bbb"}))
+
+    status = mod.main(["rollback", "--target", str(target), "--current", str(current)])
+
+    assert status == 1
+
+
+def test_a_rollback_on_the_same_database_head_is_allowed() -> None:
+    mod = _load()
+
+    refusal = mod.rollback_refusal(
+        {"commit": "1111111", "alembic_head": "aaa"},
+        {"commit": "2222222", "alembic_head": "aaa"},
+    )
+
+    assert refusal is None
+
+
+def test_the_refusal_names_the_migration_runbook() -> None:
+    mod = _load()
+
+    refusal = mod.rollback_refusal(
+        {"commit": "1111111", "alembic_head": "aaa"},
+        {"commit": "2222222", "alembic_head": "bbb"},
+    )
+
+    assert refusal is not None
+    assert "okf/runbooks/approved-database-migrations.md" in refusal
+    assert (ROOT / "okf" / "runbooks" / "approved-database-migrations.md").is_file()
+
+
+def _workflow(path: Path = WORKFLOW) -> dict:
+    document = yaml.safe_load(path.read_text())
+    # YAML 1.1 reads the `on:` key as True.
+    document["on"] = document.pop(True, document.get("on"))
+    return document
+
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> None:
+    jobs = _workflow()["jobs"]
+
+    assert set(jobs) == {"pending", "build", "apply"}
+    for name, job in jobs.items():
+        assert job["runs-on"] == ["self-hosted", "beast"], name
+    assert jobs["build"]["environment"] == "production"
+    assert jobs["apply"]["environment"] == "production"
+
+
+def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
+    workflow = _workflow()
+
+    run = workflow["on"]["workflow_run"]
+    assert run["workflows"] == ["Migrate database"]
+    assert run["branches"] == ["main"]
+    assert workflow["on"]["workflow_dispatch"]["inputs"]["release"]["required"] is True
+    assert workflow["concurrency"] == {
+        "group": "deploy-production",
+        "cancel-in-progress": False,
+    }
+    assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
+
+
+def test_the_release_window_opens_nightly_or_by_hand_on_beast() -> None:
+    window = _workflow(WORKFLOWS / "release-window.yml")
+
+    assert window["name"] == "Release window"
+    assert window["on"]["schedule"] == [{"cron": "0 7 * * *"}]
+    assert "workflow_dispatch" in window["on"]
+    (job,) = window["jobs"].values()
+    assert job["runs-on"] == ["self-hosted", "beast"]
+    assert "github.actor_id == '130847618'" in job["if"]
+    assert "vars.DEPLOY_PAUSED != 'true'" in job["if"]
+
+
+def test_migrations_follow_the_release_window_not_a_merge() -> None:
+    """Code and schema move together: a merge no longer migrates, the window does."""
+    migrate = _workflow(WORKFLOWS / "migrate-database.yml")
+
+    run = migrate["on"]["workflow_run"]
+    assert run["workflows"] == ["Release window"]
+    assert run["branches"] == ["main"]
+    assert "vars.DEPLOY_PAUSED != 'true'" in migrate["jobs"]["pending"]["if"]
+
+
+def test_every_merge_builds_its_images_on_beast() -> None:
+    build = _workflow(WORKFLOWS / "build-images.yml")
+
+    run = build["on"]["workflow_run"]
+    assert run["workflows"] == ["CI"]
+    assert run["branches"] == ["main"]
+    for name, job in build["jobs"].items():
+        assert job["runs-on"] == ["self-hosted", "beast"], name
+        assert "environment" not in job, name
+
+
+def test_a_release_reuses_the_images_the_merge_built() -> None:
+    """Both workflows tag by the full commit and pass --reuse, so the release payload
+    names the digests built on merge rather than a rebuild."""
+    for path in (WORKFLOW, WORKFLOWS / "build-images.yml"):
+        text = path.read_text()
+        assert '--image-version "sha-${COMMIT}"' in text, path.name
+        assert "--reuse" in text, path.name
+
+
+def test_the_release_is_written_to_the_vm_bucket() -> None:
+    apply = _workflow()["jobs"]["apply"]
+
+    assert (
+        apply["env"]["MAIN_VM_RELEASE_BUCKET"] == "${{ vars.MAIN_VM_RELEASE_BUCKET }}"
+    )
+    steps = " ".join(step.get("run", "") for step in apply["steps"])
+    assert (
+        'set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET"'
+        in steps
+    )
+    assert 'test -n "$MAIN_VM_RELEASE_BUCKET"' in steps

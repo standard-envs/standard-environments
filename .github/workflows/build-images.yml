@@ -1,0 +1,63 @@
+name: Build images
+
+# Every merge builds both images for its commit on beast (KTD9), so the next release
+# promotes images that already exist: Deploy's build step reuses them by tag.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: build-images
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+jobs:
+  pending:
+    if: >-
+      github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+      && github.event.workflow_run.conclusion == 'success'
+    runs-on: [self-hosted, beast]
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether anything the images carry changed since the last production release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          since="$(infra/main-vm/last-release.sh sha)"
+          uv run --no-project python scripts/deploy_decide.py pending \
+            --since "$since" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: pending
+    if: needs.pending.outputs.build == 'true'
+    runs-on: [self-hosted, beast]
+    timeout-minutes: 90
+    env:
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Build and push both images for this commit
+        run: |
+          set -euo pipefail
+          for image in control-plane web; do
+            uv run python scripts/build_hosted_image.py "$image" \
+              --image-version "sha-${COMMIT}" --reuse
+          done

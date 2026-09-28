@@ -11,11 +11,11 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-09-25T22:00:00Z"
+timestamp: "2026-09-28T22:00:00Z"
 verified:
-  by: "controller"
-  at: "2026-09-25T22:00:00Z"
-  method: "Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
+  by: "claude/main-vm-3-release"
+  at: "2026-09-28T22:00:00Z"
+  method: "Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
   status: pass
 ---
 
@@ -25,6 +25,24 @@ Use this when a branch needs real trials (not fakes) while the main checkout's
 stack keeps running. Everything below was learned on ticket 164 (PR #210) on
 2026-09-02, where each gap in turn made the launcher look like a code
 regression when it was runtime wiring.
+
+## After the main VM cutover: shared or isolated mode
+
+Production runs on the main VM ([runbook](main-vm.md)); a local stack is never
+production. `.env.local.example` has one block per mode, copied into the root `.env`:
+
+- **Shared** (the owner): production's Cloud SQL database, GCS store and KMS vault, with
+  `GE_DEPLOYMENT_NAME=local-<user>`. Job rows are scoped by deployment, so the local
+  dispatcher and sweeps touch only this machine's rows; every machine or worktree that
+  runs a worker needs its own name.
+- **Isolated** (friends, and branches that add a migration): `mise run dev:db` creates
+  and migrates `ge_test_dev_<user>` on the local Postgres and prints its URL; storage
+  is local and the vault is the file vault.
+
+Both modes use the local Temporal dev server (`mise run temporal`, `localhost:7233`).
+With `GE_ENVIRONMENT_NAME=local`, settings refuse any non-loopback Temporal endpoint at
+startup (`Settings.local_temporal_is_loopback`), so a local stack can never start
+workflows in production's namespace.
 
 ## Authentication mode
 

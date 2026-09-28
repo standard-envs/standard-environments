@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T23:51:04.904623+00:00",
+    "extracted_at": "2026-09-28T23:55:22.712165+00:00",
     "root_path": ".",
-    "node_count": 421,
-    "edge_count": 998,
-    "density": 0.005644,
+    "node_count": 426,
+    "edge_count": 1022,
+    "density": 0.005645,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -330,8 +330,35 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "28e374745c6f1fec6daeab4b9956b70f92310be92edc431e0faeb6825967e2c4",
-        "word_count": 712,
+        "sha256": "2dad37882a1098f3a4aa8ac6f5dbbc45c096328bc32188d90f8a42b7baf7583f",
+        "word_count": 703,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "label": "ADR-0011: Production on One Main VM, Released Nightly Through a Bucket",
+      "concept_type": "adr",
+      "file_type": "okf_concept",
+      "domain": "adrs",
+      "source_file": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "status": "stable",
+      "tags": [
+        "adr",
+        "hosting",
+        "gcp",
+        "release",
+        "security"
+      ],
+      "description": "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; merges build images, and a nightly window migrates and releases them through a bucket the VM polls.",
+      "resource": "infra/control-plane/dev/main_vm.tf",
+      "timestamp": "2026-09-28T22:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "dce8c3216fcb80367ec4cd950c64ebfd0b681160ae83defb138cc9c7563b6ea8",
+        "word_count": 616,
         "verified_count": 1
       }
     },
@@ -698,8 +725,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6eba62481f3616f3fd7cba13d3fe39ecd7588223e3aeaa35ef3f74e6b8440459",
-        "word_count": 1340,
+        "sha256": "d5790bdafa8ba275b533cc76b3b9b55ad756098aa080ff2300eb1d76d6572377",
+        "word_count": 1351,
         "verified_count": 1
       }
     },
@@ -1642,13 +1669,13 @@
       ],
       "description": "Bring up a second API, web, and worker from a git worktree against the shared local database without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken.",
       "resource": "web/next.config.ts",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-28T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "85540e8e9a160445ec04be1315aa3f3a5f279a124cfae9e5081fef2649f0f60f",
-        "word_count": 2462,
+        "sha256": "93cf6e78575d22b0e3499d4d58de6acb44ff9b56f6831c3c11784b1819453022",
+        "word_count": 2608,
         "verified_count": 1
       }
     },
@@ -1674,8 +1701,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "81ba81c54d39302053e0d344d53f4a7f9c395572f3194d5d9cb6fe4d499fd7a3",
-        "word_count": 1433,
+        "sha256": "3d964feb6929f8c3609fb46f90b887e63078c8099ca25ec3fc2a6b50711569fe",
+        "word_count": 1769,
         "verified_count": 1
       }
     },
@@ -2986,6 +3013,196 @@
       "metadata": {}
     },
     {
+      "id": "infra/control-plane/dev/deployer.tf",
+      "label": "Deployer",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/deployer.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/deployer.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/network_app.tf",
+      "label": "Network App",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/network_app.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/network_app.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/vault.tf",
+      "label": "Vault",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/vault.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/vault.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/main-vm/startup.sh",
+      "label": "Startup",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/main-vm/startup.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/main-vm/startup.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/main-vm/ge-release.sh",
+      "label": "Ge Release",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/main-vm/ge-release.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/main-vm/ge-release.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/main-vm/set-release.sh",
+      "label": "Set Release",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/main-vm/set-release.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/main-vm/set-release.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".github/workflows/build-images.yml",
+      "label": "Build Images",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": ".github",
+      "source_file": ".github/workflows/build-images.yml",
+      "status": "unverified",
+      "tags": [
+        ".github"
+      ],
+      "description": "Referenced target: .github/workflows/build-images.yml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".github/workflows/release-window.yml",
+      "label": "Release Window",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": ".github",
+      "source_file": ".github/workflows/release-window.yml",
+      "status": "unverified",
+      "tags": [
+        ".github"
+      ],
+      "description": "Referenced target: .github/workflows/release-window.yml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".github/workflows/migrate-database.yml",
+      "label": "Migrate Database",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": ".github",
+      "source_file": ".github/workflows/migrate-database.yml",
+      "status": "unverified",
+      "tags": [
+        ".github"
+      ],
+      "description": "Referenced target: .github/workflows/migrate-database.yml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".github/workflows/deploy.yml",
+      "label": "Deploy",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": ".github",
+      "source_file": ".github/workflows/deploy.yml",
+      "status": "unverified",
+      "tags": [
+        ".github"
+      ],
+      "description": "Referenced target: .github/workflows/deploy.yml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "okf/agents/catalog.json",
       "label": "Catalog",
       "concept_type": "UnresolvedReference",
@@ -4232,25 +4449,6 @@
         "codebase"
       ],
       "description": "Referenced target: infra/control-plane/dev/github_migrations.tf",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": ".github/workflows/migrate-database.yml",
-      "label": "Migrate Database",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": ".github",
-      "source_file": ".github/workflows/migrate-database.yml",
-      "status": "unverified",
-      "tags": [
-        ".github"
-      ],
-      "description": "Referenced target: .github/workflows/migrate-database.yml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7774,63 +7972,6 @@
       "metadata": {}
     },
     {
-      "id": "infra/main-vm/startup.sh",
-      "label": "Startup",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/main-vm/startup.sh",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/main-vm/startup.sh",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/main-vm/ge-release.sh",
-      "label": "Ge Release",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/main-vm/ge-release.sh",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/main-vm/ge-release.sh",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/main-vm/set-release.sh",
-      "label": "Set Release",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/main-vm/set-release.sh",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/main-vm/set-release.sh",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": "infra/beast/ge-dataset-orchestrator.service",
       "label": "Ge Dataset Orchestrator",
       "concept_type": "SourceCode",
@@ -7880,44 +8021,6 @@
         "codebase"
       ],
       "description": "Referenced target: infra/temporal/tls.sh",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/control-plane/dev/deployer.tf",
-      "label": "Deployer",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/control-plane/dev/deployer.tf",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/control-plane/dev/deployer.tf",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/control-plane/dev/network_app.tf",
-      "label": "Network App",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/control-plane/dev/network_app.tf",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/control-plane/dev/network_app.tf",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11293,6 +11396,33 @@
     },
     {
       "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0011-main-vm-hosting.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0011",
+        "line_number": 43,
+        "raw_target": "adr-0011-main-vm-hosting.md",
+        "reference_count": 2
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
       "target": "okf/runbooks/main-vm.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -11301,8 +11431,238 @@
       "weight": 0.6,
       "metadata": {
         "text": "runbook",
-        "line_number": 82,
+        "line_number": 83,
         "raw_target": "../runbooks/main-vm.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/control-plane/dev/main_vm.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/main_vm.tf"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/control-plane/dev/deployer.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/deployer.tf"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/control-plane/dev/network_app.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/network_app.tf"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/control-plane/dev/vault.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/vault.tf"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/main-vm/compose.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/compose.yaml"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/main-vm/startup.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/startup.sh"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/main-vm/ge-release.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/ge-release.sh"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/main-vm/set-release.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/set-release.sh"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": ".github/workflows/build-images.yml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".github/workflows/build-images.yml"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": ".github/workflows/release-window.yml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".github/workflows/release-window.yml"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": ".github/workflows/migrate-database.yml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".github/workflows/migrate-database.yml"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": ".github/workflows/deploy.yml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".github/workflows/deploy.yml"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "infra/control-plane/dev/main_vm.tf",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/main_vm.tf"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "okf/runbooks/main-vm.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/main-vm.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "okf/runbooks/temporal-server.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/temporal-server.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0010",
+        "line_number": 46,
+        "raw_target": "adr-0010-invite-only-hosted-dev.md"
       }
     },
     {
@@ -13763,6 +14123,20 @@
         "text": "freshness triage",
         "line_number": 97,
         "raw_target": "../research/okf-freshness-triage.md"
+      }
+    },
+    {
+      "source": "okf/architectures/knowledge-integrity.md",
+      "target": "okf/runbooks/main-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "main VM runbook",
+        "line_number": 104,
+        "raw_target": "../runbooks/main-vm.md"
       }
     },
     {
@@ -19219,6 +19593,20 @@
     },
     {
       "source": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "target": "okf/runbooks/main-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runbook",
+        "line_number": 31,
+        "raw_target": "main-vm.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/isolated-worktree-dev-stack.md",
       "target": "okf/runbooks/workos-auth-foundation.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -19227,7 +19615,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS foundation runbook",
-        "line_number": 31,
+        "line_number": 49,
         "raw_target": "workos-auth-foundation.md"
       }
     },
@@ -19523,6 +19911,20 @@
     },
     {
       "source": "okf/runbooks/main-vm.md",
+      "target": "okf/runbooks/approved-database-migrations.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "approved migrations",
+        "line_number": 175,
+        "raw_target": "approved-database-migrations.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
       "target": "okf/runbooks/workos-identity-lifecycle.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -19531,7 +19933,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 174,
+        "line_number": 211,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

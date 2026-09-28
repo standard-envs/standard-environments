@@ -7,6 +7,7 @@ Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
     uv run python scripts/build_hosted_image.py web --print
+    uv run python scripts/build_hosted_image.py web --image-version sha-abc1234 --json
 """
 
 from __future__ import annotations
@@ -139,6 +140,26 @@ def build_command(
     return [*command, str(context)]
 
 
+def pushed_reference(tag: str) -> str | None:
+    """The digest reference a pushed tag already names, or None when it is absent."""
+    inspected = subprocess.run(
+        [
+            "docker",
+            "buildx",
+            "imagetools",
+            "inspect",
+            tag,
+            "--format",
+            "{{json .Manifest}}",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if inspected.returncode != 0:
+        return None
+    return f"{tag.rsplit(':', 1)[0]}@{json.loads(inspected.stdout)['digest']}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", choices=sorted(IMAGES))
@@ -147,6 +168,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
+    parser.add_argument(
+        "--json", action="store_true", help="End with the pushed reference as JSON."
+    )
+    parser.add_argument(
+        "--reuse",
+        action="store_true",
+        help="Name the tag's pushed digest if it exists.",
+    )
     args = parser.parse_args(argv)
 
     image = IMAGES[args.image]
@@ -167,6 +196,12 @@ def main(argv: list[str] | None = None) -> int:
     except DirtyCheckout as exc:
         raise SystemExit(str(exc)) from exc
 
+    pushed = pushed_reference(tag) if args.reuse else None
+    if pushed is not None:
+        print(f"reused {pushed}")
+        _print_record(args, tag, pushed, source_commit)
+        return 0
+
     with tempfile.TemporaryDirectory(prefix=f"{image.repository}-ctx-") as tmp:
         context = Path(tmp)
         image.stage(context)
@@ -183,7 +218,16 @@ def main(argv: list[str] | None = None) -> int:
         if pushed is None:
             raise SystemExit(f"pushed {tag} but buildx reported no digest")
         print(f"pushed {pushed}")
+        _print_record(args, tag, pushed, source_commit)
     return 0
+
+
+def _print_record(args: argparse.Namespace, tag: str, ref: str, commit: str) -> None:
+    if args.json:
+        # The Deploy workflow reads this line into the release payload (KTD9).
+        print(
+            json.dumps({"image": args.image, "tag": tag, "ref": ref, "commit": commit})
+        )
 
 
 if __name__ == "__main__":

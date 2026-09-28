@@ -2,10 +2,10 @@ name: Migrate database
 
 on:
   workflow_dispatch:
-  # A merge whose CI passed migrates on its own when it added a migration; the
-  # dispatch path stays for reruns. Same actor, approval and CI guards below.
+  # The release window migrates main when it added a migration, and Deploy follows,
+  # so prod's code and schema move together; dispatch stays for reruns.
   workflow_run:
-    workflows: [CI]
+    workflows: [Release window]
     types: [completed]
     branches: [main]
 
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   pending:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_PAUSED != 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -36,9 +36,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          # The commit CI just passed. The decision spans everything since the
-          # last run whose migrate job succeeded, so a merge that lands before
-          # an earlier migration's run is checked carries that migration too.
+          # Main when the window opened. The decision spans everything since the
+          # last run whose migrate job succeeded, so every merge since is covered.
           TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail

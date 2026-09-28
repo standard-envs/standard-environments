@@ -99,12 +99,12 @@ def test_temporal_defaults_name_shared_and_dataset_task_queues(
 
 
 def test_temporal_environment_is_nested(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GE_TEMPORAL__ENDPOINT", "temporal.internal:7233")
+    monkeypatch.setenv("GE_TEMPORAL__ENDPOINT", "127.0.0.1:7234")
     monkeypatch.setenv("GE_TEMPORAL__NAMESPACE", "general-environments")
 
     settings = Settings()
 
-    assert settings.temporal.endpoint == "temporal.internal:7233"
+    assert settings.temporal.endpoint == "127.0.0.1:7234"
     assert settings.temporal.namespace == "general-environments"
 
 
@@ -337,3 +337,41 @@ def test_env_vars_drive_the_switch(monkeypatch: pytest.MonkeyPatch, tmp_path) ->
     assert settings.runner.environment is RunnerEnvironment.GKE
     assert settings.meter.default_max_job_usd == 12.5
     assert not settings.is_local
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["localhost:7233", "127.0.0.1:7234", "[::1]:7233", "temporal.localhost:7233"],
+)
+def test_a_local_stack_accepts_a_loopback_temporal(
+    tmp_path: Path, endpoint: str
+) -> None:
+    settings = Settings(
+        data_dir=tmp_path, environment_name="local", temporal={"endpoint": endpoint}
+    )
+
+    assert settings.temporal.endpoint == endpoint
+
+
+@pytest.mark.parametrize("endpoint", ["ge-temporal:7233", "10.122.0.2:7233"])
+def test_a_local_stack_refuses_the_hosted_temporal(
+    tmp_path: Path, endpoint: str
+) -> None:
+    """D6: shared and isolated local stacks alike use the local dev server."""
+    with pytest.raises(ValueError, match="GE_TEMPORAL__ENDPOINT") as refused:
+        Settings(
+            data_dir=tmp_path, environment_name="local", temporal={"endpoint": endpoint}
+        )
+
+    assert "mise run temporal" in str(refused.value)
+
+
+def test_a_deployed_stack_reaches_the_hosted_temporal(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path,
+        environment_name="prod",
+        identity={"backend": "oidc", "workos_client_id": "client_x"},
+        temporal={"endpoint": "ge-temporal:7233"},
+    )
+
+    assert settings.temporal.endpoint == "ge-temporal:7233"
