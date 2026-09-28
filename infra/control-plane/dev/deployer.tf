@@ -1,5 +1,5 @@
-# The deployer (KTD12) can do one thing: set and read the main VM's release
-# metadata. Only this repository's Deploy workflow on main, in production, may act as it.
+# The deployer (KTD12) sets and reads the main VM's metadata; only the Deploy workflow on
+# main, in production, may act as it. A release trusts only `ge-release` (ge-release.sh).
 
 resource "google_service_account" "deployer" {
   for_each     = local.main_vm
@@ -14,7 +14,8 @@ resource "google_project_iam_custom_role" "deployer" {
   permissions = ["compute.instances.get", "compute.instances.getGuestAttributes", "compute.instances.setMetadata"]
 }
 
-# Bound on the one instance, never the project.
+# Bound on the one instance, never the project. setMetadata covers every key, so a
+# rewritten startup-script would run at the next boot; the deployer cannot reboot.
 resource "google_compute_instance_iam_member" "deployer" {
   for_each      = local.main_vm
   project       = var.project_id
@@ -22,6 +23,22 @@ resource "google_compute_instance_iam_member" "deployer" {
   instance_name = google_compute_instance.main_vm[each.key].name
   role          = google_project_iam_custom_role.deployer[each.key].id
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
+}
+
+# gcloud waits on the setMetadata operation; a zone operation cannot be granted on
+# an instance, so this one read is project-level, as for geBatchReserver.
+resource "google_project_iam_custom_role" "deployer_operations" {
+  for_each    = local.main_vm
+  role_id     = "geDevMainVmDeployerOperations"
+  title       = "GE dev main VM deployer operation reads"
+  permissions = ["compute.zoneOperations.get"]
+}
+
+resource "google_project_iam_member" "deployer_operations" {
+  for_each = local.main_vm
+  project  = var.project_id
+  role     = google_project_iam_custom_role.deployer_operations[each.key].id
+  member   = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
 # Setting metadata on an instance that runs as the runtime account requires this.

@@ -10,7 +10,7 @@ verified:
   by: "claude/main-vm-2-infra"
   at: "2026-09-28T18:30:00Z"
   details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases applied from instance metadata."
-  method: "Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
+  method: "Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -67,13 +67,14 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 |---|---|
 | `startup.sh` | every boot: Docker, jq and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, `/etc/ge/*.env` and the Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that long-polls the `ge-release` metadata key and applies each change |
-| `compose.yaml` | written to `/opt/ge/compose.yaml` from the `ge-compose` metadata key at every release |
+| `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint); a release reads only `ge-release` from metadata |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
 
 Terraform delivers the three files as instance metadata, so a changed
 `startup.sh` takes effect at the next boot (or `sudo google_metadata_script_runner startup`),
-and a changed compose file at the next release.
+and so does a changed compose file. The deployer can set any metadata key, which is why a
+release trusts nothing but `ge-release` at release time.
 
 ## 1. Apply the VM
 
@@ -140,6 +141,9 @@ GE_RELEASE='{"commit":"<sha>","control_plane":"<ref@sha256>","web":"<ref@sha256>
 - `<commit> failed:<service>`: `pull`, `up`, `metadata`, or the service whose health
   check failed. `/opt/ge/deploy.env.previous` holds the release before it.
 - `<commit> refused:<reason>`: the payload named a tag, a foreign registry, or no commit sha; nothing ran.
+- `<commit> failed:config`: the boot-time `release.conf` or compose file is missing; rerun the boot script.
+
+Setting a release that already failed again adds a `retry` key, so the watcher runs it again.
 
 `GE_RELEASE=none` stops the stack (`compose down`) and reports `none stopped`.
 

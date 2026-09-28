@@ -146,7 +146,9 @@ async def test_catalog_sync_with_no_dataset_worker_is_a_dispatch_failure(
     monkeypatch,
 ) -> None:
     # Time skipping needs a worker, so the real 90 s would be waited out.
-    monkeypatch.setattr(temporal_control, "_CATALOG_SYNC_TIMEOUT", timedelta(seconds=1))
+    monkeypatch.setattr(
+        temporal_control.dataset_queue, "CATALOG_SYNC_TIMEOUT", timedelta(seconds=1)
+    )
     async with await WorkflowEnvironment.start_time_skipping() as env:
         control = TemporalDatasetWorkflowClient(
             TemporalSettings(dataset_task_queue=f"nobody-{uuid4()}"), client=env.client
@@ -208,7 +210,7 @@ async def test_liveness_with_no_dataset_worker_raises_within_its_timeout(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(
-        temporal_control, "_IMAGE_LIVENESS_TIMEOUT", timedelta(seconds=1)
+        temporal_control.dataset_queue, "IMAGE_LIVENESS_TIMEOUT", timedelta(seconds=1)
     )
     async with await WorkflowEnvironment.start_time_skipping() as env:
         control = TemporalDatasetWorkflowClient(

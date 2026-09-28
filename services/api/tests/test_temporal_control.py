@@ -319,3 +319,23 @@ async def test_a_client_without_tls_settings_connects_in_plaintext(monkeypatch) 
 def test_tls_settings_need_the_certificate_and_key_together(tmp_path) -> None:
     with pytest.raises(ValueError, match="together"):
         TemporalSettings(tls_cert_file=tmp_path / "worker.pem")
+
+
+async def test_an_unreachable_temporal_is_a_dispatch_failure_and_a_fail_open_probe(
+    monkeypatch,
+) -> None:
+    """Client.connect raises RuntimeError (\"Failed client connect\") when the
+    frontend is down: sync answers 503 and the submit-time probe fails open."""
+    from ge_api.services.dataset_images import ImagePublishError
+    from ge_api.services.dataset_pipelines import PipelineWorkflowDispatchFailed
+
+    async def connect(*_args, **_kwargs):
+        raise RuntimeError("Failed client connect: Server connection error")
+
+    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    control = TemporalDatasetWorkflowClient(TemporalSettings())
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await control.sync_catalog()
+    with pytest.raises(ImagePublishError):
+        await control.probe_liveness({"r/ds-env@sha256:" + "e" * 64})

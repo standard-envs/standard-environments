@@ -132,16 +132,29 @@ def test_a_rebuilt_commit_does_not_pass_on_the_old_healthy_report(vm: VM) -> Non
     assert done.stdout.strip() == "2222222 failed:web"
 
 
-def test_the_same_value_again_reports_the_standing_result_without_setting(
-    vm: VM,
-) -> None:
-    vm.set_state(_release("2222222", "a"), "2222222 failed:web")
+def test_the_same_healthy_value_again_reports_it_without_setting(vm: VM) -> None:
+    vm.set_state(_release("2222222", "a"), "2222222 healthy")
 
     done = _run(vm, _release("2222222", "a"))
 
-    assert done.returncode == 1
-    assert done.stdout.strip() == "2222222 failed:web"
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "2222222 healthy"
     assert not vm.added_metadata()
+
+
+def test_the_same_failed_value_again_is_retried(vm: VM) -> None:
+    """Review #5: an identical value is no metadata change, so the watcher would
+    never run it again; the retry key makes it one and the fresh report decides."""
+    vm.set_state(_release("2222222", "a"), "2222222 failed:web")
+    vm.watcher_will_report("2222222 healthy")
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "2222222 healthy"
+    retried = json.loads((vm.root / "metadata").read_text())
+    assert retried.pop("retry")
+    assert retried == json.loads(_release("2222222", "a"))
 
 
 def test_none_succeeds_once_the_stack_reports_stopped(vm: VM) -> None:

@@ -111,6 +111,14 @@ run "deployer_contract" {
   }
 
   assert {
+    condition = (
+      toset(google_project_iam_custom_role.deployer_operations["ge-dev-main"].permissions) == toset(["compute.zoneOperations.get"])
+      && length(google_project_iam_member.deployer_operations) == 1
+    )
+    error_message = "The deployer can wait on its own setMetadata operation (gcloud polls it), and read nothing else project-wide."
+  }
+
+  assert {
     condition = alltrue([
       strcontains(google_iam_workload_identity_pool_provider.github_deploy["ge-dev-main"].attribute_condition, "assertion.ref == 'refs/heads/main'"),
       strcontains(google_iam_workload_identity_pool_provider.github_deploy["ge-dev-main"].attribute_condition, ":environment:production'"),

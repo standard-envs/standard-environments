@@ -94,7 +94,17 @@ else
   tunnel=0
 fi
 
+# What a release trusts besides its digests, fixed at boot (see ge-release.sh).
 install -d -m 0700 /opt/ge
+metadata ge-compose >/opt/ge/compose.yaml.new
+mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml
+project="$(curl -fsS -H "Metadata-Flavor: Google" \
+  http://metadata.google.internal/computeMetadata/v1/project/project-id)"
+printf '%s\n' "GE_REGISTRY=$(metadata ge-registry-host)/${project}/ge" \
+  "GE_CLOUD_SQL_INSTANCE=$(metadata ge-cloud-sql-instance)" \
+  "GE_TEMPORAL_ENDPOINT=$(metadata ge-temporal-endpoint)" >/etc/ge/release.conf.new
+mv /etc/ge/release.conf.new /etc/ge/release.conf
+
 metadata ge-release-script >/usr/local/bin/ge-release.new
 chmod 0755 /usr/local/bin/ge-release.new
 mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release

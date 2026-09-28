@@ -13,6 +13,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.service import RPCError, TLSConfig
 
+from ge_api.services import dataset_queue
 from ge_api.services.dataset_catalog import (
     CATALOG_CHECKOUT_REFUSED,
     CatalogCheckoutRefused,
@@ -60,10 +61,6 @@ def _classified_cause(exc: BaseException) -> BaseException:
 
 #: One catalog sync at a time: a second click joins the running one.
 CATALOG_SYNC_WORKFLOW_ID = "dataset-catalog-sync"
-#: Just past the activity's 80 s, and under the tunnel's 100 s request limit.
-_CATALOG_SYNC_TIMEOUT = timedelta(seconds=90)
-#: The submit-time probe's budget (dataset_images._SUBMIT_PROBES).
-_IMAGE_LIVENESS_TIMEOUT = timedelta(seconds=30)
 
 
 def images_workflow_id(dataset: str, *, force: bool = False) -> str:
@@ -221,7 +218,7 @@ class TemporalDatasetWorkflowClient:
                 id=CATALOG_SYNC_WORKFLOW_ID,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
                 task_queue=self._settings.dataset_task_queue,
-                execution_timeout=_CATALOG_SYNC_TIMEOUT,
+                execution_timeout=dataset_queue.CATALOG_SYNC_TIMEOUT,
                 result_type=dict,
             )
         except WorkflowFailureError as exc:
@@ -233,7 +230,7 @@ class TemporalDatasetWorkflowClient:
                 code, detail = (*root.details, None)[:2]
                 raise CatalogCheckoutRefused(str(code), detail) from exc
             raise PipelineWorkflowDispatchFailed(str(root)) from exc
-        except (RPCError, ConnectionError) as exc:
+        except (RPCError, ConnectionError, RuntimeError) as exc:
             raise PipelineWorkflowDispatchFailed(str(exc)) from exc
         return SyncedCatalog(
             active=int(report["active"]),
@@ -251,10 +248,10 @@ class TemporalDatasetWorkflowClient:
                 {"references": sorted(references)},
                 id=f"image-liveness-{uuid4()}",
                 task_queue=self._settings.dataset_task_queue,
-                execution_timeout=_IMAGE_LIVENESS_TIMEOUT,
+                execution_timeout=dataset_queue.IMAGE_LIVENESS_TIMEOUT,
                 result_type=list,
             )
-        except (WorkflowFailureError, RPCError, ConnectionError) as exc:
+        except (WorkflowFailureError, RPCError, ConnectionError, RuntimeError) as exc:
             detail = str(_classified_cause(exc))[:300]
             raise ImagePublishError("registry_unreachable", detail) from exc
         return {str(reference) for reference in dead}

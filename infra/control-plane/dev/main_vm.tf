@@ -162,7 +162,7 @@ resource "google_compute_instance" "main_vm" {
     ge-cloud-sql-instance   = module.ge_database.instance_connection_name
     ge-temporal-endpoint    = "${module.temporal_server.internal_ip}:7233"
     ge-temporal-tls-prefix  = module.temporal_server.tls_secret_prefix
-    # ge-release rewrites /opt/ge/compose.yaml from ge-compose at every release.
+    # startup.sh fixes these at boot; a release reads only ge-release (review #1).
     ge-compose        = file("${path.module}/../../main-vm/compose.yaml")
     ge-release-script = file("${path.module}/../../main-vm/ge-release.sh")
     startup-script    = file("${path.module}/../../main-vm/startup.sh")

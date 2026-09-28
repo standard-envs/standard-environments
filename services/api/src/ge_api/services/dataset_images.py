@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
+from ge_api.services import dataset_queue
 from ge_api.services.images import ResolvedImage, parse_reference, record_image
 from ge_api.services.sandbox import (
     ImageLiveness,
@@ -733,7 +734,9 @@ class _ProbeBudget:
         self.active -= 1
 
 
-_SUBMIT_PROBES = _ProbeBudget(slots=4, seconds=30.0)
+_SUBMIT_PROBES = _ProbeBudget(
+    slots=4, seconds=dataset_queue.IMAGE_LIVENESS_TIMEOUT.total_seconds()
+)
 
 
 def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:

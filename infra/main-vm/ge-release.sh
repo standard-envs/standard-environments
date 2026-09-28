@@ -8,8 +8,11 @@ readonly ROOT="${GE_ROOT:-/opt/ge}"
 readonly HEALTH_TIMEOUT="${GE_HEALTH_TIMEOUT_SECONDS:-120}"
 readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health web=http://127.0.0.1:3000/health}"
 readonly APPLIED="${ROOT}/release.applied"
+# Written by startup.sh at boot. The deployer can set any metadata key, so a release
+# reads only `ge-release` from metadata and trusts nothing else it could rewrite.
+readonly CONF="${GE_RELEASE_CONF:-/etc/ge/release.conf}"
 
-md() { curl -fsS -H "Metadata-Flavor: Google" "${MD}/$1"; }
+conf() { sed -n "s/^$1=//p" "${CONF}" 2>/dev/null || true; }
 
 put_attribute() {
   curl -fsS -X PUT -H "Metadata-Flavor: Google" --data "$2" \
@@ -49,16 +52,17 @@ stop() {
 }
 
 apply() {
-  local release="$1" commit host project registry image ref sql temporal refs=()
+  local release="$1" commit registry image ref sql temporal refs=()
   [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
     <<<"${release}" 2>/dev/null)" || { report "unknown refused:commit is not a git sha"; return 0; }
-  host="$(md instance/attributes/ge-registry-host)" \
-    && project="$(md project/project-id)" \
-    && sql="$(md instance/attributes/ge-cloud-sql-instance)" \
-    && temporal="$(md instance/attributes/ge-temporal-endpoint)" \
-    || { report "${commit} failed:metadata"; return 0; }
-  registry="${host}/${project}/ge"
+  registry="$(conf GE_REGISTRY)"
+  sql="$(conf GE_CLOUD_SQL_INSTANCE)"
+  temporal="$(conf GE_TEMPORAL_ENDPOINT)"
+  if [[ -z "${registry}" || -z "${sql}" || -z "${temporal}" || ! -f "${ROOT}/compose.yaml" ]]; then
+    report "${commit} failed:config"
+    return 0
+  fi
   for image in control_plane web; do
     ref="$(jq -r --arg key "${image}" '.[$key] // "" | strings' <<<"${release}")"
     if ! [[ "${ref}" =~ ^"${registry}"/[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]]; then
@@ -68,10 +72,6 @@ apply() {
     refs+=("${ref}")
   done
 
-  install -d -m 0700 "${ROOT}"
-  md instance/attributes/ge-compose >"${ROOT}/compose.yaml.new" \
-    || { report "${commit} failed:metadata"; return 0; }
-  mv "${ROOT}/compose.yaml.new" "${ROOT}/compose.yaml"
   # The previous release stays on disk for a rollback by hand.
   [[ -f "${ROOT}/deploy.env" ]] && cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
   (

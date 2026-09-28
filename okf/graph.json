@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T19:25:50.819143+00:00",
+    "extracted_at": "2026-09-28T19:31:01.207017+00:00",
     "root_path": ".",
     "node_count": 421,
     "edge_count": 998,
@@ -893,13 +893,13 @@
       ],
       "description": "Evaluation jobs, the job dispatcher, housekeeping Schedules and dataset workflows all run on one self-hosted Temporal server.",
       "resource": "services/worker/src/ge_worker/workflows/job_workflow.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-28T21:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "66e640e887e77d31a305dec982d7ed81bf4e83c5a9da430870d832a1638cad17",
-        "word_count": 1217,
+        "sha256": "8beb524c8e7d551957ca055c00cf4c0e7e10b3fc0dd24873b71359e5f93d0ff2",
+        "word_count": 1248,
         "verified_count": 1
       }
     },
@@ -1674,8 +1674,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "251bdd38fc35281bf2c3f2cad242d0f4fe0a3a746bc778c580bf7cbca2ddef94",
-        "word_count": 1095,
+        "sha256": "40a4c72c09b0ccefcfde010fedb7e3447ff5c5530705cbd332932b7fe31e8a31",
+        "word_count": 1154,
         "verified_count": 1
       }
     },
@@ -15581,7 +15581,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 174,
+        "line_number": 176,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -15595,7 +15595,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 174,
+        "line_number": 176,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15609,7 +15609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 192,
+        "line_number": 194,
         "raw_target": "run-submission.md"
       }
     },
@@ -15623,7 +15623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 192,
+        "line_number": 194,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -15637,7 +15637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 192,
+        "line_number": 194,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -19517,7 +19517,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 88,
+        "line_number": 89,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19531,7 +19531,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 160,
+        "line_number": 164,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

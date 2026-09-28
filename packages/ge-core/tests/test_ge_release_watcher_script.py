@@ -34,7 +34,8 @@ echo "$*" >>"$FAKE_DOCKER_LOG"
 
 @dataclass
 class Metadata:
-    """The instance metadata the watcher reads, plus the guest attributes it writes."""
+    """Instance metadata and the guest attributes the watcher writes. Only
+    `ge-release` is read at release time; the rest the deployer could rewrite."""
 
     release: str | None = None
     health: dict[str, int] = field(default_factory=lambda: {"api": 200, "web": 200})
@@ -140,6 +141,15 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     (bin_dir / "docker").write_text(FAKE_DOCKER)
     (bin_dir / "docker").chmod(0o755)
     root = tmp_path / "opt-ge"
+    root.mkdir()
+    # What startup.sh writes at boot from Terraform's metadata.
+    (root / "compose.yaml").write_text("name: ge\n")
+    conf = tmp_path / "release.conf"
+    conf.write_text(
+        f"GE_REGISTRY={REGISTRY}\n"
+        f"GE_CLOUD_SQL_INSTANCE={PROJECT}:us-east1:ge-dev-pg\n"
+        "GE_TEMPORAL_ENDPOINT=10.122.0.2:7233\n"
+    )
     docker_log = tmp_path / "docker.log"
     env = {
         **os.environ,
@@ -147,6 +157,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "FAKE_DOCKER_LOG": str(docker_log),
         "GE_METADATA_URL": f"{base}/computeMetadata/v1",
         "GE_ROOT": str(root),
+        "GE_RELEASE_CONF": str(conf),
         "GE_HEALTH_TIMEOUT_SECONDS": "1",
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
     }
@@ -280,3 +291,36 @@ def test_each_report_names_the_value_it_answers(watcher: Watcher) -> None:
         for value in (json.dumps(RELEASE), "none")
     ]
     assert watcher.state.sums == cksum
+
+
+def test_metadata_the_deployer_can_rewrite_never_widens_a_release(
+    watcher: Watcher,
+) -> None:
+    """Review #1: setMetadata covers every key, so a deploy token that also sets
+    ge-registry-host and ge-compose must not get its registry or compose file run."""
+    watcher.state.attributes["ge-registry-host"] = "evil.example"
+    watcher.state.attributes["ge-compose"] = "services: {pwn: {privileged: true}}\n"
+    foreign = f"evil.example/{PROJECT}/ge/control-plane@{DIGEST}"
+    watcher.state.release = json.dumps({**RELEASE, "control_plane": foreign})
+
+    watcher.once()
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} refused:control_plane is not a digest in {REGISTRY}",
+        f"{RELEASE['commit']} healthy",
+    ]
+    assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
+
+
+def test_a_missing_boot_config_fails_the_release_without_running_it(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    watcher.env["GE_RELEASE_CONF"] = str(tmp_path / "absent.conf")
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.docker_calls() == []
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:config"]

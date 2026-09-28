@@ -20,9 +20,15 @@ if [[ "${release}" == none ]]; then
 else
   expect="$(jq -er '.commit' <<<"${release}")"
 fi
-sum="$(printf '%s' "${release}" | cksum | cut -d' ' -f1)"
 current="$(gcloud compute instances describe "${instance}" --zone "${zone}" \
   --format=json | jq -r '.metadata.items[]? | select(.key == "ge-release") | .value')"
+# The same value again is no change to the watcher; after a failure, a retry key
+# (which ge-release.sh ignores) makes it one.
+if [[ "${current}" == "${release}" && "${release}" != none \
+  && "$(attribute release)" != "${expect} healthy" ]]; then
+  release="$(jq -c --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {retry: $at}' <<<"${release}")"
+fi
+sum="$(printf '%s' "${release}" | cksum | cut -d' ' -f1)"
 if [[ "${current}" != "${release}" ]]; then
   payload="$(mktemp)"
   trap 'rm -f "${payload}"' EXIT
