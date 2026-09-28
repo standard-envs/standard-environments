@@ -10,15 +10,15 @@ def workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_migration_runs_on_owner_dispatch_or_green_main_ci() -> None:
-    """PR 426: CI completion on main triggers it too; the guards move to a
-    `pending` job that starts the approval-gated migrate job only when a
-    migration is pending since the last applied run."""
+def test_migration_runs_on_owner_dispatch_or_the_release_window() -> None:
+    """Main VM layer 3: the release window triggers it (not CI), unless releases are
+    paused; the `pending` job starts the approval-gated migrate job only when a
+    migration is pending since the last applied run (PR 426)."""
     config = workflow()
     assert config["on"] == {
         "workflow_dispatch": "",
         "workflow_run": {
-            "workflows": ["CI"],
+            "workflows": ["Release window"],
             "types": ["completed"],
             "branches": ["main"],
         },
@@ -27,7 +27,8 @@ def test_migration_runs_on_owner_dispatch_or_green_main_ci() -> None:
     assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
         "&& github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' "
-        "|| github.event.workflow_run.conclusion == 'success')"
+        "|| (github.event.workflow_run.conclusion == 'success' "
+        "&& vars.DEPLOY_PAUSED != 'true'))"
     )
     assert "environment" not in pending
     check = pending["steps"][-1]["run"]
