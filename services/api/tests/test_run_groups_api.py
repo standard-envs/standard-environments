@@ -1164,8 +1164,15 @@ async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
     assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
 
 
+@pytest.mark.parametrize(
+    ("stage", "reason", "retained"),
+    [
+        ("agent", "runner_transport", None),
+        ("grader", "capacity_unavailable", "cas:" + "a" * 64),
+    ],
+)
 async def test_automatic_retry_sweep_evaluates_only_its_own_deployments_sources(
-    client, session, users
+    client, session, users, stage: str, reason: str, retained: str | None
 ) -> None:
     """A stack sharing the database never retries another stack's job."""
     dataset_id, tasks = await _benchmark(session, count=1)
@@ -1182,9 +1189,10 @@ async def test_automatic_retry_sweep_evaluates_only_its_own_deployments_sources(
     assert source is not None
     source.deployment = "prod"
     source.status = RunStatus.FAILED
-    source.failure_stage = "agent"
-    source.failure_reason = "runner_transport"
+    source.failure_stage = stage
+    source.failure_reason = reason
     source.failure_retryable = True
+    source.retained_output_ref = retained
     await session.flush()
 
     elsewhere = await schedule_automatic_run_group_retries(
@@ -1196,6 +1204,14 @@ async def test_automatic_retry_sweep_evaluates_only_its_own_deployments_sources(
 
     assert elsewhere.evaluated == 0
     assert (own.evaluated, own.created) == (1, 1)
+    # The replacement belongs to its source's stack, not the default one here.
+    replacement = await session.scalar(
+        sa.select(JobSubmission).where(
+            JobSubmission.task_id == source.task_id,
+            JobSubmission.job_id != source.job_id,
+        )
+    )
+    assert replacement is not None and replacement.deployment == "prod"
 
 
 async def test_automatic_retry_of_a_child_that_died_while_held_keeps_the_hold(

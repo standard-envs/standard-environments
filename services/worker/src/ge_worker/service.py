@@ -3976,6 +3976,9 @@ class JobService:
             )
             if row is None or row.orchestration != "temporal":
                 return False
+            # Another stack's workflow reaching this worker never runs its job here.
+            if row.deployment != self.deployment:
+                return False
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
                 # A dead chain's `capacity` would admit this row before the new chain's
@@ -4451,6 +4454,9 @@ class JobService:
             close = getattr(runner, "close", None)
             if close is not None:
                 await close()
+        close_secrets = getattr(self._services.secrets, "close", None)
+        if close_secrets is not None:
+            await close_secrets()
 
 
 def _requested_machine_type(kwargs: Mapping[str, Any]) -> str | None:

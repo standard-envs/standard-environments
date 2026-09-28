@@ -118,6 +118,13 @@ class KmsSecretStore:
         # fixed width, so no vault object's name can extend another's.
         await self._objects.delete_prefix(_PREFIX + self._hex(ref))
 
+    async def close(self) -> None:
+        """Release the bucket client and the KMS HTTP session."""
+        close_objects = getattr(self._objects, "close", None)
+        if close_objects is not None:
+            await close_objects()
+        await asyncio.to_thread(self._session.close)
+
     async def iter_refs(self) -> AsyncIterator[str]:
         """Every reference with material behind it, for the orphan sweep."""
         async for name in self._objects.names(_PREFIX):

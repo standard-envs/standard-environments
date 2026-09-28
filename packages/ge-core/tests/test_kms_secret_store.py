@@ -41,6 +41,10 @@ class FakeKms:
         self.requests: list[tuple[str, dict]] = []
         self._sealed: dict[str, tuple[bytes, str]] = {}
         self._deny = deny
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
     def post(self, url: str, json: dict[str, Any], timeout: float) -> _Response:
         self.requests.append((url, json))
@@ -227,3 +231,21 @@ async def test_a_deleted_secret_is_gone_from_the_bucket(tmp_path: Path) -> None:
     with pytest.raises(SecretNotFound):
         await store.get(ref)
     assert [r async for r in store.iter_refs()] == []
+
+
+async def test_close_releases_the_bucket_client_and_the_kms_session(
+    tmp_path: Path,
+) -> None:
+    class ClosingObjects(LocalNamedObjectStore):
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    kms = FakeKms()
+    objects = ClosingObjects(tmp_path / "vault")
+    store = KmsSecretStore(key=KEY, objects=objects, session=kms)
+
+    await store.close()
+
+    assert kms.closed and objects.closed

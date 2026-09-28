@@ -33,6 +33,9 @@ class FakeKms:
     def __init__(self) -> None:
         self._sealed: dict[str, tuple[bytes, str]] = {}
 
+    def close(self) -> None:
+        return None
+
     def post(self, url: str, *, json: dict[str, Any], timeout: float) -> _Response:
         if url.endswith(":encrypt"):
             token = base64.b64encode(f"ct-{len(self._sealed)}".encode()).decode()

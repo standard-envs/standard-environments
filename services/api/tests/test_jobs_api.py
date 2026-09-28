@@ -8319,3 +8319,52 @@ async def test_an_agent_retry_of_a_docker_job_is_refused_off_the_allowed_lanes(
     assert retried.json()["detail"] == (
         "this deployment launches trials only on gcpbatch, not docker"
     )
+
+
+async def test_an_agent_retry_keeps_its_sources_deployment(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A hosted job retried through another stack stays the hosted stack's."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.deployment = "prod"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None and replacement.deployment == "prod"
+
+
+async def test_a_grading_retry_keeps_its_sources_deployment(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="deployment"
+    )
+    trial.artifacts_digest = tree_digest(trial_dir)
+    source.deployment = "prod"
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None and replacement.deployment == "prod"

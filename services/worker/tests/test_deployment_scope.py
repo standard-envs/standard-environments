@@ -232,3 +232,18 @@ async def test_image_build_recovery_touches_only_this_deployments_rows(
 
     assert rows[LOCAL].available_at > now
     assert rows["prod"].available_at == now
+
+
+async def test_a_workflow_for_another_deployments_row_never_binds_it(
+    session, users
+) -> None:
+    """A job workflow delivered to the wrong stack must not run with its runner."""
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(), deployment_name=LOCAL
+    )
+    _mine, theirs = await _two_rows(session, service)
+
+    assert await service.bind(theirs.job_id, run_id_for(theirs.job_id)) is False
+
+    await session.refresh(theirs)
+    assert theirs.workflow_run_id is None
