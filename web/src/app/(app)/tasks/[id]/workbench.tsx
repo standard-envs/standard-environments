@@ -34,7 +34,7 @@ import { fetchTrialTraces } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
-import { STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
+import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
 
 export function showAuthorRunStatus(
   status: AuthorRunStatus | null | undefined,
@@ -243,6 +243,12 @@ export function Workbench({
               {laneLabel(lanes, run.job?.environment ?? sandboxProvider)}
             </Chip>
           </div>
+        ) : null}
+        {activeTrial && !configuring && run.job?.stage ? (
+          // The pending panel carries the stage until a trial replaces it.
+          <Chip title="sandbox stage" tone={STAGE_TONE[run.job.stage]}>
+            {run.job.stage}
+          </Chip>
         ) : null}
         {(activeTrial || (trackedJobId && !runIsActive)) && !configuring ? (
           <Button
@@ -589,6 +595,8 @@ export function ExactRunPending({
       <div className="rounded-[var(--radius)] border border-border bg-panel p-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="section-label">Exact run</span>
+          {/* Draft pages show no run-status chip to extend: EmptyRun reads status only
+              to gate its form and print a failure (review, PR 523). */}
           {job ? (
             <Chip tone={stageTone(job.stage, STATUS_TONE[job.status])}>{job.stage ?? job.status}</Chip>
           ) : null}
