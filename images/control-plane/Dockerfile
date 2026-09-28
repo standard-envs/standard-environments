@@ -26,6 +26,9 @@ RUN set -eux; \
     rm -rf /stage; \
     python -c "import ge_api.main, ge_worker.main, ge_orchestrator.main; print('control plane import ok')"
 
+COPY runner-code /opt/ge/runner-code
+ENV GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code
+
 COPY app /app
 WORKDIR /app
 # temporal-dev.sh fetches and verifies its pinned CLI; doing it here bakes it in.

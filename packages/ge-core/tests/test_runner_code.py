@@ -141,3 +141,92 @@ def test_a_failing_wheel_build_is_reported_as_unavailable_code(
             runner_code.process_wheels()
     finally:
         runner_code.process_wheels.cache_clear()
+
+
+def _prebuilt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **names: bytes) -> Path:
+    """A deployed image's wheel directory, as `write_manifest` lays it out."""
+    from ge_core import runner_code
+    from ge_core.config import get_settings
+
+    wheels = tmp_path / "runner-code"
+    wheels.mkdir()
+    built = []
+    for filename, body in names.items():
+        path = wheels / filename
+        path.write_bytes(body)
+        built.append(
+            runner_code.CodeWheel(
+                filename=filename,
+                digest="sha256:" + hashlib.sha256(body).hexdigest(),
+                path=path,
+            )
+        )
+    runner_code.write_manifest(built, wheels)
+    monkeypatch.setenv("GE_RUNNER__CODE_WHEELS_DIR", str(wheels))
+    get_settings.cache_clear()
+    runner_code.process_wheels.cache_clear()
+    return wheels
+
+
+def test_a_deployed_worker_ships_the_wheels_its_image_carries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KTD7: an image has no `.git`, so the wheels built with it are the code."""
+    import subprocess
+
+    from ge_core import runner_code
+
+    _prebuilt(
+        tmp_path,
+        monkeypatch,
+        **{WHEEL: b"core", "ge_cloud_run_identity-0.1.0-py3-none-any.whl": b"id"},
+    )
+
+    def no_build(*_a, **_k):
+        raise AssertionError("a deployed worker must not build from a checkout")
+
+    monkeypatch.setattr(subprocess, "run", no_build)
+    try:
+        wheels = runner_code.process_wheels()
+    finally:
+        runner_code.process_wheels.cache_clear()
+
+    assert sorted(w.filename for w in wheels) == sorted(
+        [WHEEL, "ge_cloud_run_identity-0.1.0-py3-none-any.whl"]
+    )
+    assert {w.digest for w in wheels} == {
+        "sha256:" + hashlib.sha256(b"core").hexdigest(),
+        "sha256:" + hashlib.sha256(b"id").hexdigest(),
+    }
+
+
+def test_a_prebuilt_wheel_whose_bytes_changed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core import runner_code
+
+    wheels = _prebuilt(tmp_path, monkeypatch, **{WHEEL: b"core"})
+    (wheels / WHEEL).write_bytes(b"tampered")
+    try:
+        with pytest.raises(runner_code.CodeBundleUnavailable, match=WHEEL):
+            runner_code.process_wheels()
+    finally:
+        runner_code.process_wheels.cache_clear()
+
+
+def test_a_missing_prebuilt_directory_names_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core import runner_code
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv("GE_RUNNER__CODE_WHEELS_DIR", str(tmp_path / "absent"))
+    get_settings.cache_clear()
+    runner_code.process_wheels.cache_clear()
+    try:
+        with pytest.raises(
+            runner_code.CodeBundleUnavailable, match="GE_RUNNER__CODE_WHEELS_DIR"
+        ):
+            runner_code.process_wheels()
+    finally:
+        runner_code.process_wheels.cache_clear()

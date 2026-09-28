@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from ge_core.config import get_settings
 from ge_core.ports.storage import ObjectStorage
 from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
 from ge_core.runner_contract import repo_root
@@ -100,8 +102,43 @@ def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
     )
 
 
+#: Filename and digest of every wheel in a prebuilt directory.
+MANIFEST_NAME = "manifest.json"
+
+
+def write_manifest(wheels: tuple[CodeWheel, ...] | list[CodeWheel], out: Path) -> None:
+    rows = [{"filename": w.filename, "digest": w.digest} for w in wheels]
+    (out / MANIFEST_NAME).write_text(json.dumps({"wheels": rows}, indent=2) + "\n")
+
+
+def read_manifest(directory: Path) -> tuple[CodeWheel, ...]:
+    """The wheels a deployed image carries, each checked against its digest."""
+    try:
+        rows = json.loads((directory / MANIFEST_NAME).read_text())["wheels"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise CodeBundleUnavailable(
+            f"GE_RUNNER__CODE_WHEELS_DIR={directory} has no readable manifest: {exc}"
+        ) from exc
+    wheels = []
+    for row in rows:
+        path = directory / Path(row["filename"]).name
+        try:
+            actual = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise CodeBundleUnavailable(f"prebuilt wheel {path.name}: {exc}") from exc
+        if actual != row["digest"]:
+            raise CodeBundleUnavailable(
+                f"prebuilt wheel {path.name} does not match its manifest digest"
+            )
+        wheels.append(CodeWheel(filename=path.name, digest=actual, path=path))
+    return tuple(wheels)
+
+
 @lru_cache(maxsize=1)
 def process_wheels() -> tuple[CodeWheel, ...]:
+    prebuilt = get_settings().runner.code_wheels_dir
+    if prebuilt is not None:
+        return read_manifest(prebuilt)
     root = repo_root()
     if root is None:
         raise CodeBundleUnavailable(

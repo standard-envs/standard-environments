@@ -31,7 +31,7 @@ from build_batch_runner_image import (
     stage_harbor_wheels,
 )
 
-from ge_core.runner_code import workspace_members
+from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
@@ -84,6 +84,15 @@ def _stage_control_plane(context: Path) -> None:
     app = context / "app"
     app.mkdir()
     _archive(app, "scripts/temporal-dev.sh", "services/api/scripts")
+    _stage_runner_code(context)
+
+
+def _stage_runner_code(context: Path) -> None:
+    """The wheels batch VMs install, built from this commit (KTD7): an image has
+    no checkout for the worker to build them from."""
+    out = context / "runner-code"
+    out.mkdir()
+    write_manifest(build_wheels(REPO_ROOT, out), out)
 
 
 def _stage_web(context: Path) -> None:

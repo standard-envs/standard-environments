@@ -202,6 +202,9 @@ class RunnerSettings(BaseModel):
     work_dir: Path | None = None
     n_concurrent_trials: int | None = None  # None leaves Harbor's default alone
     startup_timeout_seconds: int = 30
+    #: The runner-code wheels a deployed image carries (`write_manifest`); unset
+    #: builds them from this process's checkout.
+    code_wheels_dir: Path | None = None
     #: The lanes this deployment launches trials on; None is every lane. The
     #: hosted VM sets `["gcpbatch"]` so no trial runs on the VM itself.
     allowed_lanes: frozenset[RunnerEnvironment] | None = None
