@@ -1,3 +1,5 @@
+import { isVisitorApiPath } from "./auth-config";
+
 /** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
@@ -5,13 +7,13 @@ const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-
 const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after"];
 
 /**
- * Forwards a browser request with one server-attached identity header (403);
- * `authHeader` is the only difference between the OIDC and dev-header bridges.
+ * Forwards a browser request with at most one server-attached identity header (403);
+ * `authHeader` is the only difference between the OIDC, dev-header and visitor bridges.
  */
 async function forwardIdentifiedRequest(
   request: Request, path: string[],
   configuration: { origin: string; upstream: string },
-  authHeader: [name: string, value: string],
+  authHeader: [name: string, value: string] | null,
   fetcher: typeof fetch,
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
@@ -25,7 +27,7 @@ async function forwardIdentifiedRequest(
   }
   const url = new URL(`/${path.map(encodeURIComponent).join("/")}`, configuration.upstream);
   url.search = new URL(request.url).search;
-  const headers = new Headers([authHeader]);
+  const headers = new Headers(authHeader ? [authHeader] : []);
   for (const name of requestHeaders) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
@@ -86,6 +88,18 @@ export async function forwardAuthenticatedRequest(
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher);
+}
+
+/** Visitor bridge: reads go out with no identity at all, and the API decides. */
+export async function forwardVisitorRequest(
+  request: Request, path: string[],
+  configuration: { origin: string; upstream: string },
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  if (!["GET", "HEAD"].includes(request.method) || !isVisitorApiPath(path)) {
+    return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+  }
+  return forwardIdentifiedRequest(request, path, configuration, null, fetcher);
 }
 
 /**

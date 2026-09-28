@@ -2477,6 +2477,44 @@ async def test_the_start_pass_restarts_a_recovered_result(
     assert started == [f"job-{job.job_id}"]
 
 
+async def test_the_start_pass_leaves_a_lane_the_deployment_does_not_allow_unowned(
+    session, users, runner, worker_settings
+) -> None:
+    """The hosted VM allows only gcpbatch: a docker row must not start a workflow
+    on the VM's own host queue, where no Docker runs."""
+    from temporalio.testing import ActivityEnvironment
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    service = make_service(session, runner, worker_settings)
+    settings = service._services.settings
+    runner_settings = type(settings.runner).model_validate(
+        {**settings.runner.model_dump(), "allowed_lanes": ["gcpbatch"]}
+    )
+    service._services = replace(
+        service._services,
+        settings=settings.model_copy(update={"runner": runner_settings}),
+    )
+    docker = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    remote = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    remote.environment = "gcpbatch"
+    await session.commit()
+    started: list[str] = []
+
+    class Client:
+        async def start_workflow(self, workflow, request, *, id, **_) -> None:
+            started.append(id)
+
+    activities = JobActivities(
+        service, Client(), TemporalSettings(), host_queue=HOST_QUEUE
+    )  # type: ignore[arg-type]
+
+    assert await ActivityEnvironment().run(activities.start_workflows) == 1
+    assert started == [f"job-{remote.job_id}"]
+    assert docker.environment == "docker"
+
+
 async def test_cancellations_are_delivered_only_to_owned_rows_not_yet_cancelling(
     session, users, runner, worker_settings, caplog
 ) -> None:

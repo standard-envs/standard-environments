@@ -24,7 +24,7 @@ import { trajectoryViewerConfigSchema, type TrajectoryViewerConfig } from "./man
 const CODEX = (codexSample as unknown as RealTrialRecord).trajectory;
 const CLAUDE = (claudeCodeSample as unknown as RealTrialRecord).trajectory;
 
-const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false };
+const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
 
 function renderViewer(
   trajectory: AtifTrajectory,

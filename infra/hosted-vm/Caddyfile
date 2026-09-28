@@ -1,0 +1,10 @@
+# The only public listener on the hosted VM. Caddy obtains the certificate for
+# GE_HOSTNAME and forwards everything to the web server on loopback.
+{$GE_HOSTNAME} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:3000
+}

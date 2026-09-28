@@ -77,6 +77,7 @@ from ge_api.services.jobs import (
     regrade_root_trial,
     retry_grading_job,
 )
+from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     stored_task_regrade_reasons,
@@ -891,6 +892,8 @@ async def retry_trial_grading(
             blended_usd_per_million_tokens=(
                 settings.job_blended_usd_per_million_tokens
             ),
+            may_spend_platform=may_spend_platform(principal, services.settings),
+            lane_refusal=services.settings.runner.lane_refusal,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc

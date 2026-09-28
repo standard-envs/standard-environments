@@ -384,6 +384,7 @@ async def list_agent_roster(
     self_hosted_catalog: ModelCatalog | None = None,
     cheaperinference_byok_enabled: bool = False,
     harness_version_window: int | None = None,
+    platform_funded_routes: bool = True,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
@@ -584,7 +585,11 @@ async def list_agent_roster(
             not native_credential_path and gateway_model is not None
         )
         alternate_gateway_proof = native_credential_path and gateway_model is not None
-        gateway_proven = platform_gateway_available and retained_gateway_proof
+        gateway_proven = (
+            platform_gateway_available
+            and retained_gateway_proof
+            and platform_funded_routes
+        )
         gateway_models: AgentModelCatalogRead | None = None
         model_routes: list[AgentModelRouteRead] = []
         if (
@@ -593,14 +598,14 @@ async def list_agent_roster(
             and gateway_model is not None
         ):
             # Live OpenRouter discovery and operator-funded DB registrations
-            # share the same proven LiteLLM transport.
-            gateway_models = _platform_gateway_catalog(
-                platform_openrouter_catalog, platform_gateway_models
-            ) or AgentModelCatalogRead(
-                state=ModelCatalogState.GATEWAY_PROVEN,
-                choices=[_gateway_selection_id(gateway_model)],
-            )
-            if gateway_models is not None:
+            # share the same proven LiteLLM transport; only the owner sees them.
+            if platform_funded_routes:
+                gateway_models = _platform_gateway_catalog(
+                    platform_openrouter_catalog, platform_gateway_models
+                ) or AgentModelCatalogRead(
+                    state=ModelCatalogState.GATEWAY_PROVEN,
+                    choices=[_gateway_selection_id(gateway_model)],
+                )
                 model_routes.append(
                     AgentModelRouteRead(
                         funding_route="platform",
@@ -641,6 +646,8 @@ async def list_agent_roster(
             reason = None
             assert gateway_models is not None
             model_catalog = gateway_models
+        elif retained_gateway_proof and not platform_funded_routes:
+            reason = "This harness runs only on the platform key, which is the owner's."
         elif retained_gateway_proof:
             reason = (
                 "A retained gateway smoke proves this harness, but the platform "

@@ -15,18 +15,21 @@ const mocks = vi.hoisted(() => ({
   imports: vi.fn(() => <p>dataset import controls mounted</p>),
   failedRuns: vi.fn(() => <p>failed run controls mounted</p>),
   spendLimit: vi.fn(() => <p>spend limit controls mounted</p>),
+  people: vi.fn(() => <p>people controls mounted</p>),
 }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
 vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
 vi.mock("./failed-runs", () => ({ FailedRuns: mocks.failedRuns }));
 vi.mock("./spend-limit", () => ({ SpendLimit: mocks.spendLimit }));
+vi.mock("./people", () => ({ People: mocks.people }));
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   mocks.useVault.mockClear();
   mocks.imports.mockClear();
   mocks.failedRuns.mockClear();
+  mocks.people.mockClear();
 });
 
 afterEach(() => {
@@ -107,5 +110,30 @@ describe("SettingsSurface", () => {
 
     expect(screen.getByText("failed run controls mounted")).toBeInTheDocument();
     expect(mocks.useVault).not.toHaveBeenCalled();
+  });
+
+  it("links People for the owner alone; a dev keeps the admin sections", () => {
+    act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
+    const mounted = render(<SettingsSurface section="credentials" />);
+    expect(screen.queryByRole("link", { name: "People" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Failed runs" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Dataset imports" })).toBeInTheDocument();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    mounted.rerender(<SettingsSurface section="credentials" />);
+
+    expect(screen.getByRole("link", { name: "People" })).toHaveAttribute(
+      "href",
+      "/settings?section=people",
+    );
+  });
+
+  it("does not mount People for a dev who crafts the URL", () => {
+    act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
+
+    render(<SettingsSurface section="people" />);
+
+    expect(screen.getByText("People are not available for this identity.")).toBeInTheDocument();
+    expect(mocks.people).not.toHaveBeenCalled();
   });
 });

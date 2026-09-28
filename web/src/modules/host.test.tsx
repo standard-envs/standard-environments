@@ -26,9 +26,9 @@ import type {
  */
 
 const CAPS: Record<"admin" | "contributor" | "lab", ModuleCapabilities> = {
-  admin: { canWrite: true, canReview: true, isAdmin: true },
-  contributor: { canWrite: true, canReview: false, isAdmin: false },
-  lab: { canWrite: false, canReview: false, isAdmin: false },
+  admin: { canWrite: true, canReview: true, isAdmin: true, isOwner: true },
+  contributor: { canWrite: true, canReview: false, isAdmin: false, isOwner: false },
+  lab: { canWrite: false, canReview: false, isAdmin: false, isOwner: false },
 };
 
 const resources: ResourceEnvelope = {

@@ -256,6 +256,8 @@ export interface ModuleCapabilities {
   readonly canWrite: boolean;
   readonly canReview: boolean;
   readonly isAdmin: boolean;
+  /** Only the owner spends platform keys, invites people or changes roles. */
+  readonly isOwner: boolean;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

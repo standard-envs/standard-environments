@@ -8,7 +8,7 @@ vi.mock("@workos-inc/authkit-nextjs", () => ({
 }));
 
 import { getSignInUrl, handleAuth } from "@workos-inc/authkit-nextjs";
-import { GET as signIn } from "./sign-in/route";
+import { GET as signIn } from "./start/route";
 import { GET as callback } from "./callback/route";
 
 beforeEach(() => {
@@ -20,7 +20,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 it("starts sign-in through the configured callback and preserves a local return path", async () => {
   vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize?state=state");
-  const response = await signIn(new NextRequest("https://ge.test/auth/sign-in?returnTo=%2Ftasks%2F123%3Ftab%3Dhistory"));
+  const response = await signIn(new NextRequest("https://ge.test/auth/start?returnTo=%2Ftasks%2F123%3Ftab%3Dhistory"));
 
   expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks/123?tab=history" });
   expect(response.status).toBe(307);
@@ -30,7 +30,15 @@ it("starts sign-in through the configured callback and preserves a local return 
 
 it("sanitizes an external return path at the sign-in route boundary", async () => {
   vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
-  await signIn(new NextRequest("https://ge.test/auth/sign-in?returnTo=https%3A%2F%2Fattacker.invalid%2Fstolen"));
+  await signIn(new NextRequest("https://ge.test/auth/start?returnTo=https%3A%2F%2Fattacker.invalid%2Fstolen"));
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks" });
+});
+
+it.each(["//evil.invalid/x", "/auth/callback?code=forged", "/tasks%0d%0aSet-Cookie:x=1", "/tasks\nx"])("falls back to the default return path for a hostile returnTo: %s", async (hostile) => {
+  vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
+  const url = new URL("https://ge.test/auth/start");
+  url.searchParams.set("returnTo", decodeURIComponent(hostile));
+  await signIn(new NextRequest(url));
   expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks" });
 });
 
@@ -48,7 +56,7 @@ it("returns a non-cacheable generic error when callback verification rejects sen
 
 it("does not expose authentication routes in development identity mode", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
-  expect((await signIn(new NextRequest("https://ge.test/auth/sign-in"))).status).toBe(404);
+  expect((await signIn(new NextRequest("https://ge.test/auth/start"))).status).toBe(404);
   expect((await callback(new NextRequest("https://ge.test/auth/callback"))).status).toBe(404);
   expect(getSignInUrl).not.toHaveBeenCalled();
   expect(handleAuth).not.toHaveBeenCalled();

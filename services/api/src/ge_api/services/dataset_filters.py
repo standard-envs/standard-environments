@@ -96,7 +96,7 @@ def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
 
 
 def matching_members(
-    principal: Principal,
+    principal: Principal | None,
     filters: PublicationFilters,
 ) -> sa.Select[tuple[UUID, UUID]]:
     conditions = [visible_to(principal)]
@@ -182,7 +182,7 @@ def matching_members(
 
 
 def publication_conditions(
-    principal: Principal,
+    principal: Principal | None,
     filters: PublicationFilters,
     *,
     membership_joined: bool = False,

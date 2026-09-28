@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-23T23:30:00Z"
+timestamp: "2026-09-27T19:30:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-23T23:30:00Z"
-  method: "Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: harness versions layer 2 (2026-09-23): config.py gained two top-level Settings fields, harness_versions_enabled (default off) and harness_version_window (default 20), for the harness version picker; re-read the settings this note documents, none of them changed. Earlier: 420 revert: the runbook describes the restored six-hourly Cloud Scheduler trigger again, with no worker key and no manual-run guard. Earlier: re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  at: "2026-09-27T19:30:00Z"
+  method: "Invite friends (2026-09-25): re-read section 2 against config.py and infra/hosted-vm/env.example. Earlier: Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: harness versions layer 2 (2026-09-23): config.py gained two top-level Settings fields, harness_versions_enabled (default off) and harness_version_window (default 20), for the harness version picker; re-read the settings this note documents, none of them changed. Earlier: 420 revert: the runbook describes the restored six-hourly Cloud Scheduler trigger again, with no worker key and no manual-run guard. Earlier: re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -120,6 +120,8 @@ pin. Only tags of the form `v<ver>` exist on ghcr.io for `litellm-database`
 (`main-v<ver>` does not).
 
 ## 2. Point a stack at it
+
+The hosted dev VM takes the same `GE_METER__*` values in its `control-plane.env` ([hosted dev VM](hosted-dev-vm.md)); there only the owner launches platform-funded runs.
 
 Every API and worker process needs the management origin, its audience, the
 master key, and the separate public runtime origin:

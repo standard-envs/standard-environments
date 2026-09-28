@@ -1,0 +1,113 @@
+---
+type: adr
+title: "ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM"
+description: "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, visitors browse benchmarks, and the control plane moves to one e2-medium VM."
+resource: "packages/ge-core/src/ge_core/ports/identity.py"
+tags:
+  - adr
+  - identity
+  - security
+  - hosting
+timestamp: "2026-09-27T22:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/ports/identity.py"
+  - "services/api/src/ge_api/services/platform_spend.py"
+  - "services/api/src/ge_api/services/user_roles.py"
+  - "services/api/src/ge_api/routers/people.py"
+  - "services/api/src/ge_api/services/workos_invitations.py"
+  - "services/api/src/ge_api/deps.py"
+  - "web/src/lib/auth-config.ts"
+  - "web/src/lib/api-transport.ts"
+  - "infra/control-plane/dev/hosted_vm.tf"
+  - "infra/hosted-vm/compose.yaml"
+verified:
+  by: "controller"
+  at: "2026-09-27T22:00:00Z"
+  details: "The laptop-and-VM consequence now names the PR 503 race (two control-queue workers or two Temporal servers starting workflows for the same rows) instead of lease claims."
+  method: "Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  status: pass
+related:
+  - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/runbooks/hosted-dev-vm.md"
+  - "okf/architectures/gcp-control-plane.md"
+depends_on:
+  - "okf/runbooks/workos-auth-foundation.md"
+---
+
+# ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM
+
+## Status
+
+Accepted.
+
+## Date
+
+2026-09-25
+
+## Context
+
+The owner wants to invite friends to try GE and to let the ones who contribute
+work at the owner's own operator level. Until now every account was either the
+owner (`admin`, the `dev-admin` fixture) or a `contributor`, and the control plane
+ran on the owner's laptop. The owner's model keys fund the platform gateway, so
+an operator-level friend must not be able to spend them.
+
+## Decision
+
+1. **Sign-in is WorkOS AuthKit, invite-only.** Email one-time code, Google and
+   GitHub are enabled on the WorkOS hosted page and sign-up is off, so only an
+   invitation creates an account. GE's `/auth/sign-in` is a plain page that says
+   so and continues to `/auth/start`, the PKCE handoff. GE still owns every role.
+2. **A `dev` role has the owner's admin reach but cannot spend the owner's platform keys.**
+   `Principal.is_admin` is true for `admin` and `dev`; `Principal.is_owner` is
+   true for `admin` only. Outside the laptop stack (`GE_ENVIRONMENT_NAME` other
+   than `local`), launching or retrying a platform-funded run, inviting people and
+   changing roles need `is_owner` (`services/platform_spend.py`, `deps.Owner`).
+   People in Settings sends, resends and revokes WorkOS invitations and moves
+   accounts only between `contributor` and `dev`.
+3. **Visitors browse benchmarks without an account.** A request with no
+   credential resolves to no principal (`deps.OptionalUser`); a bad credential is
+   still 401. Only the dataset list, facets, detail and leaderboard, and runs of
+   completed, graded benchmark tasks answer a visitor. The web bridge forwards a
+   visitor's GET and HEAD to those reads alone (`isVisitorApiPath`), with no
+   identity, and answers anything else, `/docs` and `/health` included, with 401.
+4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
+   host networking runs the API, worker, orchestrator, Temporal dev server, the
+   Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages
+   terminates TLS. Both images build on beast from digest-pinned bases mirrored
+   in Artifact Registry. The hosted API launches trials only on `gcpbatch`
+   (`RunnerSettings.allowed_lanes`).
+
+## Alternatives considered
+
+- **Open sign-up.** Rejected: the site is for invited friends.
+- **Cloud Run.** Rejected for cost: the worker and Temporal need always-on instances.
+- **A tunnel to beast.** Rejected so the site does not depend on one box.
+- **Granting `admin` to friends.** Rejected: `admin` would let them spend the
+  owner's platform keys and change roles.
+
+## Consequences
+
+- A dev sees and may cancel any user's runs, the owner's included; that is the
+  admin reach this decision grants (principal, 2026-09-27). Spend stays apart:
+  outside `local` a dev never retries another user's run group, starts a dataset
+  pipeline, or launches on the platform keys, and every dev keeps their own
+  provider credentials in Settings, which no one else can see or use.
+
+- Friends' provider keys live in the file vault on the VM's data disk, which has
+  a daily snapshot schedule. Moving the vault to Secret Manager is later work.
+- While the VM is up the laptop runs no worker or orchestrator against the shared
+  database: since PR 503 two control-queue workers, or two Temporal servers,
+  would both start workflows for the same job rows.
+- The VM runs as the GE runtime account for the database, CAS and logs; Batch
+  submission keeps using the gcpbatch worker key from the vault.
+- A dev's hosted trials run on the owner's GCP Batch compute, uncapped. The
+  principal accepted that on 2026-09-27 until a pay-to-play charge covers it;
+  model spend always comes from the dev's own keys.
+- The fingerprint salt stays at its default because the shared database's
+  stored fingerprints were made with it.
+- Dataset pipelines start for the owner only outside `local`: classification
+  spends the owner's taxonomy key.
+- The VM has no docker worker, so gates and image builds are refused there and
+  stay on the laptop stack.

@@ -2,7 +2,7 @@ import { withAuth } from "@workos-inc/authkit-nextjs";
 import { cookies } from "next/headers";
 
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
+import { forwardAuthenticatedRequest, forwardDevHeaderRequest, forwardVisitorRequest } from "@/lib/api-transport";
 import { DEV_USER_COOKIE } from "@/lib/identity-store";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -23,9 +23,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
 
   if (oidc) {
     const session = await withAuth();
-    if (!session.user || !session.accessToken) return Response.json({ detail: "Sign-in required" }, {
-      status: 401, headers: { "Cache-Control": "no-store" },
-    });
+    if (!session.user || !session.accessToken) return forwardVisitorRequest(request, path, authConfiguration());
     return forwardAuthenticatedRequest(request, path, authConfiguration(), session.accessToken);
   }
 

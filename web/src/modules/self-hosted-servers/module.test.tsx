@@ -22,7 +22,7 @@ import type { SelfHostedServersConfig } from "./manifest";
  * connector config, shown from component state once, never from `data`.
  */
 
-const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true };
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true, isOwner: true };
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
 
 function config(overrides: Partial<SelfHostedServersConfig> = {}) {

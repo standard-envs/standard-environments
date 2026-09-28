@@ -41,6 +41,7 @@ from ge_api.services.job_logs import (
 )
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
+from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
 from ge_core.adapters.model_catalogs import (
@@ -256,7 +257,23 @@ async def get_current_user(request: Request) -> Principal:
     return principal
 
 
+async def get_optional_user(request: Request) -> Principal | None:
+    """The caller, or None for a visitor with no credential; a bad credential is 401."""
+    services = get_services(request)
+    principal = await services.identity.authenticate(dict(request.headers))
+    presented = ("authorization", services.settings.identity.dev_header.lower())
+    if principal is None and any(name.lower() in presented for name in request.headers):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="no valid identity on request",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
+
+
 CurrentUser = Annotated[Principal, Depends(get_current_user)]
+#: Only the benchmark reads a visitor may make take this; every other route is 401.
+OptionalUser = Annotated[Principal | None, Depends(get_optional_user)]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]
 CoreServices = Annotated[Services, Depends(get_services)]
@@ -356,4 +373,34 @@ def require_capability(capability: Capability) -> Callable[[Principal], Principa
 Contributor = Annotated[Principal, Depends(require_roles(Role.CONTRIBUTOR))]
 Lab = Annotated[Principal, Depends(require_roles(Role.LAB))]
 Admin = Annotated[Principal, Depends(require_roles(Role.ADMIN))]
+
+
+def require_owner(principal: CurrentUser) -> Principal:
+    """The owner alone; a dev's admin reach stops here."""
+    if principal.is_owner:
+        return principal
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="only the owner may access this resource",
+    )
+
+
+Owner = Annotated[Principal, Depends(require_owner)]
+
+
+def get_workos_invitations(request: Request) -> WorkOSInvitations:
+    """People's WorkOS client, built from `WORKOS_API_KEY`; 503 when it is unset."""
+    injected = getattr(request.app.state, "workos_invitations", None)
+    if injected is not None:
+        return cast(WorkOSInvitations, injected)
+    key = get_api_config(request).workos_api_key
+    if key is None or not key.get_secret_value():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WorkOS invitations are not configured on this deployment",
+        )
+    return WorkOSInvitations(key.get_secret_value())
+
+
+Invitations = Annotated[WorkOSInvitations, Depends(get_workos_invitations)]
 Reviewer = Annotated[Principal, Depends(require_capability(Capability.CAN_REVIEW))]

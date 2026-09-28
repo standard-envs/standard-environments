@@ -130,6 +130,12 @@ class ApiSettings(BaseSettings):
         validation_alias="RESTLESS_KEY",
         exclude=True,
     )
+    #: The WorkOS key People invites with; the deletion reconcile reads it too.
+    workos_api_key: SecretStr | None = Field(
+        default=None, validation_alias="WORKOS_API_KEY", exclude=True
+    )
+    #: How often the deletion reconcile runs; People calls the sync stale after three.
+    identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: `GE_API_CATALOG_KEYS__ANTHROPIC`, `_OPENAI`, `_GOOGLE` (191): the
     #: operator's platform-wide enumeration keys, never a launch credential.
     catalog_keys: dict[CredentialProvider, SecretStr] = Field(

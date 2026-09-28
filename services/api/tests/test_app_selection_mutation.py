@@ -978,3 +978,37 @@ async def test_app_slugs_stays_derived_from_the_selected_bundle(
     assert await session.scalar(
         sa.select(Task.app_slugs).where(Task.task_id == result.task.task_id)
     ) == list(plan.app_slugs)
+
+
+async def test_an_image_build_is_refused_on_a_deployment_without_a_docker_worker(
+    client, api_app, session, users
+) -> None:
+    """Second review P2: the build queued on docker and never ran on the hosted VM."""
+    from ge_api.testing import allow_only_lanes
+
+    app = await _approved_app(session, slug="clock")
+    base = await _certified_base(session)
+    draft = await _draft(client, users, name="lane-refused-build")
+    allow_only_lanes(api_app, "gcpbatch")
+
+    selected = await client.put(
+        f"/drafts/{draft['draft_id']}/apps",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "base_image_id": str(base.image_id),
+            "app_ids": [str(app.app_id)],
+            "wire_state_dumps": True,
+        },
+    )
+
+    assert selected.status_code == 409, selected.text
+    assert selected.json()["code"] == "lane_refused"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.kind == "image_build")
+        )
+        == 0
+    )

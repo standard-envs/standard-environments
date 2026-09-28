@@ -156,23 +156,18 @@ def declared_harbor_spec() -> str:
     raise PinMismatch("ge-core declares no harbor dependency")
 
 
-def stage(
-    stage_dir: Path = STAGE_DIR,
-    *,
-    provider: str = "gcpbatch",
-    allow_dirty: bool = False,
-) -> BuildInputs:
-    _refuse_if_dirty(allow_dirty=allow_dirty)
+def harbor_fork_pin() -> HarborPin:
     pin = HarborPin.parse(declared_harbor_spec(), distribution="harbor")
     if pin.kind != "git" or pin.commit is None or pin.url is None:
         raise PinMismatch(f"harbor is pinned as {pin.identity}, not a fork commit")
     if shutil.which("git") is None or shutil.which("uv") is None:
         raise PinMismatch("git and uv must be on PATH")
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-    toolchain = stage_dir / "toolchain"
-    toolchain.mkdir(parents=True)
+    return pin
 
+
+def stage_harbor_wheels(pin: HarborPin, out_dir: Path) -> None:
+    """Build `harbor` and `harbor-rewardkit` wheels from the pinned fork commit."""
+    assert pin.url is not None and pin.commit is not None
     with tempfile.TemporaryDirectory(prefix="ge-harbor-") as scratch:
         checkout = Path(scratch) / "fork"
         _git(
@@ -199,10 +194,26 @@ def stage(
             raise PinMismatch(f"{pin.url} resolved to {head}, not {pin.commit}")
         for source in (checkout, checkout / "packages" / "rewardkit"):
             subprocess.run(
-                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(toolchain)],
+                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(out_dir)],
                 cwd=source,
                 check=True,
             )
+
+
+def stage(
+    stage_dir: Path = STAGE_DIR,
+    *,
+    provider: str = "gcpbatch",
+    allow_dirty: bool = False,
+) -> BuildInputs:
+    _refuse_if_dirty(allow_dirty=allow_dirty)
+    pin = harbor_fork_pin()
+    assert pin.url is not None and pin.commit is not None  # harbor_fork_pin checked
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    toolchain = stage_dir / "toolchain"
+    toolchain.mkdir(parents=True)
+    stage_harbor_wheels(pin, toolchain)
     requirements = export_requirements(REPO_ROOT)
     (toolchain / "requirements.txt").write_text(requirements)
     shutil.copy2(runner_bootstrap.__file__, toolchain / "runner_bootstrap.py")

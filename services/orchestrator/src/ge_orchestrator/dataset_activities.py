@@ -57,6 +57,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, may_spend_platform
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
@@ -433,10 +434,25 @@ class DatasetActivities:
                     non_retryable=True,
                 )
             requester = await session.get(User, run.requested_by)
-            if requester is None or requester.role.value != "admin":
+            if (
+                requester is None
+                or not Principal(
+                    user_id=requester.user_id, role=requester.role
+                ).is_admin
+            ):
                 raise ApplicationError(
                     "dataset_requester_not_admin",
                     type="dataset_requester_not_admin",
+                    non_retryable=True,
+                )
+            # Classification spends the owner's taxonomy key (platform_spend.py).
+            if not may_spend_platform(
+                Principal(user_id=requester.user_id, role=requester.role),
+                get_settings(),
+            ):
+                raise ApplicationError(
+                    PLATFORM_SPEND_REFUSAL,
+                    type="dataset_requester_not_owner",
                     non_retryable=True,
                 )
             pinned_definition = _pinned_definition(request, definition)
@@ -888,7 +904,10 @@ class DatasetActivities:
                 raise ApplicationError(code, type=code, non_retryable=True) from exc
         async with session_scope(self._settings) as session:
             user = await session.get(User, context.run.requested_by)
-            if user is None or not user.role.value == "admin":
+            if (
+                user is None
+                or not Principal(user_id=user.user_id, role=user.role).is_admin
+            ):
                 raise ApplicationError(
                     "publisher_not_admin",
                     type="publisher_not_admin",

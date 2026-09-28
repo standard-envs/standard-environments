@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -829,7 +830,11 @@ async def _verified_selection_items(
 
 
 async def _enqueue_image_build_once(
-    session: DbSession, *, spec: ImageBuildSpec, submitted_by: str
+    session: DbSession,
+    *,
+    spec: ImageBuildSpec,
+    submitted_by: str,
+    lane_refusal: Callable[[str], str | None],
 ) -> None:
     existing = await session.scalar(
         sa.select(sa.literal(True)).where(
@@ -843,6 +848,10 @@ async def _enqueue_image_build_once(
     )
     if existing:
         return
+    if refusal := lane_refusal("docker"):
+        raise AuthoringActionRefused(
+            refusal, code="lane_refused", status_code=status.HTTP_409_CONFLICT
+        )
     session.add(
         JobSubmission(
             kind="image_build",
@@ -871,6 +880,7 @@ async def replace_draft_app_selection(
     principal: CurrentUser,
     session: DbSession,
     storage: Storage,
+    services: CoreServices,
     draft_id: UUID,
 ) -> DraftAppSelectionRead:
     visible = await get_draft(session, principal, draft_id, for_update=True)
@@ -965,7 +975,10 @@ async def replace_draft_app_selection(
         raise RuntimeError("image build spec was not persisted")
     if spec.status is ImageBuildStatus.PENDING:
         await _enqueue_image_build_once(
-            session, spec=spec, submitted_by=principal.user_id
+            session,
+            spec=spec,
+            submitted_by=principal.user_id,
+            lane_refusal=services.settings.runner.lane_refusal,
         )
     build_status: Literal["ready", "pending", "failed"]
     if spec.status is ImageBuildStatus.BUILT:
@@ -1107,6 +1120,11 @@ async def create_draft_gate_run(
             "gate preflight estimate changed; reload before confirming spend",
             code="gate_run_refused",
             status_code=status.HTTP_409_CONFLICT,
+        )
+    lane = services.settings.runner.environment.value
+    if refusal := services.settings.runner.lane_refusal(lane):
+        raise AuthoringActionRefused(
+            refusal, code="lane_refused", status_code=status.HTTP_409_CONFLICT
         )
     try:
         credential_id = await draft_quality_credential_id(

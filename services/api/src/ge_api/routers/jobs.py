@@ -80,6 +80,7 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
+from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.visibility import visible_to
@@ -285,6 +286,8 @@ async def create_job(
             pending = exc
             environment = GCPBATCH
             environment_kwargs = exc.environment_kwargs
+        if refusal := services.settings.runner.lane_refusal(environment):
+            raise JobSubmissionRefused(refusal)
         job = await submit_task_job(
             session,
             subject,
@@ -330,6 +333,7 @@ async def create_job(
             image_publish_workflow_id=(
                 pending.workflow_id if pending is not None else None
             ),
+            may_spend_platform=may_spend_platform(principal, services.settings),
         )
     except SpendRefused as exc:
         raise HTTPException(
@@ -485,6 +489,8 @@ async def retry_agent(
             judge_credential_id=request.judge_credential_id,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             image_liveness=image_liveness,
+            may_spend_platform=may_spend_platform(principal, services.settings),
+            lane_refusal=services.settings.runner.lane_refusal,
         )
     except SpendRefused as exc:
         raise HTTPException(

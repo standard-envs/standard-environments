@@ -5611,3 +5611,28 @@ async def test_patch_answers_409_when_a_revoke_races_the_edit(
     )
 
     assert raced.status_code == 409, raced.text
+
+
+async def test_a_task_gate_is_refused_on_a_deployment_without_its_lane(
+    client, api_app, session, users
+) -> None:
+    """Second review P2: a hosted gate queued on docker and hung PENDING."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.testing import allow_only_lanes
+
+    task = await _stored_task(session, users)
+    allow_only_lanes(api_app, "gcpbatch")
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/gate",
+        json={"estimated_usd": 0.0},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before

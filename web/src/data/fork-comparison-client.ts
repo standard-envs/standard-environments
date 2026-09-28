@@ -537,6 +537,7 @@ const remedies: Readonly<Record<ComparisonGateRunErrorCode, string>> = {
   gate_run_refused: "Reload the comparison for the current revision and estimate.",
   platform_revalidation_unavailable:
     "Platform revalidation is unavailable. Retry when the provider is configured.",
+  lane_refused: "This deployment cannot run gates. Run it where a Docker worker serves them.",
   stale_revision:
     "Reloaded the comparison to the current draft revision. Retry the gate.",
   unknown: "Retry the gate. If it is refused again, reload the comparison.",
@@ -548,7 +549,8 @@ function gateErrorCode(error: AuthoringRequestError): ComparisonGateRunErrorCode
     error.code === "spend_refused" ||
     error.code === "credential_conflict" ||
     error.code === "gate_run_refused" ||
-    error.code === "platform_revalidation_unavailable"
+    error.code === "platform_revalidation_unavailable" ||
+    error.code === "lane_refused"
   ) {
     return error.code;
   }

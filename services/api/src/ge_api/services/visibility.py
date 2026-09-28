@@ -56,8 +56,10 @@ def _invalidate_trial_stream_authorization_for_write(
     pending.add(key)
 
 
-def visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Return the SQL predicate for tasks readable by *principal*."""
+def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
+    if principal is None:
+        return Task.visibility == TaskVisibility.BENCHMARK
     if principal.is_admin:
         # Stated once, here, rather than as a fourth branch at every call site.
         # An admin who cannot see an unreviewed task cannot moderate one.
