@@ -39,7 +39,7 @@ from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
-from ge_worker.store import claim_readiness_conditions
+from ge_worker.store import claim_readiness_conditions, job_id_filter
 
 logger = logging.getLogger(__name__)
 
@@ -495,7 +495,7 @@ async def studio_admission_for_tick(
                 *claim_readiness_conditions(datetime.now(UTC)),
                 ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
                 *(
-                    [JobSubmission.job_id.in_(candidate_job_ids)]
+                    [job_id_filter(candidate_job_ids)]
                     if candidate_job_ids is not None
                     else []
                 ),
@@ -504,11 +504,7 @@ async def studio_admission_for_tick(
                     if claim_environments is not None
                     else []
                 ),
-                *(
-                    [JobSubmission.job_id.notin_(list(skip_job_ids))]
-                    if skip_job_ids
-                    else []
-                ),
+                *([job_id_filter(skip_job_ids, exclude=True)] if skip_job_ids else []),
             )
             .order_by(
                 JobSubmission.available_at,

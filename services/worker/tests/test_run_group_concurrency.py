@@ -624,6 +624,26 @@ async def test_temporal_jobs_becoming_ready_during_admission_keep_the_group_cap(
     assert await service.admit() == []
 
 
+async def test_a_large_admission_snapshot_does_not_exhaust_sql_parameters(
+    session, users
+) -> None:
+    import ge_worker.store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=6, count=1
+    )
+    other_ids = [uuid4() for _ in range(17_000)]
+
+    claimed = await worker_store.claim(
+        session,
+        job_ids=[jobs[0].job_id, *other_ids],
+        exclude_job_ids=other_ids,
+    )
+
+    assert claimed is not None
+    assert claimed.job_id == jobs[0].job_id
+
+
 async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
     session, users, bundle_storage, tmp_path
 ) -> None:

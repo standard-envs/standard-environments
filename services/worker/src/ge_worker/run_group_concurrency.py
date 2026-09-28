@@ -16,7 +16,7 @@ from ge_api.db.tables import JobSubmission
 from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import RunStatus
-from ge_worker.store import claim_readiness_conditions
+from ge_worker.store import claim_readiness_conditions, job_id_filter
 from ge_worker.studio_admission import StudioTickAdmission, _trial_count
 
 __all__ = [
@@ -103,7 +103,7 @@ async def run_group_concurrency_for_tick(
                 *claim_readiness_conditions(datetime.now(UTC)),
                 RunGroup.max_concurrency.is_not(None),
                 *(
-                    [JobSubmission.job_id.in_(candidate_job_ids)]
+                    [job_id_filter(candidate_job_ids)]
                     if candidate_job_ids is not None
                     else []
                 ),

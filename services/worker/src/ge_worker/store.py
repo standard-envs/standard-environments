@@ -17,13 +17,13 @@ flight. At-least-once, not exactly-once: ingestion is idempotent (`ingest.py`).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,6 +64,16 @@ def claim_readiness_conditions(now: datetime) -> list[Any]:
 
 #: `wait_reason` values of a PENDING row waiting on admission alone.
 ADMISSIBLE_WAIT_REASONS = ("capacity", "studio_lane", "group_concurrency")
+
+
+def job_id_filter(ids: Collection[UUID], *, exclude: bool = False) -> Any:
+    """Bind many job IDs as one PostgreSQL array, including an empty set."""
+    values = sa.bindparam(None, list(ids), type_=ARRAY(sa.Uuid()))
+    return (
+        JobSubmission.job_id != sa.all_(values)
+        if exclude
+        else JobSubmission.job_id == sa.any_(values)
+    )
 
 
 class StaleRun(RuntimeError):
@@ -165,9 +175,9 @@ async def claim(
         if job_ids is not None:
             if not job_ids:
                 return None
-            conditions.append(JobSubmission.job_id.in_(list(job_ids)))
+            conditions.append(job_id_filter(job_ids))
         if exclude_job_ids:
-            conditions.append(JobSubmission.job_id.notin_(list(exclude_job_ids)))
+            conditions.append(job_id_filter(exclude_job_ids, exclude=True))
 
         candidate = await session.scalar(
             sa.select(JobSubmission)
