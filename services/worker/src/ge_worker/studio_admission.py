@@ -426,6 +426,7 @@ async def studio_admission_for_tick(
     claim_kinds: Collection[str] | None = None,
     claim_environments: Collection[str] | None = None,
     skip_job_ids: Collection[UUID] | None = None,
+    candidate_job_ids: Collection[UUID] | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -493,6 +494,11 @@ async def studio_admission_for_tick(
             .where(
                 *claim_readiness_conditions(datetime.now(UTC)),
                 ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
+                *(
+                    [JobSubmission.job_id.in_(candidate_job_ids)]
+                    if candidate_job_ids is not None
+                    else []
+                ),
                 *(
                     [JobSubmission.environment.in_(list(claim_environments))]
                     if claim_environments is not None

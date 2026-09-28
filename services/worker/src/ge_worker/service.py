@@ -3703,7 +3703,12 @@ class JobService:
         return int(pending or 0) + 1
 
     async def _studio_pass(
-        self, session: AsyncSession, skipped: set[UUID], *, loads: bool
+        self,
+        session: AsyncSession,
+        skipped: set[UUID],
+        *,
+        loads: bool,
+        candidate_job_ids: set[UUID] | None = None,
     ) -> StudioTickAdmission:
         """One Studio admission read; `loads=False` withholds the sessionmaker,
         so the pass reads lanes without starting any model load (423 + 433)."""
@@ -3718,24 +3723,32 @@ class JobService:
             claim_kinds=self._settings.kinds,
             claim_environments=self._served_environments(),
             skip_job_ids=skipped,
+            candidate_job_ids=candidate_job_ids,
         )
 
     async def _joint_admission(
-        self, session: AsyncSession
+        self, session: AsyncSession, candidate_job_ids: set[UUID] | None = None
     ) -> tuple[StudioTickAdmission, RunGroupConcurrencyAdmission, list[UUID]]:
         """Studio lanes and group caps allocated together (433): a job the group
         blocks is left out of Studio's pass, so its lane goes to the next job."""
         runner_cap = self._services.settings.runner.n_concurrent_trials
-        cap_alone = await run_group_concurrency_for_tick(session, runner_cap=runner_cap)
+        cap_alone = await run_group_concurrency_for_tick(
+            session, runner_cap=runner_cap, candidate_job_ids=candidate_job_ids
+        )
         # A cap RUNNING trials already fill blocks a job whatever else happens,
         # so skip those up front instead of one per pass (433 Codex P1).
         skipped: set[UUID] = set(cap_alone.cap_full_job_ids)
         # Settle the group blocks with loads off: a load is a side effect, and a
         # job its group will block must never start one (423 + 433).
         for _passes in range(await self._joint_admission_bound(session)):
-            studio = await self._studio_pass(session, skipped, loads=False)
+            studio = await self._studio_pass(
+                session, skipped, loads=False, candidate_job_ids=candidate_job_ids
+            )
             group = await run_group_concurrency_for_tick(
-                session, runner_cap=runner_cap, studio=studio
+                session,
+                runner_cap=runner_cap,
+                studio=studio,
+                candidate_job_ids=candidate_job_ids,
             )
             newly = {
                 job_id for job_id in group.blocked_job_ids if job_id not in skipped
@@ -3748,12 +3761,20 @@ class JobService:
         # The group pass skips a Studio-blocked job, so ask the cap alone: a job
         # it holds back cannot run this tick and must not evict a model to load.
         withheld = set(cap_alone.blocked_job_ids) & set(studio.blocked_job_ids)
-        studio = await self._studio_pass(session, skipped | withheld, loads=True)
+        studio = await self._studio_pass(
+            session,
+            skipped | withheld,
+            loads=True,
+            candidate_job_ids=candidate_job_ids,
+        )
         for job_id in withheld:
             studio.blocked_job_ids.append(job_id)
             studio.wait_reasons[job_id] = "waiting for its run group's concurrency cap"
         group = await run_group_concurrency_for_tick(
-            session, runner_cap=runner_cap, studio=studio
+            session,
+            runner_cap=runner_cap,
+            studio=studio,
+            candidate_job_ids=candidate_job_ids,
         )
         return (
             studio,
@@ -4315,13 +4336,23 @@ class JobService:
                     capacity=cap_local,
                     environments=[local],
                 )
+                candidate_job_ids = set(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            *store.claim_readiness_conditions(datetime.now(UTC)),
+                            JobSubmission.kind.in_(claim_kinds),
+                            JobSubmission.environment.in_(self._served_environments()),
+                        )
+                    )
+                )
+                candidate_job_list = list(candidate_job_ids)
                 # 415/433: one snapshot per tick, with Studio lanes and group
                 # caps allocated jointly so neither blocks the other's jobs.
                 (
                     studio,
                     group_concurrency,
                     blocked_job_ids,
-                ) = await self._joint_admission(session)
+                ) = await self._joint_admission(session, candidate_job_ids)
                 self._log_studio_waits(studio.wait_reasons)
                 await self._fail_studio_load_losses(session, studio.load_failures)
 
@@ -4344,6 +4375,7 @@ class JobService:
                             session,
                             kinds=local_kinds,
                             environments=[local],
+                            job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
                         )
                         if claimed is not None:
@@ -4353,6 +4385,7 @@ class JobService:
                             session,
                             kinds=claim_kinds,
                             environments=remote,
+                            job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
                         )
                         if claimed is not None:
@@ -4382,7 +4415,7 @@ class JobService:
                     eligible_aws = [
                         job_id
                         for job_id in await self._aws_claimable_ids(session)
-                        if job_id not in blocked_job_ids
+                        if job_id in candidate_job_ids and job_id not in blocked_job_ids
                     ][:cap_aws]
                     await self._start_aws_admission(session, eligible_aws)
                     for _ in range(len(eligible_aws)):

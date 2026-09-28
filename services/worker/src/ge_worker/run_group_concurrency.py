@@ -4,6 +4,7 @@ concurrent trials for a subscription-routed run, in `studio_admission`'s shape."
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -80,6 +81,7 @@ async def run_group_concurrency_for_tick(
     *,
     runner_cap: int | None = None,
     studio: StudioTickAdmission | None = None,
+    candidate_job_ids: Collection[UUID] | None = None,
 ) -> RunGroupConcurrencyAdmission:
     """Oldest-first admission charged per group within the call; jobs `studio`
     blocks hold no group budget, and every reservation respects `runner_cap`."""
@@ -100,6 +102,11 @@ async def run_group_concurrency_for_tick(
             .where(
                 *claim_readiness_conditions(datetime.now(UTC)),
                 RunGroup.max_concurrency.is_not(None),
+                *(
+                    [JobSubmission.job_id.in_(candidate_job_ids)]
+                    if candidate_job_ids is not None
+                    else []
+                ),
             )
             .order_by(
                 JobSubmission.available_at,
