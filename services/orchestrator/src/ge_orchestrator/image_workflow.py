@@ -12,6 +12,8 @@ _INVENTORY_TIMEOUT = timedelta(hours=2)
 #: A cold `build.sh` can take an hour; the heartbeat proves it is still going.
 _PUBLISH_TIMEOUT = timedelta(hours=4)
 _HEARTBEAT_TIMEOUT = timedelta(minutes=10)
+#: A submit waits for the probe; past this the caller fails open anyway.
+IMAGE_LIVENESS_TIMEOUT = timedelta(seconds=30)
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=5),
     backoff_coefficient=2.0,
@@ -55,6 +57,26 @@ class DatasetImagesResult:
     published: list[ImagePublished] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ImageLivenessInput:
+    references: list[str] = field(default_factory=list)
+
+
+@workflow.defn
+class ImageLivenessWorkflow:
+    """The submit-time registry probe, run where docker and registry auth live."""
+
+    @workflow.run
+    async def run(self, request: ImageLivenessInput) -> list[str]:
+        return await workflow.execute_activity(
+            "image_liveness",
+            request,
+            start_to_close_timeout=IMAGE_LIVENESS_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=1),
+            result_type=list[str],
+        )
+
+
 @workflow.defn
 class DatasetImagesWorkflow:
     @workflow.run
@@ -95,10 +117,13 @@ class DatasetImagesWorkflow:
 
 
 __all__ = [
+    "IMAGE_LIVENESS_TIMEOUT",
     "DatasetImagesInput",
     "DatasetImagesResult",
     "DatasetImagesWorkflow",
     "ImageInventory",
+    "ImageLivenessInput",
+    "ImageLivenessWorkflow",
     "ImagePublishRequest",
     "ImagePublished",
 ]

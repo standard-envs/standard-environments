@@ -6,13 +6,22 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 from typing import NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
+from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
-from temporalio.service import TLSConfig
+from temporalio.service import RPCError, TLSConfig
 
-from ge_api.services.dataset_images import CONNECTIVITY_ERRORS
+from ge_api.services.dataset_catalog import (
+    CATALOG_CHECKOUT_REFUSED,
+    CatalogCheckoutRefused,
+)
+from ge_api.services.dataset_images import CONNECTIVITY_ERRORS, ImagePublishError
+from ge_api.services.dataset_pipelines import (
+    PipelineWorkflowDispatchFailed,
+    SyncedCatalog,
+)
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 
@@ -49,7 +58,12 @@ def _classified_cause(exc: BaseException) -> BaseException:
     return last
 
 
-#: The singleton `JobDispatcherWorkflow` in `ge_worker`.
+#: One catalog sync at a time: a second click joins the running one.
+CATALOG_SYNC_WORKFLOW_ID = "dataset-catalog-sync"
+#: Just past the activity's 80 s, and under the tunnel's 100 s request limit.
+_CATALOG_SYNC_TIMEOUT = timedelta(seconds=90)
+#: The submit-time probe's budget (dataset_images._SUBMIT_PROBES).
+_IMAGE_LIVENESS_TIMEOUT = timedelta(seconds=30)
 
 
 def images_workflow_id(dataset: str, *, force: bool = False) -> str:
@@ -197,6 +211,54 @@ class TemporalDatasetWorkflowClient:
         client = await self._client()
         await client.get_workflow_handle(workflow_id).cancel()
 
+    async def sync_catalog(self) -> SyncedCatalog:
+        """The catalog is read where the dataset worker runs (beast), which also
+        writes the definitions; the report comes back to the caller (D7)."""
+        try:
+            client = await self._client()
+            report = await client.execute_workflow(
+                "CatalogSyncWorkflow",
+                id=CATALOG_SYNC_WORKFLOW_ID,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                task_queue=self._settings.dataset_task_queue,
+                execution_timeout=_CATALOG_SYNC_TIMEOUT,
+                result_type=dict,
+            )
+        except WorkflowFailureError as exc:
+            root = _classified_cause(exc)
+            if (
+                isinstance(root, ApplicationError)
+                and root.type == CATALOG_CHECKOUT_REFUSED
+            ):
+                code, detail = (*root.details, None)[:2]
+                raise CatalogCheckoutRefused(str(code), detail) from exc
+            raise PipelineWorkflowDispatchFailed(str(root)) from exc
+        except (RPCError, ConnectionError) as exc:
+            raise PipelineWorkflowDispatchFailed(str(exc)) from exc
+        return SyncedCatalog(
+            active=int(report["active"]),
+            blocked=int(report["blocked"]),
+            catalog_digest=str(report["catalog_digest"]),
+        )
+
+    async def probe_liveness(self, references: set[str]) -> set[str]:
+        """The references the registry lacks, probed by the dataset worker; no
+        poller, a timeout or a registry error raises, and callers fail open."""
+        try:
+            client = await self._client()
+            dead = await client.execute_workflow(
+                "ImageLivenessWorkflow",
+                {"references": sorted(references)},
+                id=f"image-liveness-{uuid4()}",
+                task_queue=self._settings.dataset_task_queue,
+                execution_timeout=_IMAGE_LIVENESS_TIMEOUT,
+                result_type=list,
+            )
+        except (WorkflowFailureError, RPCError, ConnectionError) as exc:
+            detail = str(_classified_cause(exc))[:300]
+            raise ImagePublishError("registry_unreachable", detail) from exc
+        return {str(reference) for reference in dead}
+
     async def wake_dispatcher(self) -> None:
         """Ask the job dispatcher for a pass now (a row was added or changed)."""
         client = await self._client()
@@ -205,9 +267,23 @@ class TemporalDatasetWorkflowClient:
         )
 
 
+_CLIENTS: dict[str, TemporalDatasetWorkflowClient] = {}
+
+
+def dataset_workflow_client(
+    settings: TemporalSettings,
+) -> TemporalDatasetWorkflowClient:
+    """One lazily connected client per settings, for callers built per job."""
+    return _CLIENTS.setdefault(
+        settings.model_dump_json(), TemporalDatasetWorkflowClient(settings)
+    )
+
+
 __all__ = [
+    "CATALOG_SYNC_WORKFLOW_ID",
     "ImagesPublishStatus",
     "StartedImages",
     "TemporalDatasetWorkflowClient",
+    "dataset_workflow_client",
     "images_workflow_id",
 ]

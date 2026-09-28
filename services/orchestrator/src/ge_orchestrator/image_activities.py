@@ -30,6 +30,7 @@ from ge_core.config import Settings, get_settings
 from .image_workflow import (
     DatasetImagesInput,
     ImageInventory,
+    ImageLivenessInput,
     ImagePublished,
     ImagePublishRequest,
 )
@@ -144,6 +145,24 @@ class ImageActivities:
                 self._build_lock.release()
         return ImagePublished(outcome.reference, outcome.action, outcome.mapped)
 
+    @activity.defn(name="image_liveness")
+    async def liveness(self, request: ImageLivenessInput) -> list[str]:
+        """The references the registry affirmatively lacks; any error reaches the
+        caller, which fails open."""
+        try:
+            publisher = DatasetImagePublisher(
+                registry=batch_registry(self._settings, self._core),
+                catalog_root=PurePosixPath(self._settings.dataset_catalog_root),
+                build_shell=self._shell,
+                registry_shell=self._shell,
+            )
+            dead = await image_liveness_strict(publisher)(set(request.references))
+        except ImagePublishError as exc:
+            raise ApplicationError(
+                exc.detail, type=exc.code, non_retryable=True
+            ) from exc
+        return sorted(dead)
+
     async def _acquire_build_slot(self, reference: str, *, poll: float = 30) -> None:
         """One image at a time on the build host; waiters keep heartbeating."""
         while True:
@@ -154,7 +173,7 @@ class ImageActivities:
                 activity.heartbeat(f"waiting for the build host: {reference}")
 
     def all(self) -> list[Callable[..., object]]:
-        return [self.inventory, self.publish]
+        return [self.inventory, self.publish, self.liveness]
 
 
 __all__ = ["ImageActivities"]

@@ -163,6 +163,9 @@ class ApiSettings(BaseSettings):
     #: Verify a mapped image is still live in the registry at submit (179):
     #: refuses a stale row instead of dying mid-trial. Fail-open; off by default.
     image_liveness_check: bool = False
+    #: Run that probe on the dataset queue's worker (the build host) instead of
+    #: here: for a host with neither docker nor ssh to the build host.
+    image_liveness_via_dataset_queue: bool = False
     #: Model discovery is credential-path-specific. A model proven for an
     #: OpenAI API key must never be advertised for OpenAI OAuth (or another
     #: provider) merely because the agent name overlaps.

@@ -18,6 +18,8 @@ from temporalio.exceptions import (
 from temporalio.workflow import ParentClosePolicy
 
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
+#: The API waits for the sync inside one request, under the tunnel's 100 s limit.
+CATALOG_SYNC_TIMEOUT = timedelta(seconds=80)
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
@@ -124,6 +126,27 @@ async def _start_image_publish(request: DatasetWorkflowInput) -> None:
         return
 
 
+@dataclass(frozen=True)
+class CatalogSyncResult:
+    active: int
+    blocked: int
+    catalog_digest: str
+
+
+@workflow.defn
+class CatalogSyncWorkflow:
+    """Reads the catalog where the dataset worker runs; one attempt per click."""
+
+    @workflow.run
+    async def run(self) -> CatalogSyncResult:
+        return await workflow.execute_activity(
+            "dataset_catalog_sync",
+            start_to_close_timeout=CATALOG_SYNC_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=1),
+            result_type=CatalogSyncResult,
+        )
+
+
 @workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
@@ -210,6 +233,9 @@ class DatasetPublishWorkflow:
 
 
 __all__ = [
+    "CATALOG_SYNC_TIMEOUT",
+    "CatalogSyncResult",
+    "CatalogSyncWorkflow",
     "ClassificationResult",
     "CurationResult",
     "DatasetCancellationInput",

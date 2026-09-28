@@ -12,14 +12,19 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import ge_api.routers.dataset_pipelines as dataset_pipelines_router
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
-from ge_api.services.dataset_catalog import CatalogPipelineEntry, ParsedCatalogSnapshot
+from ge_api.services.dataset_catalog import (
+    CatalogCheckoutRefused,
+    CatalogPipelineEntry,
+    ParsedCatalogSnapshot,
+)
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineCancellationDispatchFailed,
     PipelineRunNotFound,
     PipelineRunTerminal,
+    PipelineWorkflowDispatchFailed,
+    SyncedCatalog,
     list_definitions,
     replace_catalog_snapshot,
     request_cancel,
@@ -99,16 +104,27 @@ def _snapshot(*entries: CatalogPipelineEntry) -> ParsedCatalogSnapshot:
     )
 
 
-async def test_catalog_sync_exposes_digest_authority_only(
-    client, monkeypatch, users
+class SyncingWorkflowClient:
+    """The dataset worker's side of `/sync` (D7): a report, a refusal or no worker."""
+
+    def __init__(self, outcome: SyncedCatalog | Exception) -> None:
+        self.outcome = outcome
+        self.calls = 0
+
+    async def sync_catalog(self) -> SyncedCatalog:
+        self.calls += 1
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+async def test_catalog_sync_returns_the_dataset_workers_report(
+    api_app, client, users
 ) -> None:
-    snapshot = _snapshot(_entry("example/sync", manifest="example/tasks/dataset.toml"))
-
-    def load(catalog_root):
-        del catalog_root
-        return snapshot
-
-    monkeypatch.setattr(dataset_pipelines_router, "load_catalog_snapshot", load)
+    workflow = SyncingWorkflowClient(
+        SyncedCatalog(active=3, blocked=1, catalog_digest="sha256:" + "f" * 64)
+    )
+    api_app.state.dataset_workflow_client = workflow
 
     synced = await client.post(
         "/dataset-pipelines/sync",
@@ -117,10 +133,61 @@ async def test_catalog_sync_exposes_digest_authority_only(
 
     assert synced.status_code == 200, synced.text
     assert synced.json() == {
-        "active": 1,
-        "blocked": 0,
+        "active": 3,
+        "blocked": 1,
         "catalog_digest": "sha256:" + "f" * 64,
     }
+    assert workflow.calls == 1
+
+
+async def test_catalog_sync_keeps_the_checkout_refusal_body(
+    api_app, client, users
+) -> None:
+    api_app.state.dataset_workflow_client = SyncingWorkflowClient(
+        CatalogCheckoutRefused("catalog_invalid", "example/data: bad path")
+    )
+
+    refused = await client.post(
+        "/dataset-pipelines/sync",
+        headers={"X-Dev-User": users["admin"]},
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {
+        "code": "catalog_invalid",
+        "detail": "example/data: bad path",
+    }
+
+
+async def test_catalog_sync_without_a_dataset_worker_is_unavailable(
+    api_app, client, users
+) -> None:
+    api_app.state.dataset_workflow_client = SyncingWorkflowClient(
+        PipelineWorkflowDispatchFailed("no poller")
+    )
+
+    unavailable = await client.post(
+        "/dataset-pipelines/sync",
+        headers={"X-Dev-User": users["admin"]},
+    )
+
+    assert unavailable.status_code == 503, unavailable.text
+    assert unavailable.json()["detail"] == {"code": "workflow_dispatch_failed"}
+
+
+async def test_catalog_sync_is_admin_only(api_app, client, users) -> None:
+    workflow = SyncingWorkflowClient(
+        SyncedCatalog(active=0, blocked=0, catalog_digest="sha256:" + "f" * 64)
+    )
+    api_app.state.dataset_workflow_client = workflow
+
+    refused = await client.post(
+        "/dataset-pipelines/sync",
+        headers={"X-Dev-User": users["contributor"]},
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert workflow.calls == 0
 
 
 async def test_catalog_sync_preserves_logical_variants_and_deactivates_absent_rows(

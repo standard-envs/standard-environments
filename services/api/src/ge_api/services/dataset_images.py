@@ -747,6 +747,10 @@ def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
                 dead.add(reference)
         return dead
 
+    return _fail_open(probe)
+
+
+def _fail_open(probe: ImageLiveness) -> ImageLiveness:
     async def check(references: set[str]) -> set[str]:
         if not _SUBMIT_PROBES.try_take():
             return set()  # every slot busy: fail open, never queue on a held connection
@@ -769,6 +773,11 @@ def image_liveness_from_settings(
     publisher cannot be built -- misconfiguration must never break a submit."""
     if not api.image_liveness_check:
         return None
+    if api.image_liveness_via_dataset_queue:
+        # Imported here: temporal_control imports this module.
+        from ge_api.services.temporal_control import dataset_workflow_client
+
+        return _fail_open(dataset_workflow_client(core.temporal).probe_liveness)
     try:
         # docker/gcloud live on the build host when one is configured, so the
         # registry probe runs there too, not on the API/worker host.

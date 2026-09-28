@@ -20,6 +20,7 @@ x-control-plane: &control-plane
 # Each process presents its own certificate (KTD3); startup.sh places the pairs.
 x-temporal: &temporal
   GE_TEMPORAL__ENDPOINT: ${GE_TEMPORAL_ENDPOINT:?set in deploy.env}
+  GE_TEMPORAL__NAMESPACE: ge-dev
   GE_TEMPORAL__TLS_SERVER_NAME: ge-temporal
   GE_TEMPORAL__TLS_CA_FILE: /etc/ge/temporal/ca.pem
   GE_TEMPORAL__TLS_CERT_FILE: /etc/ge/temporal/client.pem

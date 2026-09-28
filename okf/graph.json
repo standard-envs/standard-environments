@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T18:07:21.125027+00:00",
+    "extracted_at": "2026-09-28T18:26:24.214956+00:00",
     "root_path": ".",
     "node_count": 419,
     "edge_count": 996,
@@ -584,8 +584,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d5a41508bf06671defa148c3a50f58826b4d977a81aa44877d37a0b5e8315a5d",
-        "word_count": 8732,
+        "sha256": "12c6a23a804b887ff2a92555564a6b531192e82cf1e4a95a9b0db4d2728c4484",
+        "word_count": 8795,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -1613,13 +1613,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-28T19:30:00Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5750a301c3d910e3ed2e3e717ec0132c332299a92f0a62d0845d284942162afc",
-        "word_count": 2353,
+        "sha256": "e2350337cb628c4a8d703f18c2403baf4a630f06aee2d84b823cadac1d737d9b",
+        "word_count": 2396,
         "verified_count": 1
       }
     },
@@ -1674,8 +1674,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "767a0946fb4b61c4ffa0e8da1fc68e2008f26e9d7225451d9e5fe282c39ec350",
-        "word_count": 923,
+        "sha256": "92619883288b474406ae6f0dc4926f20a4ed920aade2792a6d1aa7d90668d4e2",
+        "word_count": 953,
         "verified_count": 1
       }
     },
@@ -19149,7 +19149,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 207,
+        "line_number": 210,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -19163,7 +19163,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 231,
+        "line_number": 234,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -19455,7 +19455,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 77,
+        "line_number": 85,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19469,7 +19469,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 150,
+        "line_number": 157,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

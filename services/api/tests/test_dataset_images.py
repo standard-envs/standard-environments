@@ -24,7 +24,7 @@ from ge_api.services.dataset_images import (
 )
 from ge_api.services.sandbox import _unmapped_reasons
 from ge_api.settings import ApiSettings
-from ge_core.config import Settings
+from ge_core.config import Settings, TemporalSettings
 
 REGISTRY = "us-east1-docker.pkg.dev/p/ge"
 DIGEST = "sha256:" + "d" * 64
@@ -1041,3 +1041,60 @@ async def test_source_readiness_aborts_registry_outage(monkeypatch):
             build_shell=FakeShell(),
             bundle_root=Path("/tmp/bundles"),
         )
+
+
+async def test_liveness_via_the_dataset_queue_asks_the_dataset_worker(
+    monkeypatch,
+) -> None:
+    """D7: the main VM has neither docker nor ssh to beast, so beast probes."""
+    from ge_api.services import temporal_control
+
+    gone, live = f"{REGISTRY}/a@{DIGEST}", f"{REGISTRY}/b@{DIGEST}"
+    asked: list[tuple[str, set[str]]] = []
+
+    class Queue:
+        def __init__(self, queue: str) -> None:
+            self.queue = queue
+
+        async def probe_liveness(self, references: set[str]) -> set[str]:
+            asked.append((self.queue, references))
+            return {gone}
+
+    def local_shell() -> None:
+        raise AssertionError("the probe must not run on this host")
+
+    monkeypatch.setattr(
+        temporal_control,
+        "dataset_workflow_client",
+        lambda settings: Queue(settings.dataset_task_queue),
+    )
+    monkeypatch.setattr(di, "LocalShell", local_shell)
+    core = Settings(temporal=TemporalSettings(dataset_task_queue="ge-dataset-publish"))
+    api = ApiSettings(image_liveness_check=True, image_liveness_via_dataset_queue=True)
+
+    check = di.image_liveness_from_settings(api, core)
+
+    assert check is not None
+    assert await check({gone, live}) == {gone}
+    assert asked == [("ge-dataset-publish", {gone, live})]
+
+
+async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
+    monkeypatch,
+) -> None:
+    from ge_api.services import temporal_control
+
+    class Away:
+        async def probe_liveness(self, references: set[str]) -> set[str]:
+            raise ImagePublishError("registry_unreachable", "no dataset worker")
+
+    monkeypatch.setattr(
+        temporal_control, "dataset_workflow_client", lambda settings: Away()
+    )
+    api = ApiSettings(image_liveness_check=True, image_liveness_via_dataset_queue=True)
+
+    check = di.image_liveness_from_settings(api, Settings())
+
+    assert check is not None
+    assert await check({f"{REGISTRY}/a@{DIGEST}"}) == set()
+    assert di._SUBMIT_PROBES.active == 0
