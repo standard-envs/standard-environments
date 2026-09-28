@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +24,7 @@ import {
   queryKeys,
   transcriptFromAtif,
   useAgentRoster,
+  useDatasetLeaderboard,
   useForkComparison,
   MAX_CALL_ROWS,
   MAX_TRANSCRIPT_ROWS,
@@ -114,6 +115,31 @@ describe("queryKeys", () => {
   /** Invalidating the task must not blow away the criteria cache and vice versa. */
   it("keeps criteria under the task prefix so a task invalidation reaches it", () => {
     expect(queryKeys.criteria("t1").slice(0, 2)).toEqual(queryKeys.task("t1"));
+  });
+});
+
+describe("useDatasetLeaderboard", () => {
+  it("refreshes an open leaderboard when its window regains focus", async () => {
+    focusManager.setFocused(false);
+    const fetchLeaderboard = vi
+      .spyOn(datasetApi, "fetchDatasetLeaderboard")
+      .mockResolvedValue(undefined);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(fetchLeaderboard).toHaveBeenCalledTimes(1));
+
+      act(() => focusManager.setFocused(true));
+
+      await waitFor(() => expect(fetchLeaderboard).toHaveBeenCalledTimes(2));
+    } finally {
+      mounted.unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+    }
   });
 });
 

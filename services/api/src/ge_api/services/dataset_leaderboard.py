@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -30,7 +30,11 @@ from ge_api.services.evaluation_config import public_evaluation_configuration_di
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_api.services.visibility import public_task_trial_clause, visible_to
+from ge_api.services.visibility import (
+    public_task_clause,
+    public_task_trial_clause,
+    visible_to,
+)
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
@@ -504,6 +508,7 @@ async def dataset_leaderboard(
             CanonicalDatasetTask.dataset_id == dataset_id,
             candidate_eligible.c.task_id.is_(None),
             sa.or_(
+                ~public_task_clause(),
                 ~visible_to(principal),
                 sa.func.coalesce(candidate_attempts.c.max_round_number, 0)
                 >= rounds.c.round_number,
@@ -529,10 +534,10 @@ async def dataset_leaderboard(
         .where(*progress_filters)
         .order_by(
             rounds.c.covered_tasks.desc(),
+            rounds.c.round_number,
             rounds.c.completed_at.desc(),
             rounds.c.config_digest,
             rounds.c.round_submitter,
-            rounds.c.round_number,
         )
         .limit(1)
         .cte("nearest_incomplete_community_round")
@@ -542,6 +547,7 @@ async def dataset_leaderboard(
         sa.select(
             CanonicalDatasetTask.task_id.label("missing_task_id"),
             CanonicalDatasetTask.harbor_name.label("missing_task_name"),
+            CanonicalDatasetTask.ordinal.label("missing_task_ordinal"),
         )
         .select_from(CanonicalDatasetTask)
         .join(
@@ -567,6 +573,7 @@ async def dataset_leaderboard(
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
             missing_eligible.c.task_id.is_(None),
+            public_task_clause(),
             visible_to(principal),
         )
         .order_by(CanonicalDatasetTask.ordinal)
@@ -577,11 +584,14 @@ async def dataset_leaderboard(
     missing_tasks = (
         sa.select(
             sa.func.jsonb_agg(
-                sa.func.jsonb_build_object(
-                    "task_id",
-                    missing_window.c.missing_task_id,
-                    "name",
-                    missing_window.c.missing_task_name,
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "task_id",
+                        missing_window.c.missing_task_id,
+                        "name",
+                        missing_window.c.missing_task_name,
+                    ),
+                    missing_window.c.missing_task_ordinal,
                 )
             )
         )

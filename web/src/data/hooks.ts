@@ -475,6 +475,7 @@ export function useDatasetLeaderboard(
     queryFn: async ({ signal }) =>
       (await datasetApi.fetchDatasetLeaderboard(datasetId, signal, query)) ?? null,
     enabled,
+    refetchOnWindowFocus: "always",
   });
 }
 
