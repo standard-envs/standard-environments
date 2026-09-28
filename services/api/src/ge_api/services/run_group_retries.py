@@ -1710,7 +1710,7 @@ async def schedule_automatic_run_group_retries(
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
-    scope = (
+    scope: list[sa.ColumnElement[bool]] = (
         [JobSubmission.job_id.in_(list(source_job_ids))]
         if source_job_ids is not None
         else []
