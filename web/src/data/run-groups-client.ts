@@ -1,7 +1,12 @@
 import { z } from "zod";
 import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contracts";
 
-import { runStatusSchema, type RunStatus } from "./runs-client";
+import {
+  runStatusSchema,
+  sandboxStageSchema,
+  type RunStatus,
+  type SandboxStage,
+} from "./runs-client";
 import {
   ApiRequestError,
   credentialSourceWireSchema,
@@ -48,19 +53,7 @@ const childWireSchema = z.object({
   current_job_id: z.string().uuid().nullable().optional().default(null),
   status: runStatusSchema,
   error: z.string().nullable().default(null),
-  stage: z
-    .enum([
-      "checking_images",
-      "publishing",
-      "placing",
-      "acquiring_capacity",
-      "booting",
-      "running",
-      "grading",
-    ])
-    .nullable()
-    .optional()
-    .default(null),
+  stage: sandboxStageSchema.nullable().optional().default(null),
   phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
 });
 
@@ -247,14 +240,7 @@ const resultRecoveryWireSchema = z.object({
   recovered_job_ids: z.array(z.string().uuid()),
 });
 
-export type SandboxStage =
-  | "checking_images"
-  | "publishing"
-  | "placing"
-  | "acquiring_capacity"
-  | "booting"
-  | "running"
-  | "grading";
+export type { SandboxStage };
 
 /** Which VM `stage` describes (428): a run group's agent and grader VMs each
  *  run their own placing/acquiring-capacity/booting/running journey. */

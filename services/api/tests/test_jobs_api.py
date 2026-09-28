@@ -1772,6 +1772,46 @@ async def test_job_status_includes_trial_ids_after_ingest(
     assert response.json()["trial_ids"] == [str(trial_id)]
 
 
+async def test_job_status_reports_the_sandbox_stage_the_run_list_shows(
+    client, session, users, task
+) -> None:
+    """The exact-run page reads this route, so it carries the runs list's stage."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by="dev-contributor",
+        task_id=task.task_id,
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        harbor_job_config={"agents": [{"name": "nop"}]},
+        estimated_usd=0.0,
+        max_attempts=1,
+        credential_source=CredentialSource.UNKNOWN,
+        credentials=[],
+        env=[],
+        sandbox_images=[],
+        gateway_route=None,
+    )
+    job.external_ref = GcpBatchHandle(
+        job_id=job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(job_name=f"ge-{job.job_id}-agent", state="SCHEDULED"),
+    ).model_dump_json()
+    session.add(job)
+    await session.flush()
+
+    response = await client.get(
+        f"/jobs/{job.job_id}", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["stage"] == "acquiring_capacity"
+
+
 async def test_job_reads_are_never_shared_across_dev_principals(
     client, api_app, session, users, task, tmp_path
 ) -> None:

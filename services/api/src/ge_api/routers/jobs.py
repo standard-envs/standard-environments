@@ -83,6 +83,7 @@ from ge_api.services.jobs import (
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
+from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.visibility import visible_to
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -90,6 +91,7 @@ from ge_core.models.job_env import (
 )
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
+from ge_core.ports.runner import RunStatus
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -131,6 +133,13 @@ async def _read(
         draft_revision_id=draft_revision_id,
         kind=job.kind,
         status=str(job.status),
+        stage=sandbox_stage(
+            job.environment,
+            RunStatus(job.status),
+            job.external_ref,
+            preflight_pending=job.wait_reason == "sandbox_preflight",
+            publish_pending=job.wait_reason == "image_publish",
+        ),
         environment=job.environment,
         cancel_requested_at=job.cancel_requested_at,
         terminal_status=str(job.terminal_status) if job.terminal_status else None,

@@ -7545,6 +7545,16 @@
             ],
             "title": "Retry Of Trial Id"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "started_at": {
             "anyOf": [
               {

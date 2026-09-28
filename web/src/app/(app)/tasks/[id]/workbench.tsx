@@ -34,6 +34,7 @@ import { fetchTrialTraces } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
+import { stageTone } from "@/app/(app)/runs/stage-tone";
 
 export function showAuthorRunStatus(
   status: AuthorRunStatus | null | undefined,
@@ -588,7 +589,9 @@ export function ExactRunPending({
       <div className="rounded-[var(--radius)] border border-border bg-panel p-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="section-label">Exact run</span>
-          {job ? <Chip>{job.status}</Chip> : null}
+          {job ? (
+            <Chip tone={stageTone(job.stage, undefined)}>{job.stage ?? job.status}</Chip>
+          ) : null}
           {environment ? <Chip>{environment}</Chip> : null}
         </div>
         <code className="mt-3 block break-all font-mono text-[12px] text-muted">

@@ -46,6 +46,7 @@ import * as fixtures from "./fixtures";
 
 const LATENCY_MS = 120;
 import { API_BASE_URL } from "@/lib/api-base";
+import { sandboxStageSchema, type SandboxStage } from "./runs-client";
 
 export type PlatformJobStatus =
   | "pending"
@@ -61,6 +62,8 @@ export interface PlatformJob {
   readonly submittedAt: string;
   readonly kind: string;
   readonly status: PlatformJobStatus;
+  /** What a live job is doing right now, as the runs list reports it. */
+  readonly stage?: SandboxStage | null;
   /** Execution lane (121): "docker" or "gcpbatch". */
   readonly environment: string;
   readonly cancelRequestedAt: string | null;
@@ -137,6 +140,7 @@ const jobWireSchema = z.object({
   submitted_at: z.string().datetime({ offset: true }),
   kind: z.string().min(1),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  stage: sandboxStageSchema.nullable().optional().default(null),
   environment: z.string().min(1).default("docker"),
   cancel_requested_at: z.string().nullable().default(null),
   estimated_usd: z.number().nonnegative().nullable().default(null),
@@ -574,6 +578,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
     submittedAt: wire.submitted_at,
     kind: wire.kind,
     status: wire.status,
+    stage: wire.stage,
     environment: wire.environment,
     cancelRequestedAt: wire.cancel_requested_at,
     estimatedUsd: wire.estimated_usd,
