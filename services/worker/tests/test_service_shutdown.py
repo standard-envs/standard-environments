@@ -17,12 +17,15 @@ class ClosableRunner:
 async def test_worker_shutdown_closes_each_runner_once() -> None:
     local = ClosableRunner()
     remote = ClosableRunner()
+    vault = ClosableRunner()
     service = JobService(
         cast(Any, SimpleNamespace()),
         cast(
             Any,
             SimpleNamespace(
-                runner=local, runners={"gcpbatch": remote, "alias": remote}
+                runner=local,
+                runners={"gcpbatch": remote, "alias": remote},
+                secrets=vault,
             ),
         ),
         cast(Any, SimpleNamespace()),
@@ -32,3 +35,5 @@ async def test_worker_shutdown_closes_each_runner_once() -> None:
 
     assert local.close_calls == 1
     assert remote.close_calls == 1
+    # The KMS vault holds a bucket client and an HTTP session of its own.
+    assert vault.close_calls == 1
