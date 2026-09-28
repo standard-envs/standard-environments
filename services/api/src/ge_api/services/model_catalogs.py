@@ -52,6 +52,7 @@ __all__ = [
     "schedule_platform_catalog_warm",
     "single_provider_catalog",
     "rejected_elsewhere",
+    "selected_account_catalog",
     "surface_catalogs",
 ]
 
@@ -114,13 +115,40 @@ def enumeration_credential(
 
 
 def rejected_elsewhere(catalog: ModelCatalog, selected: UserCredential) -> bool:
-    """True when the catalog is unusable because a credential other than the one
-    launching was rejected; that key's failure must not hide `selected`'s own list."""
+    """True when the catalog is unavailable through a credential other than the one
+    launching, for any reason; that key's failure must not hide `selected`'s list."""
     return (
         catalog.freshness is CatalogFreshness.UNAVAILABLE
-        and catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
         and catalog.credential_id is not None
         and catalog.credential_id != selected.credential_id
+    )
+
+
+async def selected_account_catalog(
+    session: AsyncSession,
+    service: ModelCatalogService,
+    provider: ModelProvider,
+    selected: UserCredential,
+) -> ModelCatalog:
+    """`selected`'s own list for this row, rechecked for revocation after the fetch,
+    for when the path-wide pick was another credential or failed (391 r3)."""
+    catalog = await service.catalog(
+        provider.id,
+        credential=credential_ref(selected),
+        freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+    # Same recheck as surface_catalogs: provider I/O held no DB lock, so a
+    # revocation during the fetch must not surface through this catalog.
+    await session.refresh(selected)
+    if credential_health(selected) in RUNNABLE_HEALTH or provider.catalog_public:
+        return catalog
+    return replace(
+        catalog,
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        fresh_until=None,
+        stale_until=None,
+        reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
     )
 
 

@@ -649,7 +649,7 @@ export function useJudgeSetup(devUserId: string) {
   >(null);
   const vault = useVault(devUserId);
   const judgeCatalog = useJudgeCatalog(devUserId);
-  const judgeSources = useMemo(
+  const catalogSources = useMemo(
     () => judgeCatalog.data ?? [],
     [judgeCatalog.data],
   );
@@ -659,8 +659,8 @@ export function useJudgeSetup(devUserId: string) {
   );
   const providerByJudge = useMemo(
     () =>
-      new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
-    [judgeSources],
+      new Map(catalogSources.map((source) => [source.id, source.credentialProvider])),
+    [catalogSources],
   );
   const providerJudgeCredentials = useMemo(
     () =>
@@ -679,6 +679,9 @@ export function useJudgeSetup(devUserId: string) {
           )
         ? judgeCredentialChoice
         : "";
+  // The picked credential's own listing, so a refused sibling key cannot hide it.
+  const selectedCatalog = useJudgeCatalog(devUserId, judgeCredentialId);
+  const judgeSources = selectedCatalog.data ?? catalogSources;
   const setJudgeCredentialId = useCallback((credentialId: string) => {
     setJudgeCredentialChoice(credentialId);
   }, []);
@@ -711,14 +714,21 @@ export function useJudgeSetup(devUserId: string) {
     () =>
       queryClient.refetchQueries({
         queryKey: queryKeys.judgeCatalog(devUserId),
-        exact: true,
       }),
     [devUserId, queryClient],
   );
+  // The picked credential's listing is the one launch reads, so its refresh and a
+  // failed refresh gate launch too, cached rows or not.
+  const picked = judgeCredentialId !== "";
   const judgeCatalogLoading =
-    judgeCatalog.data === undefined && judgeCatalog.isFetching;
+    (judgeCatalog.data === undefined && judgeCatalog.isFetching) ||
+    (picked && selectedCatalog.isFetching);
   const judgeCatalogError =
-    judgeCatalog.data === undefined ? judgeCatalog.error : null;
+    judgeCatalog.data === undefined
+      ? judgeCatalog.error
+      : picked
+        ? selectedCatalog.error
+        : null;
   const judgeCatalogRefusal = judgeCatalogLoading
     ? "Wait for the judge catalog to load."
     : judgeCatalogError

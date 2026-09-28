@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T23:25:41.419491+00:00",
+    "extracted_at": "2026-09-28T00:06:09.059913+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -641,13 +641,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T23:25:21Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f97321c02edf8d296c0f16db5723367496f323b4be42b512c06806622446e8dc",
-        "word_count": 3089,
+        "sha256": "3962d547a48f61826de9f7dca5d667d405d94b77234fde2eab6c4b5dbd7e958c",
+        "word_count": 3125,
         "verified_count": 1
       }
     },
@@ -777,12 +777,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-27T23:25:21Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "63cc18ee7af894d22267e85fa02a4f7600b9ebd6e76f910b5e1092c44dd2fc02",
+        "sha256": "93bf4d6a1846980cc045fd83182ec53415d4a855a738233b598f643b41dffd5a",
         "word_count": 6498,
         "verified_count": 1
       }
@@ -802,13 +802,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-27T23:37:16Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5a1e4bf799193987f4f4e6a875cd1169859082e4d88d5d6f9fdf65c77ac01b72",
-        "word_count": 8390,
+        "sha256": "8fdb3d600ec2d7a82b705b7ed249b300fd67b7732506984a43ceaf1a6281a0eb",
+        "word_count": 8449,
         "verified_count": 1
       }
     },
@@ -1031,12 +1031,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T23:25:21Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ed32acfe76e25be8fe4b32cac26aa254e3a62174c511a55fe71ed095689795a9",
+        "sha256": "cba2fe92eafc35b49feedda1086b809596941f189e615b51ef4d38a302c61365",
         "word_count": 2205,
         "verified_count": 1
       }
@@ -1857,13 +1857,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T23:25:21Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2b1c3ffc0fab30eb2f05c8373fac6528df70e8f12549e5c6dc051ae75d06c052",
-        "word_count": 2123,
+        "sha256": "ef02a68f75a0b9853d55d8b9d5915bbf36ae5f516cab77dc0623511d7ae3c932",
+        "word_count": 2138,
         "verified_count": 1
       }
     },
@@ -13467,7 +13467,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 158,
+        "line_number": 161,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -13482,7 +13482,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 158,
+        "line_number": 161,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -13496,7 +13496,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 381,
+        "line_number": 384,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -14460,7 +14460,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 508,
+        "line_number": 513,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -14475,7 +14475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 509,
+        "line_number": 514,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -14490,7 +14490,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 510,
+        "line_number": 515,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -14504,7 +14504,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 510,
+        "line_number": 515,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -14518,7 +14518,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 533,
+        "line_number": 538,
         "raw_target": "aws-batch.md"
       }
     },
@@ -14532,7 +14532,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 632,
+        "line_number": 637,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14546,7 +14546,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 826,
+        "line_number": 831,
         "raw_target": "harness-release-catalog.md"
       }
     },

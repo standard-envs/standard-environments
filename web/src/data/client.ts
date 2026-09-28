@@ -866,12 +866,15 @@ export interface JudgeSourceCatalog {
 }
 
 /** Every judge source with its models and metadata, from the provider table
-    (138.A) — openrouter included, credential-scoped server-side. The client
-    holds zero model data and zero provider mappings of its own. */
+    (138.A); a picked judge credential lists the sources it can enumerate. */
 export async function fetchJudgeCatalog(
   signal?: AbortSignal,
+  credentialId = "",
 ): Promise<readonly JudgeSourceCatalog[]> {
-  const response = await fetch(`${API_BASE_URL}/judges/models`, {
+  const query = credentialId
+    ? `?${new URLSearchParams({ credential_id: credentialId })}`
+    : "";
+  const response = await fetch(`${API_BASE_URL}/judges/models${query}`, {
     method: "GET",
     signal,
   });
