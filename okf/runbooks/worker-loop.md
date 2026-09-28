@@ -65,6 +65,7 @@ The Studio and run-group passes and every claim use that set. A workflow that
 marks another job ready during the pass leaves it for the next pass, so it cannot
 claim without the lane and group reservations computed for it.
 The ID filters bind arrays so a large waiting queue does not exhaust SQL parameters.
+AWS candidate ranking applies the set before its per-tick limit.
 
 The runner selects local Docker or GCP Batch through configured adapters.
 The [AWS lane](../architectures/aws-batch.md) adds separate acquisition,

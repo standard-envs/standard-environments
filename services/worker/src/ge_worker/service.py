@@ -3796,7 +3796,9 @@ class JobService:
             )
             self._studio_wait_logged.pop(job_id, None)
 
-    async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
+    async def _aws_claimable_ids(
+        self, session: AsyncSession, candidate_job_ids: set[UUID] | None = None
+    ) -> list[UUID]:
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 
         membership = (
@@ -3838,6 +3840,11 @@ class JobService:
             .outerjoin(running, running.c.group_id == membership.c.group_id)
             .where(
                 JobSubmission.environment == RunnerEnvironment.AWSBATCH.value,
+                *(
+                    [store.job_id_filter(candidate_job_ids)]
+                    if candidate_job_ids is not None
+                    else []
+                ),
                 *store.claim_readiness_conditions(datetime.now(UTC)),
                 JobSubmission.kind.in_(self._settings.kinds),
             )
@@ -4414,8 +4421,10 @@ class JobService:
                     )
                     eligible_aws = [
                         job_id
-                        for job_id in await self._aws_claimable_ids(session)
-                        if job_id in candidate_job_ids and job_id not in blocked_job_ids
+                        for job_id in await self._aws_claimable_ids(
+                            session, candidate_job_ids
+                        )
+                        if job_id not in blocked_job_ids
                     ][:cap_aws]
                     await self._start_aws_admission(session, eligible_aws)
                     for _ in range(len(eligible_aws)):

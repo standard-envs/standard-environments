@@ -139,6 +139,44 @@ async def test_aws_candidate_selection_obeys_its_own_tick_limit(isolated_engine,
         ) == len(job_ids)
 
 
+async def test_aws_candidate_snapshot_filters_before_the_tick_limit(isolated_engine):
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    earlier, snapshot_job = UUID(int=1), UUID(int=2)
+    now = datetime.now(UTC)
+    async with factory() as session:
+        session.add_all(
+            [
+                JobSubmission(
+                    job_id=job_id,
+                    kind="harbor_run",
+                    status=RunStatus.PENDING,
+                    environment="awsbatch",
+                    sandbox_vcpus=4,
+                    sandbox_memory_mib=8192,
+                    sandbox_disk_gib=100,
+                    harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                    submitted_at=now,
+                    available_at=now,
+                    workflow_run_id=f"test-run-{job_id}",
+                    wait_reason="capacity",
+                )
+                for job_id in (earlier, snapshot_job)
+            ]
+        )
+        await session.flush()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(max_aws_launches_per_tick=1),
+        )
+
+        selected = await service._aws_claimable_ids(
+            session, candidate_job_ids={snapshot_job}
+        )
+
+        assert selected == [snapshot_job]
+
+
 async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):
     """229d: GE_AWSBATCH__MAX_RUNNING_JOBS bounds RUNNING awsbatch jobs across
     every group, independent of the per-group `max_group_slots` ceiling."""
