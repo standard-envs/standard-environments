@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T21:11:48.744302+00:00",
+    "extracted_at": "2026-09-28T22:11:18.045625+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -693,13 +693,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-28T15:13:31Z",
+      "timestamp": "2026-09-28T22:10:51Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "465451d77f5f21fc42e87e3110942831c527b3268030f21dc81baf1cedf60589",
-        "word_count": 1320,
+        "sha256": "6eba62481f3616f3fd7cba13d3fe39ecd7588223e3aeaa35ef3f74e6b8440459",
+        "word_count": 1340,
         "verified_count": 1
       }
     },
@@ -802,13 +802,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-28T22:11:17Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90a1275100505637d27b2a3bf0f7e83c8719477e9a1dab57dcdb440a6ad1ab08",
-        "word_count": 8768,
+        "sha256": "8caffe79b7626eb3b671d37074f73e1a483da5a8c67fede2578eebe1c170875c",
+        "word_count": 8778,
         "verified_count": 1
       }
     },
@@ -13632,7 +13632,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 95,
+        "line_number": 97,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },

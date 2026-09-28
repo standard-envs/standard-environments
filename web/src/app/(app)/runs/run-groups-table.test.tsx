@@ -526,9 +526,9 @@ it("labels a confirmed zero-wave with no metric as a physical stockout", async (
   expect(badge.closest("a")).toBeNull();
 });
 
-it("renders a stock-out instead of raise-the-quota", async () => {
-  // 2026-09-28: the live us-central1 decision was SSD-paced with room to spare;
-  // stock was what blocked it, so no quota link or "raise the quota" appears.
+it("renders a stock-out beside the quota pacing it coexists with", async () => {
+  // 2026-09-28: the us-central1 decision was SSD-paced and stocked out; both are
+  // true, and the API cannot tell a partial stock-out from a full one (PR 526).
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -560,7 +560,42 @@ it("renders a stock-out instead of raise-the-quota", async () => {
       "placing elsewhere when a region has room",
   );
   expect(badge.closest("a")).toBeNull();
-  expect(screen.queryByText(/raise the quota/)).not.toBeInTheDocument();
+  const quota = screen.getByText(/quota-paced by SSD_TOTAL_GB/);
+  expect(quota.closest("a")).toHaveAttribute(
+    "href",
+    expect.stringContaining("metric=compute.googleapis.com%2FSSD_TOTAL_GB"),
+  );
+});
+
+it("keeps the quota link when only one zone is stocked out", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "SSD_TOTAL_GB",
+            headroom: 100,
+            limit: 500,
+            wave_size: 2,
+            group_size: 17,
+            quota_console_url:
+              "https://console.cloud.google.com/iam-admin/quotas?project=p&metric=compute.googleapis.com%2FSSD_TOTAL_GB",
+          },
+          stockout: {
+            machine_type: "n2-standard-4",
+            region: "us-central1",
+            zones: ["us-central1-a"],
+            last_seen_at: "2026-09-28T18:39:12Z",
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText(/no n2-standard-4 stock in us-central1-a/)).toBeVisible();
+  expect(screen.getByText(/quota-paced by SSD_TOTAL_GB/).closest("a")).not.toBeNull();
 });
 
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {

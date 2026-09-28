@@ -294,7 +294,8 @@ function GroupRow({
               {stockoutLabel(group.stockout)}
             </span>
           </div>
-        ) : group.quotaPaced ? (
+        ) : null}
+        {group.quotaPaced ? (
           <div className="mt-1">
             {group.quotaPaced.quotaConsoleUrl ? (
               <a
