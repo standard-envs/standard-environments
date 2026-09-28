@@ -36,9 +36,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          # Main when the window opened. The decision spans everything since the
-          # last run whose migrate job succeeded, so every merge since is covered.
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          # The commit this run migrates and Deploy then releases. The decision spans
+          # everything since the last run whose migrate job succeeded.
+          TESTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ]; then

@@ -215,3 +215,51 @@ def test_the_release_is_written_to_the_vm_bucket() -> None:
         in steps
     )
     assert 'test -n "$MAIN_VM_RELEASE_BUCKET"' in steps
+
+
+def _apply_script() -> str:
+    return " ".join(
+        step.get("run", "") for step in _workflow()["jobs"]["apply"]["steps"]
+    )
+
+
+def test_only_deploy_ymls_own_deployment_is_a_release() -> None:
+    """Review of layer 3: Actions makes a payload-less Deployment for each job that
+    names `production`; last-release.sh reads only the task deploy.yml sets."""
+    assert '"main-vm-release"' in _apply_script()
+    assert (
+        "task=main-vm-release" in (ROOT / "infra/main-vm/last-release.sh").read_text()
+    )
+
+
+def test_a_rollback_runs_while_releases_are_paused() -> None:
+    """Review of layer 3: pause first so the next window cannot re-release the head
+    a rollback undid, then roll back."""
+    condition = _workflow()["jobs"]["pending"]["if"]
+    assert (
+        "github.event_name == 'workflow_dispatch' || (vars.DEPLOY_PAUSED != 'true'"
+        in condition
+    )
+
+
+def test_migrate_decides_on_the_commit_it_migrates_and_deploy_releases() -> None:
+    migrate = _workflow(WORKFLOWS / "migrate-database.yml")
+    (check,) = [
+        s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    ]
+    assert check["env"]["TESTED_SHA"] == "${{ github.sha }}"
+
+
+def test_a_rollback_is_judged_against_the_database_head() -> None:
+    script = _apply_script()
+    assert "last-release.sh schema" in script
+    assert "last-release.sh payload > " not in script
+
+
+def test_a_refusal_names_the_database_head() -> None:
+    mod = _load()
+    refusal = mod.rollback_refusal(
+        {"commit": "c1", "alembic_head": "h1"}, {"alembic_head": "h2"}
+    )
+    assert refusal is not None
+    assert "the database is at h2" in refusal

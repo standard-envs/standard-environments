@@ -100,7 +100,8 @@ the owner on one site, and to release from the Mac or on a timer, not on every m
 - The laptop runs no worker or orchestrator against production; local development
   uses its own deployment name or database and the local Temporal dev server.
 - A migration merged today reaches production in the next window, with the code that
-  needs it. A rollback reuses an earlier release's recorded digests and is refused
+  needs it; that window's release waits for the owner to approve the migration
+  environment. A rollback reuses an earlier release's recorded digests and is refused
   across a different Alembic head.
 - The nightly window depends on the schedule's actor being the owner (the last to
   change its cron), since Migrate database admits only the owner's actor id.

@@ -27,8 +27,8 @@ jobs:
   pending:
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
-      && vars.DEPLOY_PAUSED != 'true'
-      && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+      && (github.event_name == 'workflow_dispatch' || (vars.DEPLOY_PAUSED != 'true'
+      && github.event.workflow_run.conclusion == 'success'))
     runs-on: [self-hosted, beast]
     timeout-minutes: 5
     outputs:
@@ -131,7 +131,10 @@ jobs:
             exit 0
           fi
           infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
-          infra/main-vm/last-release.sh payload > "$RUNNER_TEMP/current.json"
+          # The database's head, not the last release's: a migration can land while the
+          # release after it fails.
+          jq -n --arg head "$(infra/main-vm/last-release.sh schema)" '{alembic_head: $head}' \
+            > "$RUNNER_TEMP/current.json"
           uv run --no-project python scripts/deploy_decide.py rollback \
             --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
 
@@ -139,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           jq -n --arg ref "$COMMIT" --slurpfile payload "$RUNNER_TEMP/payload.json" \
-            '{ref: $ref, environment: "production", auto_merge: false, required_contexts: [],
+            '{ref: $ref, environment: "production", task: "main-vm-release", auto_merge: false, required_contexts: [],
               payload: $payload[0], description: "main VM release"}' > "$RUNNER_TEMP/deployment.json"
           id="$(gh api "repos/${GITHUB_REPOSITORY}/deployments" --input "$RUNNER_TEMP/deployment.json" --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"

@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Approved Cloud SQL Migrations"
-description: "Migrate the GE development database after green main CI, on the merge that adds a migration or an explicit owner dispatch."
+description: "Migrate the GE database in the release window (nightly or started by the owner) when main added a migration, or on an explicit owner dispatch; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook
@@ -10,7 +10,7 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-20T14:32:44Z"
+timestamp: "2026-09-28T22:30:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
@@ -21,9 +21,9 @@ covers:
   - ".github/workflows/migrate-database.yml"
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
-  by: "terraform/1.16.0 and pytest"
-  at: "2026-09-20T14:32:44Z"
-  method: "2026-09-20: added that the migration scripts and env.py refuse when no database is named, after the default local URL was removed; re-read against scripts/migrate.py, scripts/migrations_report.py and migrations/env.py; ran migrations_report.py with no URL from an empty directory (refusal, exit 2). Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
+  by: "claude/main-vm-3-release"
+  at: "2026-09-28T22:30:00Z"
+  method: "Main VM layer 3 (2026-09-28): migrations follow the release window, not CI, decide on the commit they migrate (github.sha), skip while DEPLOY_PAUSED, and Deploy follows; re-read against migrate-database.yml, release-window.yml, deploy.yml and github_migrations.tf; test_deploy_workflow_script red then green. Earlier: 2026-09-20: added that the migration scripts and env.py refuse when no database is named, after the default local URL was removed; re-read against scripts/migrate.py, scripts/migrations_report.py and migrations/env.py; ran migrations_report.py with no URL from an empty directory (refusal, exit 2). Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
 related:
@@ -39,19 +39,24 @@ supersedes: []
 
 ## Release sequence
 
-After `CI` succeeds on `main`, the `Migrate database` workflow runs on its own
-when `services/api/migrations/versions/` or the schema revision changed since
-the last successful deployment to the migration environment (a `pending` job reads those deployment records, which only real migrate runs create, and diffs the
-range with `git`, which has no file cap, starting nothing otherwise; a merge
-that lands before an earlier migration's run therefore carries it); the repository owner can
-also dispatch it from `main` for a rerun. Either way the workflow and GCP trust policy bind the run
-to immutable actor ID `130847618` (the merger, for the automatic path) and to
-the `workflow_dispatch` or `workflow_run` event. The job refuses any other
+A merge does not migrate. After the `Release window` run (nightly at 07:00 UTC, or
+`gh workflow run release-window.yml`; skipped while `DEPLOY_PAUSED` is `true`), the
+`Migrate database` workflow runs when `services/api/migrations/versions/` or the
+schema revision changed since the last successful deployment to the migration
+environment (a `pending` job reads those deployment records, which only real
+migrate runs create, and diffs that range up to the commit it migrates with `git`,
+which has no file cap, starting nothing otherwise). `Deploy` follows it, so
+production's code and schema change in the same window ([main VM runbook](main-vm.md)).
+The repository owner can also dispatch it from `main` for a rerun. Either way the
+workflow and GCP trust policy bind the run to immutable actor ID `130847618` (for
+the window, the schedule's actor: whoever last changed its cron) and to the
+`workflow_dispatch` or `workflow_run` event. The job refuses any other
 actor, ref, or rerun. It rechecks that the commit is still current `main`, and
 requires a successful push-triggered CI run for the exact SHA before loading
 the private dependency credential or installing dependencies, then repeats the
 gate immediately before authenticating to GCP. The protected environment's
-approval prompt therefore appears exactly when a migration merged.
+approval prompt therefore appears exactly when a window carries a migration, and
+that night's release waits on it.
 
 After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
@@ -116,10 +121,10 @@ migration authority.
 
 ## Approval and verification
 
-Wait for `CI` on the current `main` commit to pass. When that commit added a
-migration, the run appears under **Actions → Migrate database** by itself and
-waits on the environment approval; otherwise open **Run workflow**, select
-`main`, inspect that commit's migrations, and dispatch it. The job summary
+When a release window finds a migration, the run appears under **Actions →
+Migrate database** by itself and waits on the environment approval; `Deploy`
+releases once it succeeds. Otherwise open **Run workflow**, select `main`, inspect
+that commit's migrations, and dispatch it. The job summary
 records the ordered migration chain and must end with the repository head and
 `0 pending`.
 

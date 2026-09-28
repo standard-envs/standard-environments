@@ -1,10 +1,5 @@
-"""The Deploy workflow's two decisions (KTD9), kept here so they are tested.
-
-deploy_decide.py pending --since <sha or ""> --head <sha>
-    prints deploy=true|false for $GITHUB_OUTPUT
-deploy_decide.py rollback --target <payload.json> --current <payload.json>
-    exits 1 when the target release needs a different database head
-"""
+"""The Deploy workflow's two decisions (KTD9): whether anything deployable changed,
+and whether a rollback target needs a database head other than the current one."""
 
 from __future__ import annotations
 
@@ -59,7 +54,7 @@ def rollback_refusal(
         return None
     return (
         f"release {target.get('commit')} expects database head "
-        f"{target.get('alembic_head')}, but production is at "
+        f"{target.get('alembic_head')}, but the database is at "
         f"{current.get('alembic_head')}; see {MIGRATION_RUNBOOK} before rolling back"
     )
 
@@ -67,10 +62,12 @@ def rollback_refusal(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    pending = commands.add_parser("pending")
+    pending = commands.add_parser("pending", help="print deploy=true|false")
     pending.add_argument("--since", default="")
     pending.add_argument("--head", required=True)
-    rollback = commands.add_parser("rollback")
+    rollback = commands.add_parser(
+        "rollback", help="exit 1 when the target needs another database head"
+    )
     rollback.add_argument("--target", type=Path, required=True)
     rollback.add_argument("--current", type=Path, required=True)
     args = parser.parse_args(argv)

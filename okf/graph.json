@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T23:55:22.712165+00:00",
+    "extracted_at": "2026-09-28T23:55:26.296605+00:00",
     "root_path": ".",
     "node_count": 426,
-    "edge_count": 1022,
-    "density": 0.005645,
+    "edge_count": 1023,
+    "density": 0.00565,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -357,8 +357,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dce8c3216fcb80367ec4cd950c64ebfd0b681160ae83defb138cc9c7563b6ea8",
-        "word_count": 616,
+        "sha256": "76e0848aada5c90e2498795cd0e64d00300a28cbd03db7537a74293f1bd70dcc",
+        "word_count": 628,
         "verified_count": 1
       }
     },
@@ -1472,15 +1472,15 @@
         "database",
         "migration"
       ],
-      "description": "Migrate the GE development database after green main CI, on the merge that adds a migration or an explicit owner dispatch.",
+      "description": "Migrate the GE database in the release window (nightly or started by the owner) when main added a migration, or on an explicit owner dispatch; Deploy follows.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-20T14:32:44Z",
+      "timestamp": "2026-09-28T22:30:00Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b5b590081edf7c008a6ec5021bc22afc68df2bbf9d20ecb28196ed5aad4f8931",
-        "word_count": 697,
+        "sha256": "3bd875df44f85b2506ed84b71737c599ce38873f70b6a7ef51e4a1b04c32409c",
+        "word_count": 733,
         "verified_count": 1
       }
     },
@@ -1701,8 +1701,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3d964feb6929f8c3609fb46f90b887e63078c8099ca25ec3fc2a6b50711569fe",
-        "word_count": 1769,
+        "sha256": "c4b50ae514c5e2319463b297cc3b93784c859cb43b59f06fd0ad35366c0421e6",
+        "word_count": 1804,
         "verified_count": 1
       }
     },
@@ -18974,6 +18974,20 @@
       }
     },
     {
+      "source": "okf/runbooks/approved-database-migrations.md",
+      "target": "okf/runbooks/main-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "main VM runbook",
+        "line_number": 42,
+        "raw_target": "main-vm.md"
+      }
+    },
+    {
       "source": "okf/runbooks/archipelago-checksum-validation.md",
       "target": ".notes/runbooks/archipelago-skills.sha256",
       "relation": "supersedes",
@@ -19933,7 +19947,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 211,
+        "line_number": 214,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

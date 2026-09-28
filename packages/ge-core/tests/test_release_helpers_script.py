@@ -17,7 +17,8 @@ BEAST_RELEASE = ROOT / "infra" / "beast" / "release.sh"
 OLD, NEW, FAILED = "1" * 40, "2" * 40, "3" * 40
 
 # `gh api` over GitHub's Deployments shapes: a list newest first, one status each,
-# and the payload deploy.yml recorded. `--paginate` and `--jq` are applied by jq.
+# and the payload deploy.yml recorded. `--paginate`, `task=` and `--jq` are applied by
+# jq; a raw `contents` read answers the file at `ref`.
 FAKE_GH = """#!/usr/bin/env bash
 set -euo pipefail
 url="" jq_filter="."
@@ -25,14 +26,22 @@ while (($#)); do
   case "$1" in
     api|--paginate) ;;
     --jq) jq_filter="$2"; shift ;;
+    -H) shift ;;
     *) url="$1" ;;
   esac
   shift
 done
 path="${url%%\\?*}"
+if [[ "$path" == */contents/* ]]; then
+  cat "$FAKE_API/contents_${url##*ref=}.py"
+  exit 0
+fi
 file="$FAKE_API/$(printf '%s' "$path" | tr '/' '_').json"
 [[ -f "$file" ]] || { echo "gh: HTTP 404 $path" >&2; exit 1; }
-jq -r "$jq_filter" "$file"
+task=""
+[[ "$url" == *task=* ]] && task="${url##*task=}" && task="${task%%&*}"
+only='if $task == "" then . else map(select(.task == $task)) end'
+jq --arg task "$task" "$only" "$file" | jq -r "$jq_filter"
 """
 
 
@@ -48,13 +57,26 @@ def github(tmp_path: Path) -> dict[str, str]:
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
     repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
     _api(
         tmp_path,
         f"{repo}/deployments",
-        [{"id": 3, "sha": FAILED}, {"id": 2, "sha": NEW}, {"id": 1, "sha": OLD}],
+        [
+            # Actions' own Deployment for the build job of the failed release.
+            {"id": 4, "sha": FAILED, "task": "deploy"},
+            {"id": 3, "sha": FAILED, "task": release},
+            {"id": 2, "sha": NEW, "task": release},
+            {"id": 1, "sha": OLD, "task": release},
+        ],
     )
-    for number, state in ((3, "failure"), (2, "success"), (1, "success")):
+    for number, state in (
+        (4, "success"),
+        (3, "failure"),
+        (2, "success"),
+        (1, "success"),
+    ):
         _api(tmp_path, f"{repo}/deployments/{number}/statuses", [{"state": state}])
+    _api(tmp_path, f"{repo}/deployments/4", {"id": 4, "payload": {}})
     for number, sha in ((2, NEW), (1, OLD)):
         payload = {"commit": sha, "alembic_head": f"head-{number}"}
         _api(
@@ -97,6 +119,47 @@ def test_a_commit_never_released_successfully_is_refused(
 
     assert done.returncode == 1
     assert "no successful production release" in done.stderr
+
+
+def test_a_github_api_error_is_not_read_as_no_release(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    (
+        tmp_path / "api" / "repos_davidbzyk_general-environments_deployments.json"
+    ).unlink()
+
+    done = _last(github, "sha")
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+
+
+def test_the_database_head_is_the_last_applied_migrations(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Review of layer 3: a rollback is judged against the database, which a
+    migration can move while the release after it fails."""
+    applied, failed = "a" * 40, "b" * 40
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 21, "sha": failed, "task": "deploy"},
+            {"id": 20, "sha": applied, "task": "deploy"},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "failure"}])
+    _api(tmp_path, f"{repo}/deployments/20/statuses", [{"state": "success"}])
+    for sha, head in ((applied, "h2"), (failed, "h3")):
+        (tmp_path / "api" / f"contents_{sha}.py").write_text(
+            f'"""The schema revision this code expects."""\n\nALEMBIC_HEAD = "{head}"\n'
+        )
+
+    done = _last(github, "schema")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "h2"
 
 
 def test_with_nothing_on_record_the_last_sha_is_empty(
