@@ -1,12 +1,14 @@
-"""The run group's placement decision, advanced by one sibling's agent phase.
+"""The run group's placement decision, re-ranked by one sibling's agent phase.
 
-Only the agent phase decides; the grader inherits it (ticket 164 KTD3)."""
+Only the agent phase decides; the grader inherits it (ticket 164 KTD3). Every
+phase and solo job records zone stock-outs, which the ranker reads."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
-from typing import Any
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from typing import Any, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -24,16 +26,36 @@ from ge_worker import store
 
 logger = logging.getLogger(__name__)
 
-#: Zone-level outcomes: the candidate is exhausted only once the runner leaves it.
-_ZONE_OUTCOMES = frozenset({"stockout", "not_offered", "stalled_zone"})
 #: A region-level stall; the runner has already left this candidate (KTD3).
 _STALLED = "stalled"
+#: A failed insert marks its zone and shape; a hold there clears the mark.
+_STOCKOUT, _HELD = "stockout", "held"
 #: Only the agent phase decides placement; the grader inherits it (KTD3).
 _AGENT_PHASE = "agent"
 
 
+class GroupPick(Protocol):
+    """The ranked candidate for the group, or `binding_metric`'s verdict on a miss."""
+
+    async def __call__(
+        self,
+        start: int,
+        vm_count: int,
+        prefer_index: int | None = None,
+        *,
+        avoid: int | None = None,
+        stockouts: Mapping[tuple[str, str], datetime] | None = None,
+    ) -> tuple[EligibleCandidate | None, str | None, float, float]: ...
+
+
+def _settled(decision: store.PlacementDecision) -> SettledPlacement:
+    return SettledPlacement(
+        decision.candidate_index, decision.machine_type, decision.quota_paced
+    )
+
+
 class PlacementDecisionObserver:
-    """The worker's `PlacementObserver`: cancel intent in, group advancement out."""
+    """The worker's `PlacementObserver`: cancel intent in, group decision out."""
 
     def __init__(
         self,
@@ -41,13 +63,7 @@ class PlacementDecisionObserver:
         *,
         job_id: UUID,
         placements: Sequence[PlacementCandidate],
-        group_eligible_from: (
-            Callable[
-                [int, int, int | None],
-                Awaitable[tuple[EligibleCandidate | None, str | None, float, float]],
-            ]
-            | None
-        ) = None,
+        group_eligible_from: GroupPick,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._job_id = job_id
@@ -75,29 +91,24 @@ class PlacementDecisionObserver:
         *,
         phase: str,
     ) -> SettledPlacement | None:
-        """An agent start beyond the durable decision moves the group there (R4); a
-        start behind it learns the settled candidate under the decision's row lock.
-        A confirmed zero wave is always returned too, vetoing creation (fpFEQ)."""
+        """Re-rank from the group's own decision; answer it when it differs from this
+        start in index (either direction) or shape, or is a zero wave (fpFEQ)."""
         if phase != _AGENT_PHASE:
             return None
-        # Forward-only in the store: a start at or behind the decision is a no-op.
-        settled = await self._advance(candidate_index, region, zone, left_after=None)
+        settled = await self._decide(candidate_index, left=None, at=(region, zone))
         if settled is None:
-            # No fit for the group from here still leaves the decision where a
-            # sibling put it; a start behind that must follow it (Greptile r6).
+            # No fit for the group still leaves the decision where a sibling put
+            # it; a start elsewhere must follow it (Greptile r6).
             settled = await self._current()
         if settled is None:
             return None
         if is_zero_wave(settled.quota_paced):
             return settled
-        if settled.candidate_index == candidate_index and settled.machine_type not in (
-            None,
-            machine_type,
-        ):
+        if settled.candidate_index != candidate_index:
+            return settled
+        if settled.machine_type not in (None, machine_type):
             return settled  # same candidate, refreshed shape: the runner follows it
-        if settled.candidate_index <= candidate_index:
-            return None
-        return settled
+        return None
 
     async def attempt_ended(
         self,
@@ -108,29 +119,47 @@ class PlacementDecisionObserver:
         *,
         phase: str,
         next_candidate_index: int | None = None,
+        zone: str | None = None,
+        machine_type: str | None = None,
     ) -> SettledPlacement | None:
-        """The runner proposes; the group's sized decision (index and machine type)
-        is returned so the proposing runner follows it instead of splitting."""
-        if phase != _AGENT_PHASE:
+        """Zone outcomes only mark or clear stock evidence; the agent phase's
+        candidate-left report (`stalled`) re-ranks the group away from it."""
+        if outcome in (_STOCKOUT, _HELD) and zone and machine_type:
+            await self._note_stock(outcome, zone, machine_type, reason_code)
             return None
-        if outcome in _ZONE_OUTCOMES:
+        if phase != _AGENT_PHASE or outcome != _STALLED:
             return None
-        if outcome != _STALLED:
-            return None
-        target = (
+        # The declared-order target only matters without capacity data.
+        start = (
             candidate_index + 1
             if next_candidate_index is None
             else next_candidate_index
         )
-        if not 0 <= target < len(self._placements):
-            return None
-        candidate = self._placements[target]
-        zone = candidate.zones[0] if candidate.zones else None
-        return await self._advance(target, candidate.region, zone, left_after=outcome)
+        if not 0 <= start < len(self._placements):
+            start = candidate_index
+        return await self._decide(start, left=candidate_index)
 
     async def current_placement(self) -> SettledPlacement | None:
         """The runner re-reads this after every await that precedes a bound create."""
         return await self._current()
+
+    async def _note_stock(
+        self, outcome: str, zone: str, machine_type: str, reason_code: str | None
+    ) -> None:
+        async with self._sessionmaker() as session:
+            if outcome == _STOCKOUT:
+                await store.record_zone_stockout(
+                    session,
+                    zone=zone,
+                    machine_type=machine_type,
+                    reason_code=reason_code or outcome,
+                    job_id=self._job_id,
+                )
+            else:
+                await store.clear_zone_stockout(
+                    session, zone=zone, machine_type=machine_type
+                )
+            await session.commit()
 
     async def _current(self) -> SettledPlacement | None:
         """The group's stored decision as it stands, without moving it."""
@@ -141,11 +170,7 @@ class PlacementDecisionObserver:
             current = await store.placement_decision(
                 session, self._group_id, for_update=False
             )
-        if current is None:
-            return None
-        return SettledPlacement(
-            current.candidate_index, current.machine_type, current.quota_paced
-        )
+        return None if current is None else _settled(current)
 
     async def _resolve_group(self, session: AsyncSession) -> None:
         if self._group_resolved:
@@ -154,80 +179,86 @@ class PlacementDecisionObserver:
         self._group_id = membership[0] if membership is not None else None
         self._group_resolved = True
 
-    async def _advance(
-        self, target: int, region: str, zone: str | None, *, left_after: str | None
+    async def _decide(
+        self,
+        start: int,
+        *,
+        left: int | None,
+        at: tuple[str, str | None] | None = None,
     ) -> SettledPlacement | None:
-        """Move the group forward, or refresh its wave pacing in place (180);
-        returns where the group now sits, or None when nothing currently fits."""
+        """Re-rank, then move the decision by compare-and-swap or refresh it in place
+        (180); `left` is a stall's candidate, which must still be the decision."""
         async with self._sessionmaker() as session:
             await self._resolve_group(session)
             if self._group_id is None:
                 return None
-            machine_type: str | None = None
-            quota_paced: dict[str, Any] | None = None
-            if self._group_eligible_from is not None:
-                # The runner sized its target for one VM; the group needs room for all.
-                vm_count = await store.run_group_vm_count(session, self._group_id)
-                # A routine re-check (no stall) keeps the current candidate if it
-                # still has any room; only a real stall goes hunting elsewhere (183).
-                prefer_index = target if left_after is None else None
-                (
-                    fitted,
+            seen = await store.placement_decision(
+                session, self._group_id, for_update=False
+            )
+            if seen is None:
+                return None
+            if left is not None and seen.candidate_index != left:
+                return _settled(seen)  # a stale report: the group already moved
+            vm_count = await store.run_group_vm_count(session, self._group_id)
+            stockouts = await store.recent_zone_stockouts(session)
+            # A stall avoids its candidate; a re-check prefers the decision (183).
+            # Without capacity data the pick is declared order, forward only (R4).
+            (
+                fitted,
+                unfit_metric,
+                unfit_headroom,
+                unfit_limit,
+            ) = await self._group_eligible_from(
+                start if left is not None else max(start, seen.candidate_index),
+                vm_count,
+                seen.candidate_index if left is None else None,
+                avoid=left,
+                stockouts=stockouts,
+            )
+            if fitted is None:
+                await self._persist_waiting(
+                    session,
+                    self._group_id,
+                    vm_count,
                     unfit_metric,
                     unfit_headroom,
                     unfit_limit,
-                ) = await self._group_eligible_from(target, vm_count, prefer_index)
-                if fitted is None:
-                    await self._persist_waiting(
-                        session,
-                        self._group_id,
-                        vm_count,
-                        unfit_metric,
-                        unfit_headroom,
-                        unfit_limit,
-                    )
-                    await session.commit()
-                    return None
-                machine_type = fitted.machine_type
-                quota_paced = quota_paced_payload(fitted, vm_count)
-                if fitted.index != target:
-                    target = fitted.index
-                    region = fitted.region
-                    zone = fitted.zones[0] if fitted.zones else None
-                # Same index: refresh shape and pacing atomically (fo7jA) under a
-                # locked read (fobSs); `advance_placement_decision` cannot.
-                current = await store.placement_decision(
-                    session, self._group_id, for_update=True
                 )
-                if current is not None and current.candidate_index == target:
-                    shape_changed = current.machine_type != machine_type
-                    pacing_changed = current.quota_paced != quota_paced
-                    if shape_changed or pacing_changed:
-                        await store.update_placement_pacing(
-                            session,
-                            group_id=self._group_id,
-                            candidate_index=target,
-                            quota_paced=quota_paced,
-                            machine_type=machine_type if shape_changed else None,
-                        )
-                        current = await store.placement_decision(
-                            session, self._group_id
-                        )
-                    await session.commit()
-                    if (shape_changed or pacing_changed) and current is not None:
-                        self._log_pacing(target, region, quota_paced)
-                    return (
-                        SettledPlacement(
-                            current.candidate_index,
-                            current.machine_type,
-                            current.quota_paced,
-                        )
-                        if current is not None
-                        else None
+                await session.commit()
+                return None
+            machine_type = fitted.machine_type
+            quota_paced = quota_paced_payload(fitted, vm_count)
+            # Every write is guarded on the index this locked read returns (fobSs).
+            current = await store.placement_decision(
+                session, self._group_id, for_update=True
+            )
+            if current is None or current.candidate_index != seen.candidate_index:
+                await session.commit()
+                return None if current is None else _settled(current)
+            target, region = fitted.index, fitted.region
+            zone = fitted.zones[0] if fitted.zones else None
+            if at is not None and target == start:
+                region, zone = at  # the runner's own start is where it placed (R4)
+            if target == current.candidate_index:
+                shape_changed = current.machine_type != machine_type
+                pacing_changed = current.quota_paced != quota_paced
+                if shape_changed or pacing_changed:
+                    await store.update_placement_pacing(
+                        session,
+                        group_id=self._group_id,
+                        candidate_index=target,
+                        quota_paced=quota_paced,
+                        machine_type=machine_type if shape_changed else None,
                     )
-            moved = await store.advance_placement_decision(
+                    current = await store.placement_decision(session, self._group_id)
+                await session.commit()
+                if (shape_changed or pacing_changed) and current is not None:
+                    self._log_pacing(target, region, quota_paced)
+                return None if current is None else _settled(current)
+            moved = await store.move_placement_decision(
                 session,
                 group_id=self._group_id,
+                expected_index=current.candidate_index,
                 candidate_index=target,
                 region=region,
                 zone=zone,
@@ -235,27 +266,22 @@ class PlacementDecisionObserver:
                 machine_type=machine_type,
                 quota_paced=quota_paced,
             )
-            current = await store.placement_decision(session, self._group_id)
+            after = await store.placement_decision(session, self._group_id)
             await session.commit()
-        settled = (
-            SettledPlacement(
-                current.candidate_index, current.machine_type, current.quota_paced
-            )
-            if current is not None
-            else SettledPlacement(target, machine_type, quota_paced)
-        )
         if moved:
             logger.info(
-                "run group %s placement moved to candidate %s (%s) after %s on %s",
+                "run group %s placement moved from candidate %s to %s (%s) after "
+                "%s on %s",
                 self._group_id,
+                current.candidate_index,
                 target,
                 region,
-                left_after or "zone exhaustion",
+                "a stall" if left is not None else "a re-rank",
                 self._job_id,
             )
             if quota_paced is not None:
                 self._log_pacing(target, region, quota_paced)
-        return settled
+        return None if after is None else _settled(after)
 
     async def _persist_waiting(
         self,
