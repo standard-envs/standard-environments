@@ -171,7 +171,7 @@ run = '''
 set -euo pipefail
 tf=(terraform -chdir=infra/control-plane/dev output -raw)
 infra/main-vm/set-release.sh "$("${tf[@]}" main_vm_instance)" "$("${tf[@]}" main_vm_zone)" \
-  "${GE_RELEASE:?set GE_RELEASE to the release JSON or none}"
+  "$("${tf[@]}" main_vm_release_bucket)" "${GE_RELEASE:?set GE_RELEASE to the release JSON or none}"
 '''
 
 [tasks."control-plane:db:prepare"]

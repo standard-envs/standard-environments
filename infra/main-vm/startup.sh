@@ -109,7 +109,8 @@ project="$(curl -fsS -H "Metadata-Flavor: Google" \
   http://metadata.google.internal/computeMetadata/v1/project/project-id)"
 printf '%s\n' "GE_REGISTRY=$(metadata ge-registry-host)/${project}/ge" \
   "GE_CLOUD_SQL_INSTANCE=$(metadata ge-cloud-sql-instance)" \
-  "GE_TEMPORAL_ENDPOINT=$(metadata ge-temporal-endpoint)" >/etc/ge/release.conf.new
+  "GE_TEMPORAL_ENDPOINT=$(metadata ge-temporal-endpoint)" \
+  "GE_RELEASE_BUCKET=$(metadata ge-release-bucket)" >/etc/ge/release.conf.new
 mv /etc/ge/release.conf.new /etc/ge/release.conf
 
 metadata ge-release-script >/usr/local/bin/ge-release.new
@@ -117,7 +118,7 @@ chmod 0755 /usr/local/bin/ge-release.new
 mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release
 cat >/etc/systemd/system/ge-release.service <<'UNIT'
 [Unit]
-Description=Apply the GE release named in instance metadata
+Description=Apply each GE release written to the release bucket
 After=docker.service network-online.target
 Requires=docker.service
 

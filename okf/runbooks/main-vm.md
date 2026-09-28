@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Main VM"
-description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release by metadata, and cut production over from the laptop."
+description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
 timestamp: "2026-09-28T18:30:00Z"
@@ -9,8 +9,8 @@ tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/main-vm-2-infra"
   at: "2026-09-28T18:30:00Z"
-  details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases applied from instance metadata."
-  method: "PR 525 review (2026-09-28): startup.sh installs Docker at pinned versions; deploy.env.previous is kept only for an identical retry (commit and digests), test_main_vm_compose and test_ge_release_watcher_script red then green. The rollback now stops the VM, then retags prod rows to local before the vault moves back (retag-deployment refuses in-flight rows); each client pair is one secret, <prefix>-client-<name>, split on the VM. Earlier: Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
+  details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases the VM polls from a bucket."
+  method: "PR 525 review, release pointer (2026-09-28): releases moved from the ge-release metadata key to gs://<project>-main-vm-release/release.json, which ge-release.sh polls every 30 s and set-release.sh writes with ifGenerationMatch; the deployer lost setMetadata, zoneOperations.get and actAs on the runtime account, and reports carry ge/release-generation instead of a cksum, so the retry key and none:<time> are gone. The GCS JSON API was probed live (404 missing, x-goog-generation, 304 on ifGenerationNotMatch, 412 on a stale ifGenerationMatch, a new generation per write); test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: startup.sh installs Docker at pinned versions; deploy.env.previous is kept only for an identical retry (commit and digests), test_main_vm_compose and test_ge_release_watcher_script red then green. The rollback now stops the VM, then retags prod rows to local before the vault moves back (retag-deployment refuses in-flight rows); each client pair is one secret, <prefix>-client-<name>, split on the VM. Earlier: Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -66,22 +66,23 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 | Piece | Where |
 |---|---|
 | `startup.sh` | every boot: Docker, jq and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, `/etc/ge/*.env` and the Temporal pairs from Secret Manager, then `ge-release.service` |
-| `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that long-polls the `ge-release` metadata key and applies each change |
-| `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint); a release reads only `ge-release` from metadata |
+| `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
+| `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
 
 Terraform delivers the three files as instance metadata, so a changed
 `startup.sh` takes effect at the next boot (or `sudo google_metadata_script_runner startup`),
-and so does a changed compose file. The deployer can set any metadata key, which is why a
-release trusts nothing but `ge-release` at release time.
+and so does a changed compose file. Releases never go through metadata: the deployer can
+write the release bucket and read the VM's guest attributes, nothing else, so it cannot
+change `startup-script`. The VM's own account only reads the bucket.
 
 ## 1. Apply the VM
 
 Set `main_vm_enabled = true` in `infra/control-plane/dev/dev.auto.tfvars`, run
 `mise run control-plane:tf:plan`, review it, and apply the saved plan. The plan adds
-the instance, its scratch disk, the empty secrets and the grants below, the deployer
-account and its workload identity pool, and a Cloud SQL connections alert at 300. The
+the instance, its scratch disk, the empty secrets and the grants below, the release
+bucket, the deployer account and its workload identity pool, and a Cloud SQL connections alert at 300. The
 first boot stops at the first secret with no version; step 3 reruns it.
 
 ## 2. Fill the secrets
@@ -102,7 +103,7 @@ re-mints every client.
 
 - `ge-main-control-plane-env` and `ge-main-web-env`: whole env files, with the names in
   `infra/main-vm/env.example`. The Temporal endpoint, Cloud SQL instance and image
-  digests are not in them; the release watcher takes those from instance metadata.
+  digests are not in them: the endpoint and instance come from `release.conf`, the digests from each release.
 - `ge-main-cloudflared-token`: the tunnel token from the Cloudflare dashboard. The
   tunnel's public hostname routes to `http://127.0.0.1:3000`; that route lives in
   Cloudflare, not on the VM. Until the secret has a version, the boot script logs
@@ -134,20 +135,21 @@ GE_RELEASE='{"commit":"<sha>","control_plane":"<ref@sha256>","web":"<ref@sha256>
   mise run main-vm:release
 ```
 
-`set-release.sh` writes the metadata key and waits until the guest attribute
-`ge/release-sum` names this value, then prints `ge/release`:
+`set-release.sh` writes `release.json` only if its generation is still the one it read,
+so a Mac release and the nightly one never overwrite each other (the loser exits with
+"another release was written"). It waits until the guest attribute
+`ge/release-generation` names the generation it wrote, then prints `ge/release`:
 
 - `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
   web's `/health` answered `"status":"ok"`, and every compose service is running.
 - `<commit> failed:<service>`: `pull`, `up`, `metadata`, or the service whose health
   check failed or the service that is not running. `/opt/ge/deploy.env.previous` holds the
-  release before it; only a retry of the identical release (same commit and digests)
+  release before it; only a rewrite of the identical release (same commit and digests)
   leaves it alone, so a rebuilt commit still records the build it replaced.
 - `<commit> refused:<reason>`: the payload named a tag, a foreign registry, or no commit sha; nothing ran.
 - `<commit> failed:config`: the boot-time `release.conf` or compose file is missing; rerun the boot script.
 
-Setting a release that already failed again adds a `retry` key (a failed stop becomes
-`none:<time>`), so the watcher runs it again.
+Every write is a new generation, so setting a failed release again runs it again.
 
 `GE_RELEASE=none` stops the stack (`compose down`) and reports `none stopped`.
 

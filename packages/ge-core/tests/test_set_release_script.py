@@ -1,17 +1,24 @@
-"""infra/main-vm/set-release.sh against a fake `gcloud` that plays the VM's watcher."""
+"""infra/main-vm/set-release.sh against a fake GCS bucket and a fake `gcloud`; the
+bucket plays the VM's watcher by reporting each generation it is given."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
-from dataclasses import dataclass
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "set-release.sh"
 REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+BUCKET = "general-envs-poc-20260824-main-vm-release"
+TOKEN = "ya29.fake-deployer-token"
 
 
 def _release(commit: str, digest: str) -> str:
@@ -25,68 +32,114 @@ def _release(commit: str, digest: str) -> str:
     )
 
 
-# `describe --format=json`, `get-guest-attributes` and `add-metadata` as the script
-# calls them. Setting metadata makes the fake watcher report `$VM/next-report`.
+# `auth print-access-token` and `get-guest-attributes` as the script calls them.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
-vm="$FAKE_VM"
-echo "$*" >>"$vm/calls"
-case "$3" in
-  describe)
-    if [[ -f "$vm/metadata" ]]; then
-      jq -n --rawfile v "$vm/metadata" \\
-        '{metadata: {items: [{key: "ge-release", value: $v}]}}'
-    else
-      echo '{"metadata": {"items": []}}'
-    fi ;;
-  get-guest-attributes)
+echo "$*" >>"$FAKE_VM/calls"
+case "$1 $2" in
+  "auth print-access-token") echo "$FAKE_TOKEN" ;;
+  "compute instances")
     for arg in "$@"; do
       [[ "$arg" == --query-path=ge/* ]] && key="${arg#--query-path=ge/}"
     done
-    cat "$vm/attr-$key" 2>/dev/null || exit 1 ;;
-  add-metadata)
-    file="${*: -1}"; cp "${file#ge-release=}" "$vm/metadata"
-    # Like the watcher: a moment later, the report, then the sum it answers.
-    if [[ -f "$vm/next-report" ]]; then
-      (sleep 0.5; cp "$vm/next-report" "$vm/attr-release"
-       cksum <"$vm/metadata" | cut -d' ' -f1 >"$vm/attr-release-sum") >/dev/null 2>&1 &
-    fi ;;
+    cat "$FAKE_VM/attr-$key" 2>/dev/null || exit 1 ;;
 esac
 """
 
 
 @dataclass
+class Bucket:
+    """release.json with GCS's generation rules, as probed on 2026-09-28."""
+
+    vm: Path
+    generation: int = 0
+    body: str | None = None
+    next_report: str | None = None
+    writes: list[str] = field(default_factory=list)
+
+    def report(self, text: str, generation: int) -> None:
+        (self.vm / "attr-release").write_text(text)
+        (self.vm / "attr-release-generation").write_text(str(generation))
+
+
+def _handler(bucket: Bucket) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def _send(self, status: int, body: object = None) -> None:
+            self.send_response(status)
+            self.end_headers()
+            if body is not None:
+                self.wfile.write(json.dumps(body).encode())
+
+        def _authorized(self) -> bool:
+            if self.headers.get("Authorization") == f"Bearer {TOKEN}":
+                return True
+            self._send(401)
+            return False
+
+        def do_GET(self) -> None:
+            url = urlsplit(self.path)
+            if not self._authorized():
+                return
+            if (
+                url.path != f"/storage/v1/b/{BUCKET}/o/release.json"
+                or bucket.body is None
+            ):
+                self._send(404)
+            else:
+                self._send(200, {"generation": str(bucket.generation)})
+
+        def do_POST(self) -> None:
+            url = urlsplit(self.path)
+            query = {key: values[0] for key, values in parse_qs(url.query).items()}
+            if not self._authorized():
+                return
+            if (
+                url.path != f"/upload/storage/v1/b/{BUCKET}/o"
+                or query.get("uploadType") != "media"
+                or query.get("name") != "release.json"
+            ):
+                self._send(400)
+                return
+            if query.get("ifGenerationMatch") != str(bucket.generation):
+                self._send(412)
+                return
+            bucket.body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            bucket.writes.append(bucket.body)
+            bucket.generation += 1
+            if bucket.next_report is not None:
+                # Like the watcher: its report arrives on a later poll.
+                timer = threading.Timer(
+                    0.5, bucket.report, (bucket.next_report, bucket.generation)
+                )
+                timer.start()
+            self._send(200, {"generation": str(bucket.generation)})
+
+    return Handler
+
+
+@dataclass
 class VM:
-    root: Path
+    bucket: Bucket
     env: dict[str, str]
 
-    def set_state(self, metadata: str | None, report: str | None) -> None:
-        if metadata is not None:
-            (self.root / "metadata").write_text(metadata)
+    def set_state(self, released: str | None, report: str | None) -> None:
+        if released is not None:
+            self.bucket.body = released
+            self.bucket.generation = 1758000000000001
         if report is not None:
-            (self.root / "attr-release").write_text(report)
-            sum_of = metadata if metadata is not None else ""
-            (self.root / "attr-release-sum").write_text(_cksum(sum_of))
-
-    def watcher_will_report(self, report: str) -> None:
-        (self.root / "next-report").write_text(report)
-
-    def added_metadata(self) -> bool:
-        calls = (self.root / "calls").read_text().splitlines()
-        return any(" add-metadata " in f" {call} " for call in calls)
-
-
-def _cksum(value: str) -> str:
-    done = subprocess.run(
-        ["cksum"], input=value, capture_output=True, text=True, check=True
-    )
-    return done.stdout.split()[0]
+            self.bucket.report(report, self.bucket.generation)
 
 
 @pytest.fixture
-def vm(tmp_path: Path) -> VM:
+def vm(tmp_path: Path) -> Iterator[VM]:
     root = tmp_path / "vm"
     root.mkdir()
+    bucket = Bucket(root)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(bucket))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(FAKE_GCLOUD)
@@ -95,15 +148,18 @@ def vm(tmp_path: Path) -> VM:
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_VM": str(root),
+        "FAKE_TOKEN": TOKEN,
+        "GE_STORAGE_URL": f"http://127.0.0.1:{server.server_address[1]}",
         "GE_RELEASE_TIMEOUT_SECONDS": "2",
         "GE_RELEASE_POLL_SECONDS": "0.1",
     }
-    return VM(root, env)
+    yield VM(bucket, env)
+    server.shutdown()
 
 
 def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(SCRIPT), "ge-dev-main", "us-east1-b", release],
+        ["bash", str(SCRIPT), "ge-dev-main", "us-east1-b", BUCKET, release],
         env=vm.env,
         capture_output=True,
         text=True,
@@ -111,20 +167,29 @@ def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_a_new_release_is_set_and_its_healthy_report_succeeds(vm: VM) -> None:
+def test_a_new_release_is_written_and_its_healthy_report_succeeds(vm: VM) -> None:
     vm.set_state(_release("1111111", "b"), "1111111 healthy")
-    vm.watcher_will_report("2222222 healthy")
+    vm.bucket.next_report = "2222222 healthy"
 
     done = _run(vm, _release("2222222", "a"))
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "2222222 healthy"
-    assert (vm.root / "metadata").read_text() == _release("2222222", "a")
+    assert vm.bucket.writes == [_release("2222222", "a")]
+
+
+def test_the_first_release_is_written_only_if_none_exists(vm: VM) -> None:
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert vm.bucket.generation == 1
 
 
 def test_a_rebuilt_commit_does_not_pass_on_the_old_healthy_report(vm: VM) -> None:
     vm.set_state(_release("2222222", "b"), "2222222 healthy")
-    vm.watcher_will_report("2222222 failed:web")
+    vm.bucket.next_report = "2222222 failed:web"
 
     done = _run(vm, _release("2222222", "a"))
 
@@ -132,39 +197,30 @@ def test_a_rebuilt_commit_does_not_pass_on_the_old_healthy_report(vm: VM) -> Non
     assert done.stdout.strip() == "2222222 failed:web"
 
 
-def test_the_same_healthy_value_again_reports_it_without_setting(vm: VM) -> None:
-    vm.set_state(_release("2222222", "a"), "2222222 healthy")
-
-    done = _run(vm, _release("2222222", "a"))
-
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "2222222 healthy"
-    assert not vm.added_metadata()
-
-
-def test_the_same_failed_value_again_is_retried(vm: VM) -> None:
-    """Review #5: an identical value is no metadata change, so the watcher would
-    never run it again; the retry key makes it one and the fresh report decides."""
+def test_the_same_value_again_is_a_new_generation_and_waits_for_its_report(
+    vm: VM,
+) -> None:
+    """A rewrite is how a failed release is retried: the old report, for an older
+    generation, must not decide it."""
     vm.set_state(_release("2222222", "a"), "2222222 failed:web")
-    vm.watcher_will_report("2222222 healthy")
+    vm.bucket.next_report = "2222222 healthy"
 
     done = _run(vm, _release("2222222", "a"))
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "2222222 healthy"
-    retried = json.loads((vm.root / "metadata").read_text())
-    assert retried.pop("retry")
-    assert retried == json.loads(_release("2222222", "a"))
+    assert vm.bucket.writes == [_release("2222222", "a")]
 
 
 def test_none_succeeds_once_the_stack_reports_stopped(vm: VM) -> None:
     vm.set_state(_release("2222222", "a"), "2222222 healthy")
-    vm.watcher_will_report("none stopped")
+    vm.bucket.next_report = "none stopped"
 
     done = _run(vm, "none")
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "none stopped"
+    assert vm.bucket.writes == ["none"]
 
 
 def test_no_report_within_the_timeout_fails(vm: VM) -> None:
@@ -176,13 +232,38 @@ def test_no_report_within_the_timeout_fails(vm: VM) -> None:
     assert "did not report 2222222" in done.stderr
 
 
-def test_a_failed_stop_is_retried_as_none_with_a_time(vm: VM) -> None:
-    """Review #4: `none` is not JSON, so its retry is `none:<time>`."""
-    vm.set_state("none", "none failed:down")
-    vm.watcher_will_report("none stopped")
+def test_a_release_written_by_someone_else_meanwhile_is_not_overwritten(
+    vm: VM,
+) -> None:
+    """A Mac release and the nightly one can race: the write carries the generation
+    it read, so the later writer is refused instead of replacing the other."""
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.env["GE_STORAGE_URL"] = _racing_server(vm.bucket)
 
-    done = _run(vm, "none")
+    done = _run(vm, _release("2222222", "a"))
 
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "none stopped"
-    assert (vm.root / "metadata").read_text().startswith("none:")
+    assert done.returncode == 1
+    assert "another release was written" in done.stderr
+    assert vm.bucket.writes == []
+
+
+def _racing_server(bucket: Bucket) -> str:
+    """The bucket, with another writer landing right after each generation read."""
+
+    class Racing(_handler(bucket)):  # type: ignore[misc]
+        def do_GET(self) -> None:
+            super().do_GET()
+            bucket.generation += 1
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Racing)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def test_a_release_that_is_not_json_or_none_is_refused_before_writing(
+    vm: VM,
+) -> None:
+    done = _run(vm, "latest")
+
+    assert done.returncode != 0
+    assert vm.bucket.writes == []

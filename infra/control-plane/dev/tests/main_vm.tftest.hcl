@@ -104,17 +104,28 @@ run "deployer_contract" {
 
   assert {
     condition = toset(google_project_iam_custom_role.deployer["ge-dev-main"].permissions) == toset([
-      "compute.instances.get", "compute.instances.getGuestAttributes", "compute.instances.setMetadata",
+      "compute.instances.getGuestAttributes",
     ])
-    error_message = "The deployer can read the VM and set its metadata, nothing else."
+    error_message = "On the VM, the deployer only reads the watcher's report; it cannot set metadata, so it cannot touch startup-script."
   }
 
   assert {
     condition = (
-      toset(google_project_iam_custom_role.deployer_operations["ge-dev-main"].permissions) == toset(["compute.zoneOperations.get"])
-      && length(google_project_iam_member.deployer_operations) == 1
+      google_storage_bucket_iam_member.deployer_writes_release["ge-dev-main"].bucket == google_storage_bucket.main_vm_release["ge-dev-main"].name
+      && google_storage_bucket_iam_member.deployer_writes_release["ge-dev-main"].role == "roles/storage.objectUser"
+      && google_storage_bucket_iam_member.main_vm_reads_release["ge-dev-main"].role == "roles/storage.objectViewer"
+      && google_storage_bucket_iam_member.main_vm_reads_release["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
     )
-    error_message = "The deployer can wait on its own setMetadata operation (gcloud polls it), and read nothing else project-wide."
+    error_message = "The deployer writes the release bucket and the VM only reads it, so the app's own identity cannot pick its release."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.main_vm_release["ge-dev-main"].public_access_prevention == "enforced"
+      && google_storage_bucket.main_vm_release["ge-dev-main"].uniform_bucket_level_access
+      && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-release-bucket"] == google_storage_bucket.main_vm_release["ge-dev-main"].name
+    )
+    error_message = "The release bucket is private, and startup.sh learns its name from Terraform's metadata."
   }
 
   assert {

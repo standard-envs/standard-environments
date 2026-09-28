@@ -1,5 +1,5 @@
-# The deployer (KTD12) sets and reads the main VM's metadata; only the Deploy workflow on
-# main, in production, may act as it. A release trusts only `ge-release` (ge-release.sh).
+# The deployer (KTD12) writes the main VM's release to a bucket the VM polls, and reads
+# the VM's report; only the Deploy workflow on main, in production, may act as it.
 
 resource "google_service_account" "deployer" {
   for_each     = local.main_vm
@@ -7,15 +7,14 @@ resource "google_service_account" "deployer" {
   display_name = "GE dev main VM deployer"
 }
 
+# No setMetadata: that permission covers startup-script, which runs as root at boot.
 resource "google_project_iam_custom_role" "deployer" {
   for_each    = local.main_vm
   role_id     = "geDevMainVmDeployer"
   title       = "GE dev main VM deployer"
-  permissions = ["compute.instances.get", "compute.instances.getGuestAttributes", "compute.instances.setMetadata"]
+  permissions = ["compute.instances.getGuestAttributes"]
 }
 
-# Bound on the one instance, never the project. setMetadata covers every key, so a
-# rewritten startup-script would run at the next boot; the deployer cannot reboot.
 resource "google_compute_instance_iam_member" "deployer" {
   for_each      = local.main_vm
   project       = var.project_id
@@ -25,28 +24,28 @@ resource "google_compute_instance_iam_member" "deployer" {
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# gcloud waits on the setMetadata operation; a zone operation cannot be granted on
-# an instance, so this one read is project-level, as for geBatchReserver.
-resource "google_project_iam_custom_role" "deployer_operations" {
-  for_each    = local.main_vm
-  role_id     = "geDevMainVmDeployerOperations"
-  title       = "GE dev main VM deployer operation reads"
-  permissions = ["compute.zoneOperations.get"]
+# One object, release.json; set-release.sh writes it, ge-release.sh polls it.
+resource "google_storage_bucket" "main_vm_release" {
+  for_each                    = local.main_vm
+  name                        = "${var.project_id}-main-vm-release"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
 }
 
-resource "google_project_iam_member" "deployer_operations" {
+resource "google_storage_bucket_iam_member" "deployer_writes_release" {
   for_each = local.main_vm
-  project  = var.project_id
-  role     = google_project_iam_custom_role.deployer_operations[each.key].id
+  bucket   = google_storage_bucket.main_vm_release[each.key].name
+  role     = "roles/storage.objectUser"
   member   = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# Setting metadata on an instance that runs as the runtime account requires this.
-resource "google_service_account_iam_member" "deployer_acts_as_runtime" {
-  for_each           = local.main_vm
-  service_account_id = "projects/${var.project_id}/serviceAccounts/${module.ge_database.runtime_service_account}"
-  role               = "roles/iam.serviceAccountUser"
-  member             = "serviceAccount:${google_service_account.deployer[each.key].email}"
+# Read only: the containers run as this account, so it must not choose its own release.
+resource "google_storage_bucket_iam_member" "main_vm_reads_release" {
+  for_each = local.main_vm
+  bucket   = google_storage_bucket.main_vm_release[each.key].name
+  role     = "roles/storage.objectViewer"
+  member   = local.runtime_sa_member
 }
 
 # Its own pool: a binding matches every provider in a pool, so sharing the

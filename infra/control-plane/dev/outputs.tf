@@ -54,6 +54,10 @@ output "main_vm_zone" {
   value = local.main_vm_zone
 }
 
+output "main_vm_release_bucket" {
+  value = one([for bucket in google_storage_bucket.main_vm_release : bucket.name])
+}
+
 output "deployer_service_account" {
   value = one([for account in google_service_account.deployer : account.email])
 }

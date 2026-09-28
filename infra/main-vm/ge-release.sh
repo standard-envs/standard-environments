@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Applies each change to the `ge-release` metadata (KTD10): validate, pull by digest, check
-# health, report ge/release. `none` stops the stack; `--once` handles one value and exits.
+# Applies each new generation of gs://<GE_RELEASE_BUCKET>/release.json (KTD10): validate,
+# pull by digest, check health, report ge/release. `none` stops the stack; `--once` polls once.
 set -euo pipefail
 
 readonly MD="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
+readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
+readonly POLL="${GE_RELEASE_POLL_SECONDS:-30}"
 readonly ROOT="${GE_ROOT:-/opt/ge}"
 readonly HEALTH_TIMEOUT="${GE_HEALTH_TIMEOUT_SECONDS:-120}"
 # /health/ready reaches Postgres and object storage; it answers 200 with "degraded" too.
 readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health/ready web=http://127.0.0.1:3000/health}"
 readonly APPLIED="${ROOT}/release.applied"
-# Written by startup.sh at boot. The deployer can set any metadata key, so a release
-# reads only `ge-release` from metadata and trusts nothing else it could rewrite.
+# Written by startup.sh at boot: the deployer can write the release object and nothing
+# else, so the registry, instance, endpoint and bucket come from here.
 readonly CONF="${GE_RELEASE_CONF:-/etc/ge/release.conf}"
 
 conf() { sed -n "s/^$1=//p" "${CONF}" 2>/dev/null || true; }
@@ -21,12 +23,12 @@ put_attribute() {
     || echo "ge-release: could not write guest attribute ge/$1" >&2
 }
 
-# ge/release-sum names the value a report answers, so set-release.sh can tell a
-# fresh report from an old one with the same text.
+# ge/release-generation names the object generation a report answers, so set-release.sh
+# can tell a fresh report from an old one with the same text.
 report() {
   echo "ge-release: $1"
   put_attribute release "$1"
-  put_attribute release-sum "$(printf '%s' "${release_value}" | cksum | cut -d' ' -f1)"
+  put_attribute release-generation "${generation}"
 }
 
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
@@ -61,8 +63,7 @@ stop() {
 
 apply() {
   local release="$1" commit registry image ref sql temporal refs=()
-  # `none:<time>` is set-release.sh's retry of a stop that failed.
-  [[ "${release}" == none || "${release}" == none:* ]] && { stop; return 0; }
+  [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
     <<<"${release}" 2>/dev/null)" || { report "unknown refused:commit is not a git sha"; return 0; }
   registry="$(conf GE_REGISTRY)"
@@ -105,24 +106,45 @@ apply() {
   fi
 }
 
-main() {
-  local etag=0 value new_etag
-  headers="$(mktemp)"
-  trap 'rm -f "${headers}"' EXIT
-  while :; do
-    if value="$(curl -fsS -D "${headers}" -H "Metadata-Flavor: Google" \
-      "${MD}/instance/attributes/ge-release?wait_for_change=true&timeout_sec=300&last_etag=${etag}")"; then
-      new_etag="$(awk 'tolower($1) == "etag:" { print $2 }' "${headers}" | tr -d '\r')"
-      if [[ "${new_etag}" != "${etag}" ]]; then
-        etag="${new_etag}"
-        release_value="${value}"
-        apply "${value}"
+# One read of the release object; ifGenerationNotMatch answers 304 while it is unchanged.
+poll() {
+  local bucket="$1" token status body headers auth answered
+  token="$(curl -fsS -H "Metadata-Flavor: Google" \
+    "${MD}/instance/service-accounts/default/token" | jq -er .access_token)" \
+    || { echo "ge-release: no access token from the metadata server" >&2; return 0; }
+  body="$(mktemp)" headers="$(mktemp)" auth="$(mktemp)"
+  printf 'Authorization: Bearer %s\n' "${token}" >"${auth}"
+  status="$(curl -sS -o "${body}" -D "${headers}" -w '%{http_code}' -H @"${auth}" \
+    "${STORAGE}/storage/v1/b/${bucket}/o/release.json?alt=media&ifGenerationNotMatch=${generation}")" \
+    || status=000
+  case "${status}" in
+    200)
+      answered="$(awk 'tolower($1) == "x-goog-generation:" { print $2 }' "${headers}" | tr -d '\r')"
+      if [[ -n "${answered}" ]]; then
+        generation="${answered}"
+        apply "$(cat "${body}")"
+      else
+        echo "ge-release: gs://${bucket}/release.json came with no x-goog-generation; not applied" >&2
       fi
-    elif [[ "${1:-}" != --once ]]; then
-      # An unset key answers 404 at once instead of waiting.
-      sleep 10
+      ;;
+    304 | 404) ;; # unchanged, or nothing released yet
+    *) echo "ge-release: gs://${bucket}/release.json answered HTTP ${status}" >&2 ;;
+  esac
+  rm -f "${body}" "${headers}" "${auth}"
+}
+
+main() {
+  local bucket
+  generation=0
+  bucket="$(conf GE_RELEASE_BUCKET)"
+  while :; do
+    if [[ -n "${bucket}" ]]; then
+      poll "${bucket}"
+    else
+      echo "ge-release: ${CONF} names no GE_RELEASE_BUCKET" >&2
     fi
     [[ "${1:-}" == --once ]] && return 0
+    sleep "${POLL}"
   done
 }
 

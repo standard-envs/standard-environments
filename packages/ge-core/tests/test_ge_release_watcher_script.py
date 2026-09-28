@@ -43,68 +43,85 @@ echo "$*" >>"$FAKE_DOCKER_LOG"
 """
 
 
-@dataclass
-class Metadata:
-    """Instance metadata and the guest attributes the watcher writes. Only
-    `ge-release` is read at release time; the rest the deployer could rewrite."""
+BUCKET = f"{PROJECT}-main-vm-release"
+TOKEN = "ya29.fake-runtime-token"
 
+
+@dataclass
+class Vm:
+    """The VM's view of GCP: the metadata server (token, guest attributes) and the
+    release object in its bucket. Each write of `release` is a new generation."""
+
+    generation: int = 0
     release: str | None = None
     health: dict[str, int] = field(default_factory=lambda: {"api": 200, "web": 200})
     status: dict[str, str] = field(default_factory=lambda: {"api": "ok", "web": "ok"})
     release_polls: int = 0
+    refuse: bool = False
+    omit_generation: bool = False
     reports: list[str] = field(default_factory=list)
-    sums: list[str] = field(default_factory=list)
+    generations: list[str] = field(default_factory=list)
     attributes: dict[str, str] = field(
         default_factory=lambda: {
             "ge-registry-host": "us-east1-docker.pkg.dev",
-            "ge-cloud-sql-instance": f"{PROJECT}:us-east1:ge-dev-pg",
-            "ge-temporal-endpoint": "10.122.0.2:7233",
             "ge-compose": "name: ge\n",
         }
     )
 
+    def __setattr__(self, name: str, value: object) -> None:
+        if name == "release" and value is not None:
+            object.__setattr__(self, "generation", self.generation + 1)
+        object.__setattr__(self, name, value)
 
-def _handler(state: Metadata) -> type[BaseHTTPRequestHandler]:
+
+def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args: object) -> None:
             pass
 
-        def _send(self, status: int, body: str = "", etag: str | None = None) -> None:
+        def _send(
+            self, status: int, body: str = "", headers: dict[str, str] | None = None
+        ) -> None:
             self.send_response(status)
-            if etag:
-                self.send_header("ETag", etag)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body.encode())
 
         def do_GET(self) -> None:
-            path = self.path.split("?")[0]
+            path, _, query = self.path.partition("?")
             if path.startswith("/health/"):
                 name = path.removeprefix("/health/")
                 body = json.dumps({"status": state.status[name]}, separators=(",", ":"))
                 self._send(state.health[name], body)
-                return
-            if self.headers.get("Metadata-Flavor") != "Google":
+            elif path == f"/storage/v1/b/{BUCKET}/o/release.json":
+                self._release(dict(pair.split("=", 1) for pair in query.split("&")))
+            elif self.headers.get("Metadata-Flavor") != "Google":
                 self._send(403)
-                return
-            prefix = "/computeMetadata/v1/"
-            key = path.removeprefix(prefix)
-            if key == "project/project-id":
-                self._send(200, PROJECT)
-            elif key == "instance/attributes/ge-release":
-                state.release_polls += 1
-                if state.release is None:
-                    self._send(404)
-                    return
-                etag = str(abs(hash(state.release)))
-                # wait_for_change on an unchanged value holds, then answers the same.
-                if f"last_etag={etag}" in self.path:
-                    time.sleep(0.3)
-                self._send(200, state.release, etag=etag)
-            elif key.startswith("instance/attributes/"):
-                value = state.attributes.get(key.removeprefix("instance/attributes/"))
+            elif path.endswith("/instance/service-accounts/default/token"):
+                self._send(200, json.dumps({"access_token": TOKEN, "expires_in": 3599}))
+            elif path.startswith("/computeMetadata/v1/instance/attributes/"):
+                value = state.attributes.get(path.rsplit("/", 1)[1])
                 self._send(404) if value is None else self._send(200, value)
             else:
                 self._send(404)
+
+        def _release(self, query: dict[str, str]) -> None:
+            # As probed against GCS on 2026-09-28 (see ge-release.sh).
+            state.release_polls += 1
+            if state.refuse or self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                self._send(403)
+            elif query.get("alt") != "media":
+                self._send(400)
+            elif state.release is None:
+                self._send(404)
+            elif query.get("ifGenerationNotMatch") == str(state.generation):
+                self._send(304)
+            else:
+                generation = {"x-goog-generation": str(state.generation)}
+                self._send(
+                    200, state.release, {} if state.omit_generation else generation
+                )
 
         def do_PUT(self) -> None:
             if self.headers.get("Metadata-Flavor") != "Google":
@@ -113,7 +130,10 @@ def _handler(state: Metadata) -> type[BaseHTTPRequestHandler]:
             key = self.path.removeprefix(
                 "/computeMetadata/v1/instance/guest-attributes/"
             )
-            written = {"ge/release": state.reports, "ge/release-sum": state.sums}[key]
+            written = {
+                "ge/release": state.reports,
+                "ge/release-generation": state.generations,
+            }[key]
             written.append(
                 self.rfile.read(int(self.headers["Content-Length"])).decode()
             )
@@ -124,12 +144,12 @@ def _handler(state: Metadata) -> type[BaseHTTPRequestHandler]:
 
 @dataclass
 class Watcher:
-    state: Metadata
+    state: Vm
     root: Path
     docker_log: Path
     env: dict[str, str]
 
-    def once(self) -> None:
+    def once(self) -> subprocess.CompletedProcess[str]:
         done = subprocess.run(
             ["bash", str(SCRIPT), "--once"],
             env=self.env,
@@ -138,6 +158,7 @@ class Watcher:
             timeout=60,
         )
         assert done.returncode == 0, done.stderr
+        return done
 
     def docker_calls(self) -> list[str]:
         if not self.docker_log.exists():
@@ -151,7 +172,7 @@ class Watcher:
 
 @pytest.fixture
 def watcher(tmp_path: Path) -> Iterator[Watcher]:
-    state = Metadata()
+    state = Vm()
     server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(state))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -169,6 +190,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         f"GE_REGISTRY={REGISTRY}\n"
         f"GE_CLOUD_SQL_INSTANCE={PROJECT}:us-east1:ge-dev-pg\n"
         "GE_TEMPORAL_ENDPOINT=10.122.0.2:7233\n"
+        f"GE_RELEASE_BUCKET={BUCKET}\n"
     )
     docker_log = tmp_path / "docker.log"
     env = {
@@ -176,6 +198,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_DOCKER_LOG": str(docker_log),
         "GE_METADATA_URL": f"{base}/computeMetadata/v1",
+        "GE_STORAGE_URL": base,
+        "GE_RELEASE_POLL_SECONDS": "0.2",
         "GE_ROOT": str(root),
         "GE_RELEASE_CONF": str(conf),
         "GE_HEALTH_TIMEOUT_SECONDS": "1",
@@ -289,7 +313,7 @@ def test_none_takes_down_a_release_that_failed_after_a_stop(watcher: Watcher) ->
     watcher.state.release = json.dumps({**RELEASE, "commit": "7777777"})
     watcher.once()
     del watcher.env["FAKE_DOCKER_FAIL"]
-    watcher.state.release = "none:2026-09-28T21:00:00Z"
+    watcher.state.release = "none"
 
     watcher.once()
 
@@ -305,27 +329,20 @@ def test_an_unset_release_does_nothing(watcher: Watcher) -> None:
     assert watcher.state.reports == []
 
 
-def test_each_report_names_the_value_it_answers(watcher: Watcher) -> None:
-    """set-release.sh waits on ge/release-sum, not on the report text."""
+def test_each_report_names_the_generation_it_answers(watcher: Watcher) -> None:
+    """set-release.sh waits on ge/release-generation, not on the report text."""
     watcher.state.release = json.dumps(RELEASE)
     watcher.once()
-    watcher.state.release = "none"
+    watcher.state.release = json.dumps(RELEASE)
     watcher.once()
 
-    cksum = [
-        subprocess.run(
-            ["cksum"], input=value, capture_output=True, text=True, check=True
-        ).stdout.split()[0]
-        for value in (json.dumps(RELEASE), "none")
-    ]
-    assert watcher.state.sums == cksum
+    assert watcher.state.generations == ["1", "2"]
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"] * 2
 
 
-def test_metadata_the_deployer_can_rewrite_never_widens_a_release(
-    watcher: Watcher,
-) -> None:
-    """Review #1: setMetadata covers every key, so a deploy token that also sets
-    ge-registry-host and ge-compose must not get its registry or compose file run."""
+def test_instance_metadata_never_widens_a_release(watcher: Watcher) -> None:
+    """A release reads only its bucket object and the boot config: a registry host
+    or compose file in instance metadata is never what runs."""
     watcher.state.attributes["ge-registry-host"] = "evil.example"
     watcher.state.attributes["ge-compose"] = "services: {pwn: {privileged: true}}\n"
     foreign = f"evil.example/{PROJECT}/ge/control-plane@{DIGEST}"
@@ -342,16 +359,47 @@ def test_metadata_the_deployer_can_rewrite_never_widens_a_release(
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
 
 
-def test_a_missing_boot_config_fails_the_release_without_running_it(
+def test_a_boot_config_without_a_bucket_polls_nothing(
     watcher: Watcher, tmp_path: Path
 ) -> None:
     watcher.env["GE_RELEASE_CONF"] = str(tmp_path / "absent.conf")
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert watcher.state.release_polls == 0
+    assert watcher.docker_calls() == []
+    assert watcher.state.reports == []
+    assert "GE_RELEASE_BUCKET" in done.stderr
+
+
+def test_a_boot_config_missing_a_trusted_value_fails_the_release(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    conf = tmp_path / "partial.conf"
+    conf.write_text(f"GE_RELEASE_BUCKET={BUCKET}\n")
+    watcher.env["GE_RELEASE_CONF"] = str(conf)
     watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()
 
     assert watcher.docker_calls() == []
     assert watcher.state.reports == [f"{RELEASE['commit']} failed:config"]
+
+
+def test_an_unreadable_bucket_leaves_the_running_release_alone(
+    watcher: Watcher,
+) -> None:
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = json.dumps({**RELEASE, "commit": "7777777"})
+    watcher.state.refuse = True
+
+    done = watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.deploy_env()["GE_RELEASE_COMMIT"] == RELEASE["commit"]
+    assert "HTTP 403" in done.stderr
 
 
 @pytest.mark.parametrize("verb", ["pull", "up"])
@@ -374,7 +422,7 @@ def test_a_failed_stop_is_reported_and_its_retry_stops(watcher: Watcher) -> None
     watcher.state.release = "none"
     watcher.once()
     del watcher.env["FAKE_DOCKER_FAIL"]
-    watcher.state.release = "none:2026-09-28T20:00:00Z"
+    watcher.state.release = "none"
 
     watcher.once()
 
@@ -406,7 +454,7 @@ def test_a_worker_that_is_not_running_fails_the_release(watcher: Watcher) -> Non
 def test_a_retry_of_the_same_commit_keeps_the_release_before_it(
     watcher: Watcher,
 ) -> None:
-    """Review #1: the rollback record must survive set-release.sh's retry."""
+    """Review #1: the rollback record must survive a rewrite of the same release."""
     old = {
         **RELEASE,
         "commit": "1111111",
@@ -418,7 +466,7 @@ def test_a_retry_of_the_same_commit_keeps_the_release_before_it(
     watcher.state.status["web"] = "down"
     watcher.state.release = json.dumps(RELEASE)
     watcher.once()
-    watcher.state.release = json.dumps({**RELEASE, "retry": "2026-09-28T20:00:00Z"})
+    watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()
 
@@ -442,11 +490,24 @@ def test_a_rebuilt_commit_keeps_the_healthy_build_it_replaces(
     assert watcher.deploy_env("deploy.env.previous")["GE_WEB_IMAGE"] == RELEASE["web"]
 
 
+def test_an_answer_without_a_generation_is_not_applied(watcher: Watcher) -> None:
+    """Without x-goog-generation the next poll could not answer 304, and the stack
+    would be pulled and restarted on every poll."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.omit_generation = True
+
+    done = watcher.once()
+
+    assert watcher.docker_calls() == []
+    assert watcher.state.reports == []
+    assert "no x-goog-generation" in done.stderr
+
+
 def test_the_loop_applies_a_release_once_while_it_is_unchanged(
     watcher: Watcher,
 ) -> None:
-    """Each long poll on an unchanged value returns the same ETag; the watcher
-    must not pull and restart the stack again for it."""
+    """Each poll of an unchanged generation answers 304; the watcher must not
+    pull and restart the stack again for it."""
     watcher.state.release = json.dumps(RELEASE)
     loop = subprocess.Popen(
         ["bash", str(SCRIPT)],
@@ -468,9 +529,10 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
     assert watcher.state.release_polls >= 3
 
 
-def test_the_loop_waits_between_polls_while_no_release_is_set(
+def test_the_loop_waits_its_poll_interval_while_no_release_is_set(
     watcher: Watcher,
 ) -> None:
+    watcher.env["GE_RELEASE_POLL_SECONDS"] = "5"
     loop = subprocess.Popen(
         ["bash", str(SCRIPT)],
         env=watcher.env,

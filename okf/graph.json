@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T19:57:30.242302+00:00",
+    "extracted_at": "2026-09-28T21:19:31.751990+00:00",
     "root_path": ".",
     "node_count": 421,
     "edge_count": 998,
@@ -617,8 +617,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "37c33973a2cc51b6b999f67092f7124a1222d93b879208a9ecafdf66bba2ee33",
-        "word_count": 1158,
+        "sha256": "e41cda509cd352072f0880986be09258dade0b3198a17624152d70bf33442b5f",
+        "word_count": 1177,
         "verified_count": 1
       }
     },
@@ -1667,15 +1667,15 @@
         "temporal",
         "cloudflare"
       ],
-      "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release by metadata, and cut production over from the laptop.",
+      "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
       "timestamp": "2026-09-28T18:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "00420095a52bad9433495cfb6113a259e24989976f043bf7f9e2abdbe39eaa97",
-        "word_count": 1191,
+        "sha256": "7e24d1f2bc3f7a298f2428b26d2a2380b396656212bb47ae4fc4296a3177695a",
+        "word_count": 1332,
         "verified_count": 1
       }
     },
@@ -1757,8 +1757,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2ed59d71854fc8a30c683e2fdc452e65abb1608a6fb4305ed739aa97ade5e74f",
-        "word_count": 613,
+        "sha256": "cd38f6bb9b1e4dd57426cc6cd5e8b63b6d77c4ae7e9e5e440eba018fc26ca29b",
+        "word_count": 624,
         "verified_count": 1
       }
     },
@@ -19517,7 +19517,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 89,
+        "line_number": 90,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19531,7 +19531,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 167,
+        "line_number": 170,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
