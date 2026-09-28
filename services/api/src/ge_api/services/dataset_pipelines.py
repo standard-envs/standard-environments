@@ -257,8 +257,9 @@ async def start_run(
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
-    # No task-count or spend ceiling, by owner decision (2026-09-28): only the
-    # owner may start a run (may_spend_platform), and that gate bounds spend.
+    # No task-count or spend ceiling, by owner decision (2026-09-28). Every dataset
+    # activity's _context re-checks may_spend_platform before any model call, so a
+    # non-owner run started through the CLI is refused before it spends.
     reasons = list(definition.blocked_reasons)
     if definition.admission_path is None or definition.admission_digest is None:
         reasons.append("admission_receipt:missing")
