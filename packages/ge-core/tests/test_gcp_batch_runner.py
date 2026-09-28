@@ -148,6 +148,8 @@ class RecordingObserver:
         self.phases: list[tuple[str, str]] = []
         #: `next_candidate_index` per ended event, in order.
         self.next_candidates: list[int | None] = []
+        #: The (zone, machine_type) each ended event names, in order.
+        self.ended_where: list[tuple[str | None, str | None]] = []
         #: What a shared group decision answers back, when it differs.
         self.answer: int | SettledPlacement | None = None
         #: What the group already sits at when a start is behind it.
@@ -197,10 +199,13 @@ class RecordingObserver:
         *,
         phase: str,
         next_candidate_index: int | None = None,
+        zone: str | None = None,
+        machine_type: str | None = None,
     ) -> None:
         self.events.append(("ended", candidate_index, attempt, outcome, reason_code))
         self.phases.append(("ended", phase))
         self.next_candidates.append(next_candidate_index)
+        self.ended_where.append((zone, machine_type))
         return None if self.answer is None else _as_settled(self.answer)
 
     async def current_placement(self) -> SettledPlacement | None:
@@ -2056,7 +2061,11 @@ async def test_a_stall_in_zone_b_persists_the_target_then_releases_then_tries_zo
     assert typed.agent.reservation != first.reservation
     assert typed.agent.attempt == 1 and typed.advance_pending is None
     assert typed.agent.zone == "us-east1-c" and typed.agent.reservation_state == "held"
-    assert obs.events[-1] == ("started", 0, REGION, "us-east1-c", "e2-standard-4", 1)
+    # The hold is reported with its zone and shape just before the create.
+    assert obs.events[-2:] == [
+        ("started", 0, REGION, "us-east1-c", "e2-standard-4", 1),
+        ("ended", 0, 1, "held", None),
+    ]
 
 
 async def test_all_zones_of_region_1_exhausted_places_in_region_2(
@@ -2080,6 +2089,7 @@ async def test_all_zones_of_region_1_exhausted_places_in_region_2(
     assert obs.ended() == [
         ("ended", 0, 0, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED"),
         ("ended", 0, 0, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED"),
+        ("ended", 1, 0, "held", None),
     ]
     assert obs.cancel_checks >= 3
 
@@ -2092,7 +2102,10 @@ async def test_a_not_offered_error_advances_to_the_next_zone(tmp_path: Path) -> 
     obs = RecordingObserver()
     handle = await h.launch(h.spec(), obs)
     assert _typed(handle).agent.zone == "us-east1-c"
-    assert obs.ended() == [("ended", 0, 0, "not_offered", "MACHINE_TYPE_NOT_OFFERED")]
+    assert obs.ended() == [
+        ("ended", 0, 0, "not_offered", "MACHINE_TYPE_NOT_OFFERED"),
+        ("ended", 0, 0, "held", None),
+    ]
 
 
 async def test_eligibility_filters_candidates_before_any_probe(tmp_path: Path) -> None:
@@ -3056,6 +3069,8 @@ async def test_cancel_intent_between_candidates_aborts_the_reserve_loop(
             *,
             phase: str,
             next_candidate_index: int | None = None,
+            zone: str | None = None,
+            machine_type: str | None = None,
         ) -> None:
             await super().attempt_ended(
                 candidate_index,
@@ -3064,6 +3079,8 @@ async def test_cancel_intent_between_candidates_aborts_the_reserve_loop(
                 reason_code,
                 phase=phase,
                 next_candidate_index=next_candidate_index,
+                zone=zone,
+                machine_type=machine_type,
             )
             self.cancel = True
 
@@ -5197,3 +5214,200 @@ async def test_a_worker_that_cannot_build_its_code_fails_the_phase(
     assert handle.failure_retryable is False
     assert handle.error is not None and "not running from a checkout" in handle.error
     assert h.batch.requests == []
+
+
+# --- one pass per poll, stock-out reports, insert failures (2026-09-28) ------
+
+N2, C2D = "n2-standard-4", "c2d-standard-4"
+#: The first three candidates of production's GE_GCPBATCH__PLACEMENTS.
+PRODUCTION_THREE = [
+    {
+        "region": "us-east1",
+        "zones": ["us-east1-b", "us-east1-c", "us-east1-d"],
+        "subnetwork": "ge-batch-subnet",
+        "machine_types": [N2, C2D],
+    },
+    {
+        "region": "us-east4",
+        "zones": ["us-east4-a", "us-east4-b", "us-east4-c"],
+        "subnetwork": "ge-batch-subnet-us-east4",
+        "machine_types": [N2, C2D],
+    },
+    {
+        "region": "us-central1",
+        "zones": ["us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"],
+        "subnetwork": "ge-batch-subnet-us-central1",
+        "machine_types": [N2, C2D],
+    },
+]
+CENTRAL_ZONES = PRODUCTION_THREE[2]["zones"]
+
+
+def _production_three(tmp_path: Path, available: set[tuple[str, str]]) -> Harness:
+    """Reserving like production, with a probe costing the audited ~17 s."""
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(
+            reserve_first=True,
+            machine_type=N2,
+            fallback_machine_type=C2D,
+            placements=PRODUCTION_THREE,
+        ),
+    )
+    h.reservations = FakeReservations(available)  # type: ignore[attr-defined]
+    h.batch.reservations = h.reservations  # type: ignore[attr-defined]
+
+    def tick() -> None:
+        h.now += timedelta(seconds=17)
+
+    h.reservations.tick = tick  # type: ignore[attr-defined]
+    return h
+
+
+def _inserts(h: Harness) -> list[tuple[str, str]]:
+    return [(zone, shape) for _, zone, shape in h.reservations.attempts]  # type: ignore[attr-defined]
+
+
+async def test_a_reshape_answer_does_not_restart_the_zone_cycle(
+    tmp_path: Path,
+) -> None:
+    """The live loop: at c2d@a the group answered its n2 shape, and the rebuilt
+    queue restarted n2@a,b,c,f until the budget ran out (107 inserts)."""
+    h = _production_three(tmp_path, set())
+    obs = RecordingObserver()
+    obs.started_answer = SettledPlacement(2, N2)
+    handle = await h.launch(
+        h.spec(placement_candidate_index=2, machine_type=N2), observer=obs
+    )
+    assert _inserts(h) == [(zone, N2) for zone in CENTRAL_ZONES]
+    assert obs.ended()[-1] == ("ended", 2, 0, "stalled", "ZONE_RESOURCE_POOL_EXHAUSTED")
+    assert handle.failure_reason == "placement_no_capacity"
+
+
+async def test_one_pass_then_the_runner_follows_a_backward_rerank(
+    tmp_path: Path,
+) -> None:
+    h = _production_three(tmp_path, {("us-east1-b", N2)})
+    obs = RecordingObserver()
+    obs.answer = SettledPlacement(0, N2)  # the re-ranked candidate-left answer
+    handle = await h.launch(
+        h.spec(placement_candidate_index=2, machine_type=N2), observer=obs
+    )
+    assert _inserts(h) == [
+        *((zone, shape) for shape in (N2, C2D) for zone in CENTRAL_ZONES),
+        ("us-east1-b", N2),
+    ]
+    [request] = h.batch.requests
+    assert (request.region, request.zone) == ("us-east1", "us-east1-b")
+    assert handle.status is RunStatus.RUNNING
+
+
+async def test_stockout_and_held_reports_carry_zone_and_machine_type(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
+    obs = RecordingObserver()
+    await h.launch(h.spec(), observer=obs)
+    ended = [e[3] for e in obs.ended()]
+    assert list(zip(ended, obs.ended_where, strict=True)) == [
+        ("stockout", ("us-east1-b", "e2-standard-4")),
+        ("held", ("us-east1-c", "e2-standard-4")),
+    ]
+
+
+async def test_a_grader_keeps_its_hold_when_the_agent_group_waits_on_a_zero_wave(
+    tmp_path: Path,
+) -> None:
+    """The grader never decides placement, so the agent group's zero-wave marker
+    (the `_persist_waiting` shape) must not make it drop a hold it already has."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=obs)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": "CPUS",
+            "headroom": 0.0,
+            "limit": 0.0,
+            "wave_size": 0,
+            "group_size": 6,
+        },
+    )
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    grader = _typed(handle).grader
+    assert grader is not None and grader.reservation_state == "held"
+    assert h.batch.requests[-1].reservation == grader.reservation
+
+
+#: The worker log's text for these failed inserts (2026-09-28, lines 426, 4856).
+QUOTA_EXCEEDED = (
+    "FORBIDDEN QUOTA_EXCEEDED: Quota 'CPUS_ALL_REGIONS' exceeded.  "
+    "Limit: 128.0 globally."
+)
+INTERNAL_ERROR = (
+    "SERVICE UNAVAILABLE INTERNAL_ERROR: Internal error. Please try again or "
+    "contact Google Support. (Code: 'Internal error')"
+)
+
+
+async def test_a_global_quota_exceeded_insert_waits_instead_of_crashing_the_poll(
+    tmp_path: Path,
+) -> None:
+    from google.api_core.exceptions import Forbidden
+
+    h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
+    error = Forbidden(QUOTA_EXCEEDED)
+    assert str(error) == (
+        "403 FORBIDDEN QUOTA_EXCEEDED: Quota 'CPUS_ALL_REGIONS' exceeded.  "
+        "Limit: 128.0 globally."
+    )
+    h.reservations.errors[("us-east1-b", "e2-standard-4")] = error  # type: ignore[attr-defined]
+    handle = await h.launch(h.spec())
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    assert h.batch.requests == []
+    assert len(h.reservations.attempts) == 1  # type: ignore[attr-defined]
+
+
+async def test_an_internal_error_insert_waits_for_the_next_poll(
+    tmp_path: Path,
+) -> None:
+    from google.api_core.exceptions import ServiceUnavailable
+
+    h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
+    error = ServiceUnavailable(INTERNAL_ERROR)
+    assert str(error).startswith("503 SERVICE UNAVAILABLE INTERNAL_ERROR:")
+    h.reservations.errors[("us-east1-b", "e2-standard-4")] = error  # type: ignore[attr-defined]
+    handle = await h.launch(h.spec())
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    assert h.batch.requests == []
+    # No second insert this poll: the failed one may still create its name.
+    assert len(h.reservations.attempts) == 1  # type: ignore[attr-defined]
+
+
+async def test_a_reservation_delete_timeout_leaves_the_release_for_a_later_poll(
+    tmp_path: Path,
+) -> None:
+    """`op.result(timeout=120)` on a slow delete (worker log 2026-09-28 line
+    20399): the delete keeps running server-side, so the poll carries on."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent_hold = _typed(handle).agent.reservation
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.reservations.release_errors.append(  # type: ignore[attr-defined]
+        TimeoutError(
+            "Operation did not complete within the designated timeout of 120 seconds."
+        )
+    )
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert typed.grader is not None and typed.grader.reservation_state == "held"
+    # Still named, so the terminal release (or reconcile) deletes it again.
+    assert typed.agent.reservation == agent_hold

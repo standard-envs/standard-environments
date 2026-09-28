@@ -1100,12 +1100,28 @@ class GcpBatchRunner:
                 name, zone=position.zone, machine_type=position.machine_type
             )
         except Exception as exc:  # noqa: BLE001 -- not-offered is an answer (KTD10)
-            if not any(mark in str(exc) for mark in _NOT_OFFERED_MARKS):
+            if any(mark in str(exc) for mark in _NOT_OFFERED_MARKS):
+                logger.warning(
+                    "%s not offered in %s: %s",
+                    position.machine_type,
+                    position.zone,
+                    exc,
+                )
+                return None, "not_offered", "MACHINE_TYPE_NOT_OFFERED"
+            # Classified here only: placement's `_denied` would read a 403 as IAM.
+            failure = next(
+                (row for row in _INSERT_FAILURE_MARKS if row[0] in str(exc)), None
+            )
+            if failure is None:
                 raise
             logger.warning(
-                "%s not offered in %s: %s", position.machine_type, position.zone, exc
+                "%s insert in %s failed (%s); waiting for the next poll: %s",
+                position.machine_type,
+                position.zone,
+                failure[1],
+                exc,
             )
-            return None, "not_offered", "MACHINE_TYPE_NOT_OFFERED"
+            return None, failure[1], failure[0]
         if hold is None:
             return None, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED"
         return hold, "held", None
@@ -1244,31 +1260,50 @@ class GcpBatchRunner:
             todo = _from(positions, record.candidate_index or 0, seek, record.zone)
 
         queue = list(todo)
-        while queue:
+        #: Positions probed or passed over this poll: none is inserted twice.
+        tried: set[_Position] = set()
+        #: The candidate of this pass's latest stock-out, until it is reported.
+        left: int | None = None
+        waiting = False
+        while True:
+            if not queue:
+                if left is None or typed.phase is not BatchPhase.AGENT:
+                    break
+                # One pass done: the candidate-left report re-ranks the group.
+                answer = await _notify_ended(
+                    observer,
+                    left,
+                    attempt,
+                    "stalled",
+                    "ZONE_RESOURCE_POOL_EXHAUSTED",
+                    phase=phase,
+                )
+                left = None
+                if answer is None:
+                    break
+                follow = answer
+                positions, queue = await self._requeue(
+                    clients, typed, positions, answer, tried, reserving=reserving
+                )
+                continue
             position = queue.pop(0)
             if await _cancel_wanted(observer):
                 return await self._terminal(typed, RunStatus.CANCELLED, None)
             if self._budget_expired(typed):
                 return await self._expire_budget(typed, observer)
+            tried.add(position)
             settled = await _notify_started(observer, position, attempt, phase=phase)
             if settled is not None and (
-                settled.candidate_index > position.candidate_index
+                settled.candidate_index != position.candidate_index
                 or (
                     _reshaped(settled, position)
                     and not is_zero_wave(settled.quota_paced)
                 )
             ):
                 follow = self._follow_group(typed, phase, position, settled)
-                if follow.machine_type and not any(
-                    p.machine_type == follow.machine_type for p in positions
-                ):
-                    positions = await self._positions(
-                        clients,
-                        typed,
-                        reserving=reserving,
-                        also=frozenset({follow.machine_type}),
-                    )
-                queue = _from_settled(positions, follow)
+                positions, queue = await self._requeue(
+                    clients, typed, positions, follow, tried, reserving=reserving
+                )
                 continue
             if settled is not None and is_zero_wave(settled.quota_paced):
                 # fpFEQ: the sweep just confirmed nothing fits anywhere; never
@@ -1277,7 +1312,12 @@ class GcpBatchRunner:
             if position.zone is None:
                 return await self._create(typed, position, attempt, hold=None)
             hold, outcome, reason = await self._probe(clients, name, position)
+            if outcome in _WAIT_OUTCOMES:
+                waiting = True
+                break
             if hold is None:
+                if outcome == "stockout":
+                    left = position.candidate_index
                 await _notify_ended(
                     observer,
                     position.candidate_index,
@@ -1285,6 +1325,8 @@ class GcpBatchRunner:
                     outcome,
                     reason,
                     phase=phase,
+                    zone=position.zone,
+                    machine_type=position.machine_type,
                 )
                 continue
             gated = await self._gate_before_create(typed, observer, hold)
@@ -1299,12 +1341,18 @@ class GcpBatchRunner:
                         phase=phase,
                     )
                 return gated
-            # The probe awaited; the group may have moved on meanwhile (Macroscope r7).
-            settled = await _current_placement(observer)
+            # The probe awaited; the group may have moved on meanwhile (Macroscope
+            # r7). Only the agent phase follows it: the grader never decides.
+            settled = (
+                await _current_placement(observer)
+                if typed.phase is BatchPhase.AGENT
+                else None
+            )
             if settled is not None and is_zero_wave(settled.quota_paced):
                 await self._release_reservation(hold.name, zone=hold.zone)
                 zero_wave = True  # frJNU: exhaustion confirmed during the probe
                 break
+            # A hold in hand is real capacity: never released for a backward move.
             if settled is not None and (
                 settled.candidate_index > position.candidate_index
                 or _reshaped(settled, position)
@@ -1319,19 +1367,26 @@ class GcpBatchRunner:
                     phase=phase,
                 )
                 follow = self._follow_group(typed, phase, position, settled)
-                if follow.machine_type and not any(
-                    p.machine_type == follow.machine_type for p in positions
-                ):  # fsSK0: the group may have reshaped during the probe
-                    positions = await self._positions(
-                        clients,
-                        typed,
-                        reserving=reserving,
-                        also=frozenset({follow.machine_type}),
-                    )
-                queue = _from_settled(positions, follow)
+                positions, queue = await self._requeue(
+                    clients, typed, positions, follow, tried, reserving=reserving
+                )
                 continue
+            await _notify_ended(
+                observer,
+                position.candidate_index,
+                attempt,
+                "held",
+                None,
+                phase=phase,
+                zone=position.zone,
+                machine_type=position.machine_type,
+            )
             return await self._create(typed, position, attempt, hold=hold)
 
+        if waiting:
+            return self._wait_for_next_poll(
+                typed, attempt, "a reservation insert failed this pass"
+            )
         if await _cancel_wanted(observer):
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if self._budget_expired(typed):
@@ -1409,17 +1464,9 @@ class GcpBatchRunner:
         if metric == UNKNOWN_METRIC:
             # fobcR/fodP9: a transient read, not confirmed exhaustion — wait
             # for the next poll's re-check instead of refusing on an outage.
-            key = (typed.job_id, typed.phase.value, attempt)
-            if key not in self._waiting_logged:
-                self._waiting_logged.add(key)
-                logger.warning(
-                    "batch %s %s: capacity reads failed everywhere this pass; "
-                    "waiting for the next poll instead of refusing",
-                    typed.job_id,
-                    typed.phase.value,
-                )
-            self._write_handle(typed)  # frs_8: a released hold must not rehydrate
-            return self._run_handle(typed, RunStatus.RUNNING)
+            return self._wait_for_next_poll(
+                typed, attempt, "capacity reads failed everywhere this pass"
+            )
         hint = f" ({metric})" if metric else ""
         logger.warning(
             "no eligible capacity for %s %s%s; refusing promptly",
@@ -1433,6 +1480,47 @@ class GcpBatchRunner:
             f"placement: no_capacity{hint}",
             failure=(typed.phase.value, PLACEMENT_NO_CAPACITY, True),
         )
+
+    def _wait_for_next_poll(
+        self, typed: GcpBatchHandle, attempt: int, why: str
+    ) -> RunHandle:
+        """No verdict this pass: stay RUNNING and let the next poll place again."""
+        key = (typed.job_id, typed.phase.value, attempt)
+        if key not in self._waiting_logged:
+            self._waiting_logged.add(key)
+            logger.warning(
+                "batch %s %s: %s; waiting for the next poll instead of refusing",
+                typed.job_id,
+                typed.phase.value,
+                why,
+            )
+        self._write_handle(typed)  # frs_8: a released hold must not rehydrate
+        return self._run_handle(typed, RunStatus.RUNNING)
+
+    async def _requeue(
+        self,
+        clients: GcpBatchClients,
+        typed: GcpBatchHandle,
+        positions: list[_Position],
+        settled: SettledPlacement,
+        tried: set[_Position],
+        *,
+        reserving: bool,
+    ) -> tuple[list[_Position], list[_Position]]:
+        """The settled candidate's untried positions, re-listing them when the group
+        sized a shape this phase's own order lacks (fsSK0)."""
+        if settled.machine_type and not any(
+            p.machine_type == settled.machine_type for p in positions
+        ):
+            positions = await self._positions(
+                clients,
+                typed,
+                reserving=reserving,
+                also=frozenset({settled.machine_type}),
+            )
+        return positions, [
+            p for p in _from_settled(positions, settled) if p not in tried
+        ]
 
     def _reported_position(self, index: int, machine_type: str) -> _Position:
         """A candidate to report to the observer with no zone chosen — bookkeeping
@@ -1671,7 +1759,19 @@ class GcpBatchRunner:
             if record is None or not record.reservation or not record.zone:
                 continue
             if clients.reservations is not None:
-                await self._release_reservation(record.reservation, zone=record.zone)
+                try:
+                    await self._release_reservation(
+                        record.reservation, zone=record.zone
+                    )
+                except TimeoutError as exc:
+                    # The delete keeps running server-side; a later release
+                    # (terminal, or reconcile) retries it and NotFound is done.
+                    logger.warning(
+                        "releasing %s timed out; retrying later: %s",
+                        record.reservation,
+                        exc,
+                    )
+                    continue
             typed = _with_record_for(
                 typed,
                 phase,
@@ -2080,7 +2180,13 @@ class GcpBatchRunner:
         positions = await self._positions(
             clients, typed, reserving=self._reserving(clients, typed)
         )
-        nxt = next(iter(_from_settled(positions, settled)), None)
+        nxt = next(
+            iter(
+                _from_settled(positions, settled)
+                or _from_settled(positions, settled._replace(machine_type=None))
+            ),
+            None,
+        )
         if nxt is None:
             return None
         return AdvanceTarget(
@@ -2713,6 +2819,14 @@ RESOURCE_EXHAUSTED_MARK = "RESOURCE_POOL_EXHAUSTED"
 QUOTA_MARK = "quota"
 #: Compute's refusal of a machine type the zone does not offer; an advance signal.
 _NOT_OFFERED_MARKS = ("machineType", "machine type", "Machine type")
+#: Insert failures that end the pass until the next poll: (mark, outcome). Every
+#: observed QUOTA_EXCEEDED names CPUS_ALL_REGIONS, so no candidate move can help.
+_INSERT_FAILURE_MARKS = (
+    ("QUOTA_EXCEEDED", "quota_exceeded"),
+    ("INTERNAL_ERROR", "transient"),
+    ("BACKEND_ERROR", "transient"),
+)
+_WAIT_OUTCOMES = frozenset(outcome for _, outcome in _INSERT_FAILURE_MARKS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2759,18 +2873,14 @@ def _reshaped(settled: SettledPlacement | None, position: _Position) -> bool:
 def _from_settled(
     positions: list[_Position], settled: SettledPlacement
 ) -> list[_Position]:
-    """Positions from the settled candidate on; its sized machine type leads when
-    that candidate offers it, so the follower lands on the group's shape."""
-    tail = [p for p in positions if p.candidate_index >= settled.candidate_index]
-    if settled.machine_type is None:
-        return tail
-    lead = [
+    """The settled candidate's positions only, in its sized shape when one is named;
+    anywhere else is reached by following a re-ranked decision (2026-09-28)."""
+    return [
         p
-        for p in tail
+        for p in positions
         if p.candidate_index == settled.candidate_index
-        and p.machine_type == settled.machine_type
+        and settled.machine_type in (None, p.machine_type)
     ]
-    return lead + [p for p in tail if p not in lead]
 
 
 def _reservation_name(job_id: UUID, phase: BatchPhase, attempt: int) -> str:
@@ -2829,6 +2939,8 @@ async def _notify_ended(
     *,
     phase: str,
     next_candidate_index: int | None = None,
+    zone: str | None = None,
+    machine_type: str | None = None,
 ) -> SettledPlacement | None:
     """The observer's answer: where a shared decision settled, if anywhere."""
     if observer is None:
@@ -2840,6 +2952,8 @@ async def _notify_ended(
         reason_code,
         phase=phase,
         next_candidate_index=next_candidate_index,
+        zone=zone,
+        machine_type=machine_type,
     )
     return _settled_or_none(chosen)
 

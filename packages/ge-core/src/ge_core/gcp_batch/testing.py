@@ -295,6 +295,10 @@ class FakeReservations:
         self.in_use_calls = 0
         #: fpFEU: a `find()` recovery can report Compute's real creation time.
         self.created_at: dict[str, datetime] = {}
+        #: What Compute raises for an insert at (zone, machine_type), verbatim.
+        self.errors: dict[tuple[str, str], Exception] = {}
+        #: Raised by the next deletes, one per call (a slow delete's timeout).
+        self.release_errors: list[Exception] = []
 
     async def find(self, name: str) -> ReservationHold | None:
         if name not in self.held:
@@ -318,6 +322,8 @@ class FakeReservations:
         if self.failures > 0:
             self.failures -= 1
             raise RuntimeError("compute reservations.insert: 503")
+        if (zone, machine_type) in self.errors:
+            raise self.errors[(zone, machine_type)]
         if (zone, machine_type) in self.not_offered:
             raise RuntimeError(
                 "Invalid value for field 'resource.specificReservation."
@@ -330,6 +336,8 @@ class FakeReservations:
         return ReservationHold(name=name, zone=zone, machine_type=machine_type)
 
     async def release(self, name: str, *, zone: str) -> None:
+        if self.release_errors:
+            raise self.release_errors.pop(0)
         self.held.pop(name, None)
         self.consumed.pop(name, None)
         self.released.append(name)
