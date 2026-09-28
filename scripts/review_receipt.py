@@ -40,7 +40,8 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         return None, f"the review covers {head or 'no commit'}, not a full commit SHA"
     if head == base:
         return None, "the review reviews no change: its head is the merge base"
-    if not base or str(scope.get("base") or "") != base:
+    # The review may annotate its base after the SHA, as in "<sha> (merge-base ...)".
+    if not base or (str(scope.get("base") or "").split() or [""])[0] != base:
         return None, (
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )

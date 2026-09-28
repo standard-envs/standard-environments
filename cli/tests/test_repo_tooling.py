@@ -1398,6 +1398,21 @@ def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
     assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
+def test_review_receipt_reads_the_sha_of_an_annotated_base(tmp_path: Path) -> None:
+    """The review writes `<sha> (merge-base of HEAD and origin/main)` (PR 520)."""
+    accepted, refused = tmp_path / "accepted.json", tmp_path / "refused.json"
+    accepted.write_text(
+        _review_receipt(HEAD, f"{BASE} (merge-base of HEAD and origin/main)")
+    )
+    refused.write_text(
+        _review_receipt(HEAD, f"{'c' * 40} (merge-base of HEAD and origin/main)")
+    )
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(accepted, BASE) == (HEAD, "")
+    assert "is not the merge base" in module.reviewed_head(refused, BASE)[1]
+
+
 def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -> None:
     path = tmp_path / "receipt.json"
     path.write_text(_review_receipt(HEAD, BASE))
