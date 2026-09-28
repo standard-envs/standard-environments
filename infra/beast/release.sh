@@ -19,5 +19,15 @@ else
   ln -sfn "${checkout}/.env" "${worktree}/.env"
 fi
 (cd "${worktree}" && uv sync --frozen --quiet)
-systemctl --user restart ge-dataset-orchestrator
-echo "release.sh: ge-dataset-orchestrator runs ${commit}"
+unit=ge-dataset-orchestrator
+systemctl --user restart "${unit}"
+# restart returns once the Type=simple process spawns; a startup crash shows only as
+# Restart=on-failure restarts, so the release waits and checks the unit stayed up.
+restarts="$(systemctl --user show -p NRestarts --value "${unit}")"
+sleep "${GE_RELEASE_SETTLE_SECONDS:-30}"
+if ! systemctl --user is-active --quiet "${unit}" \
+  || [[ "$(systemctl --user show -p NRestarts --value "${unit}")" != "${restarts}" ]]; then
+  echo "release.sh: ${unit} did not stay up on ${commit}; see journalctl --user -u ${unit}" >&2
+  exit 1
+fi
+echo "release.sh: ${unit} runs ${commit}"

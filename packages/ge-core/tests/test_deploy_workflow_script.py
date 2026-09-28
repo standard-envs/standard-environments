@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -155,7 +156,7 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
     assert run["branches"] == ["main"]
     assert workflow["on"]["workflow_dispatch"]["inputs"]["release"]["required"] is True
     assert workflow["concurrency"] == {
-        "group": "deploy-production",
+        "group": "production-release",
         "cancel-in-progress": False,
     }
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
@@ -263,3 +264,38 @@ def test_a_refusal_names_the_database_head() -> None:
     )
     assert refusal is not None
     assert "the database is at h2" in refusal
+
+
+def test_a_rerun_migration_never_starts_a_deploy() -> None:
+    """PR 527 review: a rerun of Migrate skips its guarded jobs, and skipped jobs
+    conclude success, so only a first attempt may start Deploy."""
+    condition = _workflow()["jobs"]["pending"]["if"]
+    assert "github.event.workflow_run.run_attempt == 1" in condition
+
+
+def test_every_file_an_image_archives_is_deployable() -> None:
+    """PR 527 review: scripts/temporal-dev.sh is baked into the control-plane image,
+    so a change to it, or to anything else the builder archives, must deploy."""
+    mod = _load()
+    source = (ROOT / "scripts" / "build_hosted_image.py").read_text()
+    archived = [
+        path
+        for call in re.findall(r"_archive\(\w+, ([^)]*)\)", source)
+        for path in re.findall(r'"([^"]+)"', call)
+    ]
+    assert "scripts/temporal-dev.sh" in archived
+    # An archived directory (`web`) is covered by its prefix (`web/`).
+    uncovered = [path for path in archived if not mod.deployable([path, f"{path}/"])]
+    assert uncovered == []
+
+
+def test_migrations_and_deploys_share_one_queue() -> None:
+    """PR 527 review: a second window must not migrate while a release built for the
+    previous head is still rolling out."""
+    migrate = _workflow(WORKFLOWS / "migrate-database.yml")["concurrency"]
+    deploy = _workflow()["concurrency"]
+    assert (
+        migrate
+        == deploy
+        == {"group": "production-release", "cancel-in-progress": False}
+    )

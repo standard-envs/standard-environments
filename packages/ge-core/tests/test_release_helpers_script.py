@@ -21,6 +21,7 @@ OLD, NEW, FAILED = "1" * 40, "2" * 40, "3" * 40
 # jq; a raw `contents` read answers the file at `ref`.
 FAKE_GH = """#!/usr/bin/env bash
 set -euo pipefail
+echo "$*" >>"$FAKE_API/calls"
 url="" jq_filter="."
 while (($#)); do
   case "$1" in
@@ -177,6 +178,22 @@ FAKE_TOOL = """#!/usr/bin/env bash
 echo "$(basename "$0") $* @ $PWD" >>"$FAKE_LOG"
 """
 
+# `systemctl --user` as release.sh calls it: each `show -p NRestarts` adds one
+# restart while FAKE_CRASHLOOP is set, as systemd's Restart=on-failure would.
+FAKE_SYSTEMCTL = """#!/usr/bin/env bash
+echo "systemctl $* @ $PWD" >>"$FAKE_LOG"
+case " $* " in
+  *" show "*)
+    count=0
+    if [[ -n "${FAKE_CRASHLOOP:-}" ]]; then
+      count=$(( $(cat "$FAKE_LOG.restarts" 2>/dev/null || echo 0) + 1 ))
+      echo "$count" >"$FAKE_LOG.restarts"
+    fi
+    echo "$count" ;;
+  *" is-active "*) [[ -z "${FAKE_CRASHLOOP:-}" ]] ;;
+esac
+"""
+
 
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(
@@ -202,8 +219,8 @@ def beast(tmp_path: Path) -> dict[str, object]:
     (checkout / ".env").write_text("GE_API_DATABASE_URL=x\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool in ("uv", "systemctl"):
-        (bin_dir / tool).write_text(FAKE_TOOL)
+    for tool, script in (("uv", FAKE_TOOL), ("systemctl", FAKE_SYSTEMCTL)):
+        (bin_dir / tool).write_text(script)
         (bin_dir / tool).chmod(0o755)
     env = {
         **os.environ,
@@ -211,6 +228,7 @@ def beast(tmp_path: Path) -> dict[str, object]:
         "FAKE_LOG": str(tmp_path / "tools.log"),
         "GE_CHECKOUT": str(checkout),
         "GE_RELEASE_WORKTREE": str(tmp_path / "ge-release"),
+        "GE_RELEASE_SETTLE_SECONDS": "0",
     }
     return {"env": env, "commits": commits, "root": tmp_path}
 
@@ -239,7 +257,7 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
     calls = (root / "tools.log").read_text().splitlines()
     assert calls[0] == f"uv sync --frozen --quiet @ {worktree}"
     assert calls[1].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
-    assert len(calls) == 2
+    assert [call for call in calls if " restart " in call] == calls[1:2]
 
 
 def test_a_later_release_moves_the_worktree_and_leaves_the_dev_checkout(
@@ -266,3 +284,31 @@ def test_anything_but_a_full_sha_is_refused_before_git_runs(
 
     assert done.returncode == 2
     assert not (root / "ge-release").exists()
+
+
+def test_an_orchestrator_that_crash_loops_after_restart_fails_the_release(
+    beast: dict[str, object],
+) -> None:
+    """PR 527 review: a Type=simple restart returns once the process spawns, so the
+    release waits and checks that the unit stayed up without restarting."""
+    beast["env"]["FAKE_CRASHLOOP"] = "1"  # type: ignore[index]
+
+    done = _release(beast, beast["commits"][0])  # type: ignore[index]
+
+    assert done.returncode != 0
+    assert "ge-dataset-orchestrator" in done.stderr
+
+
+def test_the_last_release_stops_at_the_first_success(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """PR 527 review: one statuses request per Deployment up to the answer, not per
+    Deployment on record."""
+    _last(github, "sha")
+
+    calls = (tmp_path / "api" / "calls").read_text().splitlines()
+    statuses = [call for call in calls if "/statuses" in call]
+    assert [call.split("/deployments/")[1].split("/")[0] for call in statuses] == [
+        "3",
+        "2",
+    ]

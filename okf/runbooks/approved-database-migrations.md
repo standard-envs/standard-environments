@@ -23,7 +23,7 @@ covers:
 verified:
   by: "claude/main-vm-3-release"
   at: "2026-09-28T22:30:00Z"
-  method: "Main VM layer 3 (2026-09-28): migrations follow the release window, not CI, decide on the commit they migrate (github.sha), skip while DEPLOY_PAUSED, and Deploy follows; re-read against migrate-database.yml, release-window.yml, deploy.yml and github_migrations.tf; test_deploy_workflow_script red then green. Earlier: 2026-09-20: added that the migration scripts and env.py refuse when no database is named, after the default local URL was removed; re-read against scripts/migrate.py, scripts/migrations_report.py and migrations/env.py; ran migrations_report.py with no URL from an empty directory (refusal, exit 2). Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
+  method: "PR 527 review (2026-09-28): Migrate and Deploy share the production-release concurrency group, and Deploy follows only a first attempt; test_deploy_workflow_script red then green. Earlier: Main VM layer 3 (2026-09-28): migrations follow the release window, not CI, decide on the commit they migrate (github.sha), skip while DEPLOY_PAUSED, and Deploy follows; re-read against migrate-database.yml, release-window.yml, deploy.yml and github_migrations.tf; test_deploy_workflow_script red then green. Earlier: 2026-09-20: added that the migration scripts and env.py refuse when no database is named, after the default local URL was removed; re-read against scripts/migrate.py, scripts/migrations_report.py and migrations/env.py; ran migrations_report.py with no URL from an empty directory (refusal, exit 2). Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
 related:
@@ -62,8 +62,10 @@ After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
 locked API environment, runs `scripts/migrate.py`, and requires
 `migrations_report.py` to report the repository head with zero pending
-migrations. Migration workflows are serialized and an in-progress migration is
-never cancelled. Alembic also holds a PostgreSQL session advisory lock, so
+migrations. Migrations and Deploy share one concurrency group
+(`production-release`), so no window migrates while a release is rolling out, and an
+in-progress migration is never cancelled. A rerun of a failed migration run skips its
+guarded jobs, so it never starts Deploy; open a new window instead. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
 
 Neither script has a database to fall back to. `ApiSettings.database_url` has no

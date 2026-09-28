@@ -13,8 +13,9 @@ on:
         description: "Commit of an earlier production release"
         required: true
 
+# Shared with migrate-database.yml: no window migrates while a release is rolling out.
 concurrency:
-  group: deploy-production
+  group: production-release
   cancel-in-progress: false
 
 permissions:
@@ -28,7 +29,8 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (vars.DEPLOY_PAUSED != 'true'
-      && github.event.workflow_run.conclusion == 'success'))
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.run_attempt == 1))
     runs-on: [self-hosted, beast]
     timeout-minutes: 5
     outputs:

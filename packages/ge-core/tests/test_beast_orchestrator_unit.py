@@ -6,6 +6,10 @@ import configparser
 import re
 from pathlib import Path
 
+import pytest
+
+from ge_core.config import Settings
+
 ROOT = Path(__file__).resolve().parents[3]
 BEAST = ROOT / "infra" / "beast"
 
@@ -41,3 +45,20 @@ def test_the_override_points_at_the_provisioned_namespace_over_tls() -> None:
     assert env["GE_TEMPORAL__TLS_SERVER_NAME"] == "ge-temporal"
     assert {"GE_TEMPORAL__TLS_CA_FILE", "GE_TEMPORAL__TLS_CERT_FILE"} <= set(env)
     assert env["GE_API_IMAGE_BUILD_HOST"] == ""
+
+
+def test_the_override_is_a_deployed_environment_the_settings_accept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 527 review: beast serves production's dataset queue on the hosted server,
+    which a `local` stack refuses (D6), so its override names a deployed one."""
+    for name, value in _env_example().items():
+        pem = tmp_path / f"{name.lower()}.pem"
+        pem.write_text("pem")
+        filled = str(pem) if name.endswith("_FILE") else value or "placeholder"
+        monkeypatch.setenv(name, filled)
+
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+
+    assert settings.environment_name == "prod"
+    assert settings.temporal.endpoint == "ge-temporal:7233"

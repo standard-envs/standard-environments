@@ -9,8 +9,9 @@ on:
     types: [completed]
     branches: [main]
 
+# Shared with deploy.yml: no window migrates while a release is rolling out.
 concurrency:
-  group: database-migration-dev
+  group: production-release
   cancel-in-progress: false
 
 permissions:
