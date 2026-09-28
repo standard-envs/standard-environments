@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
-from collections.abc import Mapping
+import random
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
@@ -35,6 +37,11 @@ _HTTP_TIMEOUT_SECONDS = 15.0
 _DEADLINE_SECONDS = 30.0
 _MAX_REQUEST_BODY = 131_072
 _MAX_RESPONSE_BODY = 1_048_576
+_MAX_ERROR_BODY = 8_192
+_MAX_ATTEMPTS = 4
+_BACKOFF_BASE_SECONDS = 1.0
+_MAX_RETRY_DELAY_SECONDS = 30.0
+_IN_FLIGHT_BUDGET_REASON = b"in_flight_budget_exhausted"
 
 
 class _SchemaFailure(Exception):
@@ -43,6 +50,16 @@ class _SchemaFailure(Exception):
 
 class _RequestSchemaFailure(_SchemaFailure):
     pass
+
+
+class _ProviderStatus(Exception):
+    def __init__(
+        self, status_code: int, retry_after: float | None, in_flight: bool
+    ) -> None:
+        super().__init__(status_code)
+        self.status_code = status_code
+        self.retry_after = retry_after
+        self.in_flight = in_flight
 
 
 def _build_state(evidence: TaxonomyEvidence) -> dict[str, object]:
@@ -159,6 +176,19 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
     return max(0.0, delay)
 
 
+async def _provider_status(response: httpx.Response) -> _ProviderStatus:
+    detail = bytearray()
+    async for chunk in response.aiter_bytes():
+        detail += chunk[: _MAX_ERROR_BODY - len(detail)]
+        if len(detail) >= _MAX_ERROR_BODY:
+            break
+    return _ProviderStatus(
+        response.status_code,
+        _retry_after_seconds(response),
+        _IN_FLIGHT_BUDGET_REASON in detail,
+    )
+
+
 class _OpenRouterTaxonomyClassifier:
     _path: str
     _input_tokens_name: str
@@ -172,12 +202,18 @@ class _OpenRouterTaxonomyClassifier:
         base_url: str = _DEFAULT_BASE_URL,
         model: str,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+        limiter: asyncio.Semaphore | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = random.random,
     ) -> None:
         self._http = http
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._registry = registry
+        self._limiter = limiter
+        self._sleep = sleep
+        self._jitter = jitter
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}()"
@@ -190,26 +226,32 @@ class _OpenRouterTaxonomyClassifier:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        async with asyncio.timeout(_DEADLINE_SECONDS):
-            async with self._http.stream(
+        async with (
+            self._slot(),
+            asyncio.timeout(_DEADLINE_SECONDS),
+            self._http.stream(
                 "POST",
                 f"{self._base_url}{self._path}",
                 headers=headers,
                 content=encoded,
                 timeout=_HTTP_TIMEOUT_SECONDS,
-            ) as response:
-                response.raise_for_status()
-                chunks: list[bytes] = []
-                size = 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > _MAX_RESPONSE_BODY:
-                        raise _SchemaFailure
-                    chunks.append(chunk)
+            ) as response,
+        ):
+            if not response.is_success:
+                raise await _provider_status(response)
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > _MAX_RESPONSE_BODY:
+                    raise _SchemaFailure
+                chunks.append(chunk)
         return _json_object(b"".join(chunks))
 
+    def _slot(self) -> contextlib.AbstractAsyncContextManager[object]:
+        return self._limiter or contextlib.nullcontext()
+
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
-        usage: ClassifierUsage | None = None
         try:
             body = self._body(request)
         except _SchemaFailure:
@@ -217,6 +259,25 @@ class _OpenRouterTaxonomyClassifier:
                 error=ClassificationError.SCHEMA,
                 usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
             )
+        for attempt in range(_MAX_ATTEMPTS):
+            response = await self._classify_once(body)
+            if response.error not in (
+                ClassificationError.TRANSPORT,
+                ClassificationError.RATE_LIMIT,
+            ):
+                return response
+            if attempt == _MAX_ATTEMPTS - 1:
+                return response
+            delay = _BACKOFF_BASE_SECONDS * 2**attempt * (0.5 + self._jitter() / 2)
+            if response.retry_after_seconds is not None:
+                if response.retry_after_seconds > _MAX_RETRY_DELAY_SECONDS:
+                    return response
+                delay = max(delay, response.retry_after_seconds)
+            await self._sleep(min(delay, _MAX_RETRY_DELAY_SECONDS))
+        raise AssertionError("unreachable")
+
+    async def _classify_once(self, body: dict[str, object]) -> ClassifierResponse:
+        usage: ClassifierUsage | None = None
         try:
             payload = await self._request(body)
             usage = _usage_metadata(
@@ -238,19 +299,25 @@ class _OpenRouterTaxonomyClassifier:
                 error=ClassificationError.SCHEMA,
                 usage=usage,
             )
-        except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code
-            if status_code == 429:
+        except _ProviderStatus as exc:
+            status_code = exc.status_code
+            if status_code == 429 or (status_code == 402 and exc.in_flight):
                 return ClassifierResponse(
                     error=ClassificationError.RATE_LIMIT,
-                    retry_after_seconds=_retry_after_seconds(exc.response),
+                    retry_after_seconds=exc.retry_after,
+                )
+            if status_code == 402:
+                return ClassifierResponse(
+                    error=ClassificationError.PERMANENT,
+                    usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
+                    credits_exhausted=True,
                 )
             if status_code in (401, 403):
                 return ClassifierResponse(
                     error=ClassificationError.PERMANENT,
                     usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
                 )
-            if 400 <= status_code < 500 and status_code not in (402, 408):
+            if 400 <= status_code < 500 and status_code != 408:
                 return ClassifierResponse(
                     error=ClassificationError.SCHEMA,
                     usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
@@ -281,6 +348,9 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         base_url: str = _DEFAULT_BASE_URL,
         model: str = OPENROUTER_JEV_MODEL,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+        limiter: asyncio.Semaphore | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = random.random,
     ) -> None:
         super().__init__(
             http,
@@ -288,6 +358,9 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             base_url=base_url,
             model=model,
             registry=registry,
+            limiter=limiter,
+            sleep=sleep,
+            jitter=jitter,
         )
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
@@ -427,6 +500,9 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         base_url: str = _DEFAULT_BASE_URL,
         model: str = OPENROUTER_FALLBACK_MODEL,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+        limiter: asyncio.Semaphore | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = random.random,
     ) -> None:
         super().__init__(
             http,
@@ -434,6 +510,9 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             base_url=base_url,
             model=model,
             registry=registry,
+            limiter=limiter,
+            sleep=sleep,
+            jitter=jitter,
         )
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:

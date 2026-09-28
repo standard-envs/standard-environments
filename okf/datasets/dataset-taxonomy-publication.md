@@ -15,6 +15,7 @@ sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
+  - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
   - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
@@ -89,6 +90,12 @@ the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. An
 unresolved task stops publication. Authentication rejections stop without
 fallback or outage retries; route-specific request failures can use the fallback.
+Each OpenRouter request makes up to four attempts with jittered exponential
+backoff for timeouts, 5xx, 429 (honouring `Retry-After` up to 30 seconds), and
+402 `in_flight_budget_exhausted`. Any other 402 means credits are exhausted and
+refuses at once as `taxonomy_provider_credits_exhausted`. A semaphore shared by
+both routes (`taxonomy_openrouter_max_in_flight`, default 4) bounds in-flight
+requests.
 The envelope retains the canonical report.
 Publication reconstructs the same evidence from the validated task snapshots and
 requires each report row's task identity and evidence digest to match before any
@@ -108,7 +115,9 @@ unresolved decisions remain terminal. Each completed batch is stored as an
 immutable progress record, keeping checkpoint writes linear and preventing a
 concurrent shorter attempt from replacing a longer prefix. A retry re-extracts
 and validates its task prefix and evidence digests before resuming, so only the
-current batch can be replayed. Stale progress is discarded and rebuilt. The
+current batch can be replayed. When part of a batch fails retryably, the tasks
+that succeeded are stored as per-digest progress records, so the retry calls the
+provider only for the failed tasks. Stale progress is discarded and rebuilt. The
 final report removes the progress directory.
 
 Task reads expose canonical assignment arrays while preserving scalar `domain`

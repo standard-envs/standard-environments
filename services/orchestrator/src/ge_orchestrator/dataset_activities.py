@@ -9,7 +9,7 @@ import os
 import shutil
 import stat
 import tomllib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -70,6 +70,7 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.taxonomy_report import TaskTaxonomyResult
 
 from .dataset_workflow import (
     ClassificationResult,
@@ -87,10 +88,12 @@ from .taxonomy_classification import (
     TaxonomyReport,
     build_report,
     read_progress,
+    read_progress_results,
     read_report,
     remove_progress,
     require_report_matches_manifest,
     write_progress,
+    write_progress_results,
     write_report,
 )
 
@@ -791,6 +794,17 @@ class DatasetActivities:
                 def reset_checkpoint() -> Awaitable[None]:
                     return asyncio.to_thread(remove_progress, progress_path)
 
+                def checkpoint_results(
+                    done: Sequence[TaskTaxonomyResult],
+                ) -> Awaitable[None]:
+                    return asyncio.to_thread(
+                        write_progress_results, progress_path, done
+                    )
+
+                resume_results = await asyncio.to_thread(
+                    read_progress_results, progress_path
+                )
+
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None
                     report = await build_report(
@@ -801,6 +815,8 @@ class DatasetActivities:
                         resume=resume,
                         checkpoint=checkpoint,
                         reset_checkpoint=reset_checkpoint,
+                        resume_results=resume_results,
+                        checkpoint_results=checkpoint_results,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -813,16 +829,23 @@ class DatasetActivities:
                         ) from None
                     async with httpx.AsyncClient() as client:
                         secret = key.get_secret_value()
+                        limiter = asyncio.Semaphore(
+                            self._settings.taxonomy_openrouter_max_in_flight
+                        )
                         report = await build_report(
                             context.envelope_root,
                             manifest,
-                            OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+                            OpenRouterJevTaxonomyClassifier(
+                                client, api_key=secret, limiter=limiter
+                            ),
                             OpenRouterStructuredTaxonomyClassifier(
-                                client, api_key=secret
+                                client, api_key=secret, limiter=limiter
                             ),
                             resume=resume,
                             checkpoint=checkpoint,
                             reset_checkpoint=reset_checkpoint,
+                            resume_results=resume_results,
+                            checkpoint_results=checkpoint_results,
                         )
                 await asyncio.to_thread(write_report, report_path, report)
             require_report_matches_manifest(report, manifest)

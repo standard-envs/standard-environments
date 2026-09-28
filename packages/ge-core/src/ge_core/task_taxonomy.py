@@ -359,6 +359,7 @@ class ClassifierResponse:
     error: ClassificationError | None = None
     retry_after_seconds: float | None = None
     usage: ClassifierUsage | None = None
+    credits_exhausted: bool = False
 
 
 class FallbackReason(StrEnum):

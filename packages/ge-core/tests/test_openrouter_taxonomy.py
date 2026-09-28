@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from decimal import Decimal
@@ -40,6 +41,10 @@ def _evidence(**overrides: object) -> TaxonomyEvidence:
     }
     values.update(overrides)
     return TaxonomyEvidence(**values)  # type: ignore[arg-type]
+
+
+async def _no_sleep(_delay: float) -> None:
+    return None
 
 
 def _client(
@@ -343,7 +348,7 @@ async def test_provider_and_schema_failures_are_normalized(
         return httpx.Response(200, content=b"x" * 1_048_577)
 
     async with _client(respond) as http:
-        classifier = classifier_type(http, api_key=API_KEY)
+        classifier = classifier_type(http, api_key=API_KEY, sleep=_no_sleep)
         result = await classifier.classify(_evidence())
 
     expected = (
@@ -370,7 +375,7 @@ async def test_transport_failure_is_normalized_without_secret(
         raise httpx.ConnectError(f"could not send {request.headers['authorization']}")
 
     async with _client(respond) as http:
-        classifier = classifier_type(http, api_key=API_KEY)
+        classifier = classifier_type(http, api_key=API_KEY, sleep=_no_sleep)
         result = await classifier.classify(_evidence())
 
     assert result.error is ClassificationError.TRANSPORT
@@ -440,30 +445,14 @@ async def test_route_rejections_allow_structured_fallback(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status_code", [402, 408])
-async def test_retryable_provider_statuses_are_transport_failures(
-    status_code: int,
-) -> None:
-    def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code)
-
-    async with _client(respond) as http:
-        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
-            _evidence()
-        )
-
-    assert result.error is ClassificationError.TRANSPORT
-
-
-@pytest.mark.asyncio
 async def test_request_timeout_status_remains_retryable_transport() -> None:
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(408)
 
     async with _client(respond) as http:
-        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
-            _evidence()
-        )
+        result = await OpenRouterJevTaxonomyClassifier(
+            http, api_key=API_KEY, sleep=_no_sleep
+        ).classify(_evidence())
 
     assert result.error is ClassificationError.TRANSPORT
 
@@ -556,3 +545,173 @@ async def test_incomplete_or_out_of_registry_outputs_fail_schema() -> None:
         async with _client(_json_response(payload)) as http:
             result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
         assert result.error is ClassificationError.SCHEMA
+
+
+IN_FLIGHT = {
+    "error": {"code": 402, "metadata": {"reason": "in_flight_budget_exhausted"}}
+}
+
+
+class _Sleeps:
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    async def __call__(self, delay: float) -> None:
+        self.delays.append(delay)
+
+
+def _jev(http: httpx.AsyncClient, sleeps: _Sleeps, **kwargs: Any):
+    return OpenRouterJevTaxonomyClassifier(
+        http, api_key=API_KEY, sleep=sleeps, jitter=lambda: 1.0, **kwargs
+    )
+
+
+def _ok(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200, json={"answers": _jev_answers(json.loads(request.content))}
+    )
+
+
+@pytest.mark.asyncio
+async def test_in_flight_budget_402_is_retried_with_backoff_until_success() -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(402, json=IN_FLIGHT) if calls <= 2 else _ok(request)
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await _jev(http, sleeps).classify(_evidence())
+
+    assert result.error is None
+    assert calls == 3
+    assert sleeps.delays == [1.0, 2.0]
+
+
+@pytest.mark.asyncio
+async def test_in_flight_budget_402_that_never_clears_is_a_rate_limit() -> None:
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(402, json=IN_FLIGHT)
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await _jev(http, sleeps).classify(_evidence())
+
+    assert result.error is ClassificationError.RATE_LIMIT
+    assert calls == 4
+    assert len(sleeps.delays) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "classifier_type",
+    [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
+)
+@pytest.mark.parametrize("body", [{"error": {"message": "Insufficient credits"}}, None])
+async def test_other_402_is_permanent_credits_exhausted_without_retry(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+    body: dict[str, object] | None,
+) -> None:
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(402, json=body) if body else httpx.Response(402)
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await classifier_type(http, api_key=API_KEY, sleep=sleeps).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.PERMANENT
+    assert result.credits_exhausted
+    assert calls == 1
+    assert sleeps.delays == []
+
+
+@pytest.mark.asyncio
+async def test_429_retry_after_is_honoured_between_attempts() -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": "7"})
+        return _ok(request)
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await _jev(http, sleeps).classify(_evidence())
+
+    assert result.error is None
+    assert sleeps.delays == [7.0]
+
+
+@pytest.mark.asyncio
+async def test_timeout_then_success_is_retried() -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("slow", request=request)
+        return _ok(request)
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await _jev(http, sleeps).classify(_evidence())
+
+    assert result.error is None
+    assert calls == 2
+    assert len(sleeps.delays) == 1
+
+
+@pytest.mark.asyncio
+async def test_server_errors_exhaust_attempts_as_transport() -> None:
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await _jev(http, sleeps).classify(_evidence())
+
+    assert result.error is ClassificationError.TRANSPORT
+    assert calls == 4
+
+
+@pytest.mark.asyncio
+async def test_shared_limiter_bounds_in_flight_requests() -> None:
+    active = 0
+    peak = 0
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return _ok(request)
+
+    limiter = asyncio.Semaphore(2)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        jev = OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY, limiter=limiter)
+        results = await asyncio.gather(*(jev.classify(_evidence()) for _ in range(10)))
+
+    assert all(result.error is None for result in results)
+    assert peak == 2

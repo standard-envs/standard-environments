@@ -810,3 +810,81 @@ async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
     assert read_report(tmp_path / "taxonomy-classification.v1.json").digest == (
         result.report_digest
     )
+
+
+def _many_tasks(root: Path, total: int) -> dict[str, object]:
+    tasks = []
+    for index in range(total):
+        task_id = f"incident-{index}"
+        bundle = root / "tasks" / task_id
+        bundle.mkdir(parents=True)
+        (bundle / "instruction.md").write_text(f"Resolve distinct incident {index}.")
+        (bundle / "README.md").write_text("Use the service management browser.")
+        (bundle / "task.toml").write_text('[environment]\nsubtype = "browser"\n')
+        tasks.append(
+            {
+                "source_task_id": task_id,
+                "harbor_name": f"enterpriseops/{task_id}",
+                "bundle_path": f"tasks/{task_id}",
+            }
+        )
+    manifest = {"dataset": {"name": "enterpriseops/many"}, "tasks": tasks}
+    (root / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
+    return manifest
+
+
+@pytest.mark.asyncio
+async def test_report_names_credit_exhaustion_as_a_permanent_refusal(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(
+        ClassifierResponse(error=ClassificationError.PERMANENT, credits_exhausted=True)
+    )
+    fallback = FakeClassifier(_accepted_response())
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert caught.value.code == "taxonomy_provider_credits_exhausted"
+    assert fallback.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_activity_keeps_successes_of_a_batch_with_one_retryable_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _many_tasks(tmp_path, 8)
+    primary = RoutingClassifier(
+        {f"incident-{i}": _accepted_response() for i in range(7)}
+        | {"incident-7": ClassifierResponse(error=ClassificationError.RATE_LIMIT)}
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=8
+    )
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+    assert sorted(primary.calls) == sorted(f"incident-{i}" for i in range(8))
+    primary.calls.clear()
+    primary.responses["incident-7"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == len(manifest["tasks"]) == 8  # type: ignore[arg-type]
+    assert primary.calls == ["incident-7"]
+    assert not (tmp_path / PROGRESS_NAME).exists()
