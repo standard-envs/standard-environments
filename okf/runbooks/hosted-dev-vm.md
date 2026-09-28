@@ -7,10 +7,10 @@ status: draft
 timestamp: "2026-09-27T22:00:00Z"
 tags: [hosting, workos, operations, gcp]
 verified:
-  by: "controller"
-  at: "2026-09-27T22:00:00Z"
+  by: "claude/main-vm-1-app"
+  at: "2026-09-28T15:10:00Z"
   details: "Cutover step 2 names the dispatcher race instead of lease claims; 'Before you enable it' keeps the VM off until it uses GCP Temporal and hosting TLS."
-  method: "Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Invite friends (2026-09-25): principal rulings of 2026-09-27 (GCP Temporal for every non-dev process; TLS from hosting); read against compose.yaml, which still runs a local Temporal dev server and Caddy. Earlier: Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
+  method: "Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels and manifest at /opt/ge/runner-code and sets GE_RUNNER__CODE_WHEELS_DIR; re-read against scripts/build_hosted_image.py (_stage_runner_code) and images/control-plane/Dockerfile; test_build_hosted_image_script green. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Invite friends (2026-09-25): principal rulings of 2026-09-27 (GCP Temporal for every non-dev process; TLS from hosting); read against compose.yaml, which still runs a local Temporal dev server and Caddy. Earlier: Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -59,6 +59,11 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py web
 Each prints `pushed <repository>@sha256:...`. Those two references go in
 `deploy.env` as `GE_CONTROL_PLANE_IMAGE` and `GE_WEB_IMAGE`. `--no-push` loads
 the image into beast's Docker for a smoke run instead.
+
+The control-plane build also stages the runner-code wheels it was built from
+into `/opt/ge/runner-code` with a digest `manifest.json`, and the image sets
+`GE_RUNNER__CODE_WHEELS_DIR` to it, so a deployed worker ships batch VMs the code
+it runs rather than needing a checkout.
 
 ## 2. Apply the VM
 

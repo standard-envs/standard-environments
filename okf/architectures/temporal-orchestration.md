@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "controller"
-  at: "2026-09-27T22:00:00Z"
+  by: "claude/main-vm-1-app"
+  at: "2026-09-28T15:10:00Z"
   details: "The dispatcher's start pass skips rows on a lane the deployment's allowlist leaves out (GE_RUNNER__ALLOWED_LANES), so the hosted VM never starts a docker job on its own host queue."
-  method: "Invite friends (2026-09-25): merged with main after PR 503; read against activities.start_workflows and JobService.allowed_lanes; test_the_start_pass_leaves_a_lane_the_deployment_does_not_allow_unowned red then green. Dataset pipelines: dataset_activities._context's owner-only refusal survives the merge unchanged. Earlier: mTLS (2026-09-27): API, worker and orchestrator connect through temporal_control.connect_temporal with the GE_TEMPORAL__TLS_* certificate (test_temporal_control red then green); live e2e on 2026-09-27 from this worktree over the tailnet (ge-temporal:7233) with per-process client certificates, a disposable copy of ge-dev-pg migrated to 0a0bcd627c72 and namespace ge-e2e (both deleted after): gcpbatch job SUCCEEDED with one agent and one grader Batch job; docker job SUCCEEDED on the host queue; a job cancelled before capacity and one cancelled with its agent VM RUNNING both ended CANCELLED (agent Batch job CANCELLED, no grader); SIGKILL of the worker while the agent was SCHEDULED, then restart, ended SUCCEEDED attempts=1 with one Batch pair; all eight housekeeping Schedules ran through the server's system worker. A second docker task failed on a missing local verifier base image (environment, not the change). Earlier: PR 503 Devin round (2026-09-27): an AWS launch waits up to 10 s for its group's journaled intent (service.py _await_admission_intent, test_an_aws_launch_waits_for_its_groups_acquisition_intent red then green); worker suite 880 passed. Earlier: Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
+  method: "Main VM layer 1 (2026-09-28): control is held by a per-deployment Postgres advisory lease (control_lease.py) on top of the work-dir flock, and job rows carry a deployment that scopes the start pass, cancellation delivery, orphan reconcile, admission, host-lane count and the route/retry/image-build sweeps; re-read against control_lease.py, main.py, activities.py, service.py, store.py and migration 471a1b2c3d4e; test_control_lease.py and test_deployment_scope.py green on ge_test_mainvm. Earlier: Invite friends (2026-09-25): merged with main after PR 503; read against activities.start_workflows and JobService.allowed_lanes; test_the_start_pass_leaves_a_lane_the_deployment_does_not_allow_unowned red then green. Dataset pipelines: dataset_activities._context's owner-only refusal survives the merge unchanged. Earlier: mTLS (2026-09-27): API, worker and orchestrator connect through temporal_control.connect_temporal with the GE_TEMPORAL__TLS_* certificate (test_temporal_control red then green); live e2e on 2026-09-27 from this worktree over the tailnet (ge-temporal:7233) with per-process client certificates, a disposable copy of ge-dev-pg migrated to 0a0bcd627c72 and namespace ge-e2e (both deleted after): gcpbatch job SUCCEEDED with one agent and one grader Batch job; docker job SUCCEEDED on the host queue; a job cancelled before capacity and one cancelled with its agent VM RUNNING both ended CANCELLED (agent Batch job CANCELLED, no grader); SIGKILL of the worker while the agent was SCHEDULED, then restart, ended SUCCEEDED attempts=1 with one Batch pair; all eight housekeeping Schedules ran through the server's system worker. A second docker task failed on a missing local verifier base image (environment, not the change). Earlier: PR 503 Devin round (2026-09-27): an AWS launch waits up to 10 s for its group's journaled intent (service.py _await_admission_intent, test_an_aws_launch_waits_for_its_groups_acquisition_intent red then green); worker suite 880 passed. Earlier: Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -108,13 +108,31 @@ step moves to another process.
 |---|---|---|
 | `ge-runs` | workflows and activities for `shared` lanes (gcpbatch, awsbatch) | any worker |
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
-| `ge-runs-control` | dispatcher, housekeeping workflows and their activities | one process (instance lock) |
+| `ge-runs-control` | dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
 
 `ge_core.lanes.task_queue_for` derives the queue from the lane row. The host
 queue's `<id>` is made once and kept in `<runner_work_dir>/.host-queue-id`, so a
 hostname change never strands a docker job; `GE_TEMPORAL__LOCAL_TASK_QUEUE`
 overrides it.
 `WorkerSettings.serves` picks which queues a process polls.
+
+The work-dir flock only sees one host, so a worker that serves `control` also
+takes a Postgres session advisory lock keyed by `ge-control:<deployment>`
+(`ge_worker.control_lease`) on its own connection, named
+`ge-control:<host>:<pid>` in `pg_stat_activity`. A second holder on any host
+refuses before it touches Temporal and names the first; a dropped lease
+connection stops the worker through `fail_fast`.
+
+## Deployment scope on job rows
+
+`job_submissions.deployment` names the stack that owns a row, stamped from
+`Settings.deployment` (`GE_DEPLOYMENT_NAME`, else `environment_name`; revision
+`471a1b2c3d4e` backfills `local`). The start pass, cancellation delivery, orphan
+reconcile, admission claims, the host-lane running count, the gateway-route and
+retry sweeps and image-build recovery act only on their own deployment's rows,
+so a localhost that shares the production database never starts, releases or
+claims a hosted row. The VM ceiling stays global. `ge-ingest retag-deployment
+--from --to [--dry-run]` moves rows between stacks at cutover.
 
 ## Schedules
 
