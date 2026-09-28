@@ -23,10 +23,13 @@ fi
 current="$(gcloud compute instances describe "${instance}" --zone "${zone}" \
   --format=json | jq -r '.metadata.items[]? | select(.key == "ge-release") | .value')"
 # The same value again is no change to the watcher; after a failure, a retry key
-# (which ge-release.sh ignores) makes it one.
-if [[ "${current}" == "${release}" && "${release}" != none \
-  && "$(attribute release)" != "${expect} healthy" ]]; then
-  release="$(jq -c --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {retry: $at}' <<<"${release}")"
+# (which ge-release.sh ignores) or `none:<time>` makes it one.
+standing="$(attribute release)"
+retry_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [[ "${current}" == "${release}" && "${release}" == none && "${standing}" != "none stopped" ]]; then
+  release="none:${retry_at}"
+elif [[ "${current}" == "${release}" && "${release}" != none && "${standing}" != "${expect} healthy" ]]; then
+  release="$(jq -c --arg at "${retry_at}" '. + {retry: $at}' <<<"${release}")"
 fi
 sum="$(printf '%s' "${release}" | cksum | cut -d' ' -f1)"
 if [[ "${current}" != "${release}" ]]; then

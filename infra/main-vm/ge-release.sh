@@ -6,7 +6,8 @@ set -euo pipefail
 readonly MD="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
 readonly ROOT="${GE_ROOT:-/opt/ge}"
 readonly HEALTH_TIMEOUT="${GE_HEALTH_TIMEOUT_SECONDS:-120}"
-readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health web=http://127.0.0.1:3000/health}"
+# /health/ready reaches Postgres and object storage; it answers 200 with "degraded" too.
+readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health/ready web=http://127.0.0.1:3000/health}"
 readonly APPLIED="${ROOT}/release.applied"
 # Written by startup.sh at boot. The deployer can set any metadata key, so a release
 # reads only `ge-release` from metadata and trusts nothing else it could rewrite.
@@ -31,15 +32,21 @@ report() {
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
 
 healthy_within() {
-  local deadline=$((SECONDS + HEALTH_TIMEOUT)) check
+  local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected running service
   for check in ${HEALTH_CHECKS}; do
-    until curl -fsS -o /dev/null --max-time 5 "${check#*=}"; do
+    until curl -fsS --max-time 5 "${check#*=}" 2>/dev/null | grep -q '"status":"ok"'; do
       if ((SECONDS >= deadline)); then
         failed_service="${check%%=*}"
         return 1
       fi
       sleep 2
     done
+  done
+  # The worker and the proxy answer no HTTP: every service must still be running.
+  expected="$(compose config --services)" || { failed_service=compose; return 1; }
+  running="$(compose ps --services --status running)" || { failed_service=compose; return 1; }
+  for service in ${expected}; do
+    grep -qx "${service}" <<<"${running}" || { failed_service="${service}"; return 1; }
   done
 }
 
@@ -53,7 +60,8 @@ stop() {
 
 apply() {
   local release="$1" commit registry image ref sql temporal refs=()
-  [[ "${release}" == none ]] && { stop; return 0; }
+  # `none:<time>` is set-release.sh's retry of a stop that failed.
+  [[ "${release}" == none || "${release}" == none:* ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
     <<<"${release}" 2>/dev/null)" || { report "unknown refused:commit is not a git sha"; return 0; }
   registry="$(conf GE_REGISTRY)"
@@ -72,8 +80,11 @@ apply() {
     refs+=("${ref}")
   done
 
-  # The previous release stays on disk for a rollback by hand.
-  [[ -f "${ROOT}/deploy.env" ]] && cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
+  # The previous release stays on disk for a rollback by hand; a retry of the same
+  # commit must not replace it with the release that failed.
+  if [[ -f "${ROOT}/deploy.env" ]] && ! grep -qx "GE_RELEASE_COMMIT=${commit}" "${ROOT}/deploy.env"; then
+    cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
+  fi
   (
     umask 077
     printf '%s\n' "GE_RELEASE_COMMIT=${commit}" "GE_CONTROL_PLANE_IMAGE=${refs[0]}" \

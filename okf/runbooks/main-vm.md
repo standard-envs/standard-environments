@@ -10,7 +10,7 @@ verified:
   by: "claude/main-vm-2-infra"
   at: "2026-09-28T18:30:00Z"
   details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases applied from instance metadata."
-  method: "Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
+  method: "Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -137,13 +137,16 @@ GE_RELEASE='{"commit":"<sha>","control_plane":"<ref@sha256>","web":"<ref@sha256>
 `set-release.sh` writes the metadata key and waits until the guest attribute
 `ge/release-sum` names this value, then prints `ge/release`:
 
-- `<commit> healthy`: both `/health` endpoints answered within 120 s.
+- `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
+  web's `/health` answered `"status":"ok"`, and every compose service is running.
 - `<commit> failed:<service>`: `pull`, `up`, `metadata`, or the service whose health
-  check failed. `/opt/ge/deploy.env.previous` holds the release before it.
+  check failed or the service that is not running. `/opt/ge/deploy.env.previous` holds the
+  release before it, and a retry of the same commit leaves it alone.
 - `<commit> refused:<reason>`: the payload named a tag, a foreign registry, or no commit sha; nothing ran.
 - `<commit> failed:config`: the boot-time `release.conf` or compose file is missing; rerun the boot script.
 
-Setting a release that already failed again adds a `retry` key, so the watcher runs it again.
+Setting a release that already failed again adds a `retry` key (a failed stop becomes
+`none:<time>`), so the watcher runs it again.
 
 `GE_RELEASE=none` stops the stack (`compose down`) and reports `none stopped`.
 

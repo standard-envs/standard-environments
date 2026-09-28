@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,8 +28,18 @@ RELEASE = {
     "alembic_head": "0a0bcd627c72",
 }
 
+SERVICES = "cloud-sql-proxy api worker identity-sync web"
+
+# `docker compose` as the watcher calls it: lifecycle verbs are logged, `config`
+# and `ps` answer from FAKE_SERVICES / FAKE_RUNNING, FAKE_DOCKER_FAIL fails a verb.
 FAKE_DOCKER = """#!/usr/bin/env bash
+case " $* " in
+  *" config --services "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
+  *" ps --services --status running "*)
+    printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
+esac
 echo "$*" >>"$FAKE_DOCKER_LOG"
+[[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
 """
 
 
@@ -39,6 +50,8 @@ class Metadata:
 
     release: str | None = None
     health: dict[str, int] = field(default_factory=lambda: {"api": 200, "web": 200})
+    status: dict[str, str] = field(default_factory=lambda: {"api": "ok", "web": "ok"})
+    release_polls: int = 0
     reports: list[str] = field(default_factory=list)
     sums: list[str] = field(default_factory=list)
     attributes: dict[str, str] = field(
@@ -66,7 +79,9 @@ def _handler(state: Metadata) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             path = self.path.split("?")[0]
             if path.startswith("/health/"):
-                self._send(state.health[path.removeprefix("/health/")])
+                name = path.removeprefix("/health/")
+                body = json.dumps({"status": state.status[name]}, separators=(",", ":"))
+                self._send(state.health[name], body)
                 return
             if self.headers.get("Metadata-Flavor") != "Google":
                 self._send(403)
@@ -76,10 +91,15 @@ def _handler(state: Metadata) -> type[BaseHTTPRequestHandler]:
             if key == "project/project-id":
                 self._send(200, PROJECT)
             elif key == "instance/attributes/ge-release":
+                state.release_polls += 1
                 if state.release is None:
                     self._send(404)
-                else:
-                    self._send(200, state.release, etag=str(abs(hash(state.release))))
+                    return
+                etag = str(abs(hash(state.release)))
+                # wait_for_change on an unchanged value holds, then answers the same.
+                if f"last_etag={etag}" in self.path:
+                    time.sleep(0.3)
+                self._send(200, state.release, etag=etag)
             elif key.startswith("instance/attributes/"):
                 value = state.attributes.get(key.removeprefix("instance/attributes/"))
                 self._send(404) if value is None else self._send(200, value)
@@ -160,6 +180,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_RELEASE_CONF": str(conf),
         "GE_HEALTH_TIMEOUT_SECONDS": "1",
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
+        "FAKE_SERVICES": SERVICES,
     }
     yield Watcher(state, root, docker_log, env)
     server.shutdown()
@@ -324,3 +345,118 @@ def test_a_missing_boot_config_fails_the_release_without_running_it(
 
     assert watcher.docker_calls() == []
     assert watcher.state.reports == [f"{RELEASE['commit']} failed:config"]
+
+
+@pytest.mark.parametrize("verb", ["pull", "up"])
+def test_a_failed_pull_or_up_is_reported_and_not_recorded_as_applied(
+    watcher: Watcher, verb: str
+) -> None:
+    watcher.env["FAKE_DOCKER_FAIL"] = verb
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:{verb}"]
+    assert not (watcher.root / "release.applied").exists()
+
+
+def test_a_failed_stop_is_reported_and_its_retry_stops(watcher: Watcher) -> None:
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.env["FAKE_DOCKER_FAIL"] = "down"
+    watcher.state.release = "none"
+    watcher.once()
+    del watcher.env["FAKE_DOCKER_FAIL"]
+    watcher.state.release = "none:2026-09-28T20:00:00Z"
+
+    watcher.once()
+
+    assert watcher.state.reports[1:] == ["none failed:down", "none stopped"]
+    downs = [call for call in watcher.docker_calls() if call.endswith(" down")]
+    assert len(downs) == 2
+
+
+def test_a_degraded_api_readiness_fails_the_release(watcher: Watcher) -> None:
+    """Review #3: /health/ready answers 200 with "degraded" when Postgres or
+    object storage is unreachable; that is not a healthy release."""
+    watcher.state.status["api"] = "degraded"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:api"]
+
+
+def test_a_worker_that_is_not_running_fails_the_release(watcher: Watcher) -> None:
+    watcher.env["FAKE_RUNNING"] = "cloud-sql-proxy api identity-sync web"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:worker"]
+
+
+def test_a_retry_of_the_same_commit_keeps_the_release_before_it(
+    watcher: Watcher,
+) -> None:
+    """Review #1: the rollback record must survive set-release.sh's retry."""
+    old = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(old)
+    watcher.once()
+    watcher.state.status["web"] = "down"
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = json.dumps({**RELEASE, "retry": "2026-09-28T20:00:00Z"})
+
+    watcher.once()
+
+    assert watcher.deploy_env("deploy.env.previous")["GE_WEB_IMAGE"] == old["web"]
+
+
+def test_the_loop_applies_a_release_once_while_it_is_unchanged(
+    watcher: Watcher,
+) -> None:
+    """Each long poll on an unchanged value returns the same ETag; the watcher
+    must not pull and restart the stack again for it."""
+    watcher.state.release = json.dumps(RELEASE)
+    loop = subprocess.Popen(
+        ["bash", str(SCRIPT)],
+        env=watcher.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(3)
+    finally:
+        loop.terminate()
+        loop.wait(timeout=10)
+
+    assert watcher.docker_calls() == [
+        _compose(watcher.root, "pull"),
+        _compose(watcher.root, "up", "-d", "--remove-orphans"),
+    ]
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.state.release_polls >= 3
+
+
+def test_the_loop_waits_between_polls_while_no_release_is_set(
+    watcher: Watcher,
+) -> None:
+    loop = subprocess.Popen(
+        ["bash", str(SCRIPT)],
+        env=watcher.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(2)
+    finally:
+        loop.terminate()
+        loop.wait(timeout=10)
+
+    assert watcher.state.release_polls == 1

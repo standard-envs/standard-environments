@@ -174,3 +174,15 @@ def test_no_report_within_the_timeout_fails(vm: VM) -> None:
 
     assert done.returncode == 1
     assert "did not report 2222222" in done.stderr
+
+
+def test_a_failed_stop_is_retried_as_none_with_a_time(vm: VM) -> None:
+    """Review #4: `none` is not JSON, so its retry is `none:<time>`."""
+    vm.set_state("none", "none failed:down")
+    vm.watcher_will_report("none stopped")
+
+    done = _run(vm, "none")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "none stopped"
+    assert (vm.root / "metadata").read_text().startswith("none:")
