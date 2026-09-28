@@ -263,6 +263,58 @@ async def test_controlled_taxonomy_publication_is_atomic_with_legacy_projection(
     assert task.category == "Workflow Execution"
 
 
+async def test_controlled_taxonomy_persists_more_tasks_than_one_statement_can_bind(
+    session, users
+) -> None:
+    tasks = [
+        Task(
+            org="example",
+            name=f"bulk-taxonomy-{index}",
+            version=1,
+            digest=f"sha256:{index:064x}",
+            contributor_id=users["admin"],
+            title="Bulk taxonomy",
+        )
+        for index in range(32_768)
+    ]
+    session.add_all(tasks)
+    await session.flush()
+    assignments = [
+        {"axis": "domain", "key": "business_operations", "confidence": 0.98},
+        {"axis": "capability", "key": "workflow_execution", "confidence": 0.97},
+    ]
+    report = {
+        "format_version": "ge.task-taxonomy-classification/v1",
+        "taxonomy_version": "v1",
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+        "tasks": [
+            {
+                "harbor_name": f"{task.org}/{task.name}",
+                "source_task_id": task.name,
+                "evidence_digest": "sha256:" + "6" * 64,
+                "provider": "openrouter",
+                "requested_model": "typesafe/jev-1.13",
+                "resolved_model": "typesafe/jev-1.13",
+                "fallback_reason": None,
+                "assignments": [{**item, "primary": True} for item in assignments],
+            }
+            for task in tasks
+        ],
+    }
+
+    runs = await persist_controlled_taxonomy(
+        session,
+        tasks=[(f"{task.org}/{task.name}", task) for task in tasks],
+        report=report,
+        report_digest="sha256:" + "7" * 64,
+    )
+
+    assert len(runs) == len(tasks)
+    assert await session.scalar(
+        sa.select(sa.func.count()).select_from(TaskTaxonomyAssignment)
+    ) == 2 * len(tasks)
+
+
 async def test_task_taxonomy_rejects_an_invalid_kind(session) -> None:
     async with rejects(session, match="kind_closed"):
         session.add(

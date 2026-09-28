@@ -25,6 +25,7 @@ from ge_orchestrator.taxonomy_classification import (
     FALLBACK_MODEL,
     JEV_MODEL,
     PROGRESS_NAME,
+    REPORT_NAME,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
     TaxonomyReport,
@@ -606,6 +607,50 @@ async def test_activity_refuses_manifest_over_reserved_task_budget_before_calls(
 
     assert caught.value.type == "taxonomy_task_budget_exceeded"
     assert primary.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_activity_classifies_under_a_budget_of_any_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activities, primary, _ = _retrying_activity(tmp_path, monkeypatch)
+    primary.responses["incident-2"] = _accepted_response()
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        taxonomy_task_budget=35_855,
+    )
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+
+
+@pytest.mark.asyncio
+async def test_activity_names_the_missing_key_when_no_classifier_is_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    activities = DatasetActivities(SimpleNamespace(taxonomy_openrouter_api_key=None))
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        taxonomy_task_budget=2,
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(request)
+
+    assert caught.value.type == "taxonomy_classifier_not_configured"
+    assert caught.value.non_retryable
+    assert "GE_API_TAXONOMY_OPENROUTER_API_KEY" in caught.value.message
+    assert not (tmp_path / REPORT_NAME).exists()
 
 
 @pytest.mark.asyncio

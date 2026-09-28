@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import logging
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    GcpZoneStockout,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -40,6 +41,7 @@ from ge_core.gcp_batch.placement import (
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
+    STOCKOUT_TTL_SECONDS,
     PlacementCandidate,
     eligible_candidates,
     is_zero_wave,
@@ -620,9 +622,10 @@ async def test_a_start_behind_the_group_follows_it_even_when_nothing_fits(
     observer = runner.observers[0]
     assert observer is not None
     # A sibling moved the group to candidate 2 while headroom was still there.
-    assert await store.advance_placement_decision(
+    assert await store.move_placement_decision(
         session,
         group_id=group_id,
+        expected_index=0,
         candidate_index=2,
         region="us-central1",
         zone="us-central1-b",
@@ -1530,3 +1533,181 @@ async def test_group_placement_fits_the_jobs_boot_disk_not_the_default(
     )
     assert sized.available_vm_count == 5
     assert plain.available_vm_count == 10
+
+
+# --- stock-out marks and re-ranking in either direction (2026-09-28) ---------
+
+CENTRAL = DEFAULT_US_PLACEMENTS[2]
+
+
+async def _grouped_observer(
+    session, runner: PlacementFakeRunner, *, count: int = 6, at: int | None = None
+) -> tuple[UUID, list[JobSubmission], PlacementObserver]:
+    """A group whose decision sits at candidate `at` (seeded like the launcher)."""
+    group_id, jobs = await _seed_group(session, count=count)
+    if at is not None:
+        candidate = DEFAULT_US_PLACEMENTS[at]
+        await store.seed_placement_decision(
+            session,
+            group_id=group_id,
+            candidate_index=at,
+            region=candidate.region,
+            zone=candidate.zones[0],
+            machine_type=candidate.machine_types[0],
+        )
+    await session.commit()
+    await session.refresh(jobs[0])
+    observer = _service(session, runner)._placement_observer(jobs[0], runner)
+    assert observer is not None
+    return group_id, jobs, observer
+
+
+async def _mark_central(session, *, age: timedelta = timedelta(0)) -> None:
+    """Every us-central1 zone stocked out for its one shape, `age` ago."""
+    for zone in CENTRAL.zones:
+        await store.record_zone_stockout(
+            session,
+            zone=zone,
+            machine_type=CENTRAL.machine_types[0],
+            reason_code="ZONE_RESOURCE_POOL_EXHAUSTED",
+            job_id=None,
+        )
+    await session.execute(
+        sa.update(GcpZoneStockout).values(observed_at=sa.func.now() - age)
+    )
+    await session.commit()
+
+
+async def test_a_stockout_report_records_a_zone_mark_for_every_phase_and_solo_jobs(
+    session, users
+) -> None:
+    runner = PlacementFakeRunner()
+    group_id, jobs, observer = await _grouped_observer(session, runner, at=0)
+    solo = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+        max_attempts=3,
+    )
+    session.add(solo)
+    await session.commit()
+    await session.refresh(solo)
+    solo_observer = _service(session, runner)._placement_observer(solo, runner)
+    assert solo_observer is not None
+    reports = [
+        (observer, "agent", "us-central1-a"),
+        (observer, "grader", "us-central1-b"),
+        (solo_observer, "agent", "us-central1-c"),
+    ]
+    for reporter, phase, zone in reports:
+        answer = await reporter.attempt_ended(
+            2,
+            1,
+            "stockout",
+            "ZONE_RESOURCE_POOL_EXHAUSTED",
+            phase=phase,
+            zone=zone,
+            machine_type="n2-standard-4",
+        )
+        assert answer is None  # a zone outcome alone never moves the group
+    marks = await store.recent_zone_stockouts(session)
+    assert set(marks) == {(zone, "n2-standard-4") for _, _, zone in reports}
+    rows = await session.scalars(sa.select(GcpZoneStockout.reason_code))
+    assert set(rows) == {"ZONE_RESOURCE_POOL_EXHAUSTED"}
+    assert (await _decision(session, group_id)).candidate_index == 0
+
+
+async def test_a_held_report_clears_the_zone_mark(session, users) -> None:
+    runner = PlacementFakeRunner()
+    _, jobs, observer = await _grouped_observer(session, runner, at=2)
+    await _mark_central(session)
+    await observer.attempt_ended(
+        2,
+        1,
+        "held",
+        None,
+        phase="agent",
+        zone="us-central1-b",
+        machine_type=CENTRAL.machine_types[0],
+    )
+    marks = await store.recent_zone_stockouts(session)
+    assert set(marks) == {
+        (z, CENTRAL.machine_types[0]) for z in CENTRAL.zones if z != "us-central1-b"
+    }
+
+
+async def test_a_stale_candidate_left_report_cannot_move_the_decision(
+    session, users
+) -> None:
+    """The group was re-ranked to 0; a late `stalled` for 2 is a compare-and-swap
+    against an index the row no longer holds, so nothing moves."""
+    runner = PlacementFakeRunner(capacity=FakeCapacity({}))
+    group_id, _, observer = await _grouped_observer(session, runner, at=0)
+    answer = await observer.attempt_ended(
+        2, 1, "stalled", "ZONE_RESOURCE_POOL_EXHAUSTED", phase="agent"
+    )
+    assert answer is not None and answer.candidate_index == 0
+    assert (await _decision(session, group_id)).candidate_index == 0
+
+
+async def test_a_routine_recheck_keeps_a_usable_candidate_even_behind_a_fuller_one(
+    session, users
+) -> None:
+    """183 stickiness: a wave of two at us-east4 keeps the group there although
+    us-east1 fits all six; a runner started at 2 is sent back to 1."""
+    runner = PlacementFakeRunner(capacity=FakeCapacity({"us-east4": {"CPUS": 8.0}}))
+    group_id, _, observer = await _grouped_observer(session, runner, at=1)
+    answer = await observer.attempt_started(
+        2, "us-central1", "us-central1-a", "e2-standard-4", 1, phase="agent"
+    )
+    assert answer is not None and answer.candidate_index == 1
+    decision = await _decision(session, group_id)
+    assert decision.candidate_index == 1
+    assert _quota_paced(decision)["wave_size"] == 2
+
+
+async def test_a_recheck_moves_off_a_stocked_out_candidate_to_an_earlier_one(
+    session, users
+) -> None:
+    runner = PlacementFakeRunner(capacity=FakeCapacity({}))
+    group_id, jobs, observer = await _grouped_observer(session, runner, at=2)
+    await _mark_central(session)
+    answer = await observer.attempt_started(
+        2, "us-central1", "us-central1-a", "e2-standard-4", 1, phase="agent"
+    )
+    assert answer is not None and answer.candidate_index == 0
+    decision = await _decision(session, group_id)
+    assert (decision.candidate_index, decision.region) == (0, "us-east1")
+    assert decision.decided_by_job_id == jobs[0].job_id
+
+
+async def test_marks_older_than_the_ttl_do_not_rank(session, users) -> None:
+    runner = PlacementFakeRunner(capacity=FakeCapacity({}))
+    group_id, _, observer = await _grouped_observer(session, runner, at=2)
+    await _mark_central(session, age=timedelta(seconds=STOCKOUT_TTL_SECONDS, minutes=1))
+    assert await store.recent_zone_stockouts(session) == {}
+    answer = await observer.attempt_started(
+        2, "us-central1", "us-central1-a", "e2-standard-4", 1, phase="agent"
+    )
+    assert answer is None
+    assert (await _decision(session, group_id)).candidate_index == 2
+
+
+async def test_a_start_elsewhere_learns_the_decision_in_either_direction(
+    session, users
+) -> None:
+    runner = PlacementFakeRunner(capacity=FakeCapacity({}))
+    group_id, _, observer = await _grouped_observer(session, runner, at=1)
+    for reported in (0, 3):
+        answer = await observer.attempt_started(
+            reported,
+            DEFAULT_US_PLACEMENTS[reported].region,
+            DEFAULT_US_PLACEMENTS[reported].zones[0],
+            "e2-standard-4",
+            1,
+            phase="agent",
+        )
+        assert answer is not None and answer.candidate_index == 1
+        assert (await _decision(session, group_id)).candidate_index == 1

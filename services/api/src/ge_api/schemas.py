@@ -1007,6 +1007,16 @@ class RunGroupQuotaPacedRead(BaseModel):
     quota_console_url: str | None = None
 
 
+class RunGroupStockoutRead(BaseModel):
+    """Recent reservation inserts in the decided region found no stock for the
+    decided shape; placement ranks those zones last while the marks are recent."""
+
+    machine_type: str
+    region: str
+    zones: list[str]
+    last_seen_at: datetime
+
+
 class RunGroupRead(BaseModel):
     parallelism: int | None = None
     #: A user-set cap on concurrent trials for a subscription-routed run
@@ -1038,6 +1048,8 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
+    #: Null unless the decided region has recent stock-outs for the decided shape.
+    stockout: RunGroupStockoutRead | None = None
 
 
 class RunGroupComparisonRead(BaseModel):

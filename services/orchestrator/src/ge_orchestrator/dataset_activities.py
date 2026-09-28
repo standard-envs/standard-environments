@@ -10,7 +10,7 @@ import shutil
 import stat
 import tomllib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -76,7 +76,6 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
-from ge_core.task_taxonomy import MAX_TAXONOMY_CLASSIFICATION_TASKS
 
 from .dataset_workflow import (
     CatalogSyncResult,
@@ -101,6 +100,10 @@ from .taxonomy_classification import (
     write_progress,
     write_report,
 )
+
+#: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
+#: refuse a dataset past ~16k tasks at publish, after classification was paid.
+_CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -763,12 +766,7 @@ class DatasetActivities:
             )
         tasks = manifest.get("tasks")
         budget = request.taxonomy_task_budget
-        if (
-            isinstance(budget, bool)
-            or not isinstance(budget, int)
-            or budget < 0
-            or budget > MAX_TAXONOMY_CLASSIFICATION_TASKS
-        ):
+        if isinstance(budget, bool) or not isinstance(budget, int) or budget < 0:
             raise ApplicationError(
                 "taxonomy_task_budget_invalid",
                 type="taxonomy_task_budget_invalid",
@@ -818,8 +816,11 @@ class DatasetActivities:
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
                     if key is None:
-                        raise TaxonomyClassificationRefused(
-                            "taxonomy_classifier_not_configured"
+                        raise ApplicationError(
+                            "taxonomy_classifier_not_configured: set "
+                            "GE_API_TAXONOMY_OPENROUTER_API_KEY for the dataset worker",
+                            type="taxonomy_classifier_not_configured",
+                            non_retryable=True,
                         ) from None
                     async with httpx.AsyncClient() as client:
                         secret = key.get_secret_value()
@@ -946,11 +947,18 @@ class DatasetActivities:
         )
         if snapshot_parent is not None:
             await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
+        default_limits = ImportLimits()
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
             publisher=publisher,
-            limits=ImportLimits(),
+            limits=replace(
+                default_limits,
+                max_manifest_bytes=max(
+                    default_limits.max_manifest_bytes,
+                    context.definition.task_count * _CURATED_MANIFEST_BYTES_PER_TASK,
+                ),
+            ),
             snapshot_parent=snapshot_parent,
         )
         report = await importer.import_harbor_dataset(

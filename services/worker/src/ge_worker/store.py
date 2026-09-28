@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    GcpZoneStockout,
     JobCredential,
     JobEnv,
     JobSubmission,
@@ -38,6 +39,9 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.job_env import build_job_env
+from ge_api.services.zone_stockouts import (
+    recent_zone_stockouts as recent_zone_stockouts,
+)
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -679,10 +683,11 @@ async def seed_placement_decision(
     return decided
 
 
-async def advance_placement_decision(
+async def move_placement_decision(
     session: AsyncSession,
     *,
     group_id: UUID,
+    expected_index: int,
     candidate_index: int,
     region: str,
     zone: str | None,
@@ -690,12 +695,13 @@ async def advance_placement_decision(
     machine_type: str | None = None,
     quota_paced: dict[str, Any] | None = None,
 ) -> bool:
-    """Move the group forward only; a stale or older report changes nothing (R4)."""
+    """Move the group to any candidate, only from `expected_index`: a report
+    read against an older decision changes nothing (compare-and-swap)."""
     moved = await session.scalar(
         sa.update(RunGroupPlacementDecision)
         .where(
             RunGroupPlacementDecision.group_id == group_id,
-            RunGroupPlacementDecision.candidate_index < candidate_index,
+            RunGroupPlacementDecision.candidate_index == expected_index,
         )
         .values(
             candidate_index=candidate_index,
@@ -734,3 +740,42 @@ async def update_placement_pacing(
         .returning(RunGroupPlacementDecision.group_id)
     )
     return updated is not None
+
+
+async def record_zone_stockout(
+    session: AsyncSession,
+    *,
+    zone: str,
+    machine_type: str,
+    reason_code: str,
+    job_id: UUID | None,
+) -> None:
+    """The newest failed insert for this zone and shape, on the database clock."""
+    await session.execute(
+        pg_insert(GcpZoneStockout)
+        .values(
+            zone=zone,
+            machine_type=machine_type,
+            reason_code=reason_code,
+            observed_by_job_id=job_id,
+        )
+        .on_conflict_do_update(
+            index_elements=["zone", "machine_type"],
+            set_={
+                "observed_at": sa.func.now(),
+                "reason_code": reason_code,
+                "observed_by_job_id": job_id,
+            },
+        )
+    )
+
+
+async def clear_zone_stockout(
+    session: AsyncSession, *, zone: str, machine_type: str
+) -> None:
+    """A hold in this zone for this shape is newer evidence than any mark."""
+    await session.execute(
+        sa.delete(GcpZoneStockout).where(
+            GcpZoneStockout.zone == zone, GcpZoneStockout.machine_type == machine_type
+        )
+    )

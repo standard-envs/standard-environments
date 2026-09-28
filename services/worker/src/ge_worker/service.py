@@ -209,7 +209,7 @@ from ge_worker.image_build import (
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
-from ge_worker.placement_observer import PlacementDecisionObserver
+from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
@@ -1001,21 +1001,21 @@ class JobService:
             group_eligible_from=self._group_eligible_from(job, runner),
         )
 
-    def _group_eligible_from(
-        self, job: JobSubmission, runner: JobRunner
-    ) -> Callable[
-        [int, int, int | None],
-        Awaitable[tuple[EligibleCandidate | None, str | None, float, float]],
-    ]:
-        """Capacity-ranked pick at or after `start`, keeping a still-viable
-        `prefer_index` on routine re-checks; on a miss, `binding_metric`'s verdict."""
+    def _group_eligible_from(self, job: JobSubmission, runner: JobRunner) -> GroupPick:
+        """Keep a usable, unmarked `prefer_index` (183), else the best-ranked candidate
+        other than `avoid`; with none eligible, `binding_metric`'s verdict."""
         settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
         requested = _requested_machine_type(kwargs)
         provisioning = _provisioning_model(kwargs, settings)
 
         async def pick(
-            start: int, vm_count: int, prefer_index: int | None = None
+            start: int,
+            vm_count: int,
+            prefer_index: int | None = None,
+            *,
+            avoid: int | None = None,
+            stockouts: Mapping[tuple[str, str], datetime] | None = None,
         ) -> tuple[EligibleCandidate | None, str | None, float, float]:
             capacity_client = getattr(runner, "capacity_client", None)
             capacity = await capacity_client() if capacity_client is not None else None
@@ -1038,12 +1038,14 @@ class JobService:
                 vm_count=vm_count,
                 provisioning_model=provisioning,
                 boot_disk_gb=_requested_boot_disk(kwargs),
+                stockouts=stockouts,
             )
-            if prefer_index is not None:
-                current = next((e for e in eligible if e.index == prefer_index), None)
-                if current is not None:
-                    return current, None, 0.0, 0.0
-            found = next((e for e in eligible if e.index >= start), None)
+            current = next((e for e in eligible if e.index == prefer_index), None)
+            if current is not None and current.stocked_out_at is None:
+                return current, None, 0.0, 0.0
+            found = next((e for e in eligible if e.index != avoid), None)
+            if found is None and eligible:
+                found = eligible[0]  # only the avoided candidate remains: stay there
             if found is not None:
                 return found, None, 0.0, 0.0
             binding = await binding_metric(
@@ -1106,6 +1108,8 @@ class JobService:
                     requested_machine_type=_requested_machine_type(
                         spec.environment_kwargs
                     ),
+                    # Stock-outs another group just found rank those zones last.
+                    stockouts=await store.recent_zone_stockouts(session),
                     vm_count=vm_count,
                     provisioning_model=_provisioning_model(
                         spec.environment_kwargs, gcp
@@ -1173,6 +1177,7 @@ class JobService:
         vm_count: int,
         provisioning_model: str = "STANDARD",
         boot_disk_gb: int | None = None,
+        stockouts: Mapping[tuple[str, str], datetime] | None = None,
     ) -> EligibleCandidate:
         """Headroom must cover every sibling (KTD3) on the machine type the runner
         will try at each candidate (Devin r10); no client means declared order."""
@@ -1189,6 +1194,7 @@ class JobService:
                 vm_count=vm_count,
                 provisioning_model=provisioning_model,
                 boot_disk_gb=boot_disk_gb,
+                stockouts=stockouts,
             )
         )
         if eligible:

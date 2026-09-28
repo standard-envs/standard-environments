@@ -33,7 +33,6 @@ from ge_api.services.dataset_pipelines import (
 from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as PipelineContract,
 )
-from ge_core.task_taxonomy import MAX_TAXONOMY_CLASSIFICATION_TASKS
 
 
 def _entry(
@@ -721,30 +720,25 @@ async def test_start_run_refuses_generated_definition_without_persisted_blocker(
     assert workflow.starts == []
 
 
-async def test_start_run_refuses_taxonomy_budget_over_platform_ceiling_even_forced(
-    session, users
-) -> None:
+async def test_start_run_dispatches_a_dataset_of_any_task_count(session, users) -> None:
     entry = _admitted_entry(
-        "example/oversized",
-        manifest="oversized/tasks/dataset.toml",
-        task_count=MAX_TAXONOMY_CLASSIFICATION_TASKS + 1,
+        "example/large",
+        manifest="large/tasks/dataset.toml",
+        task_count=35_855,
     )
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
     workflow = RecordingWorkflowClient()
 
-    with pytest.raises(PipelineBlocked) as caught:
-        await start_run(
-            session,
-            workflow,
-            definition_id=definition.definition_id,
-            requested_by=users["admin"],
-            force_add=True,
-        )
+    run = await start_run(
+        session,
+        workflow,
+        definition_id=definition.definition_id,
+        requested_by=users["admin"],
+    )
 
-    assert caught.value.reasons == ["taxonomy_budget:task_count_exceeded"]
-    assert workflow.starts == []
+    assert workflow.starts == [(run.run_id, definition.definition_id)]
 
 
 @pytest.mark.parametrize(

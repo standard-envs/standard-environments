@@ -144,6 +144,16 @@ const groupWireSchema = z.object({
     .nullable()
     .optional()
     .default(null),
+  stockout: z
+    .object({
+      machine_type: z.string(),
+      region: z.string(),
+      zones: z.array(z.string()),
+      last_seen_at: z.string(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
 });
 
 const pageWireSchema = z.object({
@@ -348,6 +358,13 @@ export interface RunGroup {
     readonly waveSize: number;
     readonly groupSize: number;
     readonly quotaConsoleUrl: string | null;
+  } | null;
+  /** Recent stock-outs in the decided region for the decided shape, else null. */
+  readonly stockout: {
+    readonly machineType: string;
+    readonly region: string;
+    readonly zones: readonly string[];
+    readonly lastSeenAt: string;
   } | null;
 }
 
@@ -566,6 +583,14 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
           waveSize: wire.quota_paced.wave_size,
           groupSize: wire.quota_paced.group_size,
           quotaConsoleUrl: wire.quota_paced.quota_console_url,
+        }
+      : null,
+    stockout: wire.stockout
+      ? {
+          machineType: wire.stockout.machine_type,
+          region: wire.stockout.region,
+          zones: wire.stockout.zones,
+          lastSeenAt: wire.stockout.last_seen_at,
         }
       : null,
   };
