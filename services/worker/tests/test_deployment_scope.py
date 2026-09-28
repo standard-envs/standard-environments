@@ -1,7 +1,5 @@
-"""Two stacks on one database each act only on their own job rows.
-
-The owner's localhost may share the production database; its dispatcher, sweeps
-and host-lane admission must never touch a `prod` row, and the reverse."""
+"""Two stacks on one database (the owner's localhost and prod) each act only on
+their own job rows: dispatcher, sweeps and host-lane admission alike."""
 
 from __future__ import annotations
 

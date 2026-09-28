@@ -86,3 +86,15 @@ async def test_a_retag_to_itself_or_from_nothing_is_refused(
 ) -> None:
     with pytest.raises(ValueError):
         await retag_job_deployment(session, source=source, target=target)
+
+
+async def test_an_unsealed_image_build_refuses_the_retag(session, users) -> None:
+    """Its progress is sealed from the source stack's disk by image-build recovery."""
+    build = _row("local", RunStatus.SUCCEEDED)
+    build.kind = "image_build"
+    build.output_dir = "/laptop/runs/build-1"
+    session.add(build)
+    await session.flush()
+
+    with pytest.raises(ValueError, match="drain"):
+        await retag_job_deployment(session, source="local", target="prod")

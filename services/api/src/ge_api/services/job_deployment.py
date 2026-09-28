@@ -11,6 +11,16 @@ from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
 
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+#: Work the source stack still owes: a row in flight, or a finished image build
+#: whose progress it has not sealed from its own disk (image-build recovery).
+_OWED = sa.or_(
+    JobSubmission.status.in_(_ACTIVE),
+    sa.and_(
+        JobSubmission.kind == "image_build",
+        JobSubmission.output_dir.is_not(None),
+        JobSubmission.image_build_progress_terminalized_at.is_(None),
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -35,15 +45,13 @@ async def retag_job_deployment(
     )
     active = int(
         await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(JobSubmission)
-            .where(owned, JobSubmission.status.in_(_ACTIVE))
+            sa.select(sa.func.count()).select_from(JobSubmission).where(owned, _OWED)
         )
         or 0
     )
     if active and not dry_run:
         raise ValueError(
-            f"{active} job rows of {source!r} are still pending or running; "
+            f"{active} job rows of {source!r} are still in flight or unsealed; "
             "drain them before the retag"
         )
     if not dry_run:

@@ -307,3 +307,18 @@ async def test_gc_keeps_the_platform_worker_key_no_column_names(
     assert await vault.get(worker) == '{"type": "service_account"}'
     assert orphan in capsys.readouterr().out
     assert [ref async for ref in vault.iter_refs()] == [worker]
+
+
+async def test_a_capture_over_the_kms_limit_moves_to_the_vault(
+    session, users, tmp_path: Path
+) -> None:
+    """Redaction captures reach 1 MiB, past what KMS encrypts directly."""
+    files = LocalFileSecretStore(tmp_path / "secrets")
+    vault = kms_store(tmp_path / "vault")
+    capture = await files.put("m" * (90 * 1024))
+    await _credential(session, files, users, "one", "sk-ant-api03-" + "k" * 40)
+
+    report = await migrate_secret_store(session, files, vault)
+
+    assert report.verified == 2
+    assert await vault.get("kms:" + capture[5:]) == "m" * (90 * 1024)

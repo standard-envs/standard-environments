@@ -1,6 +1,5 @@
-"""The cloud vault: each secret KMS-encrypted with its reference as
-additional data, one object per secret. Responses are the ones P1 recorded live
-against `ge-dev-vault` on 2026-09-28."""
+"""The cloud vault: one enveloped object per secret, its reference bound as AAD;
+KMS responses are the shapes recorded live against `ge-dev-vault` on 2026-09-28."""
 
 from __future__ import annotations
 
@@ -61,6 +60,18 @@ class FakeKms:
                 },
             )
         if url.endswith(":encrypt"):
+            # Cloud KMS Encrypt refuses plaintext over 64 KiB.
+            if len(base64.b64decode(json["plaintext"])) > 65536:
+                return _Response(
+                    400,
+                    {
+                        "error": {
+                            "code": 400,
+                            "status": "INVALID_ARGUMENT",
+                            "message": "Plaintext exceeds the 65536-byte limit",
+                        }
+                    },
+                )
             body = dict(FIXTURE["encrypt"]["body"])
             token = base64.b64encode(f"ct-{len(self._sealed)}".encode()).decode()
             body["ciphertext"] = token
@@ -249,3 +260,35 @@ async def test_close_releases_the_bucket_client_and_the_kms_session(
     await store.close()
 
     assert kms.closed and objects.closed
+
+
+async def test_a_secret_over_the_kms_limit_round_trips_and_kms_sees_only_a_key(
+    tmp_path: Path,
+) -> None:
+    """A redaction capture may be 1 MiB; KMS Encrypt takes at most 64 KiB."""
+    kms = FakeKms()
+    store, objects = _store(tmp_path, kms)
+    capture = "m" * (90 * 1024)
+
+    ref = await store.put(capture)
+
+    assert await store.get(ref) == capture
+    encrypt = next(body for url, body in kms.requests if url.endswith(":encrypt"))
+    assert len(base64.b64decode(encrypt["plaintext"])) == 32
+    assert capture.encode() not in await objects.read(f"secrets/{ref[4:]}")
+
+
+async def test_a_tampered_body_is_an_error_never_a_missing_secret(
+    tmp_path: Path,
+) -> None:
+    store, objects = _store(tmp_path, FakeKms())
+    ref = await store.put("sk-live-secret")
+    name = f"secrets/{ref[4:]}"
+    envelope = json.loads(await objects.read(name))
+    body = bytearray(base64.b64decode(envelope["ciphertext"]))
+    body[0] ^= 1
+    envelope["ciphertext"] = base64.b64encode(bytes(body)).decode()
+    await objects.write(name, json.dumps(envelope).encode())
+
+    with pytest.raises(RuntimeError, match="authentication"):
+        await store.get(ref)

@@ -1,5 +1,5 @@
-"""Cloud secret store: one object per secret, KMS-encrypted with its reference as
-additional data so ciphertext copied under another name never decrypts."""
+"""Cloud secret store: one object per secret, sealed locally under a data key that KMS
+wraps; both layers bind the reference, so a copy under another name never opens."""
 
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ import re
 import secrets as _secrets
 from collections.abc import AsyncIterator
 from typing import Any
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.ports.secrets import SecretNotFound
@@ -73,15 +76,25 @@ class KmsSecretStore:
 
     async def put_at(self, ref: str, secret: str) -> None:
         hexname = self._hex(ref)
-        sealed = await asyncio.to_thread(
+        # KMS encrypts at most 64 KiB; a redaction capture may be 1 MiB, so KMS
+        # wraps only the data key and the payload is sealed here.
+        data_key = AESGCM.generate_key(bit_length=256)
+        nonce = _secrets.token_bytes(12)
+        body = AESGCM(data_key).encrypt(nonce, secret.encode(), ref.encode())
+        wrapped = await asyncio.to_thread(
             self._call,
             "encrypt",
             {
-                "plaintext": base64.b64encode(secret.encode()).decode(),
+                "plaintext": base64.b64encode(data_key).decode(),
                 "additionalAuthenticatedData": base64.b64encode(ref.encode()).decode(),
             },
         )
-        envelope = {"key_version": sealed["name"], "ciphertext": sealed["ciphertext"]}
+        envelope = {
+            "key_version": wrapped["name"],
+            "wrapped_key": wrapped["ciphertext"],
+            "nonce": base64.b64encode(nonce).decode(),
+            "ciphertext": base64.b64encode(body).decode(),
+        }
         await self._objects.write(_PREFIX + hexname, json.dumps(envelope).encode())
 
     async def put(self, secret: str) -> str:
@@ -102,16 +115,27 @@ class KmsSecretStore:
                 self._call,
                 "decrypt",
                 {
-                    "ciphertext": envelope["ciphertext"],
+                    "ciphertext": envelope["wrapped_key"],
                     "additionalAuthenticatedData": base64.b64encode(
                         ref.encode()
                     ).decode(),
                 },
             )
         except ValueError:
-            # Ciphertext under another reference's name: refused, never returned.
+            # A data key wrapped for another reference's name: refused, never returned.
             raise SecretNotFound(ref) from None
-        return base64.b64decode(opened["plaintext"]).decode()
+        try:
+            plaintext = AESGCM(base64.b64decode(opened["plaintext"])).decrypt(
+                base64.b64decode(envelope["nonce"]),
+                base64.b64decode(envelope["ciphertext"]),
+                ref.encode(),
+            )
+        except InvalidTag:
+            # The key opened but the body did not: tampering, which must fail closed.
+            raise RuntimeError(
+                f"vault object for {ref} failed authentication"
+            ) from None
+        return plaintext.decode()
 
     async def delete(self, ref: str) -> None:
         # A prefix delete is exact here: `put_at` only writes `secrets/<32 hex>`,

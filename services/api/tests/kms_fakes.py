@@ -38,6 +38,18 @@ class FakeKms:
 
     def post(self, url: str, *, json: dict[str, Any], timeout: float) -> _Response:
         if url.endswith(":encrypt"):
+            # Cloud KMS Encrypt refuses plaintext over 64 KiB.
+            if len(base64.b64decode(json["plaintext"])) > 65536:
+                return _Response(
+                    400,
+                    {
+                        "error": {
+                            "code": 400,
+                            "status": "INVALID_ARGUMENT",
+                            "message": "Plaintext exceeds the 65536-byte limit",
+                        }
+                    },
+                )
             token = base64.b64encode(f"ct-{len(self._sealed)}".encode()).decode()
             self._sealed[token] = (
                 base64.b64decode(json["plaintext"]),
