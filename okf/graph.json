@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T16:36:11.647247+00:00",
+    "extracted_at": "2026-09-28T16:43:49.154183+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -693,13 +693,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-27T18:12:19Z",
+      "timestamp": "2026-09-28T15:13:31Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0f8ffc3127259eae2afe84277480b8403918120011d21a9bb97debd222d61972",
-        "word_count": 1307,
+        "sha256": "465451d77f5f21fc42e87e3110942831c527b3268030f21dc81baf1cedf60589",
+        "word_count": 1320,
         "verified_count": 1
       }
     },
@@ -726,8 +726,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6df6c5b6cea63e3a4e6e09f91d61df67901661e880313807a96a69027f5af652",
-        "word_count": 921,
+        "sha256": "01ba29e7fa5711349eeb5d2e53e43cdd04d32864778b9ce7219fd944fabba4c2",
+        "word_count": 946,
         "verified_count": 1
       }
     },
@@ -898,8 +898,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b2a9acf0669deafb9882c7c8153b2ca2d867e856c9a28b53b5e431ffddfd7b2b",
-        "word_count": 1120,
+        "sha256": "b947536785f7b8308a7830145f62f99d93c9aa08a39ef0c627ac4798dce455ce",
+        "word_count": 1131,
         "verified_count": 1
       }
     },
@@ -13804,7 +13804,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 110,
+        "line_number": 111,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -13818,7 +13818,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 110,
+        "line_number": 111,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -13832,7 +13832,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 143,
+        "line_number": 144,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -13846,7 +13846,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 149,
+        "line_number": 150,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13860,7 +13860,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 149,
+        "line_number": 150,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13874,7 +13874,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 156,
+        "line_number": 157,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15452,7 +15452,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 165,
+        "line_number": 166,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -15466,7 +15466,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 165,
+        "line_number": 166,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15480,7 +15480,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 183,
+        "line_number": 184,
         "raw_target": "run-submission.md"
       }
     },
@@ -15494,7 +15494,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 183,
+        "line_number": 184,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -15508,7 +15508,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 183,
+        "line_number": 184,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
