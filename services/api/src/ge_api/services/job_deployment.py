@@ -22,8 +22,8 @@ class RetagReport:
 async def retag_job_deployment(
     session: AsyncSession, *, source: str, target: str, dry_run: bool = False
 ) -> RetagReport:
-    """Every row `source` owns becomes `target`'s, terminal ones included, so the
-    new stack's retry sweep sees the history too; stop `source` first."""
+    """Every row `source` owns becomes `target`'s, so the new stack's retry sweep
+    sees the history; refused while a row is in flight, whose runtime is `source`'s."""
     if not source or not target or source == target:
         raise ValueError("retag needs two different, nonempty deployment names")
     owned = JobSubmission.deployment == source
@@ -41,6 +41,11 @@ async def retag_job_deployment(
         )
         or 0
     )
+    if active and not dry_run:
+        raise ValueError(
+            f"{active} job rows of {source!r} are still pending or running; "
+            "drain them before the retag"
+        )
     if not dry_run:
         await session.execute(
             sa.update(JobSubmission)

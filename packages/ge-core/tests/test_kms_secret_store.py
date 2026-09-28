@@ -194,8 +194,18 @@ class _FailingDecrypt(FakeKms):
             },
         ),
         _NotJson(503, {}),
+        _Response(
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "status": "INVALID_ARGUMENT",
+                    "message": "Invalid value at 'ciphertext' (TYPE_BYTES)",
+                }
+            },
+        ),
     ],
-    ids=["disabled-key-version", "non-json-outage"],
+    ids=["disabled-key-version", "non-json-outage", "malformed-request"],
 )
 async def test_a_kms_fault_is_an_error_never_a_missing_secret(
     tmp_path: Path, response: _Response

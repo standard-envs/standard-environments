@@ -1686,9 +1686,8 @@ async def schedule_automatic_run_group_retries(
     source_job_ids: Sequence[UUID] | None = None,
     deployment: str | None = None,
 ) -> AutomaticRetryBatchResult:
-    """Evaluate a bounded batch of failed source jobs atomically; `source_job_ids`
-    narrows it to those rows (a job's workflow evaluates its own), `deployment`
-    to one stack's rows."""
+    """Evaluate a bounded batch of failed sources atomically, narrowed to
+    `source_job_ids` (a job's workflow evaluates its own) and one `deployment`."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
     eligible_current = sa.exists(

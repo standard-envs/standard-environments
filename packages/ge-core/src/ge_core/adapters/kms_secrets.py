@@ -54,9 +54,13 @@ class KmsSecretStore:
         message = f"KMS {verb} on {self._key}: {error.get('message', 'no detail')}"
         if response.status_code == 403:
             raise PermissionError(message)
-        # Only a refused authentication tag means "not this reference's
-        # ciphertext"; a disabled key version or an outage must fail closed.
-        if verb == "decrypt" and error.get("status") == "INVALID_ARGUMENT":
+        # Only a refused authentication tag means "not this reference's ciphertext";
+        # a malformed request, a disabled key version or an outage must fail closed.
+        if (
+            verb == "decrypt"
+            and error.get("status") == "INVALID_ARGUMENT"
+            and str(error.get("message", "")).startswith("Decryption failed")
+        ):
             raise ValueError(message)
         raise RuntimeError(message)
 
@@ -110,6 +114,8 @@ class KmsSecretStore:
         return base64.b64decode(opened["plaintext"]).decode()
 
     async def delete(self, ref: str) -> None:
+        # A prefix delete is exact here: `put_at` only writes `secrets/<32 hex>`,
+        # fixed width, so no vault object's name can extend another's.
         await self._objects.delete_prefix(_PREFIX + self._hex(ref))
 
     async def iter_refs(self) -> AsyncIterator[str]:

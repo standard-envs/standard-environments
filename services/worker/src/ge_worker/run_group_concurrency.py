@@ -82,9 +82,8 @@ async def run_group_concurrency_for_tick(
     studio: StudioTickAdmission | None = None,
     deployment: str | None = None,
 ) -> RunGroupConcurrencyAdmission:
-    """Oldest-first admission charged per group within the call; jobs `studio`
-    blocks hold no group budget, and every reservation respects `runner_cap`.
-    `deployment` limits candidates to one stack's rows."""
+    """Oldest-first admission of one `deployment`'s rows, charged per group; jobs
+    `studio` blocks hold no group budget, and reservations respect `runner_cap`."""
     studio_blocked = set(studio.blocked_job_ids) if studio is not None else set()
     used = await _running_trials_by_group(session)
     group_jobs = _group_jobs()

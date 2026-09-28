@@ -92,43 +92,45 @@ async def run() -> None:
                 get_settings().deployment,
                 on_lost=_stop_on,
             )
+        # Before any queue is polled: a judge the platform accepts and the verifier
+        # cannot run costs a whole trajectory before anything notices (job 3990fc52).
+        await assert_verifier_parity(settings.verifier_image)
+
+        services = build_services(
+            principal_repository=DatabasePrincipalRepository(sessionmaker)
+        )
+        await warm_runner_code(services.runners)
+        service = JobService(sessionmaker, services, settings)
+        client = await connect_temporal(temporal)
+        # Rows this process adds or changes (retries, releases) wake the dispatcher.
+        set_dispatcher_waker(
+            TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
+        )
+        activities = JobActivities(
+            service,
+            client,
+            temporal,
+            host_queue=host_task_queue(temporal, get_settings().runner_work_dir),
+        )
+        workers = [
+            _worker(client, scope, queue, activities, settings)
+            for scope, queue in queues.items()
+        ]
+        if "control" in queues:
+            await ensure_schedules(client, temporal.control_task_queue, settings)
+            await client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
+                id=DISPATCHER_WORKFLOW_ID,
+                task_queue=temporal.control_task_queue,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
     except BaseException:
+        # A failed start holds neither the lease nor the flocks it took.
+        if lease is not None:
+            await lease.release()
         locks.release()
         raise
-
-    # Before any queue is polled: a judge the platform accepts and the verifier
-    # cannot run costs a whole trajectory before anything notices (job 3990fc52).
-    await assert_verifier_parity(settings.verifier_image)
-
-    services = build_services(
-        principal_repository=DatabasePrincipalRepository(sessionmaker)
-    )
-    await warm_runner_code(services.runners)
-    service = JobService(sessionmaker, services, settings)
-    client = await connect_temporal(temporal)
-    # Rows this process adds or changes (retries, releases) wake the dispatcher.
-    set_dispatcher_waker(
-        TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
-    )
-    activities = JobActivities(
-        service,
-        client,
-        temporal,
-        host_queue=host_task_queue(temporal, get_settings().runner_work_dir),
-    )
-    workers = [
-        _worker(client, scope, queue, activities, settings)
-        for scope, queue in queues.items()
-    ]
-    if "control" in queues:
-        await ensure_schedules(client, temporal.control_task_queue, settings)
-        await client.start_workflow(
-            JobDispatcherWorkflow.run,
-            DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
-            id=DISPATCHER_WORKFLOW_ID,
-            task_queue=temporal.control_task_queue,
-            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-        )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

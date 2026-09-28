@@ -160,4 +160,22 @@ async def test_a_shared_only_worker_never_takes_the_lease(
         await elsewhere.release()
 
     assert taken == []
-    assert events == ["schema", "parity"]
+    assert events == ["schema", "parity", "unlocked"]
+
+
+async def test_a_start_that_fails_after_the_lease_releases_it(
+    monkeypatch, tmp_path, database_url
+) -> None:
+    events = _stub_boot(monkeypatch, tmp_path, database_url, ["control"])
+
+    async def parity_refused(_image) -> None:
+        raise WorkerFailFast("verifier image refused")
+
+    monkeypatch.setattr(worker_main, "assert_verifier_parity", parity_refused)
+
+    with pytest.raises(WorkerFailFast, match="verifier"):
+        await worker_main.run()
+
+    next_holder = await acquire_control_lease(database_url, "prod", on_lost=_ignore)
+    await next_holder.release()
+    assert events == ["schema", "unlocked"]

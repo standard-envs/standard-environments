@@ -35,19 +35,35 @@ async def _deployments(session, rows: list[JobSubmission]) -> dict:
 async def test_retag_moves_every_row_of_one_deployment_and_nothing_else(
     session, users
 ) -> None:
-    running = _row("local", RunStatus.RUNNING)
+    failed = _row("local", RunStatus.FAILED)
     finished = _row("local", RunStatus.SUCCEEDED)
     other = _row("local-djb", RunStatus.PENDING)
-    session.add_all([running, finished, other])
+    session.add_all([failed, finished, other])
     await session.flush()
 
     report = await retag_job_deployment(session, source="local", target="prod")
 
-    assert (report.rows, report.active) == (2, 1)
-    assert await _deployments(session, [running, finished, other]) == {
-        running.job_id: "prod",
+    assert (report.rows, report.active) == (2, 0)
+    assert await _deployments(session, [failed, finished, other]) == {
+        failed.job_id: "prod",
         finished.job_id: "prod",
         other.job_id: "local-djb",
+    }
+
+
+async def test_a_row_still_in_flight_refuses_the_retag(session, users) -> None:
+    """Its workflow and runtime belong to the source stack, which must drain it."""
+    running = _row("local", RunStatus.RUNNING)
+    finished = _row("local", RunStatus.SUCCEEDED)
+    session.add_all([running, finished])
+    await session.flush()
+
+    with pytest.raises(ValueError, match="drain"):
+        await retag_job_deployment(session, source="local", target="prod")
+
+    assert await _deployments(session, [running, finished]) == {
+        running.job_id: "local",
+        finished.job_id: "local",
     }
 
 

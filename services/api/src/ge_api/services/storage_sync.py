@@ -3,6 +3,7 @@ the laptop's legacy CAS is retired only once every digest it owes is in GCS."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -40,6 +41,24 @@ async def _copy(
     await target.put_bytes(data)
 
 
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return f"sha256:{digest.hexdigest()}"
+
+
+async def _source_matches(source: ObjectStorage, digest: str, source_url: str) -> bool:
+    """A dry run hashes what a real copy would refuse, without writing anything."""
+    url = urlparse(source_url)
+    if url.scheme == "file":
+        actual = await asyncio.to_thread(_file_digest, Path(unquote(url.path)))
+    else:
+        actual = f"sha256:{hashlib.sha256(await source.get_bytes(digest)).hexdigest()}"
+    return actual == digest
+
+
 async def _held_by_any(stores: Sequence[ObjectStorage], digest: str) -> bool:
     for store in stores:
         if await store.exists(digest):
@@ -59,6 +78,9 @@ async def sync_storage(
     """Every source digest (or every one a row reaches) ends up in `target`;
     a digest a lane bucket in `elsewhere` holds is present, not lost."""
     if referenced_only:
+        # Manifests expand from the source only: a manifest held only by the target
+        # was written there by `put_dir_layered`, which stores every leaf before
+        # the manifest, so its children cannot be missing.
         digests = sorted(await reachable_digests(session, source))
     else:
         digests = [digest async for digest in source.iter_digests()]
@@ -71,11 +93,13 @@ async def sync_storage(
                 report.present += 1
             else:
                 report.lost.append(digest)
-        elif dry_run:
-            report.copied.append(digest)
         else:
             # Outside the try: only a digest mismatch is corruption.
             source_url = await source.url_for(digest)
+            if dry_run:
+                matches = await _source_matches(source, digest, source_url)
+                (report.copied if matches else report.corrupt).append(digest)
+                continue
             try:
                 await _copy(source, target, digest, source_url)
             except ValueError:

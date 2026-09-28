@@ -446,7 +446,6 @@ async def studio_admission_for_tick(
 
     `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
     caller that blocks it for another reason frees its capacity (433).
-    `deployment` limits candidates to one stack's rows; lanes stay shared.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(

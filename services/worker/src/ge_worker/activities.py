@@ -186,9 +186,8 @@ class JobActivities:
     @activity.defn(name="dispatch_start_workflows")
     @boundary
     async def start_workflows(self) -> int:
-        """Start a workflow for each row that has none; a repeat start is a no-op.
-        A lane the deployment's allowlist leaves out stays unowned here, and so
-        does a row another deployment owns."""
+        """Start a workflow for each of this deployment's rows that has none (a repeat
+        is a no-op); a lane the allowlist leaves out stays unowned."""
         query = sa.select(JobSubmission.job_id, JobSubmission.environment).where(
             JobSubmission.deployment == self._service.deployment,
             JobSubmission.orchestration == "temporal",
@@ -270,9 +269,8 @@ class JobActivities:
     # -- scheduled housekeeping -------------------------------------------------
 
     async def reconcile_orphans(self) -> int:
-        """Release rows whose workflow is gone, so the dispatcher restarts them;
-        every owned row of this deployment is checked, a page at a time. Another
-        deployment's workflows live on another server, where these are unknown."""
+        """Release this deployment's rows whose workflow is gone, a page at a time;
+        another deployment's workflows live on a server this one cannot see."""
         released = 0
         after: UUID | None = None
         while True:

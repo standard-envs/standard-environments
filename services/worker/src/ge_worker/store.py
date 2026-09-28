@@ -52,8 +52,7 @@ def claim_readiness_conditions(
 ) -> list[Any]:
     """Base readiness before any kind/environment/lane filter (415 finding 5):
     shared with studio_admission so a job awaiting its image build is never
-    charged against a lane it cannot actually claim yet. `deployment` limits it
-    to one stack's rows; None is every stack's."""
+    charged against a lane it cannot actually claim yet."""
     conditions = [
         JobSubmission.status == RunStatus.PENDING,
         JobSubmission.available_at <= now,

@@ -160,3 +160,16 @@ async def test_a_referenced_digest_a_lane_bucket_holds_is_present_not_lost(
 
     assert tree not in report.lost
     assert not await target.exists(tree)
+
+
+async def test_a_dry_run_reports_corrupt_bytes_a_real_sync_would_refuse(
+    session, tmp_path: Path
+) -> None:
+    source = LocalFileStorage(tmp_path / "legacy")
+    target = LocalFileStorage(tmp_path / "bucket")
+    digest = (await source.put_bytes(b"original")).digest
+    Path((await source.url_for(digest)).removeprefix("file://")).write_bytes(b"rot")
+
+    report = await sync_storage(session, source, target, dry_run=True)
+
+    assert (report.corrupt, report.copied) == ([digest], [])

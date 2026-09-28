@@ -940,6 +940,10 @@ class JobService:
                     )
                 )
             )
+            # Deliberately every deployment's rows: stacks sharing a database share
+            # one Batch estate, and `reconcile` deletes jobs, hosts and secrets no
+            # known row names, so a deployment-scoped set would let one stack reap
+            # the other's live VMs.
             known = list(
                 await session.scalars(
                     sa.select(JobSubmission.job_id).where(

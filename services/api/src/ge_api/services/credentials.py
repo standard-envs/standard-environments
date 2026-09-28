@@ -1507,11 +1507,8 @@ async def collect_orphaned_secrets(
     keep: Collection[str] = (),
     dry_run: bool = False,
 ) -> list[str]:
-    """Sweep outside the serialized durable-reference registry; `keep` names
-    refs settings hold (the platform worker key), which no column does.
-
-    Returns opaque refs; dry-run reports without deleting.
-    """
+    """Sweep outside the durable-reference registry, sparing `keep` (refs only settings
+    hold, like the platform worker key); dry-run reports without deleting."""
     await lock_secret_registry(session)
     referenced = await _referenced_secret_refs(session) | set(keep)
     orphaned = sorted([ref async for ref in store.iter_refs() if ref not in referenced])

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T15:58:21.786857+00:00",
+    "extracted_at": "2026-09-28T16:09:33.631023+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -527,8 +527,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fcc67373267f5d8044a7acb1c46923d39b70107b5c98518118c62d39cb4407d8",
-        "word_count": 680,
+        "sha256": "150e9764f6f35e94f29e396f2fadb1d83fc09cbcf5244e21a4cac56af716b8de",
+        "word_count": 693,
         "verified_count": 1
       }
     },
@@ -898,8 +898,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5f7da50c02281d3a3aee600fa325798c436f20e7f68bfe04ee006b8c18758cf8",
-        "word_count": 1057,
+        "sha256": "6b04d58bc00eaeeec8c284c866494178d6c1167f8608c7ab99247c8c60fd0459",
+        "word_count": 1092,
         "verified_count": 1
       }
     },
@@ -12403,7 +12403,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 108,
+        "line_number": 109,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },
@@ -15452,7 +15452,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 160,
+        "line_number": 163,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -15466,7 +15466,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 160,
+        "line_number": 163,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15480,7 +15480,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 178,
+        "line_number": 181,
         "raw_target": "run-submission.md"
       }
     },
@@ -15494,7 +15494,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 178,
+        "line_number": 181,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -15508,7 +15508,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 178,
+        "line_number": 181,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
