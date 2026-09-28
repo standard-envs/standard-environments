@@ -4,6 +4,7 @@ concurrent trials for a subscription-routed run, in `studio_admission`'s shape."
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -15,7 +16,7 @@ from ge_api.db.tables import JobSubmission
 from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import RunStatus
-from ge_worker.store import claim_readiness_conditions
+from ge_worker.store import claim_readiness_conditions, job_id_filter
 from ge_worker.studio_admission import StudioTickAdmission, _trial_count
 
 __all__ = [
@@ -81,6 +82,7 @@ async def run_group_concurrency_for_tick(
     runner_cap: int | None = None,
     studio: StudioTickAdmission | None = None,
     deployment: str | None = None,
+    candidate_job_ids: Collection[UUID] | None = None,
 ) -> RunGroupConcurrencyAdmission:
     """Oldest-first admission of one `deployment`'s rows, charged per group; jobs
     `studio` blocks hold no group budget, and reservations respect `runner_cap`."""
@@ -101,6 +103,11 @@ async def run_group_concurrency_for_tick(
             .where(
                 *claim_readiness_conditions(datetime.now(UTC), deployment),
                 RunGroup.max_concurrency.is_not(None),
+                *(
+                    [job_id_filter(candidate_job_ids)]
+                    if candidate_job_ids is not None
+                    else []
+                ),
             )
             .order_by(
                 JobSubmission.available_at,
