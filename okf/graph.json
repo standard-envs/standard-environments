@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T19:12:52.465875+00:00",
+    "extracted_at": "2026-09-28T20:42:29.225867+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -164,7 +164,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fecd45455a2c906b3ccc2da1d28ac84d3c4458aad3b9b5245973cb105206fec",
+        "sha256": "8e58fcfdb25e729b6a4aa4e9834ec3f9db4e064706692461659c6e364642b467",
         "word_count": 389,
         "verified_count": 1
       }
@@ -304,7 +304,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f0891deb2052650d0053aa91f93efa6c111a751de0a5342d3055cd3446c75d2d",
+        "sha256": "54f1cc0ca25fea2117a92cfd3e59876f2a6099680cafa281893f83fc9aa705ec",
         "word_count": 1184,
         "verified_count": 1
       }
@@ -584,7 +584,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d5a41508bf06671defa148c3a50f58826b4d977a81aa44877d37a0b5e8315a5d",
+        "sha256": "7f618f41bb57eefe72e922c3787de6eab0862dd2538e981fb070e134667ee82a",
         "word_count": 8732,
         "verified_count": 1,
         "generated": {
@@ -782,7 +782,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b7af9581381434ec7f5c6dd7a43221058c6601ca166bc03d94287690fe4b9440",
+        "sha256": "808e0fbec50c94cbf4780a50064ef4503613c7f0744b820e6ecbb5a448ba09de",
         "word_count": 6718,
         "verified_count": 1
       }
@@ -807,8 +807,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d68f0f27d0e3c5f9df1907a18100606d1b5dcb0e6dd74cad18a54447d8dd19fd",
-        "word_count": 8582,
+        "sha256": "90a1275100505637d27b2a3bf0f7e83c8719477e9a1dab57dcdb440a6ad1ab08",
+        "word_count": 8768,
         "verified_count": 1
       }
     },
@@ -926,8 +926,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "541575aca5d14a059a5fae6822c8e275a9b394f92d29aab7638fbb17417b1388",
-        "word_count": 3828,
+        "sha256": "c44e58b3b2024a91b62037fa7f248a409ede8e0121247e5b3cbbb1af87d7aadf",
+        "word_count": 3878,
         "verified_count": 1
       }
     },
@@ -1783,8 +1783,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e5f258ea76da3f12facf78dee79ff105e38545e3b42a244eacba60959091dc22",
-        "word_count": 4268,
+        "sha256": "aeae8a8aac03b8fe8f080f15a2f0123713a9be201669e845ee7438c0ce021030",
+        "word_count": 4641,
         "verified_count": 1
       }
     },
@@ -19870,7 +19870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 370,
+        "line_number": 402,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -19884,7 +19884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 433,
+        "line_number": 465,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
