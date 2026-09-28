@@ -3602,7 +3602,7 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_storage_sync(args: argparse.Namespace) -> int:
-    """Exits 1 while any digest is corrupt or lost, so a clean run is the proof."""
+    """Exits 1 while a digest is corrupt, lost or mismatched; clean is the proof."""
     if not args.from_root.is_dir():
         print(f"error: {args.from_root} is not a directory", file=sys.stderr)
         return 2
@@ -3633,12 +3633,16 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
     print(
         f"storage sync: scanned={report.scanned} present={report.present} "
         f"{verb}={len(report.copied)} corrupt={len(report.corrupt)} "
-        f"lost={len(report.lost)}"
+        f"lost={len(report.lost)} mismatched={len(report.mismatched)}"
     )
-    for label, digests in (("corrupt", report.corrupt), ("lost", report.lost)):
+    for label, digests in (
+        ("corrupt", report.corrupt),
+        ("lost", report.lost),
+        ("mismatched", report.mismatched),
+    ):
         for digest in digests:
             print(f"  {label} {digest}")
-    return 1 if report.corrupt or report.lost else 0
+    return 1 if report.corrupt or report.lost or report.mismatched else 0
 
 
 async def _run_retag_deployment(args: argparse.Namespace) -> int:

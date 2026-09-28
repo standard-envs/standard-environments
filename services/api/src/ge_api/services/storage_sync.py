@@ -25,6 +25,8 @@ class StorageSyncReport:
     corrupt: list[str] = field(default_factory=list)
     #: Referenced digests neither store holds (`referenced_only` only).
     lost: list[str] = field(default_factory=list)
+    #: The target holds the digest at a different size than the source: truncated.
+    mismatched: list[str] = field(default_factory=list)
 
 
 async def _copy(
@@ -87,7 +89,13 @@ async def sync_storage(
     report = StorageSyncReport(scanned=len(digests))
     for digest in digests:
         if await target.exists(digest):
-            report.present += 1
+            # A size check is metadata only; re-hashing the bucket would re-download it.
+            if await source.exists(digest) and (
+                await source.stat(digest) != await target.stat(digest)
+            ):
+                report.mismatched.append(digest)
+            else:
+                report.present += 1
         elif not await source.exists(digest):
             if await _held_by_any(elsewhere, digest):
                 report.present += 1

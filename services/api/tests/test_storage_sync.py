@@ -173,3 +173,18 @@ async def test_a_dry_run_reports_corrupt_bytes_a_real_sync_would_refuse(
     report = await sync_storage(session, source, target, dry_run=True)
 
     assert (report.corrupt, report.copied) == ([digest], [])
+
+
+async def test_a_truncated_target_object_is_mismatched_not_present(
+    session, tmp_path: Path
+) -> None:
+    """A clean run retires the source, so a damaged target copy must not pass."""
+    source = LocalFileStorage(tmp_path / "legacy")
+    target = LocalFileStorage(tmp_path / "bucket")
+    digest = (await source.put_bytes(b"the whole object")).digest
+    await target.put_bytes(b"the whole object")
+    Path((await target.url_for(digest)).removeprefix("file://")).write_bytes(b"the")
+
+    report = await sync_storage(session, source, target)
+
+    assert (report.mismatched, report.present) == ([digest], 0)
