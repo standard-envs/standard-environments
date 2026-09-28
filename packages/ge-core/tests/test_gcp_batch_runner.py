@@ -3629,6 +3629,25 @@ async def test_a_group_move_during_the_probe_releases_the_hold_and_follows(
     assert ("ended", 0, 0, "superseded", None) in obs.events
 
 
+async def test_a_hold_in_hand_is_kept_when_the_group_moves_backward(
+    tmp_path: Path,
+) -> None:
+    """A backward re-rank during the probe must not release capacity already held;
+    only a forward move or a reshape supersedes a hold (review, P2)."""
+    h = _two_regions(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-central1-a", "e2-standard-4")}
+    )
+    obs = RecordingObserver()
+    obs.current_answer = 0  # the group re-ranked back behind this sibling
+    handle = await h.launch(h.spec(placement_candidate_index=1), observer=obs)
+    agent = _typed(handle).agent
+    assert (agent.candidate_index, agent.zone) == (1, "us-central1-a")
+    [request] = h.batch.requests
+    assert request.region == "us-central1" and request.reservation == agent.reservation
+    assert h.reservations.released == []  # type: ignore[attr-defined]
+    assert not any(e[3:4] == ("superseded",) for e in obs.events if e[0] == "ended")
+
+
 async def test_a_queued_job_follows_a_group_that_moved_after_its_create(
     tmp_path: Path,
 ) -> None:
@@ -5300,6 +5319,35 @@ async def test_one_pass_then_the_runner_follows_a_backward_rerank(
     [request] = h.batch.requests
     assert (request.region, request.zone) == ("us-east1", "us-east1-b")
     assert handle.status is RunStatus.RUNNING
+
+
+async def test_a_follow_to_a_candidate_that_gained_room_mid_poll_relists_it(
+    tmp_path: Path,
+) -> None:
+    """us-east1 had no n2 room when the poll listed positions; the re-rank that sends
+    the group back there must re-list it rather than refuse the job (review, P2)."""
+    h = _production_three(tmp_path, {("us-east1-b", N2)})
+    capacity = h.capacity
+    assert capacity is not None
+    reads = {"us-east1": 0}
+    quotas = capacity.region_quotas
+
+    async def region_quotas(region: str) -> dict[str, tuple[float, float]]:
+        answer = await quotas(region)
+        if region == "us-east1":
+            reads[region] += 1
+            if reads[region] == 1:
+                answer["N2_CPUS"] = (0.0, 0.0)
+        return answer
+
+    capacity.region_quotas = region_quotas  # type: ignore[method-assign]
+    obs = RecordingObserver()
+    obs.answer = SettledPlacement(0, N2)
+    handle = await h.launch(
+        h.spec(placement_candidate_index=2, machine_type=N2), observer=obs
+    )
+    assert _inserts(h)[-1] == ("us-east1-b", N2)
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
 
 
 async def test_stockout_and_held_reports_carry_zone_and_machine_type(

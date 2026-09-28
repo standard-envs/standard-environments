@@ -39,7 +39,9 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.job_env import build_job_env
-from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
+from ge_api.services.zone_stockouts import (
+    recent_zone_stockouts as recent_zone_stockouts,
+)
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -777,20 +779,3 @@ async def clear_zone_stockout(
             GcpZoneStockout.zone == zone, GcpZoneStockout.machine_type == machine_type
         )
     )
-
-
-async def recent_zone_stockouts(
-    session: AsyncSession,
-) -> dict[tuple[str, str], datetime]:
-    """Marks younger than the TTL: `(zone, machine_type) -> observed_at`."""
-    rows = await session.execute(
-        sa.select(
-            GcpZoneStockout.zone,
-            GcpZoneStockout.machine_type,
-            GcpZoneStockout.observed_at,
-        ).where(
-            GcpZoneStockout.observed_at
-            > sa.func.now() - timedelta(seconds=STOCKOUT_TTL_SECONDS)
-        )
-    )
-    return {(zone, shape): at for zone, shape, at in rows}

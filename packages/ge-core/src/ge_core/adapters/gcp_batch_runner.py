@@ -1507,16 +1507,18 @@ class GcpBatchRunner:
         *,
         reserving: bool,
     ) -> tuple[list[_Position], list[_Position]]:
-        """The settled candidate's untried positions, re-listing them when the group
-        sized a shape this phase's own order lacks (fsSK0)."""
-        if settled.machine_type and not any(
-            p.machine_type == settled.machine_type for p in positions
+        """The settled candidate's untried positions, re-listed when this poll's list
+        lacks that candidate and shape: it may have gained room since (fsSK0)."""
+        if not any(
+            p.candidate_index == settled.candidate_index
+            and settled.machine_type in (None, p.machine_type)
+            for p in positions
         ):
             positions = await self._positions(
                 clients,
                 typed,
                 reserving=reserving,
-                also=frozenset({settled.machine_type}),
+                also=frozenset({settled.machine_type} if settled.machine_type else ()),
             )
         return positions, [
             p for p in _from_settled(positions, settled) if p not in tried

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T20:42:29.225867+00:00",
+    "extracted_at": "2026-09-28T21:11:48.744302+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -1778,13 +1778,13 @@
       ],
       "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-25T20:00:00Z",
+      "timestamp": "2026-09-28T21:11:47Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aeae8a8aac03b8fe8f080f15a2f0123713a9be201669e845ee7438c0ce021030",
-        "word_count": 4641,
+        "sha256": "4f779e8e6af60e92ed6699e1cdc02bef7ceb0bd8cf9227871146e2e8239c1acb",
+        "word_count": 4640,
         "verified_count": 1
       }
     },

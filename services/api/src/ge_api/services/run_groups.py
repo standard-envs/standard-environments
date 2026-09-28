@@ -9,7 +9,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, TypeIs, cast
 from uuid import UUID, uuid4
@@ -24,7 +24,6 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     EnvironmentImage,
-    GcpZoneStockout,
     Job,
     JobSubmission,
     RunGroup,
@@ -70,6 +69,7 @@ from ge_api.services.sandbox_stage import (
     run_group_phase_stage,
 )
 from ge_api.services.visibility import visible_to
+from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
     BenchmarkIdentity,
@@ -81,7 +81,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
-from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
+from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
@@ -1814,23 +1814,12 @@ async def _stockouts_by_group(
     the API has no placement settings, so it never judges the region full."""
     if not decided:
         return {}
-    marks = (
-        await session.execute(
-            sa.select(
-                GcpZoneStockout.zone,
-                GcpZoneStockout.machine_type,
-                GcpZoneStockout.observed_at,
-            ).where(
-                GcpZoneStockout.observed_at
-                > sa.func.now() - timedelta(seconds=STOCKOUT_TTL_SECONDS)
-            )
-        )
-    ).all()
+    marks = await recent_zone_stockouts(session)
     out: dict[UUID, RunGroupStockoutRead] = {}
     for group_id, (region, machine_type) in decided.items():
         found = [
             (zone, at)
-            for zone, shape, at in marks
+            for (zone, shape), at in marks.items()
             if shape == machine_type and zone.startswith(f"{region}-")
         ]
         if machine_type is not None and found:
