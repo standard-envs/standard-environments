@@ -31,3 +31,19 @@ it("shows the sandbox stage the runs list shows, not only the status", () => {
   expect(screen.getByText("acquiring_capacity")).toBeInTheDocument();
   expect(screen.queryByText("running")).not.toBeInTheDocument();
 });
+
+it("keeps the runs list's status tone for a job with no stage", () => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ExactRunPending
+        jobId={JOB.id}
+        job={{ ...JOB, status: "failed", stage: null }}
+        loading={false}
+        error={null}
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText("failed")).toHaveClass("text-err");
+});
