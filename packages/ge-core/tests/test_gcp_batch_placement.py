@@ -6,6 +6,7 @@ one, with declared order only as the tie-break.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -26,6 +27,7 @@ from ge_core.gcp_batch.placement import (
     binding_metric,
     eligible_candidates,
     global_pacing_holds,
+    group_eligible_candidates,
     machine_vcpus,
     offered_anywhere,
     quota_metric_for,
@@ -1298,3 +1300,151 @@ async def test_a_launch_sized_boot_disk_bounds_the_fit_instead_of_the_default():
         s, cap, machine_type="e2-standard-4", vm_count=12, boot_disk_gb=100
     )
     assert five[0].available_vm_count == 5
+
+
+# --- stock-out marks (2026-09-28): evidence the ranker reads beside quota ----
+
+#: When us-central1's first `ZONE_RESOURCE_POOL_EXHAUSTED` insert landed.
+STOCKOUT_AT = datetime(2026, 9, 28, 18, 38, 50, tzinfo=UTC)
+N2, C2D = "n2-standard-4", "c2d-standard-4"
+STOCK_REGIONS = {"us-east1": "bc", "us-east4": "ab", "us-central1": "ab"}
+
+
+def _stock_settings(*shapes: str) -> GcpBatchSettings:
+    """Three regions of production's placement shape, two zones each."""
+    return _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-{z}" for z in zones],
+                subnetwork=f"{SUBNET}-{region}",
+                machine_types=list(shapes),
+            )
+            for region, zones in STOCK_REGIONS.items()
+        ]
+    )
+
+
+def _stock_capacity(
+    fewer: dict[tuple[str, str], float] | None = None,
+) -> FakeCapacity:
+    """100 vCPUs of N2 and C2D in every region, except the rows in `fewer`."""
+    quotas = _quotas(*STOCK_REGIONS)
+    for region in STOCK_REGIONS:
+        for metric in ("N2_CPUS", "C2D_CPUS"):
+            quotas[(region, metric)] = (100.0, 0.0)
+    for key, limit in (fewer or {}).items():
+        quotas[key] = (limit, 0.0)
+    offered = {
+        f"{region}-{z}": {N2, C2D}
+        for region, zones in STOCK_REGIONS.items()
+        for z in zones
+    }
+    return FakeCapacity(quotas, offered)
+
+
+def _marked(
+    zones: list[str], shape: str, at: datetime = STOCKOUT_AT
+) -> dict[tuple[str, str], datetime]:
+    """The `(zone, machine_type) -> observed_at` shape `recent_zone_stockouts` reads."""
+    return {(zone, shape): at for zone in zones}
+
+
+async def test_a_stocked_out_candidate_ranks_after_an_unmarked_one_with_less_room():
+    s = _stock_settings(N2)
+    cap = _stock_capacity({("us-east1", "N2_CPUS"): 8.0, ("us-east4", "N2_CPUS"): 8.0})
+    marks = _marked(["us-central1-a", "us-central1-b"], N2)
+    ranked = await group_eligible_candidates(
+        s, cap, requested_machine_type=None, vm_count=6, stockouts=marks
+    )
+    assert [(e.region, e.available_vm_count) for e in ranked] == [
+        ("us-east1", 2),
+        ("us-east4", 2),
+        ("us-central1", 6),
+    ]
+    assert [e.stocked_out_at for e in ranked] == [None, None, STOCKOUT_AT]
+
+
+async def test_stocked_out_candidates_stay_eligible_oldest_mark_first():
+    s = _stock_settings(N2)
+    cap = _stock_capacity({("us-east1", "N2_CPUS"): 8.0})
+    minute = timedelta(minutes=1)
+    marks = {
+        **_marked(["us-east1-b", "us-east1-c"], N2, STOCKOUT_AT + 2 * minute),
+        **_marked(["us-east4-a", "us-east4-b"], N2, STOCKOUT_AT + minute),
+        ("us-central1-a", N2): STOCKOUT_AT + 3 * minute,
+        ("us-central1-b", N2): STOCKOUT_AT,  # the candidate's oldest mark
+    }
+    ranked = await group_eligible_candidates(
+        s, cap, requested_machine_type=None, vm_count=6, stockouts=marks
+    )
+    assert [(e.region, e.stocked_out_at) for e in ranked] == [
+        ("us-central1", STOCKOUT_AT),
+        ("us-east4", STOCKOUT_AT + minute),
+        ("us-east1", STOCKOUT_AT + 2 * minute),
+    ]
+
+
+async def test_a_candidate_prefers_its_unmarked_shape_over_a_marked_one():
+    s = _stock_settings(N2, C2D)
+    cap = _stock_capacity({("us-central1", "C2D_CPUS"): 8.0})
+    marks = _marked(["us-central1-a", "us-central1-b"], N2)
+    ranked = await group_eligible_candidates(
+        s, cap, requested_machine_type=N2, vm_count=6, stockouts=marks
+    )
+    central = next(e for e in ranked if e.region == "us-central1")
+    # n2 fits all six and c2d only two, yet only c2d has not stocked out there.
+    assert (central.machine_type, central.available_vm_count) == (C2D, 2)
+    assert central.stocked_out_at is None
+
+
+async def test_marked_zones_move_behind_unmarked_zones_within_a_candidate():
+    zones = ["us-central1-a", "us-central1-b", "us-central1-c"]
+    s = _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-central1",
+                zones=zones,
+                subnetwork=f"{SUBNET}-us-central1",
+                machine_types=[N2],
+            )
+        ]
+    )
+    cap = FakeCapacity(
+        {**_quotas("us-central1"), ("us-central1", "N2_CPUS"): (100.0, 0.0)},
+        {z: {N2} for z in zones},
+    )
+    marks = {
+        ("us-central1-a", N2): STOCKOUT_AT + timedelta(minutes=1),
+        ("us-central1-b", N2): STOCKOUT_AT,
+    }
+    [central] = await group_eligible_candidates(
+        s, cap, requested_machine_type=None, vm_count=1, stockouts=marks
+    )
+    assert central.zones == ["us-central1-c", "us-central1-b", "us-central1-a"]
+    assert central.stocked_out_at is None
+
+
+async def test_one_unmarked_zone_keeps_a_candidate_unmarked():
+    s = _stock_settings(N2)
+    cap = _stock_capacity({("us-east1", "N2_CPUS"): 8.0, ("us-east4", "N2_CPUS"): 8.0})
+    marks = _marked(["us-central1-a"], N2)  # us-central1-b has not stocked out
+    ranked = await group_eligible_candidates(
+        s, cap, requested_machine_type=None, vm_count=6, stockouts=marks
+    )
+    assert [e.region for e in ranked] == ["us-central1", "us-east1", "us-east4"]
+    assert ranked[0].stocked_out_at is None
+    assert ranked[0].zones == ["us-central1-b", "us-central1-a"]
+
+
+async def test_no_marks_keeps_the_183_order():
+    s = _stock_settings(N2, C2D)
+    cap = _stock_capacity({("us-east1", "N2_CPUS"): 8.0, ("us-east1", "C2D_CPUS"): 4.0})
+    ranked = await group_eligible_candidates(
+        s, cap, requested_machine_type=None, vm_count=6
+    )
+    assert [(e.index, e.machine_type, e.available_vm_count) for e in ranked] == [
+        (1, N2, 6),
+        (2, N2, 6),
+        (0, N2, 2),
+    ]
