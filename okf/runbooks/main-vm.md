@@ -1,0 +1,185 @@
+---
+type: runbook
+title: "Runbook: Main VM"
+description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release by metadata, and cut production over from the laptop."
+resource: "infra/control-plane/dev/main_vm.tf"
+status: draft
+timestamp: "2026-09-28T18:30:00Z"
+tags: [hosting, operations, gcp, temporal, cloudflare]
+verified:
+  by: "claude/main-vm-2-infra"
+  at: "2026-09-28T18:30:00Z"
+  details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases applied from instance metadata."
+  method: "Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
+  status: pass
+sources:
+  - resource: "scripts/build_hosted_image.py"
+  - resource: "images/control-plane/Dockerfile"
+  - resource: "images/web/Dockerfile"
+  - resource: "infra/main-vm/compose.yaml"
+  - resource: "infra/main-vm/env.example"
+  - resource: "infra/main-vm/startup.sh"
+  - resource: "infra/main-vm/ge-release.sh"
+  - resource: "infra/main-vm/set-release.sh"
+  - resource: "infra/temporal/tls.sh"
+  - resource: "infra/control-plane/dev/main_vm.tf"
+  - resource: "infra/control-plane/dev/deployer.tf"
+  - resource: "infra/control-plane/dev/network_app.tf"
+  - resource: "infra/control-plane/dev/tests/main_vm.tftest.hcl"
+  - resource: "services/api/src/ge_api/routers/people.py"
+related:
+  - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  - "okf/runbooks/temporal-server.md"
+  - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/runbooks/workos-identity-lifecycle.md"
+  - "okf/architectures/gcp-control-plane.md"
+  - "okf/architectures/temporal-orchestration.md"
+covers:
+  - "infra/main-vm/**"
+  - "infra/control-plane/dev/main_vm.tf"
+  - "infra/control-plane/dev/deployer.tf"
+  - "infra/control-plane/dev/network_app.tf"
+  - "infra/control-plane/dev/tests/main_vm.tftest.hcl"
+  # The paths this runbook replaced, so their removal is governed here.
+  - "infra/hosted-vm/**"
+  - "infra/control-plane/dev/hosted_vm.tf"
+  - "infra/control-plane/dev/tests/hosted_vm.tftest.hcl"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Runbook: Main VM
+
+Production is one e2-standard-2 VM, `ge-dev-main`, on the `ge-dev-app` VPC with
+no external IP. Compose runs the API, web, one worker, the WorkOS identity sync
+and the Cloud SQL Auth Proxy from the two images built on beast. The worker
+reaches the Temporal server over VPC peering. A Cloudflare tunnel on the host is
+the only way in from the internet, and SSH goes through IAP with OS Login.
+Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
+
+## What runs where
+
+| Piece | Where |
+|---|---|
+| `startup.sh` | every boot: Docker, jq and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, `/etc/ge/*.env` and the Temporal pairs from Secret Manager, then `ge-release.service` |
+| `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that long-polls the `ge-release` metadata key and applies each change |
+| `compose.yaml` | written to `/opt/ge/compose.yaml` from the `ge-compose` metadata key at every release |
+| Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
+| Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
+
+Terraform delivers the three files as instance metadata, so a changed
+`startup.sh` takes effect at the next boot (or `sudo google_metadata_script_runner startup`),
+and a changed compose file at the next release.
+
+## 1. Apply the VM
+
+Set `main_vm_enabled = true` in `infra/control-plane/dev/dev.auto.tfvars`, run
+`mise run control-plane:tf:plan`, review it, and apply the saved plan. The plan adds
+the instance, its scratch disk, the empty secrets and the grants below, the deployer
+account and its workload identity pool, and a Cloud SQL connections alert at 300. The
+first boot stops at the first secret with no version; step 3 reruns it.
+
+## 2. Fill the secrets
+
+Each process presents its own Temporal certificate (see [the Temporal server runbook](temporal-server.md)).
+From any checkout with access to the CA:
+
+```
+PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls \
+  infra/temporal/tls.sh client-secret main-api
+PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls \
+  infra/temporal/tls.sh client-secret main-worker
+```
+
+The key exists only in the script's mode-0700 temp dir before it is added as a
+secret version. Rotation is the same command, then a VM restart; replacing the CA
+re-mints every client.
+
+- `ge-main-control-plane-env` and `ge-main-web-env`: whole env files, with the names in
+  `infra/main-vm/env.example`. The Temporal endpoint, Cloud SQL instance and image
+  digests are not in them; the release watcher takes those from instance metadata.
+- `ge-main-cloudflared-token`: the tunnel token from the Cloudflare dashboard. The
+  tunnel's public hostname routes to `http://127.0.0.1:3000`; that route lives in
+  Cloudflare, not on the VM. Until the secret has a version, the boot script logs
+  that the tunnel stays down and starts everything else.
+
+## 3. Rerun the boot script
+
+```
+gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap \
+  --command 'sudo google_metadata_script_runner startup'
+```
+
+It ends by starting `ge-release.service`, which waits for the first release.
+
+## 4. Release
+
+A release is the Deploy payload `{commit, control_plane, web, alembic_head}`, with
+both images named by digest in this project's registry. Build on beast:
+
+```
+DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py control-plane
+DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py web
+```
+
+Then set it by hand (the Deploy workflow calls the same script):
+
+```
+GE_RELEASE='{"commit":"<sha>","control_plane":"<ref@sha256>","web":"<ref@sha256>","alembic_head":"<rev>"}' \
+  mise run main-vm:release
+```
+
+`set-release.sh` writes the metadata key and waits until the guest attribute
+`ge/release-sum` names this value, then prints `ge/release`:
+
+- `<commit> healthy`: both `/health` endpoints answered within 120 s.
+- `<commit> failed:<service>`: `pull`, `up`, `metadata`, or the service whose health
+  check failed. `/opt/ge/deploy.env.previous` holds the release before it.
+- `<commit> refused:<reason>`: the payload named a tag, a foreign registry, or no commit sha; nothing ran.
+
+`GE_RELEASE=none` stops the stack (`compose down`) and reports `none stopped`.
+
+## 5. Cut over from the laptop
+
+1. Count non-terminal `job_submissions` by lane. Docker jobs finish or are cancelled on
+   the laptop; gcpbatch jobs keep running and the VM worker adopts them.
+2. Stop the laptop's API, worker and orchestrator, and confirm with the Temporal CLI that
+   no poller remains on the laptop deployment's control queue.
+3. `ge-ingest credentials migrate-store --from file --to kms`, then point
+   `GE_GCPBATCH__WORKER_CREDENTIAL_REF` in `ge-main-control-plane-env` at the `kms:` ref.
+4. `ge-ingest storage-sync --from-root <the laptop's local store root> --referenced-only`
+   until it exits 0: nothing referenced is missing, corrupt or mismatched.
+5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's rows to the VM's
+   deployment (`--dry-run` counts them first).
+6. Release. The VM worker takes the control lease for `prod`, ensures its Schedules and
+   starts its dispatcher.
+7. Bind the owner's WorkOS subject to `dev-admin` with the owner-mapping script
+   ([identity lifecycle](workos-identity-lifecycle.md)); never by email.
+
+**Rollback.** Before step 6, restart the laptop services. From step 6 on: release `none`,
+run `migrate-store --from kms --to file` (the file vault was never modified), restore the
+credential ref, and restart the laptop from the `.env` saved at step 2.
+
+## 6. Logs and access
+
+- Logs: Cloud Logging, `resource.type="gce_instance"`, filtered on the container's
+  `com.docker.compose.service` label, which the `gcplogs` driver copies into each entry.
+- Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
+- Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
+
+## 7. Acceptance
+
+- A visitor at `/` lands on Benchmarks, sees the leaderboard and completed runs, and every
+  other link goes to the sign-in page.
+- The owner invites a friend's email from Settings → People; the friend signs in with a
+  code, Google or GitHub and arrives as a contributor.
+- A gcpbatch trial launched from the hosted UI is graded; the docker lane shows the
+  allowlist reason.
+- Cloud Logging shows entries labelled `api`, `web`, `worker` and `identity-sync`.
+
+## What the main VM does not run
+
+The VM has no docker worker, so task and draft gates and draft image builds answer 409
+there; run them on a local stack. Dataset pipelines and image builds run on beast's
+orchestrator.

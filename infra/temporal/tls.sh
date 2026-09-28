@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # mTLS for the hosted Temporal frontend: `init` puts the CA and server certificate in Secret
-# Manager once; `client <name> <dir>` mints one process's client certificate into <dir>.
+# Manager once; `client <name> <dir>` mints one process's client certificate into <dir>;
+# `client-secret <name>` mints it into <prefix>-client-<name>-{cert,key} for a deployed host.
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT (the GCP project id)}"
@@ -76,8 +77,18 @@ GE_TEMPORAL__TLS_KEY_FILE=${dir}/${name}-key.pem
 GE_TEMPORAL__TLS_SERVER_NAME=${SERVER_NAME}
 ENV
     ;;
+  client-secret)
+    name="${2:?usage: tls.sh client-secret <name>}"
+    get "${p}-ca-cert" "${work}/ca.pem"
+    get "${p}-ca-key" "${work}/ca-key.pem"
+    # The key exists only in the mode-0700 work dir the trap removes.
+    mint "${name}" "${work}/${name}" "${leaf}extendedKeyUsage=clientAuth\n"
+    put "${p}-client-${name}-key" "${work}/${name}-key.pem"
+    put "${p}-client-${name}-cert" "${work}/${name}.pem"
+    echo "tls: client certificate for ${name} in ${p}-client-${name}-{cert,key}"
+    ;;
   *)
-    echo "usage: tls.sh init | tls.sh client <name> <dir>" >&2
+    echo "usage: tls.sh init | tls.sh client <name> <dir> | tls.sh client-secret <name>" >&2
     exit 2
     ;;
 esac

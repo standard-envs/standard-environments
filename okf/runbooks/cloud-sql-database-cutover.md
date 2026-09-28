@@ -288,7 +288,7 @@ Confirm both restored settings before restarting a source writer.
 
 ## 5. Switch to the runtime identity
 
-The hosted dev VM runs as this runtime account and reaches the database through its own Cloud SQL Auth Proxy socket ([hosted dev VM](hosted-dev-vm.md)).
+The main VM runs as this runtime account and reaches the database through its own Cloud SQL Auth Proxy socket ([main VM](main-vm.md)).
 
 Stop the migrator proxy. Authenticate as the runtime service account and start
 a new proxy session. Generate only the runtime environment and use its

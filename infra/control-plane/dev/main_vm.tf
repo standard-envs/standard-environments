@@ -158,11 +158,14 @@ resource "google_compute_instance" "main_vm" {
     enable-oslogin          = "TRUE"
     block-project-ssh-keys  = "TRUE"
     enable-guest-attributes = "TRUE"
-    ge-hostname             = var.main_vm_hostname
     ge-registry-host        = local.main_vm_registry
+    ge-cloud-sql-instance   = module.ge_database.instance_connection_name
     ge-temporal-endpoint    = "${module.temporal_server.internal_ip}:7233"
     ge-temporal-tls-prefix  = module.temporal_server.tls_secret_prefix
-    startup-script          = file("${path.module}/../../main-vm/startup.sh")
+    # ge-release rewrites /opt/ge/compose.yaml from ge-compose at every release.
+    ge-compose        = file("${path.module}/../../main-vm/compose.yaml")
+    ge-release-script = file("${path.module}/../../main-vm/ge-release.sh")
+    startup-script    = file("${path.module}/../../main-vm/startup.sh")
   }
 
   lifecycle {

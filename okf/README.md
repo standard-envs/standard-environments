@@ -121,7 +121,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
 - [Runbook: Platform Gateway on Cloud Run](runbooks/platform-gateway-cloud-run.md)
 - [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
-- [Runbook: Hosted Dev VM for Invited Friends](runbooks/hosted-dev-vm.md)
+- [Runbook: Main VM](runbooks/main-vm.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

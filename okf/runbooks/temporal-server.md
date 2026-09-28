@@ -8,15 +8,15 @@ tags:
   - temporal
   - gcp
   - cloud-sql
-timestamp: "2026-09-27T19:30:00Z"
+timestamp: "2026-09-28T18:30:00Z"
 status: stable
 sources:
   - "infra/temporal/README.md"
   - resource: "infra/control-plane/modules/temporal-server/main.tf"
 verified:
-  by: "claude/temporal-job-execution"
-  at: "2026-09-27T19:30:00Z"
-  method: "mTLS and tailnet (2026-09-27): the frontend requires a client certificate from the CA tls.sh keeps in ge-dev-temporal-tls-*; provision.sh places the server material, passes TLS to the local CLI and loads tailnet.nft so the tailnet reaches 7233 alone; verified live: a certificate-less client gets 'tls: certificate required', plaintext is dropped, a minted client describes ge-dev, the UI lists namespaces through TLS, and the tailnet sees 7233 open with 22/6933/7243/8080 closed; tls.sh and Terraform tests red then green; live e2e on 2026-09-27 from this worktree over the tailnet (ge-temporal:7233) with per-process client certificates, a disposable copy of ge-dev-pg migrated to 0a0bcd627c72 and namespace ge-e2e (both deleted after): gcpbatch job SUCCEEDED with one agent and one grader Batch job; docker job SUCCEEDED on the host queue; a job cancelled before capacity and one cancelled with its agent VM RUNNING both ended CANCELLED (agent Batch job CANCELLED, no grader); SIGKILL of the worker while the agent was SCHEDULED, then restart, ended SUCCEEDED attempts=1 with one Batch pair; all eight housekeeping Schedules ran through the server's system worker. A second docker task failed on a missing local verifier base image (environment, not the change). Earlier: PR 503 review (2026-09-27): provision.sh restarts the Cloud SQL proxy only when a file changed or the proxy is down, because temporal-server Requires= it and a restart took the server with it; verified live on ge-dev-temporal (a no-change run moved ActiveEnterTimestamp before the fix and left it unchanged after); First install step 3 now says a second run restarts nothing. Earlier: Written from the applied module (18 resources, no change to existing ones) and two provisioning runs on ge-dev-temporal: the first created both schemas and the ge-dev namespace, the second printed no changes; a tampered sha256 stopped the run with exit 3 before install; the IAP tunnel answered cluster health SERVING; ge-dev-temporal has no CONNECT on ge."
+  by: "claude/main-vm-2-infra"
+  at: "2026-09-28T18:30:00Z"
+  method: "Main VM layer 2 (2026-09-28): the frontend also admits the main VM's peered app subnet on 7233 (allowed_client_cidrs), and tls.sh client-secret mints a deployed host's pair straight into Secret Manager; read against modules/temporal-server, dev/temporal.tf, network_app.tf and infra/temporal/tls.sh; test_temporal_tls_script (client-secret red then green) and terraform test (5 runs) pass. Earlier: mTLS and tailnet (2026-09-27): the frontend requires a client certificate from the CA tls.sh keeps in ge-dev-temporal-tls-*; provision.sh places the server material, passes TLS to the local CLI and loads tailnet.nft so the tailnet reaches 7233 alone; verified live: a certificate-less client gets 'tls: certificate required', plaintext is dropped, a minted client describes ge-dev, the UI lists namespaces through TLS, and the tailnet sees 7233 open with 22/6933/7243/8080 closed; tls.sh and Terraform tests red then green; live e2e on 2026-09-27 from this worktree over the tailnet (ge-temporal:7233) with per-process client certificates, a disposable copy of ge-dev-pg migrated to 0a0bcd627c72 and namespace ge-e2e (both deleted after): gcpbatch job SUCCEEDED with one agent and one grader Batch job; docker job SUCCEEDED on the host queue; a job cancelled before capacity and one cancelled with its agent VM RUNNING both ended CANCELLED (agent Batch job CANCELLED, no grader); SIGKILL of the worker while the agent was SCHEDULED, then restart, ended SUCCEEDED attempts=1 with one Batch pair; all eight housekeeping Schedules ran through the server's system worker. A second docker task failed on a missing local verifier base image (environment, not the change). Earlier: PR 503 review (2026-09-27): provision.sh restarts the Cloud SQL proxy only when a file changed or the proxy is down, because temporal-server Requires= it and a restart took the server with it; verified live on ge-dev-temporal (a no-change run moved ActiveEnterTimestamp before the fix and left it unchanged after); First install step 3 now says a second run restarts nothing. Earlier: Written from the applied module (18 resources, no change to existing ones) and two provisioning runs on ge-dev-temporal: the first created both schemas and the ge-dev namespace, the second printed no changes; a tampered sha256 stopped the run with exit 3 before install; the IAP tunnel answered cluster health SERVING; ge-dev-temporal has no CONNECT on ge."
   status: pass
 stale_after: "2027-03-25"
 related:
@@ -40,8 +40,9 @@ services in one process, `temporal-ui` on `:8080`, and the Cloud SQL Auth Proxy
 on `127.0.0.1:5432` with `--auto-iam-authn`. History and visibility are the
 `temporal` and `temporal_visibility` databases on `ge-dev-pg`, owned by the
 `ge-dev-temporal@…iam` identity, which cannot connect to `ge`. The VM sits in its
-own VPC whose only ingress rule admits Google's IAP range on 22, 7233 and 8080,
-and `tailnet.nft` lets the tailnet reach 7233 alone. The frontend requires a
+own VPC. One ingress rule admits Google's IAP range on 22, 7233 and 8080, a second
+admits the main VM's peered app subnet (`10.123.0.0/24`) on 7233 alone
+(`allowed_client_cidrs`), and `tailnet.nft` lets the tailnet reach 7233 alone. The frontend requires a
 client certificate signed by the CA in `ge-dev-temporal-tls-ca-*`; the UI and
 the server's system worker present the server certificate, which is also a
 client certificate. `numHistoryShards` is 512 and cannot change for the life of the cluster.
@@ -82,6 +83,11 @@ and `GE_TEMPORAL__NAMESPACE=ge-dev`:
 PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls \
   infra/temporal/tls.sh client worker ~/.config/ge/temporal
 ```
+
+A deployed host reads its pair from Secret Manager instead. `tls.sh client-secret
+<name>` adds `ge-dev-temporal-tls-client-<name>-{cert,key}` versions and keeps the key
+only in its mode-0700 temp dir; the main VM's `main-api` and `main-worker` pairs are
+made this way ([main VM runbook](main-vm.md)).
 
 The `temporal` CLI takes the same files as `--tls-ca-path`, `--tls-cert-path`,
 `--tls-key-path` and `--tls-server-name ge-temporal`. Off the tailnet,

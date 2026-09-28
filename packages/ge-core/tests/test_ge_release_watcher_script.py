@@ -1,0 +1,282 @@
+"""infra/main-vm/ge-release.sh against a fake metadata server and a fake `docker`."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "ge-release.sh"
+PROJECT = "general-envs-poc-20260824"
+REGISTRY = f"us-east1-docker.pkg.dev/{PROJECT}/ge"
+DIGEST = "sha256:" + "a" * 64
+OLD_DIGEST = "sha256:" + "b" * 64
+
+# The payload the Deploy workflow records on the GitHub Deployment (KTD9).
+RELEASE = {
+    "commit": "6cacd949685b290f02712033d9abf5d8a7c77946",
+    "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+    "web": f"{REGISTRY}/web@{DIGEST}",
+    "alembic_head": "0a0bcd627c72",
+}
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "$*" >>"$FAKE_DOCKER_LOG"
+"""
+
+
+@dataclass
+class Metadata:
+    """The instance metadata the watcher reads, plus the guest attributes it writes."""
+
+    release: str | None = None
+    health: dict[str, int] = field(default_factory=lambda: {"api": 200, "web": 200})
+    reports: list[str] = field(default_factory=list)
+    sums: list[str] = field(default_factory=list)
+    attributes: dict[str, str] = field(
+        default_factory=lambda: {
+            "ge-registry-host": "us-east1-docker.pkg.dev",
+            "ge-cloud-sql-instance": f"{PROJECT}:us-east1:ge-dev-pg",
+            "ge-temporal-endpoint": "10.122.0.2:7233",
+            "ge-compose": "name: ge\n",
+        }
+    )
+
+
+def _handler(state: Metadata) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def _send(self, status: int, body: str = "", etag: str | None = None) -> None:
+            self.send_response(status)
+            if etag:
+                self.send_header("ETag", etag)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def do_GET(self) -> None:
+            path = self.path.split("?")[0]
+            if path.startswith("/health/"):
+                self._send(state.health[path.removeprefix("/health/")])
+                return
+            if self.headers.get("Metadata-Flavor") != "Google":
+                self._send(403)
+                return
+            prefix = "/computeMetadata/v1/"
+            key = path.removeprefix(prefix)
+            if key == "project/project-id":
+                self._send(200, PROJECT)
+            elif key == "instance/attributes/ge-release":
+                if state.release is None:
+                    self._send(404)
+                else:
+                    self._send(200, state.release, etag=str(abs(hash(state.release))))
+            elif key.startswith("instance/attributes/"):
+                value = state.attributes.get(key.removeprefix("instance/attributes/"))
+                self._send(404) if value is None else self._send(200, value)
+            else:
+                self._send(404)
+
+        def do_PUT(self) -> None:
+            if self.headers.get("Metadata-Flavor") != "Google":
+                self._send(403)
+                return
+            key = self.path.removeprefix(
+                "/computeMetadata/v1/instance/guest-attributes/"
+            )
+            written = {"ge/release": state.reports, "ge/release-sum": state.sums}[key]
+            written.append(
+                self.rfile.read(int(self.headers["Content-Length"])).decode()
+            )
+            self._send(200)
+
+    return Handler
+
+
+@dataclass
+class Watcher:
+    state: Metadata
+    root: Path
+    docker_log: Path
+    env: dict[str, str]
+
+    def once(self) -> None:
+        done = subprocess.run(
+            ["bash", str(SCRIPT), "--once"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert done.returncode == 0, done.stderr
+
+    def docker_calls(self) -> list[str]:
+        if not self.docker_log.exists():
+            return []
+        return self.docker_log.read_text().splitlines()
+
+    def deploy_env(self, name: str = "deploy.env") -> dict[str, str]:
+        lines = (self.root / name).read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+
+@pytest.fixture
+def watcher(tmp_path: Path) -> Iterator[Watcher]:
+    state = Metadata()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(state))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(FAKE_DOCKER)
+    (bin_dir / "docker").chmod(0o755)
+    root = tmp_path / "opt-ge"
+    docker_log = tmp_path / "docker.log"
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_DOCKER_LOG": str(docker_log),
+        "GE_METADATA_URL": f"{base}/computeMetadata/v1",
+        "GE_ROOT": str(root),
+        "GE_HEALTH_TIMEOUT_SECONDS": "1",
+        "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
+    }
+    yield Watcher(state, root, docker_log, env)
+    server.shutdown()
+
+
+def _compose(root: Path, *args: str) -> str:
+    return " ".join(
+        [
+            "compose",
+            "-f",
+            f"{root}/compose.yaml",
+            "--env-file",
+            f"{root}/deploy.env",
+            *args,
+        ]
+    )
+
+
+def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
+    watcher: Watcher,
+) -> None:
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.deploy_env() == {
+        "GE_RELEASE_COMMIT": RELEASE["commit"],
+        "GE_CONTROL_PLANE_IMAGE": RELEASE["control_plane"],
+        "GE_WEB_IMAGE": RELEASE["web"],
+        "GE_CLOUD_SQL_INSTANCE": f"{PROJECT}:us-east1:ge-dev-pg",
+        "GE_TEMPORAL_ENDPOINT": "10.122.0.2:7233",
+    }
+    assert (watcher.root / "deploy.env").stat().st_mode & 0o777 == 0o600
+    assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
+    assert watcher.docker_calls() == [
+        _compose(watcher.root, "pull"),
+        _compose(watcher.root, "up", "-d", "--remove-orphans"),
+    ]
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+@pytest.mark.parametrize(
+    ("image", "ref"),
+    [
+        ("control_plane", f"{REGISTRY}/control-plane:latest"),
+        ("web", f"us-east1-docker.pkg.dev/someone-else/ge/web@{DIGEST}"),
+        ("web", f"docker.io/library/web@{DIGEST}"),
+    ],
+)
+def test_a_tag_or_a_foreign_registry_is_refused_with_the_reason(
+    watcher: Watcher, image: str, ref: str
+) -> None:
+    watcher.state.release = json.dumps({**RELEASE, image: ref})
+
+    watcher.once()
+
+    assert watcher.docker_calls() == []
+    assert not (watcher.root / "deploy.env").exists()
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} refused:{image} is not a digest in {REGISTRY}"
+    ]
+
+
+def test_a_release_without_a_commit_sha_is_refused(watcher: Watcher) -> None:
+    watcher.state.release = json.dumps({**RELEASE, "commit": "main; rm -rf /"})
+
+    watcher.once()
+
+    assert watcher.docker_calls() == []
+    assert watcher.state.reports == ["unknown refused:commit is not a git sha"]
+
+
+def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
+    watcher: Watcher,
+) -> None:
+    old = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(old)
+    watcher.once()
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.health["web"] = 500
+
+    watcher.once()
+
+    assert watcher.state.reports == [
+        "1111111 healthy",
+        f"{RELEASE['commit']} failed:web",
+    ]
+    previous = watcher.deploy_env("deploy.env.previous")
+    assert previous["GE_CONTROL_PLANE_IMAGE"] == old["control_plane"]
+    assert previous["GE_WEB_IMAGE"] == old["web"]
+
+
+def test_none_stops_the_stack_once(watcher: Watcher) -> None:
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = "none"
+
+    watcher.once()
+    watcher.once()
+
+    downs = [call for call in watcher.docker_calls() if call.endswith(" down")]
+    assert downs == [_compose(watcher.root, "down")]
+    assert watcher.state.reports[-2:] == ["none stopped", "none stopped"]
+
+
+def test_an_unset_release_does_nothing(watcher: Watcher) -> None:
+    watcher.once()
+
+    assert watcher.docker_calls() == []
+    assert watcher.state.reports == []
+
+
+def test_each_report_names_the_value_it_answers(watcher: Watcher) -> None:
+    """set-release.sh waits on ge/release-sum, not on the report text."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = "none"
+    watcher.once()
+
+    cksum = [
+        subprocess.run(
+            ["cksum"], input=value, capture_output=True, text=True, check=True
+        ).stdout.split()[0]
+        for value in (json.dumps(RELEASE), "none")
+    ]
+    assert watcher.state.sums == cksum

@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T17:19:19.165382+00:00",
+    "extracted_at": "2026-09-28T18:07:21.125027+00:00",
     "root_path": ".",
-    "node_count": 415,
-    "edge_count": 987,
-    "density": 0.005745,
+    "node_count": 419,
+    "edge_count": 996,
+    "density": 0.005687,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -48,8 +48,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "38fb22e1706ec99fac119c00d5bcd3121b464eabfceffbecb3350c7f6f043f51",
-        "word_count": 857,
+        "sha256": "c9e257f11fc121d3863fb55aea335bde060516fe45717d9401b3c677c8b66d4a",
+        "word_count": 853,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -330,8 +330,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "14f07ea90ee1ce4accaa086e9e729bca07e3ff887d012c75c84d97ad5ea88240",
-        "word_count": 640,
+        "sha256": "28e374745c6f1fec6daeab4b9956b70f92310be92edc431e0faeb6825967e2c4",
+        "word_count": 712,
         "verified_count": 1
       }
     },
@@ -612,13 +612,13 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-28T18:30:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "318e574a8e0b11a2d8d6b2b3d683c3549cd65e84138a5667ed3f948be0ccc204",
-        "word_count": 1029,
+        "sha256": "37c33973a2cc51b6b999f67092f7124a1222d93b879208a9ecafdf66bba2ee33",
+        "word_count": 1158,
         "verified_count": 1
       }
     },
@@ -750,13 +750,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-28T18:30:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "adf100d96435f3994adbc33004067a7e20b69b7a9cf1f329a0d91207a30492fe",
-        "word_count": 3538,
+        "sha256": "8f82006d9504499d48b3bdd7e07117dbd7268a937ce1d2902c7aec3e2bdaafa9",
+        "word_count": 3557,
         "verified_count": 1
       }
     },
@@ -1562,8 +1562,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "30b8bbae09f387a1a27c168dad34a6ee622406fda988c0d7fee50fa079432aa4",
-        "word_count": 2182,
+        "sha256": "61eaf7e4a9fbb8c75b0bc1a34efa88a36a02958338b22c759a572b08cef8b0a4",
+        "word_count": 2180,
         "verified_count": 1
       }
     },
@@ -1624,32 +1624,6 @@
       }
     },
     {
-      "id": "okf/runbooks/hosted-dev-vm.md",
-      "label": "Runbook: Hosted Dev VM for Invited Friends",
-      "concept_type": "runbook",
-      "file_type": "okf_concept",
-      "domain": "runbooks",
-      "source_file": "okf/runbooks/hosted-dev-vm.md",
-      "status": "draft",
-      "tags": [
-        "hosting",
-        "workos",
-        "operations",
-        "gcp"
-      ],
-      "description": "Build the two images on beast, apply the VM, bind the owner, and cut the shared control plane over from the laptop.",
-      "resource": "infra/control-plane/dev/hosted_vm.tf",
-      "timestamp": "2026-09-27T22:00:00Z",
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "machine_confirmed",
-      "metadata": {
-        "sha256": "a3046c71a4b52e9f2e6e77346187efbceb38c1b8267217448bd8b81ab9931578",
-        "word_count": 629,
-        "verified_count": 1
-      }
-    },
-    {
       "id": "okf/runbooks/isolated-worktree-dev-stack.md",
       "label": "Runbook: Isolated Worktree Dev Stack for Real Trials",
       "concept_type": "runbook",
@@ -1679,6 +1653,33 @@
       }
     },
     {
+      "id": "okf/runbooks/main-vm.md",
+      "label": "Runbook: Main VM",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/main-vm.md",
+      "status": "draft",
+      "tags": [
+        "hosting",
+        "operations",
+        "gcp",
+        "temporal",
+        "cloudflare"
+      ],
+      "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release by metadata, and cut production over from the laptop.",
+      "resource": "infra/control-plane/dev/main_vm.tf",
+      "timestamp": "2026-09-28T18:30:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "767a0946fb4b61c4ffa0e8da1fc68e2008f26e9d7225451d9e5fe282c39ec350",
+        "word_count": 923,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/runbooks/platform-gateway-cloud-run.md",
       "label": "Runbook: Platform Gateway on Cloud Run",
       "concept_type": "runbook",
@@ -1702,8 +1703,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "33e626db9b99b8526cac9de165cfbb1f39db0c9e87b79ee723d507777c2a773b",
-        "word_count": 2240,
+        "sha256": "dec83e4c2f06426680b449f379a2f97581aa8372d253f3df5184c69a0d5c726d",
+        "word_count": 2238,
         "verified_count": 1
       }
     },
@@ -1751,13 +1752,13 @@
       ],
       "description": "Install, upgrade, reach, and recover the self-hosted Temporal server that runs every job workflow.",
       "resource": "infra/temporal/provision.sh",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-28T18:30:00Z",
       "stale_after": "2027-03-25T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fb55f7e9c6df01ea50a54bff989535fdd569a218f250fe324b8c5e2b5298090d",
-        "word_count": 560,
+        "sha256": "2ed59d71854fc8a30c683e2fdc452e65abb1608a6fb4305ed739aa97ade5e74f",
+        "word_count": 613,
         "verified_count": 1
       }
     },
@@ -2947,17 +2948,17 @@
       "metadata": {}
     },
     {
-      "id": "infra/control-plane/dev/hosted_vm.tf",
-      "label": "Hosted Vm",
+      "id": "infra/control-plane/dev/main_vm.tf",
+      "label": "Main Vm",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "infra/control-plane/dev/hosted_vm.tf",
+      "source_file": "infra/control-plane/dev/main_vm.tf",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: infra/control-plane/dev/hosted_vm.tf",
+      "description": "Referenced target: infra/control-plane/dev/main_vm.tf",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2966,17 +2967,17 @@
       "metadata": {}
     },
     {
-      "id": "infra/hosted-vm/compose.yaml",
+      "id": "infra/main-vm/compose.yaml",
       "label": "Compose",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "infra/hosted-vm/compose.yaml",
+      "source_file": "infra/main-vm/compose.yaml",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: infra/hosted-vm/compose.yaml",
+      "description": "Referenced target: infra/main-vm/compose.yaml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7678,6 +7679,25 @@
       "metadata": {}
     },
     {
+      "id": "web/next.config.ts",
+      "label": "Next.Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/next.config.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/next.config.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "scripts/build_hosted_image.py",
       "label": "Build Hosted Image",
       "concept_type": "SourceCode",
@@ -7735,36 +7755,17 @@
       "metadata": {}
     },
     {
-      "id": "infra/hosted-vm/Caddyfile",
-      "label": "Caddyfile",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/hosted-vm/Caddyfile",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/hosted-vm/Caddyfile",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/hosted-vm/env.example",
+      "id": "infra/main-vm/env.example",
       "label": "Env",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "infra/hosted-vm/env.example",
+      "source_file": "infra/main-vm/env.example",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: infra/hosted-vm/env.example",
+      "description": "Referenced target: infra/main-vm/env.example",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7773,17 +7774,17 @@
       "metadata": {}
     },
     {
-      "id": "infra/hosted-vm/startup.sh",
+      "id": "infra/main-vm/startup.sh",
       "label": "Startup",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "infra/hosted-vm/startup.sh",
+      "source_file": "infra/main-vm/startup.sh",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: infra/hosted-vm/startup.sh",
+      "description": "Referenced target: infra/main-vm/startup.sh",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7792,17 +7793,17 @@
       "metadata": {}
     },
     {
-      "id": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
-      "label": "Hosted Vm.Tftest",
+      "id": "infra/main-vm/ge-release.sh",
+      "label": "Ge Release",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
+      "source_file": "infra/main-vm/ge-release.sh",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
+      "description": "Referenced target: infra/main-vm/ge-release.sh",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7811,17 +7812,93 @@
       "metadata": {}
     },
     {
-      "id": "web/next.config.ts",
-      "label": "Next.Config",
+      "id": "infra/main-vm/set-release.sh",
+      "label": "Set Release",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "web/next.config.ts",
+      "source_file": "infra/main-vm/set-release.sh",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: web/next.config.ts",
+      "description": "Referenced target: infra/main-vm/set-release.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/temporal/tls.sh",
+      "label": "Tls",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/temporal/tls.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/temporal/tls.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/deployer.tf",
+      "label": "Deployer",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/deployer.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/deployer.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/network_app.tf",
+      "label": "Network App",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/network_app.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/network_app.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/tests/main_vm.tftest.hcl",
+      "label": "Main Vm.Tftest",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/tests/main_vm.tftest.hcl",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/tests/main_vm.tftest.hcl",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9582,16 +9659,16 @@
     },
     {
       "source": "okf/README.md",
-      "target": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/main-vm.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
       "provenance": "body:markdown_link",
       "weight": 0.6,
       "metadata": {
-        "text": "Runbook: Hosted Dev VM for Invited Friends",
+        "text": "Runbook: Main VM",
         "line_number": 124,
-        "raw_target": "runbooks/hosted-dev-vm.md"
+        "raw_target": "runbooks/main-vm.md"
       }
     },
     {
@@ -11106,26 +11183,26 @@
     },
     {
       "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
-      "target": "infra/control-plane/dev/hosted_vm.tf",
+      "target": "infra/control-plane/dev/main_vm.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": "infra/control-plane/dev/hosted_vm.tf"
+        "raw_target": "infra/control-plane/dev/main_vm.tf"
       }
     },
     {
       "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
-      "target": "infra/hosted-vm/compose.yaml",
+      "target": "infra/main-vm/compose.yaml",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": "infra/hosted-vm/compose.yaml"
+        "raw_target": "infra/main-vm/compose.yaml"
       }
     },
     {
@@ -11154,14 +11231,14 @@
     },
     {
       "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
-      "target": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/main-vm.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
       "metadata": {
-        "raw_target": "okf/runbooks/hosted-dev-vm.md"
+        "raw_target": "okf/runbooks/main-vm.md"
       }
     },
     {
@@ -11174,6 +11251,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/runbooks/main-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runbook",
+        "line_number": 82,
+        "raw_target": "../runbooks/main-vm.md"
       }
     },
     {
@@ -13299,16 +13390,16 @@
     },
     {
       "source": "okf/architectures/gcp-control-plane.md",
-      "target": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/main-vm.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
       "provenance": "body:markdown_link",
       "weight": 0.6,
       "metadata": {
-        "text": "the hosted dev VM runbook",
+        "text": "the main VM runbook",
         "line_number": 164,
-        "raw_target": "../runbooks/hosted-dev-vm.md"
+        "raw_target": "../runbooks/main-vm.md"
       }
     },
     {
@@ -14188,7 +14279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 399,
+        "line_number": 400,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -14202,7 +14293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 399,
+        "line_number": 400,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -14216,7 +14307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 438,
+        "line_number": 439,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -18772,16 +18863,16 @@
     },
     {
       "source": "okf/runbooks/cloud-sql-database-cutover.md",
-      "target": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/main-vm.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
       "provenance": "body:markdown_link",
       "weight": 0.6,
       "metadata": {
-        "text": "hosted dev VM",
+        "text": "main VM",
         "line_number": 291,
-        "raw_target": "hosted-dev-vm.md"
+        "raw_target": "main-vm.md"
       }
     },
     {
@@ -19077,200 +19168,6 @@
       }
     },
     {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "scripts/build_hosted_image.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "scripts/build_hosted_image.py"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "images/control-plane/Dockerfile",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "images/control-plane/Dockerfile"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "images/web/Dockerfile",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "images/web/Dockerfile"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/hosted-vm/compose.yaml",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/hosted-vm/compose.yaml"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/hosted-vm/Caddyfile",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/hosted-vm/Caddyfile"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/hosted-vm/env.example",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/hosted-vm/env.example"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/hosted-vm/startup.sh",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/hosted-vm/startup.sh"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/control-plane/dev/hosted_vm.tf",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/control-plane/dev/hosted_vm.tf"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "services/api/src/ge_api/routers/people.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "services/api/src/ge_api/routers/people.py"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "infra/control-plane/dev/hosted_vm.tf",
-      "relation": "implements_resource",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:resource",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "infra/control-plane/dev/hosted_vm.tf"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
-      "relation": "related_to",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.85,
-      "provenance": "frontmatter:related",
-      "weight": 0.5,
-      "metadata": {
-        "raw_target": "okf/adrs/adr-0010-invite-only-hosted-dev.md"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "okf/runbooks/workos-auth-foundation.md",
-      "relation": "related_to",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.85,
-      "provenance": "frontmatter:related",
-      "weight": 0.5,
-      "metadata": {
-        "raw_target": "okf/runbooks/workos-auth-foundation.md"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "okf/runbooks/workos-identity-lifecycle.md",
-      "relation": "related_to",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.85,
-      "provenance": "frontmatter:related",
-      "weight": 0.5,
-      "metadata": {
-        "raw_target": "okf/runbooks/workos-identity-lifecycle.md"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "okf/architectures/gcp-control-plane.md",
-      "relation": "related_to",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.85,
-      "provenance": "frontmatter:related",
-      "weight": 0.5,
-      "metadata": {
-        "raw_target": "okf/architectures/gcp-control-plane.md"
-      }
-    },
-    {
-      "source": "okf/runbooks/hosted-dev-vm.md",
-      "target": "okf/runbooks/workos-identity-lifecycle.md",
-      "relation": "references",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.8,
-      "provenance": "body:markdown_link",
-      "weight": 0.6,
-      "metadata": {
-        "text": "identity lifecycle",
-        "line_number": 102,
-        "raw_target": "workos-identity-lifecycle.md"
-      }
-    },
-    {
       "source": "okf/runbooks/isolated-worktree-dev-stack.md",
       "target": "web/next.config.ts",
       "relation": "implements_resource",
@@ -19294,6 +19191,286 @@
         "text": "WorkOS foundation runbook",
         "line_number": 31,
         "raw_target": "workos-auth-foundation.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "scripts/build_hosted_image.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/build_hosted_image.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "images/control-plane/Dockerfile",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "images/control-plane/Dockerfile"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "images/web/Dockerfile",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "images/web/Dockerfile"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/main-vm/compose.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/compose.yaml"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/main-vm/env.example",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/env.example"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/main-vm/startup.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/startup.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/main-vm/ge-release.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/ge-release.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/main-vm/set-release.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/main-vm/set-release.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/temporal/tls.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/temporal/tls.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/control-plane/dev/main_vm.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/main_vm.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/control-plane/dev/deployer.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/deployer.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/control-plane/dev/network_app.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/network_app.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/control-plane/dev/tests/main_vm.tftest.hcl",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/tests/main_vm.tftest.hcl"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "services/api/src/ge_api/routers/people.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/people.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "infra/control-plane/dev/main_vm.tf",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/main_vm.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/runbooks/temporal-server.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/temporal-server.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/runbooks/workos-auth-foundation.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-auth-foundation.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/runbooks/workos-identity-lifecycle.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-identity-lifecycle.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/runbooks/temporal-server.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "the Temporal server runbook",
+        "line_number": 77,
+        "raw_target": "temporal-server.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "okf/runbooks/workos-identity-lifecycle.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "identity lifecycle",
+        "line_number": 150,
+        "raw_target": "workos-identity-lifecycle.md"
       }
     },
     {
@@ -19442,16 +19619,16 @@
     },
     {
       "source": "okf/runbooks/platform-gateway-cloud-run.md",
-      "target": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/main-vm.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
       "provenance": "body:markdown_link",
       "weight": 0.6,
       "metadata": {
-        "text": "hosted dev VM",
+        "text": "main VM",
         "line_number": 124,
-        "raw_target": "hosted-dev-vm.md"
+        "raw_target": "main-vm.md"
       }
     },
     {
@@ -19682,6 +19859,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/worker-loop.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "okf/runbooks/main-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "main VM runbook",
+        "line_number": 87,
+        "raw_target": "main-vm.md"
       }
     },
     {

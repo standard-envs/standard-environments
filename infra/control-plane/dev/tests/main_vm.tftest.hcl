@@ -30,8 +30,7 @@ run "main_vm_security_contract" {
   command = plan
 
   variables {
-    main_vm_enabled  = true
-    main_vm_hostname = "ge.example.com"
+    main_vm_enabled = true
   }
 
   assert {
@@ -64,6 +63,15 @@ run "main_vm_security_contract" {
       && !contains(keys(google_compute_instance.main_vm["ge-dev-main"].metadata), "ge-release")
     )
     error_message = "OS Login and guest attributes are on, and no release is set at create."
+  }
+
+  assert {
+    condition = alltrue([
+      google_compute_instance.main_vm["ge-dev-main"].metadata["ge-compose"] == file("${path.module}/../../main-vm/compose.yaml"),
+      google_compute_instance.main_vm["ge-dev-main"].metadata["ge-release-script"] == file("${path.module}/../../main-vm/ge-release.sh"),
+      !strcontains(google_compute_instance.main_vm["ge-dev-main"].metadata["ge-compose"], "caddy"),
+    ])
+    error_message = "The VM receives its compose file and release watcher from this checkout, with no Caddy."
   }
 
   assert {

@@ -137,3 +137,33 @@ def test_a_failed_lookup_stops_init_before_it_mints_a_second_ca(run) -> None:
     (run.store / ".denied").touch()
     run("init", ok=False)
     assert [path.name for path in run.store.iterdir()] == [".denied"]
+
+
+def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
+    run, tmp_path: Path
+) -> None:
+    """A deployed host reads its pair from Secret Manager (KTD3); the key never
+    touches the operator's disk."""
+    run("init")
+    before = {path for path in tmp_path.rglob("*") if path.is_file()}
+
+    out = run("client-secret", "main-worker")
+
+    assert "main-worker" in out
+    cert = run.store / f"{PREFIX}-client-main-worker-cert"
+    key = run.store / f"{PREFIX}-client-main-worker-key"
+    assert cert.exists() and key.exists()
+    written = {path for path in tmp_path.rglob("*") if path.is_file()} - before
+    assert written == {cert, key}
+
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    for name, target in (
+        ("ca-cert", "ca.pem"),
+        ("server-cert", "server.pem"),
+        ("server-key", "server-key.pem"),
+    ):
+        (server_dir / target).write_bytes((run.store / f"{PREFIX}-{name}").read_bytes())
+    minted = ssl.create_default_context(cafile=server_dir / "ca.pem")
+    minted.load_cert_chain(cert, key)
+    _handshake(server_dir, minted)

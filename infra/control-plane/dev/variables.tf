@@ -92,17 +92,6 @@ variable "main_vm_enabled" {
   default     = false
 }
 
-variable "main_vm_hostname" {
-  description = "The public hostname the Cloudflare tunnel routes and WorkOS redirects to."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.main_vm_hostname == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.main_vm_hostname))
-    error_message = "main_vm_hostname must be a lowercase DNS name."
-  }
-}
-
 variable "main_vm_machine_type" {
   type    = string
   default = "e2-standard-2"

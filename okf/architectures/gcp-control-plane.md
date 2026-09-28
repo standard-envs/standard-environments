@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-25T22:00:00Z"
+timestamp: "2026-09-28T18:30:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -21,9 +21,9 @@ sources:
 covers:
   - "infra/control-plane/**"
 verified:
-  by: "controller"
-  at: "2026-09-25T22:00:00Z"
-  method: "Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  by: "claude/main-vm-2-infra"
+  at: "2026-09-28T18:30:00Z"
+  method: "Main VM layer 2 (2026-09-28): the Hosted dev VM section is replaced by Main VM, read against main_vm.tf, network_app.tf, deployer.tf, vault.tf, modules/temporal-server (allowed_client_cidrs) and tests/main_vm.tftest.hcl; terraform test (5 runs) passes; the network, peering and vault resources are applied, the VM is not. Earlier: Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -159,6 +159,6 @@ store. No additional bucket or database migration is required. Worker storage
 permissions do not establish agent access: sandbox mounts, injected credentials,
 and task configuration determine what an agent receives.
 
-## Hosted dev VM (2026-09-25)
+## Main VM (2026-09-28)
 
-`hosted_vm.tf` declares one e2-medium Debian 12 VM running as the runtime account, a pd-balanced data disk with a daily snapshot policy, a static IP, firewall rules for 80/443 from anywhere and 22 from the IAP range only, OS Login, and two env-file secrets whose versions the operator adds. It is gated on `hosted_vm_enabled` (default false). See [the hosted dev VM runbook](../runbooks/hosted-dev-vm.md).
+`main_vm.tf` declares `ge-dev-main`, an e2-standard-2 Debian 12 VM running as the runtime account, gated on `main_vm_enabled` (default false). `network_app.tf` puts it on the `ge-dev-app` VPC (10.123.0.0/24) with no external IP: Cloud NAT for egress, Private Google Access, two-way peering to the Temporal server's VPC, whose frontend admits the app subnet on 7233 only, and an ingress rule for SSH from the IAP range alone. The VM has a 50 GiB scratch disk with no snapshot policy; durable state is in Cloud SQL, GCS and the KMS vault (`vault.tf`). The runtime account reads the two `ge-main-*-env` secrets, the tunnel token, the Temporal CA certificate and the `main-api` and `main-worker` client pairs, never the CA key. Instance metadata carries the boot script, the compose file and the release watcher, plus the Temporal endpoint and Cloud SQL instance; `ge-release` is left to the deploy workflow (`ignore_changes`). `deployer.tf` adds `ge-dev-deployer`, whose custom role can only read the instance, read its guest attributes and set its metadata, trusted through its own workload identity pool by the Deploy workflow on `main` in environment `production`. An alert fires above 300 Cloud SQL connections. See [the main VM runbook](../runbooks/main-vm.md).

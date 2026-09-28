@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Boot script for the main VM (Terraform: infra/control-plane/dev/main_vm.tf).
+# Idempotent: installs Docker and cloudflared, mounts the scratch disk, writes the
+# env files and Temporal client pairs from Secret Manager, and starts ge-release.
+set -euo pipefail
+
+readonly DATA_DEVICE=/dev/disk/by-id/google-ge-data
+readonly DATA_ROOT=/mnt/ge-data
+readonly RUNTIME_UID=65532
+readonly CLOUDFLARED_VERSION=2026.9.1
+readonly CLOUDFLARED_SHA256=3be76adc4185d36a0bfb4c2dd8663292f0ed363797f2180333b513b43c81d419
+metadata() {
+  curl -fsS -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
+}
+secret() { gcloud secrets versions access latest --secret="$1"; }
+
+if ! command -v docker >/dev/null || ! command -v jq >/dev/null; then
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
+    -o /etc/apt/keyrings/docker.asc
+  echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+    >/etc/apt/sources.list.d/docker.list
+  apt-get update
+  apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-compose-plugin jq
+fi
+
+# Cloudflare's own release package, pinned like the image's cloud-sql-proxy (KTD8).
+if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then
+  deb="$(mktemp --suffix=.deb)"
+  curl -fsSL --proto '=https' -o "${deb}" \
+    "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64.deb"
+  echo "${CLOUDFLARED_SHA256}  ${deb}" | sha256sum -c -
+  apt-get install -y "${deb}"
+  rm -f "${deb}"
+fi
+
+if ! blkid "${DATA_DEVICE}" >/dev/null; then
+  mkfs.ext4 -m 0 -F "${DATA_DEVICE}"
+fi
+install -d "${DATA_ROOT}"
+mountpoint -q "${DATA_ROOT}" || mount -o discard,defaults "${DATA_DEVICE}" "${DATA_ROOT}"
+grep -q "${DATA_ROOT}" /etc/fstab \
+  || echo "${DATA_DEVICE} ${DATA_ROOT} ext4 discard,defaults,nofail 0 2" >>/etc/fstab
+chown "${RUNTIME_UID}:${RUNTIME_UID}" "${DATA_ROOT}"
+install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0700 /run/ge-cloudsql
+
+# The two env files are whole Secret Manager secrets the operator sets.
+umask 077
+install -d -m 0700 /etc/ge
+for name in control-plane web; do
+  secret "ge-main-${name}-env" >"/etc/ge/${name}.env.new"
+  mv "/etc/ge/${name}.env.new" "/etc/ge/${name}.env"
+done
+
+# One client pair per process, readable only by the containers' uid (KTD3).
+tls_prefix="$(metadata ge-temporal-tls-prefix)"
+for client in main-api main-worker; do
+  dir="/etc/ge/temporal/${client}"
+  install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 "${dir}"
+  for pair in "ca-cert:ca.pem" "client-${client}-cert:client.pem" "client-${client}-key:client-key.pem"; do
+    secret "${tls_prefix}-${pair%%:*}" >"${dir}/${pair#*:}.new"
+    chown "${RUNTIME_UID}:${RUNTIME_UID}" "${dir}/${pair#*:}.new"
+    chmod 0400 "${dir}/${pair#*:}.new"
+    mv "${dir}/${pair#*:}.new" "${dir}/${pair#*:}"
+  done
+done
+
+gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
+
+# The tunnel's ingress (hostname to 127.0.0.1:3000) lives in Cloudflare with the token.
+install -d -m 0700 /etc/cloudflared
+if secret ge-main-cloudflared-token >/etc/cloudflared/token.new 2>/dev/null; then
+  mv /etc/cloudflared/token.new /etc/cloudflared/token
+  cat >/etc/systemd/system/cloudflared.service <<'UNIT'
+[Unit]
+Description=Cloudflare Tunnel to the GE web server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=token:/etc/cloudflared/token
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file ${CREDENTIALS_DIRECTORY}/token
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  tunnel=1
+else
+  rm -f /etc/cloudflared/token.new
+  echo "startup: ge-main-cloudflared-token has no version yet; the tunnel stays down" >&2
+  tunnel=0
+fi
+
+install -d -m 0700 /opt/ge
+metadata ge-release-script >/usr/local/bin/ge-release.new
+chmod 0755 /usr/local/bin/ge-release.new
+mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release
+cat >/etc/systemd/system/ge-release.service <<'UNIT'
+[Unit]
+Description=Apply the GE release named in instance metadata
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/ge-release
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+if ((tunnel)); then
+  systemctl enable cloudflared
+  systemctl restart cloudflared
+fi
+systemctl enable ge-release
+systemctl restart ge-release

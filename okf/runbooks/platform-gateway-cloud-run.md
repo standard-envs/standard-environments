@@ -121,7 +121,7 @@ pin. Only tags of the form `v<ver>` exist on ghcr.io for `litellm-database`
 
 ## 2. Point a stack at it
 
-The hosted dev VM takes the same `GE_METER__*` values in its `control-plane.env` ([hosted dev VM](hosted-dev-vm.md)); there only the owner launches platform-funded runs.
+The main VM takes the same `GE_METER__*` values in its `control-plane.env` ([main VM](main-vm.md)); there only the owner launches platform-funded runs.
 
 Every API and worker process needs the management origin, its audience, the
 master key, and the separate public runtime origin:
