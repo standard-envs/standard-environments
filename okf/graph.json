@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T18:53:08.785511+00:00",
+    "extracted_at": "2026-09-28T19:12:52.465875+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -304,8 +304,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ac89cd6867f70afc791c2f542be89756fc32d8c4ffe61122a6a7323309929473",
-        "word_count": 1162,
+        "sha256": "f0891deb2052650d0053aa91f93efa6c111a751de0a5342d3055cd3446c75d2d",
+        "word_count": 1184,
         "verified_count": 1
       }
     },
@@ -499,8 +499,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "869cd08f313a4c44810532a7b023c65cffa1428c31d4104c4b7f9865fbfb56e6",
-        "word_count": 2998,
+        "sha256": "c9d30749e94003c9064306f9be6836dc320141dfe5f6132d9056125b2cf33bd5",
+        "word_count": 3068,
         "verified_count": 1
       }
     },
@@ -527,8 +527,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a627fa16c82d19c6c283c4a806c9ecb51e15532059b37370efe57e04a38abdbe",
-        "word_count": 595,
+        "sha256": "9af636cb27eee72e6707ed821d0ed1371bf69a77b6373a88129a9788166adf21",
+        "word_count": 712,
         "verified_count": 1
       }
     },
@@ -726,8 +726,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8d9969ba326f72298fa6caeb90c8594811dbb4f28ae21a21401a69609550446b",
-        "word_count": 770,
+        "sha256": "78d46567335a765f9dcbf1c8f83a01619b5f46fc1705bb80a81f7e9bce16958d",
+        "word_count": 978,
         "verified_count": 1
       }
     },
@@ -807,8 +807,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "facd7e7fa72a4b52172914516d94d9911f33db64d71d711269e3d13be8e6bc89",
-        "word_count": 8577,
+        "sha256": "d68f0f27d0e3c5f9df1907a18100606d1b5dcb0e6dd74cad18a54447d8dd19fd",
+        "word_count": 8582,
         "verified_count": 1
       }
     },
@@ -898,8 +898,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e780aa8cd6a2df28dded8d99e2147fcc5daab07677928707220358ada0a2b87",
-        "word_count": 915,
+        "sha256": "66e640e887e77d31a305dec982d7ed81bf4e83c5a9da430870d832a1638cad17",
+        "word_count": 1217,
         "verified_count": 1
       }
     },
@@ -926,8 +926,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1882b159c3d3c74517fa73a2d3bfe1867f015df9cc3b1f8280fecfc725333e4d",
-        "word_count": 3811,
+        "sha256": "541575aca5d14a059a5fae6822c8e275a9b394f92d29aab7638fbb17417b1388",
+        "word_count": 3828,
         "verified_count": 1
       }
     },
@@ -1644,8 +1644,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5ee0498a2d90dbde1a8cba53777cb5c99d18f90356ddaf5fb852cf357393a41c",
-        "word_count": 588,
+        "sha256": "a3046c71a4b52e9f2e6e77346187efbceb38c1b8267217448bd8b81ab9931578",
+        "word_count": 629,
         "verified_count": 1
       }
     },
@@ -1783,8 +1783,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "122a94e0d5880a9a7ab437bba3cace41d86cba60de13fa0129f9ebb4f1e31f6d",
-        "word_count": 4163,
+        "sha256": "e5f258ea76da3f12facf78dee79ff105e38545e3b42a244eacba60959091dc22",
+        "word_count": 4268,
         "verified_count": 1
       }
     },
@@ -10992,7 +10992,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 152,
+        "line_number": 154,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -12226,7 +12226,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 254,
+        "line_number": 258,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -12240,7 +12240,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 268,
+        "line_number": 272,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12254,7 +12254,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 311,
+        "line_number": 315,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -12268,7 +12268,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 329,
+        "line_number": 336,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -12403,7 +12403,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 100,
+        "line_number": 110,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },
@@ -13804,7 +13804,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 96,
+        "line_number": 113,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -13818,7 +13818,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 96,
+        "line_number": 113,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -13832,7 +13832,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 129,
+        "line_number": 146,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -13846,7 +13846,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 135,
+        "line_number": 152,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13860,7 +13860,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 135,
+        "line_number": 152,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13874,7 +13874,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 142,
+        "line_number": 159,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15452,7 +15452,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 142,
+        "line_number": 174,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -15466,7 +15466,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 142,
+        "line_number": 174,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15480,7 +15480,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 160,
+        "line_number": 192,
         "raw_target": "run-submission.md"
       }
     },
@@ -15494,7 +15494,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 160,
+        "line_number": 192,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -15508,7 +15508,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 160,
+        "line_number": 192,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -19266,7 +19266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 97,
+        "line_number": 102,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
@@ -19828,7 +19828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 63,
+        "line_number": 70,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -19842,7 +19842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 86,
+        "line_number": 93,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -19856,7 +19856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 207,
+        "line_number": 214,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -19870,7 +19870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 363,
+        "line_number": 370,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -19884,7 +19884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 426,
+        "line_number": 433,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

@@ -52,6 +52,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import (
@@ -121,6 +122,7 @@ from ge_api.services.credentials import (
     collect_orphaned_secrets,
     credential_health,
     list_credentials,
+    migrate_secret_store,
 )
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
@@ -196,10 +198,12 @@ from ge_api.services.ingest import (
     ingest_dataset,
     ingest_job,
 )
+from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
@@ -223,12 +227,13 @@ from ge_core.adapters.factory import (
     build_secret_store,
     build_services,
 )
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
-from ge_core.config import IdentityBackend, Settings, get_settings
+from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
@@ -236,6 +241,7 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION, TAXONOMY_REGISTRY
 from ge_core.taxonomy_report import (
@@ -622,6 +628,30 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Remove a job's folder once its shipped digest is verified, "
         "instead of uploading unshipped ones.",
+    )
+
+    storage_sync = sub.add_parser(
+        "storage-sync",
+        help="Copy every digest a local content store holds into the configured one.",
+    )
+    storage_sync.add_argument("--from-root", type=Path, required=True)
+    storage_sync.add_argument(
+        "--referenced-only",
+        action="store_true",
+        help="Only digests a row names (and their manifests' blobs).",
+    )
+    storage_sync.add_argument(
+        "--dry-run", action="store_true", help="Report, copy nothing."
+    )
+
+    retag = sub.add_parser(
+        "retag-deployment",
+        help="Move every job row one stack owns to another (cutover; stop both first).",
+    )
+    retag.add_argument("--from", dest="source", required=True)
+    retag.add_argument("--to", dest="target", required=True)
+    retag.add_argument(
+        "--dry-run", action="store_true", help="Count the rows, change nothing."
     )
 
     content_store_sweep = sub.add_parser(
@@ -1124,6 +1154,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Report what would be deleted without deleting it.",
+    )
+
+    cred_migrate = credentials_sub.add_parser(
+        "migrate-store",
+        help="Copy every secret to another vault backend, then move the references.",
+        description=(
+            "Stop the API and worker first. Every secret is copied under the same "
+            "hex and read back before any reference changes; the source is left "
+            "as the rollback. Both backends must be configured (GE_SECRETS__*)."
+        ),
+    )
+    backends = [backend.value for backend in SecretsBackend]
+    cred_migrate.add_argument("--from", dest="source", choices=backends, required=True)
+    cred_migrate.add_argument("--to", dest="target", choices=backends, required=True)
+    cred_migrate.add_argument(
+        "--dry-run", action="store_true", help="Count the material, change nothing."
     )
 
     cred_list = credentials_sub.add_parser(
@@ -3555,6 +3601,68 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failed_job_ids else 0
 
 
+async def _run_storage_sync(args: argparse.Namespace) -> int:
+    """Exits 1 while a digest is corrupt, lost or mismatched; clean is the proof."""
+    if not args.from_root.is_dir():
+        print(f"error: {args.from_root} is not a directory", file=sys.stderr)
+        return 2
+    settings = get_settings()
+    target = build_object_storage(settings)
+    # A remote lane's tree lives in its own bucket; only a referenced sweep asks.
+    elsewhere = (
+        [
+            store
+            async for name, store in configured_content_stores(
+                settings, build_secret_store(settings), target
+            )
+            if name != "default"
+        ]
+        if args.referenced_only
+        else []
+    )
+    async with session_scope() as session:
+        report = await sync_storage(
+            session,
+            LocalFileStorage(args.from_root.resolve()),
+            target,
+            referenced_only=args.referenced_only,
+            dry_run=args.dry_run,
+            elsewhere=elsewhere,
+        )
+    verb = "would copy" if args.dry_run else "copied"
+    print(
+        f"storage sync: scanned={report.scanned} present={report.present} "
+        f"{verb}={len(report.copied)} corrupt={len(report.corrupt)} "
+        f"lost={len(report.lost)} mismatched={len(report.mismatched)}"
+    )
+    for label, digests in (
+        ("corrupt", report.corrupt),
+        ("lost", report.lost),
+        ("mismatched", report.mismatched),
+    ):
+        for digest in digests:
+            print(f"  {label} {digest}")
+    return 1 if report.corrupt or report.lost or report.mismatched else 0
+
+
+async def _run_retag_deployment(args: argparse.Namespace) -> int:
+    """Hand a stopped stack's job rows to the stack replacing it."""
+    try:
+        async with session_scope() as session:
+            report = await retag_job_deployment(
+                session, source=args.source, target=args.target, dry_run=args.dry_run
+            )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    verb = "would move" if args.dry_run else "moved"
+    print(
+        f"deployment {args.source} -> {args.target}: {verb} rows={report.rows} "
+        f"active={report.active}"
+    )
+    return 0
+
+
 async def _run_content_store_sweep(args: argparse.Namespace) -> int:
     """459: report or reclaim purged runs' trees in every configured store."""
     if args.limit is not None and args.limit <= 0:
@@ -4189,15 +4297,52 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     """Sweep orphaned secret material. Prints references, never values."""
     settings = get_settings()
     store = build_secret_store(settings)
+    keep = {ref for ref in (settings.gcpbatch.worker_credential_ref,) if ref}
     async with session_scope() as session:
         orphaned = await collect_orphaned_secrets(
-            session, store, settings.secrets_root, dry_run=args.dry_run
+            session, store, keep=keep, dry_run=args.dry_run
         )
     verb = "would delete" if args.dry_run else "deleted"
-    print(f"secret store      {settings.secrets_root}")
+    print(f"secret store      {settings.secrets.backend.value}")
     print(f"{verb:<17} {len(orphaned)}")
     for ref in orphaned:
         print(f"  {ref}")
+    return 0
+
+
+async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:
+    """Move the vault between backends with zero loss; prints counts only."""
+    if args.source == args.target:
+        print("error: --from and --to must differ", file=sys.stderr)
+        return 2
+    settings = get_settings()
+
+    def store(backend: str) -> EnumerableSecretStore:
+        fields = {**settings.secrets.model_dump(), "backend": backend}
+        secrets = type(settings.secrets).model_validate(fields)
+        return build_secret_store(settings.model_copy(update={"secrets": secrets}))
+
+    try:
+        stores = store(args.source), store(args.target)
+    except ValidationError as exc:
+        print(f"error: {exc.errors()[0]['msg']}", file=sys.stderr)
+        return 2
+    try:
+        async with session_scope() as session:
+            report = await migrate_secret_store(session, *stores, dry_run=args.dry_run)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"secrets {args.source} -> {args.target}: material={report.material} "
+        f"copied={report.copied} verified={report.verified} retired={report.retired}"
+    )
+    for column, count in report.rewritten.items():
+        print(f"  {column}: {count}")
+    worker_ref = settings.gcpbatch.worker_credential_ref
+    if not args.dry_run and worker_ref and worker_ref.startswith(f"{args.source}:"):
+        moved = f"{args.target}:{worker_ref.split(':', 1)[1]}"
+        print(f"set GE_GCPBATCH__WORKER_CREDENTIAL_REF={moved}")
     return 0
 
 
@@ -4480,6 +4625,10 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_docker_output_backfill(args)
         if args.command == "content-store-sweep":
             return await _run_content_store_sweep(args)
+        if args.command == "retag-deployment":
+            return await _run_retag_deployment(args)
+        if args.command == "storage-sync":
+            return await _run_storage_sync(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":
@@ -4489,6 +4638,8 @@ async def _main(argv: list[str] | None = None) -> int:
                 return await _run_credentials_list(args)
             if args.credentials_command == "gc":
                 return await _run_credentials_gc(args)
+            if args.credentials_command == "migrate-store":
+                return await _run_credentials_migrate_store(args)
             return await _run_credentials_import(args)
         if args.command == "users":
             if args.users_command == "set-role":

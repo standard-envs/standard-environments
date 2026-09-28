@@ -44,16 +44,14 @@ from ge_worker.activities import (
     fail_fast,
     fail_fast_causes,
 )
+from ge_worker.control_lease import ControlLease, acquire_control_lease
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.schedules import ensure_schedules
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.verifier_parity import assert_verifier_parity
-from ge_worker.workflows.dispatcher import (
-    DISPATCHER_WORKFLOW_ID,
-    JobDispatcherWorkflow,
-)
+from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
@@ -70,7 +68,8 @@ async def run() -> None:
 
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
-    temporal = get_settings().temporal
+    # Job queues, the dispatcher and its sweeps are this deployment's alone.
+    temporal = get_settings().job_temporal
     queues = served_queues(settings, temporal, get_settings().runner_work_dir)
     # Before any database work: a second process on one host queue races the
     # first on its output trees, and one on control on Studio loads.
@@ -79,46 +78,62 @@ async def run() -> None:
         [queue for scope, queue in queues.items() if scope != "shared"],
     )
 
-    sessionmaker = get_sessionmaker(database_settings(settings, get_api_settings()))
+    database = database_settings(settings, get_api_settings())
+    sessionmaker = get_sessionmaker(database)
+    lease: ControlLease | None = None
     try:
         await assert_database_schema_current(sessionmaker)
+        # The flock sees one host; two hosts on one deployment's control race too.
+        if "control" in queues:
+            lease = await acquire_control_lease(
+                database.required_database_url(),
+                get_settings().deployment,
+                on_lost=_stop_on,
+            )
+        # Before any queue is polled: a judge the platform accepts and the verifier
+        # cannot run costs a whole trajectory before anything notices (job 3990fc52).
+        await assert_verifier_parity(settings.verifier_image)
+
+        services = build_services(
+            principal_repository=DatabasePrincipalRepository(sessionmaker)
+        )
+        await warm_runner_code(services.runners)
+        service = JobService(sessionmaker, services, settings)
+        client = await connect_temporal(temporal)
+        # Rows this process adds or changes (retries, releases) wake the dispatcher.
+        set_dispatcher_waker(
+            TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
+        )
+        activities = JobActivities(
+            service,
+            client,
+            temporal,
+            host_queue=host_task_queue(temporal, get_settings().runner_work_dir),
+        )
+        workers = [
+            _worker(client, scope, queue, activities, settings)
+            for scope, queue in queues.items()
+        ]
+        if "control" in queues:
+            await ensure_schedules(
+                client,
+                temporal.control_task_queue,
+                settings,
+                deployment=get_settings().deployment,
+            )
+            await client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
+                id=temporal.dispatcher_workflow_id,
+                task_queue=temporal.control_task_queue,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
     except BaseException:
+        # A failed start holds neither the lease nor the flocks it took.
+        if lease is not None:
+            await lease.release()
         locks.release()
         raise
-
-    # Before any queue is polled: a judge the platform accepts and the verifier
-    # cannot run costs a whole trajectory before anything notices (job 3990fc52).
-    await assert_verifier_parity(settings.verifier_image)
-
-    services = build_services(
-        principal_repository=DatabasePrincipalRepository(sessionmaker)
-    )
-    await warm_runner_code(services.runners)
-    service = JobService(sessionmaker, services, settings)
-    client = await connect_temporal(temporal)
-    # Rows this process adds or changes (retries, releases) wake the dispatcher.
-    set_dispatcher_waker(
-        TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
-    )
-    activities = JobActivities(
-        service,
-        client,
-        temporal,
-        host_queue=host_task_queue(temporal, get_settings().runner_work_dir),
-    )
-    workers = [
-        _worker(client, scope, queue, activities, settings)
-        for scope, queue in queues.items()
-    ]
-    if "control" in queues:
-        await ensure_schedules(client, temporal.control_task_queue, settings)
-        await client.start_workflow(
-            JobDispatcherWorkflow.run,
-            DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
-            id=DISPATCHER_WORKFLOW_ID,
-            task_queue=temporal.control_task_queue,
-            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-        )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -141,8 +156,15 @@ async def run() -> None:
     finally:
         await service.close()
         await dispose_engine()
+        if lease is not None:
+            await lease.release()
         locks.release()
         logger.info("worker stopped")
+
+
+def _stop_on(cause: WorkerFailFast) -> None:
+    fail_fast_causes.append(cause)
+    fail_fast.set()
 
 
 def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings:

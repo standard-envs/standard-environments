@@ -18,7 +18,9 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+import google.auth
 import google.cloud.storage as storage
+from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
@@ -27,6 +29,7 @@ from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.gcp_batch_runner import GcpBatchClients, GcpBatchRunner
 from ge_core.adapters.gcs_storage import GcsStorage
+from ge_core.adapters.kms_secrets import KmsSecretStore
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -56,7 +59,11 @@ from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
-from ge_core.ports.secrets import ReservedSecretStore, SecretStore
+from ge_core.ports.secrets import (
+    EnumerableSecretStore,
+    ReservedSecretStore,
+    SecretStore,
+)
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -233,20 +240,27 @@ def build_job_queue(settings: Settings) -> JobQueue:
             raise _not_built("queue", "GE_QUEUE__BACKEND", settings.queue.backend)
 
 
-def build_secret_store(settings: Settings) -> SecretStore:
-    """Where credential plaintext lives (SPEC 8.4j, R14).
-
-    The `kms` branch raises rather than falling back to files, for the reason
-    stated at the top of this module and with extra force here: a deployment
-    that asked for KMS and silently got a container's filesystem would write
-    every contributor's OAuth token to a disk that vanishes on the next deploy
-    -- and would look like it was working right up until it did.
-    """
+def build_secret_store(settings: Settings) -> EnumerableSecretStore:
+    """Where credential plaintext lives (SPEC 8.4j, R14): mode-0600 files on this
+    host, or KMS-encrypted objects in the vault bucket."""
     match settings.secrets.backend:
         case SecretsBackend.FILE:
             return LocalFileSecretStore(settings.secrets_root)
         case SecretsBackend.KMS:
-            raise _not_built("secrets", "GE_SECRETS__BACKEND", settings.secrets.backend)
+            from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+            vault = settings.secrets
+            credentials, _ = google.auth.default(
+                scopes=("https://www.googleapis.com/auth/cloud-platform",),
+                quota_project_id=vault.kms_project,
+            )
+            return KmsSecretStore(
+                key=str(vault.kms_key),
+                objects=GcsNamedObjectStore(
+                    str(vault.vault_bucket), project=vault.kms_project
+                ),
+                session=AuthorizedSession(credentials),
+            )
 
 
 def build_cost_meter(settings: Settings) -> CostMeter:

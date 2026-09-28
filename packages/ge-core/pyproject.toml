@@ -63,11 +63,13 @@ requires-python = ">=3.12"
 # at all, so there is nothing left to drift from.
 dependencies = [
     "boto3==1.43.78",
+    "cryptography==50.0.0",
     "ge-cloud-run-identity",
     "google-cloud-batch==0.22.2",
     "google-cloud-compute==1.51.0",
     "google-cloud-secret-manager==2.30.0",
     "google-cloud-storage==3.13.1",
+    "google-crc32c==1.8.0",
     "google-auth==2.57.0",
     "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
     "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516#subdirectory=packages/rewardkit",

@@ -3100,6 +3100,48 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
     assert job.gateway_route.released_at is not None
 
 
+async def test_route_sweep_leaves_another_deployments_route_alone(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The stack that ran a job releases its route, not a stack that
+    merely shares the database."""
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-sweep-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.deployment = "prod"
+    job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        token_id="another-stacks-token-id",
+        secret_ref="vault:opaque-run-key",
+    )
+    await session.commit()
+
+    assert await service.sweep_gateway_routes() == 0
+
+    await session.refresh(job.gateway_route)
+    assert lifecycle.released == []
+    assert job.gateway_route.released_at is None
+
+
 async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:

@@ -25,9 +25,15 @@ sentence.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Protocol, runtime_checkable
 
-__all__ = ["ReservedSecretStore", "SecretNotFound", "SecretStore"]
+__all__ = [
+    "EnumerableSecretStore",
+    "ReservedSecretStore",
+    "SecretNotFound",
+    "SecretStore",
+]
 
 
 class SecretNotFound(KeyError):
@@ -84,4 +90,13 @@ class ReservedSecretStore(SecretStore, Protocol):
 
     async def put_at(self, ref: str, secret: str) -> None:
         """Atomically fill a reference reserved for the same allocation."""
+        ...
+
+
+@runtime_checkable
+class EnumerableSecretStore(ReservedSecretStore, Protocol):
+    """A store that can list its material, for the orphan sweep and migrations."""
+
+    def iter_refs(self) -> AsyncIterator[str]:
+        """Every reference with material behind it."""
         ...

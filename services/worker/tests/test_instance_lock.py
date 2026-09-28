@@ -122,7 +122,11 @@ async def test_worker_refuses_before_the_schema_gate(monkeypatch, tmp_path) -> N
     monkeypatch.setattr(
         worker_main,
         "get_settings",
-        lambda: SimpleNamespace(runner_work_dir=tmp_path, temporal=TemporalSettings()),
+        lambda: SimpleNamespace(
+            runner_work_dir=tmp_path,
+            temporal=TemporalSettings(),
+            job_temporal=TemporalSettings().for_deployment("prod"),
+        ),
     )
     monkeypatch.setattr(worker_main, "acquire_instance_locks", refuse_lock)
     monkeypatch.setattr(worker_main, "assert_database_schema_current", check_schema)
@@ -145,7 +149,11 @@ async def test_a_schema_refusal_releases_the_lock(monkeypatch, tmp_path) -> None
     monkeypatch.setattr(
         worker_main,
         "get_settings",
-        lambda: SimpleNamespace(runner_work_dir=tmp_path, temporal=TemporalSettings()),
+        lambda: SimpleNamespace(
+            runner_work_dir=tmp_path,
+            temporal=TemporalSettings(),
+            job_temporal=TemporalSettings().for_deployment("prod"),
+        ),
     )
     monkeypatch.setattr(worker_main, "acquire_instance_locks", take_lock)
     monkeypatch.setattr(worker_main, "get_sessionmaker", lambda *_: object())
@@ -176,7 +184,11 @@ async def test_the_worker_pool_can_grow_to_one_connection_per_vm(
     monkeypatch.setattr(
         worker_main,
         "get_settings",
-        lambda: SimpleNamespace(runner_work_dir=tmp_path, temporal=TemporalSettings()),
+        lambda: SimpleNamespace(
+            runner_work_dir=tmp_path,
+            temporal=TemporalSettings(),
+            job_temporal=TemporalSettings().for_deployment("prod"),
+        ),
     )
     monkeypatch.setattr(
         worker_main,

@@ -47,11 +47,13 @@ from ge_core.scrubber import scrub
 DEFAULT_KIND = "harbor_run"
 
 
-def claim_readiness_conditions(now: datetime) -> list[Any]:
+def claim_readiness_conditions(
+    now: datetime, deployment: str | None = None
+) -> list[Any]:
     """Base readiness before any kind/environment/lane filter (415 finding 5):
     shared with studio_admission so a job awaiting its image build is never
     charged against a lane it cannot actually claim yet."""
-    return [
+    conditions = [
         JobSubmission.status == RunStatus.PENDING,
         JobSubmission.available_at <= now,
         JobSubmission.cancel_requested_at.is_(None),
@@ -60,6 +62,9 @@ def claim_readiness_conditions(now: datetime) -> list[Any]:
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
     ]
+    if deployment is not None:
+        conditions.append(JobSubmission.deployment == deployment)
+    return conditions
 
 
 #: `wait_reason` values of a PENDING row waiting on admission alone.
@@ -156,6 +161,7 @@ async def claim(
     environments: Sequence[str] | None = None,
     job_ids: Sequence[UUID] | None = None,
     exclude_job_ids: Sequence[UUID] | None = None,
+    deployment: str | None = None,
 ) -> JobSubmission | None:
     """Admit the next job waiting for capacity, or None.
 
@@ -167,7 +173,7 @@ async def claim(
     """
     while True:
         now = datetime.now(UTC)
-        conditions = claim_readiness_conditions(now)
+        conditions = claim_readiness_conditions(now, deployment)
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
         if environments is not None:
@@ -417,6 +423,7 @@ async def running_count(
     *,
     kinds: list[str] | None = None,
     environments: Sequence[str] | None = None,
+    deployment: str | None = None,
 ) -> int:
     """Count launched and capacity-reserved RUNNING rows.
 
@@ -433,6 +440,8 @@ async def running_count(
         conditions.append(JobSubmission.kind.in_(kinds))
     if environments is not None:
         conditions.append(JobSubmission.environment.in_(list(environments)))
+    if deployment is not None:
+        conditions.append(JobSubmission.deployment == deployment)
     return int(
         await session.scalar(
             sa.select(sa.func.count())

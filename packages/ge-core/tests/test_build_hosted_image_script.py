@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -99,3 +100,35 @@ def test_the_control_plane_requirements_leave_out_workspace_and_harbor(
     packages = [command[i + 1] for i, arg in enumerate(command) if arg == "--package"]
     assert packages == ["ge-api", "ge-worker", "ge-orchestrator"]
     assert "--frozen" in command and "--no-emit-workspace" in command
+
+
+def test_runner_code_is_staged_with_a_manifest_the_worker_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core import runner_code
+
+    script = _load()
+
+    def fake_build(root: Path, out_dir: Path) -> tuple[runner_code.CodeWheel, ...]:
+        assert root == script.REPO_ROOT
+        body = b"ge-core wheel"
+        path = out_dir / "ge_core-0.1.0-py3-none-any.whl"
+        path.write_bytes(body)
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        return (runner_code.CodeWheel(path.name, digest, path),)
+
+    monkeypatch.setattr(script, "build_wheels", fake_build)
+
+    script._stage_runner_code(tmp_path)
+
+    staged = runner_code.read_manifest(tmp_path / "runner-code")
+    assert [w.filename for w in staged] == ["ge_core-0.1.0-py3-none-any.whl"]
+
+
+def test_the_control_plane_image_points_the_worker_at_its_runner_code() -> None:
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
+
+    assert "COPY runner-code /opt/ge/runner-code" in dockerfile
+    assert "GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code" in dockerfile

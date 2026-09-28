@@ -1,0 +1,50 @@
+{
+  "encrypt": {
+    "status": 200,
+    "body": {
+      "name": "projects/general-envs-poc-20260824/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault/cryptoKeyVersions/1",
+      "ciphertext": "CiQAe1xS6q4V+d/teY4P4B9hz30SdY6tYvqOjn7zIkqWT2wdXFISOAB20SJaiCGdh9Si2y+ztzyyogvIOGut9ZTkMjkNHkqVHkjuJGv8gOY9NT73r1sVeJqwKClQjtRG",
+      "ciphertextCrc32c": "499968012",
+      "protectionLevel": "SOFTWARE"
+    }
+  },
+  "decrypt": {
+    "status": 200,
+    "body": {
+      "plaintext": "cHJvYmUtcGxhaW50ZXh0",
+      "plaintextCrc32c": "3824672427",
+      "usedPrimary": true,
+      "protectionLevel": "SOFTWARE"
+    }
+  },
+  "decrypt_wrong_aad": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": 400,
+        "message": "Decryption failed.",
+        "status": "INVALID_ARGUMENT"
+      }
+    }
+  },
+  "encrypt_with_crc": {
+    "status": 200,
+    "body": {
+      "name": "projects/general-envs-poc-20260824/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault/cryptoKeyVersions/1",
+      "ciphertextCrc32c": "164558462",
+      "verifiedPlaintextCrc32c": true,
+      "verifiedAdditionalAuthenticatedDataCrc32c": true,
+      "protectionLevel": "SOFTWARE",
+      "ciphertext": "<redacted>"
+    }
+  },
+  "decrypt_with_crc": {
+    "status": 200,
+    "body": {
+      "plaintextCrc32c": "3047063270",
+      "usedPrimary": true,
+      "protectionLevel": "SOFTWARE",
+      "plaintext": "<redacted>"
+    }
+  }
+}

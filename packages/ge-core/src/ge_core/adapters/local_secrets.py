@@ -33,7 +33,7 @@ import hashlib
 import os
 import re
 import secrets as _secrets
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -149,3 +149,12 @@ class LocalFileSecretStore:
 
     async def delete(self, ref: str) -> None:
         await asyncio.to_thread(self._delete_sync, ref)
+
+    async def iter_refs(self) -> AsyncIterator[str]:
+        """Every reference with material behind it; temp files are not material."""
+        if not self._root.is_dir():
+            return
+        for path in sorted(self._root.iterdir()):
+            ref = f"file:{path.name}"
+            if path.is_file() and _REF_PATTERN.match(ref):
+                yield ref

@@ -179,8 +179,11 @@ async def recover_terminal_image_build_progress(
     *,
     watcher: TrialWatcher,
     retry_in_seconds: int,
+    deployment: str | None = None,
 ) -> int:
     now = datetime.now(UTC)
+    # The build's output tree is on the disk of the stack that ran it.
+    scope = [] if deployment is None else [JobSubmission.deployment == deployment]
     jobs = list(
         await session.scalars(
             sa.select(JobSubmission)
@@ -192,6 +195,7 @@ async def recover_terminal_image_build_progress(
                 JobSubmission.output_dir.is_not(None),
                 JobSubmission.image_build_progress_terminalized_at.is_(None),
                 JobSubmission.available_at <= now,
+                *scope,
             )
             .order_by(
                 JobSubmission.available_at.asc(),

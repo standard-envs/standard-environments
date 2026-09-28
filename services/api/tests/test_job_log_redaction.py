@@ -112,9 +112,7 @@ async def test_gc_keeps_captures_until_job_deletion(
         session, context_store, context_job.job_id, ["captured-secret"]
     )
     orphan = await context_store.put("unreferenced-secret")
-    removed = await collect_orphaned_secrets(
-        session, context_store, context_store._root
-    )
+    removed = await collect_orphaned_secrets(session, context_store)
     assert removed == [orphan]
     assert await load_job_log_redaction_materials(
         session, context_store, context_job.job_id
@@ -122,9 +120,7 @@ async def test_gc_keeps_captures_until_job_deletion(
 
     await session.delete(context_job)
     await session.flush()
-    removed = await collect_orphaned_secrets(
-        session, context_store, context_store._root
-    )
+    removed = await collect_orphaned_secrets(session, context_store)
     assert removed == [context.secret_ref]
     with pytest.raises(SecretNotFound):
         await context_store.get(context.secret_ref)
@@ -143,9 +139,7 @@ async def test_rolled_back_capture_is_reclaimed_without_losing_previous_capture(
     orphan_ref = rolled_back.secret_ref
     await savepoint.rollback()
 
-    removed = await collect_orphaned_secrets(
-        session, context_store, context_store._root
-    )
+    removed = await collect_orphaned_secrets(session, context_store)
     assert removed == [orphan_ref]
     assert await context_store.get(kept.secret_ref)
     assert (

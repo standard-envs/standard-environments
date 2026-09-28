@@ -10,9 +10,6 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from ge_api.services.temporal_control import (
-        JOB_DISPATCHER_WORKFLOW_ID as DISPATCHER_WORKFLOW_ID,
-    )
     from ge_worker.workflows.payloads import DispatcherInput
 
 _PASS_TIMEOUT = timedelta(minutes=10)
@@ -59,4 +56,4 @@ class JobDispatcherWorkflow:
                 )
 
 
-__all__ = ["DISPATCHER_WORKFLOW_ID", "PASS_ACTIVITIES", "JobDispatcherWorkflow"]
+__all__ = ["PASS_ACTIVITIES", "JobDispatcherWorkflow"]

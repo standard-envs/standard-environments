@@ -2600,14 +2600,12 @@ async def test_the_sweep_deletes_material_no_row_references(
     )
     orphan = await secret_store.put(FAKE_ANTHROPIC_KEY)
 
-    reported = await collect_orphaned_secrets(
-        session, secret_store, secret_store._root, dry_run=True
-    )
+    reported = await collect_orphaned_secrets(session, secret_store, dry_run=True)
     assert reported == [orphan]
     # A dry run touches nothing.
     assert await secret_store.get(orphan) == FAKE_ANTHROPIC_KEY
 
-    swept = await collect_orphaned_secrets(session, secret_store, secret_store._root)
+    swept = await collect_orphaned_secrets(session, secret_store)
 
     assert swept == [orphan]
     with pytest.raises(SecretNotFound):
@@ -2644,7 +2642,7 @@ async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
     await session.flush()
     orphan = await secret_store.put(FAKE_ANTHROPIC_KEY)
 
-    swept = await collect_orphaned_secrets(session, secret_store, secret_store._root)
+    swept = await collect_orphaned_secrets(session, secret_store)
 
     assert swept == [orphan]
     assert await secret_store.get(gateway_ref) == "sk-funded-gateway-key"
@@ -2691,7 +2689,7 @@ async def test_registration_and_gc_serialize_the_reference_registry(
 
     async def sweep() -> list[str]:
         async with factory() as isolated:
-            removed = await collect_orphaned_secrets(isolated, store, store._root)
+            removed = await collect_orphaned_secrets(isolated, store)
             await isolated.commit()
             return removed
 
@@ -2769,7 +2767,7 @@ async def test_endpoint_registration_and_gc_serialize_the_reference_registry(
 
     async def sweep() -> list[str]:
         async with factory() as isolated:
-            removed = await collect_orphaned_secrets(isolated, store, store._root)
+            removed = await collect_orphaned_secrets(isolated, store)
             await isolated.commit()
             return removed
 
@@ -5024,7 +5022,7 @@ async def test_a_replaced_secret_stays_readable_until_collection(
     )
 
     assert await secret_store.get(previous_ref) == FAKE_ANTHROPIC_KEY
-    swept = await collect_orphaned_secrets(session, secret_store, secret_store._root)
+    swept = await collect_orphaned_secrets(session, secret_store)
     assert swept == [previous_ref]
     assert await secret_store.get(credential.secret_ref) == FAKE_ANTHROPIC_KEY_2
 

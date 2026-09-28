@@ -81,10 +81,11 @@ async def run_group_concurrency_for_tick(
     *,
     runner_cap: int | None = None,
     studio: StudioTickAdmission | None = None,
+    deployment: str | None = None,
     candidate_job_ids: Collection[UUID] | None = None,
 ) -> RunGroupConcurrencyAdmission:
-    """Oldest-first admission charged per group within the call; jobs `studio`
-    blocks hold no group budget, and every reservation respects `runner_cap`."""
+    """Oldest-first admission of one `deployment`'s rows, charged per group; jobs
+    `studio` blocks hold no group budget, and reservations respect `runner_cap`."""
     studio_blocked = set(studio.blocked_job_ids) if studio is not None else set()
     used = await _running_trials_by_group(session)
     group_jobs = _group_jobs()
@@ -100,7 +101,7 @@ async def run_group_concurrency_for_tick(
             .join(group_jobs, group_jobs.c.job_id == JobSubmission.job_id)
             .join(RunGroup, RunGroup.group_id == group_jobs.c.group_id)
             .where(
-                *claim_readiness_conditions(datetime.now(UTC)),
+                *claim_readiness_conditions(datetime.now(UTC), deployment),
                 RunGroup.max_concurrency.is_not(None),
                 *(
                     [job_id_filter(candidate_job_ids)]

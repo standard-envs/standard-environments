@@ -17,9 +17,9 @@ sources:
   - ".notes/planning/gcs.md"
   - ".notes/tickets/PROGRESS.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/main-vm-1-app"
+  at: "2026-09-28T15:10:00Z"
+  method: "PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -96,6 +96,16 @@ The configured GCS storage adapter uses one key shape for digest-addressed objec
 evidence roles do not imply separate `blobs/`, `manifests/`, or `evidence/` prefixes
 inside that adapter. A deployment can have separate purpose-specific buckets;
 bucket selection and physical object keys are different concerns.
+
+`LocalFileStorage` uses the same fan-out under its root, so `ge-ingest
+storage-sync --from-root <dir> [--referenced-only] [--dry-run]` copies a
+retired local store into the configured one digest by digest, streaming each
+file through `put_file`, which refuses bytes that do not hash to their name; a
+`--dry-run` hashes each file too, so it reports the same corrupt digests. It
+exits 1 while any digest is corrupt or, with `--referenced-only`, referenced but
+held by no store; a remote lane's tree counts as held when its gcpbatch or
+awsbatch bucket has it. A target copy whose size differs from the source's is
+reported `mismatched` (a truncated object), also a nonzero exit. A clean run is what lets the laptop's legacy CAS go.
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the

@@ -202,6 +202,9 @@ class RunnerSettings(BaseModel):
     work_dir: Path | None = None
     n_concurrent_trials: int | None = None  # None leaves Harbor's default alone
     startup_timeout_seconds: int = 30
+    #: The runner-code wheels a deployed image carries (`write_manifest`); unset
+    #: builds them from this process's checkout.
+    code_wheels_dir: Path | None = None
     #: The lanes this deployment launches trials on; None is every lane. The
     #: hosted VM sets `["gcpbatch"]` so no trial runs on the VM itself.
     allowed_lanes: frozenset[RunnerEnvironment] | None = None
@@ -226,6 +229,17 @@ class QueueSettings(BaseModel):
 class TemporalSettings(BaseModel):
     """Shared workflow control plane; payloads carry logical identities only."""
 
+    def for_deployment(self, deployment: str) -> TemporalSettings:
+        """Job-execution names for one deployment, so stacks on one namespace never
+        take each other's workflows, passes or sweeps (`Settings.job_temporal`)."""
+        return self.model_copy(
+            update={
+                "run_task_queue": f"{self.run_task_queue}.{deployment}",
+                "control_task_queue": f"{self.control_task_queue}.{deployment}",
+                "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
+            }
+        )
+
     endpoint: str = "localhost:7233"
     namespace: str = "default"
     run_task_queue: str = "ge-runs"
@@ -233,6 +247,7 @@ class TemporalSettings(BaseModel):
     control_task_queue: str = "ge-runs-control"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
+    dispatcher_workflow_id: str = "job-dispatcher"
     dataset_task_queue: str = "ge-dataset-publish"
     # Off by default: auto image publish runs a dataset's build.sh on the build
     # host, so an operator opts in only once builds are isolated (ticket 175).
@@ -598,6 +613,9 @@ class RelaySettings(BaseModel):
         return self.public_host is not None
 
 
+_KMS_KEY = re.compile(r"projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+")
+
+
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
     #: Ask the provider whether a credential still works before a run spends a VM.
@@ -617,11 +635,35 @@ class SecretsSettings(BaseModel):
     #: deployment; it is not a secret in the credential sense (a fingerprint is
     #: not reversible with it) but it is not public either.
     fingerprint_salt: str = "ge-local-dev-fingerprint-salt"
+    #: `kms` only: the Cloud KMS key resource name and the bucket holding ciphertext.
+    kms_key: str | None = None
+    vault_bucket: str | None = None
     #: The vault's owner before there is auth (D2). One main user, per the
     #: pulled-forward scope of ticket 101 -- the `dev_default_user_id` above is
     #: the request-path equivalent, and these agree by default so the CLI
     #: import and the web settings page address the same person.
     default_user_id: str = "dev-contributor"
+
+    @model_validator(mode="after")
+    def kms_requires_key_and_bucket(self) -> SecretsSettings:
+        if self.backend is SecretsBackend.KMS and not (
+            self.kms_key and self.vault_bucket
+        ):
+            raise ValueError(
+                "the kms secrets backend requires kms_key and vault_bucket"
+            )
+        if self.backend is SecretsBackend.KMS and not _KMS_KEY.fullmatch(
+            self.kms_key or ""
+        ):
+            raise ValueError(
+                "kms_key must be projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>"
+            )
+        return self
+
+    @property
+    def kms_project(self) -> str:
+        """The project named in `kms_key` (`projects/<p>/locations/...`)."""
+        return (self.kms_key or "").split("/")[1]
 
 
 #: Ticket 424 follow-up (Codex security review, PR 423): the per-credential
@@ -646,6 +688,9 @@ class Settings(BaseSettings):
     )
 
     environment_name: str = "local"  # "local" | "staging" | "prod", for logging
+    #: Which job rows this stack's dispatcher and sweeps own; unset is
+    #: `environment_name`. Two stacks sharing one database need different names.
+    deployment_name: str | None = Field(default=None, min_length=1)
     data_dir: Path = Field(default_factory=_default_data_dir)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     identity: IdentitySettings = Field(default_factory=IdentitySettings)
@@ -734,6 +779,16 @@ class Settings(BaseSettings):
     def is_local_environment(self) -> bool:
         """The laptop stack, where every identity is a dev fixture of the owner's."""
         return self.environment_name.casefold() == "local"
+
+    @property
+    def deployment(self) -> str:
+        """The name stamped on this stack's job rows (`job_submissions.deployment`)."""
+        return self.deployment_name or self.environment_name
+
+    @property
+    def job_temporal(self) -> TemporalSettings:
+        """`temporal` with its job queues and dispatcher id scoped to `deployment`."""
+        return self.temporal.for_deployment(self.deployment)
 
     @property
     def secrets_root(self) -> Path:

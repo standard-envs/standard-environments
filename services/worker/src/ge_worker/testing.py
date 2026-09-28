@@ -32,6 +32,7 @@ async def bind_all(service: JobService) -> dict[UUID, str]:
             await session.execute(
                 sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
                 .where(
+                    JobSubmission.deployment == service.deployment,
                     JobSubmission.orchestration == "temporal",
                     JobSubmission.status.in_(_ACTIVE),
                 )

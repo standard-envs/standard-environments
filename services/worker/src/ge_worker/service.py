@@ -879,6 +879,7 @@ class JobService:
             sa.select(JobSubmission)
             .join(JobGatewayRoute)
             .where(
+                JobSubmission.deployment == self.deployment,
                 JobGatewayRoute.released_at.is_(None),
                 JobSubmission.status.in_(
                     (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
@@ -939,6 +940,10 @@ class JobService:
                     )
                 )
             )
+            # Deliberately every deployment's rows: stacks sharing a database share
+            # one Batch estate, and `reconcile` deletes jobs, hosts and secrets no
+            # known row names, so a deployment-scoped set would let one stack reap
+            # the other's live VMs.
             known = list(
                 await session.scalars(
                     sa.select(JobSubmission.job_id).where(
@@ -3723,6 +3728,7 @@ class JobService:
             claim_kinds=self._settings.kinds,
             claim_environments=self._served_environments(),
             skip_job_ids=skipped,
+            deployment=self.deployment,
             candidate_job_ids=candidate_job_ids,
         )
 
@@ -3733,7 +3739,10 @@ class JobService:
         blocks is left out of Studio's pass, so its lane goes to the next job."""
         runner_cap = self._services.settings.runner.n_concurrent_trials
         cap_alone = await run_group_concurrency_for_tick(
-            session, runner_cap=runner_cap, candidate_job_ids=candidate_job_ids
+            session,
+            runner_cap=runner_cap,
+            deployment=self.deployment,
+            candidate_job_ids=candidate_job_ids,
         )
         # A cap RUNNING trials already fill blocks a job whatever else happens,
         # so skip those up front instead of one per pass (433 Codex P1).
@@ -3748,6 +3757,7 @@ class JobService:
                 session,
                 runner_cap=runner_cap,
                 studio=studio,
+                deployment=self.deployment,
                 candidate_job_ids=candidate_job_ids,
             )
             newly = {
@@ -3774,6 +3784,7 @@ class JobService:
             session,
             runner_cap=runner_cap,
             studio=studio,
+            deployment=self.deployment,
             candidate_job_ids=candidate_job_ids,
         )
         return (
@@ -3845,7 +3856,7 @@ class JobService:
                     if candidate_job_ids is not None
                     else []
                 ),
-                *store.claim_readiness_conditions(datetime.now(UTC)),
+                *store.claim_readiness_conditions(datetime.now(UTC), self.deployment),
                 JobSubmission.kind.in_(self._settings.kinds),
             )
             .subquery()
@@ -3970,6 +3981,11 @@ class JobService:
         return self._settings.activity_heartbeat_seconds
 
     @property
+    def deployment(self) -> str:
+        """The stack whose job rows this worker's dispatcher and sweeps own."""
+        return self._services.settings.deployment
+
+    @property
     def allowed_lanes(self) -> frozenset[str] | None:
         """The deployment's lane allowlist; None allows every lane."""
         lanes = self._services.settings.runner.allowed_lanes
@@ -3987,6 +4003,9 @@ class JobService:
                 .execution_options(populate_existing=True)
             )
             if row is None or row.orchestration != "temporal":
+                return False
+            # Another stack's workflow reaching this worker never runs its job here.
+            if row.deployment != self.deployment:
                 return False
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
@@ -4229,6 +4248,7 @@ class JobService:
                 session,
                 watcher=self._trial_watcher,
                 retry_in_seconds=self._settings.retry_backoff_seconds,
+                deployment=self.deployment,
             )
             await session.commit()
             return recovered
@@ -4260,6 +4280,7 @@ class JobService:
                 get_api_settings(), self._services.settings
             ),
             source_job_ids=source_job_ids,
+            deployment=self.deployment,
         )
         if result.evaluated:
             logger.info(
@@ -4317,8 +4338,13 @@ class JobService:
                 )
                 # Local and remote lanes have separate caps (121): a Batch job
                 # holds its slot for the VM's lifetime and never uses docker.
+                # Host lanes are this stack's own machine; the VM ceiling below
+                # is one GCP quota, so it counts every deployment's rows.
                 running_local = await store.running_count(
-                    session, kinds=self._settings.kinds, environments=[local]
+                    session,
+                    kinds=self._settings.kinds,
+                    environments=[local],
+                    deployment=self.deployment,
                 )
                 cap_local = max(0, self._settings.max_running_jobs - running_local)
                 local_kinds = (
@@ -4346,7 +4372,9 @@ class JobService:
                 candidate_job_ids = set(
                     await session.scalars(
                         sa.select(JobSubmission.job_id).where(
-                            *store.claim_readiness_conditions(datetime.now(UTC)),
+                            *store.claim_readiness_conditions(
+                                datetime.now(UTC), self.deployment
+                            ),
                             JobSubmission.kind.in_(claim_kinds),
                             JobSubmission.environment.in_(self._served_environments()),
                         )
@@ -4384,6 +4412,7 @@ class JobService:
                             environments=[local],
                             job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
                         )
                         if claimed is not None:
                             cap_local -= 1
@@ -4394,6 +4423,7 @@ class JobService:
                             environments=remote,
                             job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
                         )
                         if claimed is not None:
                             cap_remote -= 1
@@ -4433,6 +4463,7 @@ class JobService:
                             kinds=claim_kinds,
                             environments=[RunnerEnvironment.AWSBATCH.value],
                             job_ids=eligible_aws,
+                            deployment=self.deployment,
                         )
                         if claimed is None:
                             break
@@ -4467,6 +4498,9 @@ class JobService:
             close = getattr(runner, "close", None)
             if close is not None:
                 await close()
+        close_secrets = getattr(self._services.secrets, "close", None)
+        if close_secrets is not None:
+            await close_secrets()
 
 
 def _requested_machine_type(kwargs: Mapping[str, Any]) -> str | None:

@@ -946,6 +946,7 @@ def _build_frozen_replacement(
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
         task_id=slot.task_id,
+        deployment=source.deployment,
         status=RunStatus.PENDING,
         environment=source.environment,
         sandbox_project_id=source.sandbox_project_id,
@@ -1011,6 +1012,7 @@ def _build_frozen_grading_replacement(
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
         task_id=slot.task_id,
+        deployment=source.deployment,
         status=RunStatus.PENDING,
         source_agent_job_id=source.source_agent_job_id or source.job_id,
         environment=source.environment,
@@ -1684,9 +1686,10 @@ async def schedule_automatic_run_group_retries(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     source_job_ids: Sequence[UUID] | None = None,
+    deployment: str | None = None,
 ) -> AutomaticRetryBatchResult:
-    """Evaluate a bounded batch of failed source jobs atomically; `source_job_ids`
-    narrows it to those rows (a job's workflow evaluates its own)."""
+    """Evaluate a bounded batch of failed sources atomically, narrowed to
+    `source_job_ids` (a job's workflow evaluates its own) and one `deployment`."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
     eligible_current = sa.exists(
@@ -1708,11 +1711,13 @@ async def schedule_automatic_run_group_retries(
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
-    scope = (
+    scope: list[sa.ColumnElement[bool]] = (
         [JobSubmission.job_id.in_(list(source_job_ids))]
         if source_job_ids is not None
         else []
     )
+    if deployment is not None:
+        scope.append(JobSubmission.deployment == deployment)
     source_job_ids = tuple(
         await session.scalars(
             sa.select(JobSubmission.job_id)
