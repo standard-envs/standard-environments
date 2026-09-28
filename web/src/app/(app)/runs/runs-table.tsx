@@ -7,7 +7,7 @@ import { useState } from "react";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { stageTone } from "./stage-tone";
+import { STATUS_TONE, stageTone } from "./stage-tone";
 import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   RUN_STATUSES,
@@ -42,14 +42,6 @@ const SINCE_CHOICES = [
   { label: "7d", hours: 24 * 7 },
   { label: "30d", hours: 24 * 30 },
 ] as const;
-
-const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
-  pending: "neutral",
-  running: "accent",
-  succeeded: "ok",
-  failed: "err",
-  cancelled: "warn",
-};
 
 /** A live job shows its sandbox stage tier; terminal jobs keep the status tone. */
 function runStageTone(run: Run): ChipProps["tone"] {

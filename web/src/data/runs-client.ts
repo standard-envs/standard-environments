@@ -34,6 +34,18 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+/** What a live or pre-flight-held job is doing right now; one list for every wire. */
+export const sandboxStageSchema = z.enum([
+  "checking_images",
+  "publishing",
+  "placing",
+  "acquiring_capacity",
+  "booting",
+  "running",
+  "grading",
+]);
+export type SandboxStage = z.infer<typeof sandboxStageSchema>;
+
 /**
  * Every query-parameter name the server owns, in one place.
  *
@@ -115,19 +127,7 @@ const runWireSchema = z.object({
   models: z.array(z.string()).default([]),
   reasoning_efforts: z.array(z.string()).default([]),
   status: runStatusSchema,
-  stage: z
-    .enum([
-      "checking_images",
-      "publishing",
-      "placing",
-      "acquiring_capacity",
-      "booting",
-      "running",
-      "grading",
-    ])
-    .nullable()
-    .optional()
-    .default(null),
+  stage: sandboxStageSchema.nullable().optional().default(null),
   cancel_requested_at: z
     .string()
     .datetime({ offset: true })
@@ -189,15 +189,7 @@ export interface Run {
   readonly reasoningEfforts?: readonly string[];
   readonly status: RunStatus;
   /** What a live or pre-flight-held job is doing right now (427, 422). */
-  readonly stage?:
-    | "checking_images"
-    | "publishing"
-    | "placing"
-    | "acquiring_capacity"
-    | "booting"
-    | "running"
-    | "grading"
-    | null;
+  readonly stage?: SandboxStage | null;
   readonly cancelRequestedAt: string | null;
   /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
   readonly reward: number | null;

@@ -1190,6 +1190,8 @@ class JobSubmissionRead(BaseModel):
     draft_revision_id: UUID | None = None
     kind: str
     status: str
+    #: What a running job is doing right now, as the runs list reports it.
+    stage: SandboxStage | None = None
     #: Execution lane (121): `docker` on the worker, or `gcpbatch`.
     environment: str = "docker"
     #: Durable accepted intent. Status remains RUNNING until the worker proves
