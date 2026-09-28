@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -10,6 +11,7 @@ from uuid import uuid4
 import pytest
 from temporalio import workflow
 from temporalio.client import Client
+from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -17,11 +19,12 @@ from ge_api.db.tables import JobSubmission
 from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
-from ge_worker.schedules import ensure_schedules, housekeeping
+from ge_worker.schedules import ensure_schedules, housekeeping, schedule_id
 from ge_worker.settings import WorkerSettings
 
 #: The host queue a test worker resolved at startup.
 HOST_QUEUE = "ge-runs-local-test"
+PROD = "prod"
 
 
 @pytest.fixture
@@ -42,15 +45,30 @@ async def _schedule_ids(client: Client) -> set[str]:
     return {entry.id async for entry in await client.list_schedules()}
 
 
+async def _exists(client: Client, sid: str) -> bool:
+    """`describe` is strongly consistent where listing lags a fresh write."""
+    try:
+        await client.get_schedule_handle(sid).describe()
+    except RPCError:
+        return False
+    return True
+
+
 async def test_starting_twice_leaves_one_schedule_per_row(temporal) -> None:
     settings = WorkerSettings(reconcile_interval_seconds=300)
-    await ensure_schedules(temporal.client, "ge-runs-control", settings)
-    await ensure_schedules(temporal.client, "ge-runs-control", settings)
+    await ensure_schedules(
+        temporal.client, "ge-runs-control", settings, deployment=PROD
+    )
+    await ensure_schedules(
+        temporal.client, "ge-runs-control", settings, deployment=PROD
+    )
 
     rows = housekeeping(settings)
-    assert await _schedule_ids(temporal.client) == {row.schedule_id for row in rows}
+    assert await _schedule_ids(temporal.client) == {
+        schedule_id(row, PROD) for row in rows
+    }
     described = await temporal.client.get_schedule_handle(
-        "credential-refresh"
+        "credential-refresh.prod"
     ).describe()
     assert described.schedule.spec.intervals[0].every == timedelta(seconds=300)
 
@@ -60,9 +78,10 @@ async def test_a_disabled_estate_sweep_is_never_scheduled(temporal) -> None:
         temporal.client,
         "ge-runs-control",
         WorkerSettings(reconcile_interval_seconds=0),
+        deployment=PROD,
     )
 
-    assert "remote-lane-reconcile" not in await _schedule_ids(temporal.client)
+    assert "remote-lane-reconcile.prod" not in await _schedule_ids(temporal.client)
 
 
 async def test_a_sweep_the_settings_disable_is_removed(temporal) -> None:
@@ -72,15 +91,52 @@ async def test_a_sweep_the_settings_disable_is_removed(temporal) -> None:
         temporal.client,
         "ge-runs-control",
         WorkerSettings(reconcile_interval_seconds=300),
+        deployment=PROD,
     )
-    assert "remote-lane-reconcile" in await _schedule_ids(temporal.client)
+    assert "remote-lane-reconcile.prod" in await _schedule_ids(temporal.client)
 
     disabled = WorkerSettings(reconcile_interval_seconds=0)
-    await ensure_schedules(temporal.client, "ge-runs-control", disabled)
+    await ensure_schedules(
+        temporal.client, "ge-runs-control", disabled, deployment=PROD
+    )
 
     assert await _schedule_ids(temporal.client) == {
-        row.schedule_id for row in housekeeping(disabled)
+        schedule_id(row, PROD) for row in housekeeping(disabled)
     }
+
+
+async def test_two_deployments_on_one_server_keep_their_own_sweeps(temporal) -> None:
+    """Ten developers' stacks on one namespace each run their own sweeps; one
+    stack's startup never deletes another's, and pre-deployment ones go."""
+    settings = WorkerSettings(reconcile_interval_seconds=300)
+    await ensure_schedules(
+        temporal.client, "ge-runs-control.prod", settings, deployment=PROD
+    )
+    # A Schedule from before deployments existed fires at a queue nobody polls.
+    legacy = await temporal.client.get_schedule_handle(
+        "credential-refresh.prod"
+    ).describe()
+    await temporal.client.create_schedule("credential-refresh", legacy.schedule)
+    # Listing is eventually consistent; the sweep can only remove what it can see.
+    for _ in range(50):
+        if "credential-refresh" in await _schedule_ids(temporal.client):
+            break
+        await asyncio.sleep(0.1)
+    await ensure_schedules(
+        temporal.client,
+        "ge-runs-control.local-djb",
+        settings,
+        deployment="local-djb",
+    )
+
+    assert not await _exists(temporal.client, "credential-refresh")
+    for row in housekeeping(settings):
+        assert await _exists(temporal.client, schedule_id(row, PROD))
+        assert await _exists(temporal.client, schedule_id(row, "local-djb"))
+    described = await temporal.client.get_schedule_handle(
+        "orphan-reconcile.local-djb"
+    ).describe()
+    assert described.schedule.action.task_queue == "ge-runs-control.local-djb"
 
 
 @workflow.defn(name="JobWorkflow")

@@ -50,7 +50,6 @@ def _classified_cause(exc: BaseException) -> BaseException:
 
 
 #: The singleton `JobDispatcherWorkflow` in `ge_worker`.
-JOB_DISPATCHER_WORKFLOW_ID = "job-dispatcher"
 
 
 def images_workflow_id(dataset: str, *, force: bool = False) -> str:
@@ -201,11 +200,12 @@ class TemporalDatasetWorkflowClient:
     async def wake_dispatcher(self) -> None:
         """Ask the job dispatcher for a pass now (a row was added or changed)."""
         client = await self._client()
-        await client.get_workflow_handle(JOB_DISPATCHER_WORKFLOW_ID).signal("wake")
+        await client.get_workflow_handle(self._settings.dispatcher_workflow_id).signal(
+            "wake"
+        )
 
 
 __all__ = [
-    "JOB_DISPATCHER_WORKFLOW_ID",
     "ImagesPublishStatus",
     "StartedImages",
     "TemporalDatasetWorkflowClient",

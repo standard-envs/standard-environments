@@ -56,12 +56,19 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     return tuple(rows)
 
 
-def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedule:
+def schedule_id(sweep: Sweep, deployment: str) -> str:
+    """Each deployment's sweeps are its own Schedules, run on its control queue."""
+    return f"{sweep.schedule_id}.{deployment}"
+
+
+def _schedule(
+    sweep: Sweep, task_queue: str, heartbeat_seconds: float, deployment: str
+) -> Schedule:
     return Schedule(
         action=ScheduleActionStartWorkflow(
             _WORKFLOW,
             HousekeepingInput(method=sweep.method, heartbeat_seconds=heartbeat_seconds),
-            id=f"housekeeping-{sweep.schedule_id}",
+            id=f"housekeeping-{schedule_id(sweep, deployment)}",
             task_queue=task_queue,
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=sweep.every)]),
@@ -71,25 +78,30 @@ def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedu
 
 
 async def ensure_schedules(
-    client: Client, task_queue: str, settings: WorkerSettings
+    client: Client, task_queue: str, settings: WorkerSettings, *, deployment: str
 ) -> None:
-    """Create each row's Schedule, bring an existing one to the row, and delete
-    a housekeeping Schedule no row names any more."""
+    """Create each row's Schedule, bring an existing one to the row, and delete one
+    of this deployment's (or a pre-deployment, unsuffixed one) no row names."""
     rows = housekeeping(settings)
-    wanted = {sweep.schedule_id for sweep in rows}
+    wanted = {schedule_id(sweep, deployment) for sweep in rows}
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None
+        ours = entry.id.endswith(f".{deployment}") or "." not in entry.id
         if (
-            entry.id not in wanted
+            ours
+            and entry.id not in wanted
             and isinstance(action, ScheduleListActionStartWorkflow)
             and action.workflow == _WORKFLOW
         ):
             await client.get_schedule_handle(entry.id).delete()
             logger.info("schedule %s removed", entry.id)
     for sweep in rows:
-        schedule = _schedule(sweep, task_queue, settings.activity_heartbeat_seconds)
+        sid = schedule_id(sweep, deployment)
+        schedule = _schedule(
+            sweep, task_queue, settings.activity_heartbeat_seconds, deployment
+        )
         try:
-            await client.create_schedule(sweep.schedule_id, schedule)
+            await client.create_schedule(sid, schedule)
         except ScheduleAlreadyRunningError:
 
             def _replace(
@@ -97,8 +109,8 @@ async def ensure_schedules(
             ) -> ScheduleUpdate:
                 return ScheduleUpdate(schedule=schedule)
 
-            await client.get_schedule_handle(sweep.schedule_id).update(_replace)
-        logger.info("schedule %s every %s", sweep.schedule_id, sweep.every)
+            await client.get_schedule_handle(sid).update(_replace)
+        logger.info("schedule %s every %s", sid, sweep.every)
 
 
-__all__ = ["Sweep", "ensure_schedules", "housekeeping"]
+__all__ = ["Sweep", "ensure_schedules", "housekeeping", "schedule_id"]

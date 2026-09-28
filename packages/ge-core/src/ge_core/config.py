@@ -229,6 +229,17 @@ class QueueSettings(BaseModel):
 class TemporalSettings(BaseModel):
     """Shared workflow control plane; payloads carry logical identities only."""
 
+    def for_deployment(self, deployment: str) -> TemporalSettings:
+        """Job-execution names for one deployment, so stacks on one namespace never
+        take each other's workflows, passes or sweeps (`Settings.job_temporal`)."""
+        return self.model_copy(
+            update={
+                "run_task_queue": f"{self.run_task_queue}.{deployment}",
+                "control_task_queue": f"{self.control_task_queue}.{deployment}",
+                "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
+            }
+        )
+
     endpoint: str = "localhost:7233"
     namespace: str = "default"
     run_task_queue: str = "ge-runs"
@@ -236,6 +247,7 @@ class TemporalSettings(BaseModel):
     control_task_queue: str = "ge-runs-control"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
+    dispatcher_workflow_id: str = "job-dispatcher"
     dataset_task_queue: str = "ge-dataset-publish"
     # Off by default: auto image publish runs a dataset's build.sh on the build
     # host, so an operator opts in only once builds are isolated (ticket 175).
@@ -763,6 +775,11 @@ class Settings(BaseSettings):
     def deployment(self) -> str:
         """The name stamped on this stack's job rows (`job_submissions.deployment`)."""
         return self.deployment_name or self.environment_name
+
+    @property
+    def job_temporal(self) -> TemporalSettings:
+        """`temporal` with its job queues and dispatcher id scoped to `deployment`."""
+        return self.temporal.for_deployment(self.deployment)
 
     @property
     def secrets_root(self) -> Path:

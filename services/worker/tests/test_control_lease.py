@@ -105,7 +105,10 @@ def _stub_boot(monkeypatch, tmp_path, database_url, serves) -> list[str]:
         worker_main,
         "get_settings",
         lambda: SimpleNamespace(
-            runner_work_dir=tmp_path, temporal=TemporalSettings(), deployment="prod"
+            runner_work_dir=tmp_path,
+            temporal=TemporalSettings(),
+            job_temporal=TemporalSettings().for_deployment("prod"),
+            deployment="prod",
         ),
     )
     monkeypatch.setattr(

@@ -51,10 +51,7 @@ from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.verifier_parity import assert_verifier_parity
-from ge_worker.workflows.dispatcher import (
-    DISPATCHER_WORKFLOW_ID,
-    JobDispatcherWorkflow,
-)
+from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
@@ -71,7 +68,8 @@ async def run() -> None:
 
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
-    temporal = get_settings().temporal
+    # Job queues, the dispatcher and its sweeps are this deployment's alone.
+    temporal = get_settings().job_temporal
     queues = served_queues(settings, temporal, get_settings().runner_work_dir)
     # Before any database work: a second process on one host queue races the
     # first on its output trees, and one on control on Studio loads.
@@ -117,11 +115,16 @@ async def run() -> None:
             for scope, queue in queues.items()
         ]
         if "control" in queues:
-            await ensure_schedules(client, temporal.control_task_queue, settings)
+            await ensure_schedules(
+                client,
+                temporal.control_task_queue,
+                settings,
+                deployment=get_settings().deployment,
+            )
             await client.start_workflow(
                 JobDispatcherWorkflow.run,
                 DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
-                id=DISPATCHER_WORKFLOW_ID,
+                id=temporal.dispatcher_workflow_id,
                 task_queue=temporal.control_task_queue,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             )

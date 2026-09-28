@@ -205,7 +205,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await listener.start()
 
         set_dispatcher_waker(
-            TemporalDatasetWorkflowClient(core_settings.temporal).wake_dispatcher
+            TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
         )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",

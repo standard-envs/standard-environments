@@ -245,3 +245,28 @@ async def test_a_workflow_for_another_deployments_row_never_binds_it(
 
     await session.refresh(theirs)
     assert theirs.workflow_run_id is None
+
+
+def test_each_deployment_gets_its_own_queues_and_dispatcher() -> None:
+    """Stacks sharing one Temporal namespace never take each other's tasks."""
+    from ge_core.config import Settings
+
+    prod = Settings(deployment_name="prod").job_temporal
+    mine = Settings(deployment_name=LOCAL).job_temporal
+
+    assert prod.run_task_queue != mine.run_task_queue
+    assert prod.control_task_queue != mine.control_task_queue
+    assert prod.dispatcher_workflow_id != mine.dispatcher_workflow_id
+    assert mine.control_task_queue == f"ge-runs-control.{LOCAL}"
+
+
+async def test_a_row_change_wakes_only_this_deployments_dispatcher() -> None:
+    from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+    from ge_core.config import Settings
+
+    client = RecordingClient()
+    temporal = Settings(deployment_name=LOCAL).job_temporal
+
+    await TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher()  # type: ignore[arg-type]
+
+    assert client.signalled == [f"job-dispatcher.{LOCAL}"]

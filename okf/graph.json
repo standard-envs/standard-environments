@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T16:43:49.154183+00:00",
+    "extracted_at": "2026-09-28T16:53:17.426419+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -898,8 +898,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b947536785f7b8308a7830145f62f99d93c9aa08a39ef0c627ac4798dce455ce",
-        "word_count": 1131,
+        "sha256": "66e640e887e77d31a305dec982d7ed81bf4e83c5a9da430870d832a1638cad17",
+        "word_count": 1217,
         "verified_count": 1
       }
     },
@@ -1783,7 +1783,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "065fe1a8931fff85c9379ad74d92d38c778e43c1875338e82a73976512fa9ac2",
+        "sha256": "9aa148128dba91acf1e4c9d934ecff9391d85df6af4ab6f9931acffb29d12a08",
         "word_count": 4192,
         "verified_count": 1
       }
@@ -15452,7 +15452,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 166,
+        "line_number": 174,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -15466,7 +15466,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 166,
+        "line_number": 174,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15480,7 +15480,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 184,
+        "line_number": 192,
         "raw_target": "run-submission.md"
       }
     },
@@ -15494,7 +15494,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 184,
+        "line_number": 192,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -15508,7 +15508,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 184,
+        "line_number": 192,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
