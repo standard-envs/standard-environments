@@ -113,6 +113,9 @@ def parse_markdown_ast(
 
         # Extract inline links
         if token.type == "inline" and token.children:
+            # A link's line is its paragraph's first line, by design: graph.jsonl's
+            # line_number is generated from this, so a hand edit there is overwritten
+            # on the next regeneration (review, PR 526).
             block_line_offset = (
                 (token.map[0] + frontmatter_line_count + 1) if token.map else 1
             )

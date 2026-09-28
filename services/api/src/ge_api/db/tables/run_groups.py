@@ -161,6 +161,24 @@ class RunGroupPlacementDecision(Base):
     )
 
 
+class GcpZoneStockout(Base):
+    """The latest failed reservation insert per zone and shape, shared by every job;
+    placement ranks a candidate behind others while its marks are recent."""
+
+    __tablename__ = "gcp_zone_stockouts"
+
+    zone: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    machine_type: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+    #: Compute's answer, for example `ZONE_RESOURCE_POOL_EXHAUSTED`.
+    reason_code: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    observed_by_job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL")
+    )
+
+
 class RunGroupTask(Base):
     """One ordered, digest-pinned task selected into a group."""
 

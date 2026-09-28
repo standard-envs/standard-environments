@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -31,19 +30,14 @@ from ge_core.adapters.gcp_batch_runner import (
     preflight_reasons,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import bundle_path
 from ge_core.config import GcpBatchSettings, Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
     CANCELLED,
     FAILED,
-    QUEUED,
     RUNNING,
     SCHEDULED,
     SUCCEEDED,
-    BatchEvent,
-    BatchJobExists,
-    BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
     GoogleSecretClient,
@@ -59,24 +53,33 @@ from ge_core.gcp_batch.manifest import (
     TASK_PATH_SCHEME,
     BatchPhase,
     CasLocation,
-    PhaseDone,
     PhaseManifest,
     SecretPayload,
-    done_object,
     manifest_object,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.placement import (
-    BOOT_DISK_METRIC,
     GLOBAL_CPUS_METRIC,
-    INSTANCES_METRIC,
-    PREEMPTIBLE_METRIC,
-    QUOTA_METRIC_BY_FAMILY,
 )
-from ge_core.models.credential import CredentialMaterial
+from ge_core.gcp_batch.testing import (
+    CODE_WHEEL_NAME,
+    DIGEST,
+    IMAGE_PIN,
+    PROJECT,
+    REGION,
+    SAME_PIN,
+    WORKER_PIN,
+    FakeBatch,
+    FakeImages,
+    FakeReservations,
+    FakeSecrets,
+    Harness,
+    batch_settings,
+    contract_for,
+    image_labels,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
-    JobSpec,
     RunHandle,
     RunStatus,
     RuntimeState,
@@ -85,180 +88,9 @@ from ge_core.ports.runner import (
 from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
 from ge_core.runner_code import CodeBundleUnavailable, CodeWheel, RunnerCode
 from ge_core.runner_contract import (
-    BOOTSTRAP_LABEL,
     HARBOR_COMMIT_LABEL,
     REQUIREMENTS_LABEL,
-    bootstrap_ingredient,
-    contract_digest,
-    harbor_commit_ingredient,
-    requirements_ingredient,
 )
-
-PROJECT = "proj"
-REGION = "us-east1"
-DIGEST = "sha256:" + "a" * 64
-
-#: Fake images carry the ingredient labels the Dockerfile bakes; a distinct
-#: Harbor commit per fixture gives each image its own contract.
-IMAGE_PIN, WORKER_PIN, SAME_PIN, EAST_PIN = "1" * 40, "2" * 40, "3" * 40, "4" * 40
-REQUIREMENTS, BOOTSTRAP = "r" * 16, "b" * 16
-
-
-def _image_labels(harbor_commit: str) -> dict[str, str]:
-    return {
-        HARBOR_COMMIT_LABEL: harbor_commit,
-        REQUIREMENTS_LABEL: REQUIREMENTS,
-        BOOTSTRAP_LABEL: BOOTSTRAP,
-    }
-
-
-def _contract_for(harbor_commit: str) -> str:
-    return contract_digest(
-        harbor_commit=harbor_commit, requirements=REQUIREMENTS, bootstrap=BOOTSTRAP
-    )
-
-
-def _current_labels() -> dict[str, str]:
-    """What an image built from this checkout carries: this worker's contract."""
-    requirements = requirements_ingredient()
-    assert requirements is not None
-    return {
-        HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
-        REQUIREMENTS_LABEL: requirements,
-        BOOTSTRAP_LABEL: bootstrap_ingredient(),
-    }
-
-
-#: Named like the wheel `uv build` writes for ge-core.
-CODE_WHEEL_NAME = "ge_core-0.1.0-py3-none-any.whl"
-
-
-def _code_wheel(directory: Path) -> CodeWheel:
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / CODE_WHEEL_NAME
-    path.write_bytes(b"PK\x03\x04 a built ge-core wheel")
-    return CodeWheel(
-        filename=path.name,
-        digest="sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
-        path=path,
-    )
-
-
-class FakeBatch:
-    def __init__(self, reservations: FakeReservations | None = None) -> None:
-        self.requests: list[BatchJobRequest] = []
-        self.requests_by_name: dict[str, BatchJobRequest] = {}
-        self.jobs: dict[str, BatchJobView] = {}
-        self.cancelled: list[str] = []
-        self.deleted: list[str] = []
-        self.fail_get = False
-        self.fail_get_error: Exception | None = None
-        self.list_jobs_error: Exception | None = None
-        self.cancel_error: Exception | None = None
-        self.cancel_attempts = 0
-        self.reservations = reservations
-        #: Opt in: a new job is RUNNING only when bound to a held reservation in
-        #: its zone, else SCHEDULED. Off, jobs start QUEUED and tests set states.
-        self.simulate_placement = False
-
-    def _name(self, job_id: str, region: str = REGION) -> str:
-        return f"projects/{PROJECT}/locations/{region}/jobs/{job_id}"
-
-    def _bound(self, request: BatchJobRequest) -> bool:
-        """Does `request` name a reservation the fake holds in the request's zone?"""
-        if self.reservations is None or not request.reservation or not request.zone:
-            return False
-        hold = self.reservations.held.get(request.reservation)
-        return hold is not None and hold[0] == request.zone
-
-    #: Number of leading create_job calls that raise (transient API failure).
-    create_failures: int = 0
-
-    async def create_job(self, request: BatchJobRequest) -> BatchJobView:
-        name = self._name(request.job_id, request.region)
-        if name in self.jobs:
-            raise BatchJobExists(name)
-        if self.create_failures > 0:
-            self.create_failures -= 1
-            raise RuntimeError("batch create: 503")
-        self.requests.append(request)
-        self.requests_by_name[name] = request
-        view = BatchJobView(
-            name=name,
-            uid=f"uid-{len(self.jobs)}",
-            state=QUEUED,
-            labels=dict(request.labels),
-            create_time=datetime(2026, 8, 28, 12, 0, tzinfo=UTC),
-            region=request.region,
-        )
-        self.jobs[name] = view
-        if self.simulate_placement:
-            self.set_state(name, RUNNING if self._bound(request) else "SCHEDULED")
-        return view
-
-    async def get_job(self, name: str) -> BatchJobView:
-        if self.fail_get_error is not None:
-            raise self.fail_get_error
-        if self.fail_get:
-            raise RuntimeError("api down")
-        if name not in self.jobs:
-            raise BatchJobMissing(name)
-        return self.jobs[name]
-
-    #: Real Batch cancels asynchronously; tests opt in to that shape.
-    async_cancel: bool = False
-    #: Number of leading cancel_job calls that raise (transient API failure).
-    cancel_failures: int = 0
-
-    async def cancel_job(self, name: str) -> None:
-        self.cancel_attempts += 1
-        if self.cancel_error is not None:
-            raise self.cancel_error
-        if self.cancel_failures > 0:
-            self.cancel_failures -= 1
-            raise RuntimeError("batch cancel: 503")
-        self.cancelled.append(name)
-        self.set_state(
-            name, "CANCELLATION_IN_PROGRESS" if self.async_cancel else CANCELLED
-        )
-
-    async def delete_job(self, name: str) -> None:
-        self.deleted.append(name)
-        self.jobs.pop(name, None)
-
-    async def list_jobs(
-        self, label_filter: str, *, regions: Sequence[str]
-    ) -> list[BatchJobView]:
-        if self.list_jobs_error is not None:
-            raise self.list_jobs_error
-        self.listed_regions = list(regions)
-        return [v for v in self.jobs.values() if v.region in regions]
-
-    def set_state(
-        self,
-        name: str,
-        state: str,
-        *,
-        at: datetime | None = None,
-        description: str | None = None,
-    ) -> None:
-        view = self.jobs[name]
-        when = at or datetime(2026, 8, 28, 12, 5, tzinfo=UTC)
-        events = (
-            *view.events,
-            BatchEvent(
-                type="STATUS_CHANGED",
-                time=when,
-                description=description
-                or f"Job state is set from {view.state} to {state}",
-            ),
-        )
-        self.jobs[name] = replace(view, state=state, events=events)
-        request = self.requests_by_name.get(name)
-        if request is not None and self._bound(request) and self.reservations:
-            # A bound VM consumes the hold exactly while the job is RUNNING.
-            assert request.reservation is not None
-            self.reservations.consumed[request.reservation] = int(state == RUNNING)
 
 
 class SimultaneousFailureBatch(FakeBatch):
@@ -283,129 +115,6 @@ class UnavailableChannelError(Exception):
         return type("Status", (), {"name": "UNAVAILABLE"})()
 
 
-class FakeSecrets:
-    def __init__(self) -> None:
-        self.payloads: dict[str, bytes] = {}
-        self.accessors: dict[str, str] = {}
-        self.deleted: list[str] = []
-        self.ensure_calls = 0
-        self.version_adds = 0
-        self.fail_after_version = False
-
-    async def ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
-    ) -> str:
-        self.ensure_calls += 1
-        if secret_id in self.payloads:
-            if self.payloads[secret_id] != payload:
-                raise ValueError("secret payload conflict")
-            return f"projects/{PROJECT}/secrets/{secret_id}/versions/latest"
-        self.payloads[secret_id] = payload
-        self.accessors[secret_id] = accessor
-        self.version_adds += 1
-        if self.fail_after_version:
-            self.fail_after_version = False
-            raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
-        return f"projects/{PROJECT}/secrets/{secret_id}/versions/1"
-
-    async def delete_secret(self, secret_id: str) -> None:
-        self.deleted.append(secret_id)
-        self.payloads.pop(secret_id, None)
-
-    async def list_secret_ids(self, prefix: str) -> list[str]:
-        return [s for s in self.payloads if s.startswith(prefix)]
-
-
-def _settings(**overrides: object) -> GcpBatchSettings:
-    base = dict(
-        project=PROJECT,
-        region=REGION,
-        bucket="proj-batch",
-        boot_image="projects/proj/global/images/family/ge-batch-stock",
-        fallback_machine_type="n2-standard-4",
-        placement_timeout_seconds=600,
-        runner_service_account="runner@proj.iam.gserviceaccount.com",
-        runner_image="us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "b" * 64,
-        registry_host="us-east1-docker.pkg.dev",
-        worker_credential_ref="ref-1",
-        network="ge-batch-vpc",
-        subnetwork="ge-batch-subnet",
-        job_retention_seconds=3600,
-    )
-    base.update(overrides)
-    return GcpBatchSettings(**base)  # type: ignore[arg-type]
-
-
-class FakeReservations:
-    """Capacity as a set of (zone, machine_type) that can be reserved."""
-
-    def __init__(self, available: set[tuple[str, str]]) -> None:
-        self.available = available
-        self.held: dict[str, tuple[str, str]] = {}
-        #: In-use VM count per held reservation name (what `in_use_count` reads).
-        self.consumed: dict[str, int] = {}
-        self.released: list[str] = []
-        #: Every insert asked for, in order: (name, zone, machine_type).
-        self.attempts: list[tuple[str, str, str]] = []
-        #: Leading inserts that raise a transport error.
-        self.failures = 0
-        #: (zone, machine_type) pairs Compute rejects as not offered there.
-        self.not_offered: set[tuple[str, str]] = set()
-        #: Called once per insert: a test's stand-in for the ~15 s a probe costs.
-        self.tick: Callable[[], None] | None = None
-        self.in_use_calls = 0
-        #: fpFEU: a `find()` recovery can report Compute's real creation time.
-        self.created_at: dict[str, datetime] = {}
-
-    async def find(self, name: str) -> ReservationHold | None:
-        if name not in self.held:
-            return None
-        zone, machine_type = self.held[name]
-        return ReservationHold(
-            name=name,
-            zone=zone,
-            machine_type=machine_type,
-            created_at=self.created_at.get(name),
-        )
-
-    async def reserve(
-        self, name: str, *, zone: str, machine_type: str
-    ) -> ReservationHold | None:
-        if name in self.held:  # AlreadyExists: adopt, whatever was asked for
-            return await self.find(name)
-        self.attempts.append((name, zone, machine_type))
-        if self.tick is not None:
-            self.tick()
-        if self.failures > 0:
-            self.failures -= 1
-            raise RuntimeError("compute reservations.insert: 503")
-        if (zone, machine_type) in self.not_offered:
-            raise RuntimeError(
-                "Invalid value for field 'resource.specificReservation."
-                f"instanceProperties.machineType': '{machine_type}'. "
-                f"Machine type not found in zone {zone}"
-            )
-        if (zone, machine_type) not in self.available:
-            return None
-        self.held[name] = (zone, machine_type)
-        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
-
-    async def release(self, name: str, *, zone: str) -> None:
-        self.held.pop(name, None)
-        self.consumed.pop(name, None)
-        self.released.append(name)
-
-    async def in_use_count(self, name: str, *, zone: str) -> int:
-        self.in_use_calls += 1
-        hold = self.held.get(name)
-        if hold is None or hold[0] != zone:
-            return 0
-        return self.consumed.get(name, 0)
-
-    async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
-        return [(n, z) for n, (z, _) in self.held.items() if n.startswith(prefix)]
-
-
 class FailingNamedStore:
     def __init__(self, delegate: LocalNamedObjectStore) -> None:
         self.delegate = delegate
@@ -426,39 +135,6 @@ class FailingNamedStore:
         return await self.delegate.delete_prefix(prefix)
 
 
-class FakeCapacity:
-    """Everything offered with ample quota unless a test says otherwise."""
-
-    def __init__(self) -> None:
-        self.quota: dict[tuple[str, str], tuple[float, float]] = {}
-        self.not_offered: set[tuple[str, str]] = set()
-        #: Regions whose quota read raises instead of answering.
-        self.raises: dict[str, Exception] = {}
-        self.project: dict[str, tuple[float, float]] = {}
-
-    async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
-        if region in self.raises:
-            raise self.raises[region]
-        metrics = set(QUOTA_METRIC_BY_FAMILY.values()) | {
-            INSTANCES_METRIC,
-            PREEMPTIBLE_METRIC,
-            BOOT_DISK_METRIC,
-        }
-        metrics |= {m for r, m in self.quota if r == region}
-        return {m: self.quota.get((region, m), (1000.0, 0.0)) for m in metrics}
-
-    async def region_quota(
-        self, region: str, metric: str
-    ) -> tuple[float, float] | None:
-        return (await self.region_quotas(region)).get(metric)
-
-    async def machine_type_offered(self, zone: str, machine_type: str) -> bool:
-        return (zone, machine_type) not in self.not_offered
-
-    async def project_quotas(self) -> dict[str, tuple[float, float]]:
-        return dict(self.project)
-
-
 def _as_settled(answer: int | SettledPlacement) -> SettledPlacement:
     return answer if isinstance(answer, SettledPlacement) else SettledPlacement(answer)
 
@@ -472,6 +148,8 @@ class RecordingObserver:
         self.phases: list[tuple[str, str]] = []
         #: `next_candidate_index` per ended event, in order.
         self.next_candidates: list[int | None] = []
+        #: The (zone, machine_type) each ended event names, in order.
+        self.ended_where: list[tuple[str | None, str | None]] = []
         #: What a shared group decision answers back, when it differs.
         self.answer: int | SettledPlacement | None = None
         #: What the group already sits at when a start is behind it.
@@ -521,10 +199,13 @@ class RecordingObserver:
         *,
         phase: str,
         next_candidate_index: int | None = None,
+        zone: str | None = None,
+        machine_type: str | None = None,
     ) -> None:
         self.events.append(("ended", candidate_index, attempt, outcome, reason_code))
         self.phases.append(("ended", phase))
         self.next_candidates.append(next_candidate_index)
+        self.ended_where.append((zone, machine_type))
         return None if self.answer is None else _as_settled(self.answer)
 
     async def current_placement(self) -> SettledPlacement | None:
@@ -532,118 +213,6 @@ class RecordingObserver:
 
     def ended(self) -> list[tuple[object, ...]]:
         return [e for e in self.events if e[0] == "ended"]
-
-
-class FakeImages:
-    """Answers a tag with a digest and counts how often it was asked."""
-
-    def __init__(self, digest: str, *, labels: dict[str, str] | None = None) -> None:
-        self.digest = digest
-        self.asked: list[str] = []
-        #: 233a: OCI labels the resolved digest carries, over a current toolchain.
-        self.labels = {**_current_labels(), **(labels or {})}
-
-    async def digest_for(self, reference: str) -> str:
-        self.asked.append(reference)
-        if "@sha256:" in reference:
-            return reference
-        return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
-
-    async def labels_for(self, reference: str) -> dict[str, str]:
-        return self.labels
-
-
-class Harness:
-    def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
-        self.batch = FakeBatch()
-        self.secrets = FakeSecrets()
-        self.named = LocalNamedObjectStore(tmp_path / "named")
-        self.cas = LocalFileStorage(tmp_path / "batch-cas")
-        self.capacity: FakeCapacity | None = FakeCapacity()
-        self.now = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
-        self.settings = settings or _settings()
-        self.wheel = _code_wheel(tmp_path / "wheels")
-        self.runner = GcpBatchRunner(
-            tmp_path / "runs",
-            settings=self.settings,
-            task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
-            clients=self._clients,
-            n_concurrent_trials=2,
-            clock=lambda: self.now,
-            code=RunnerCode(lambda: (self.wheel,)),
-        )
-        self.bundle_root = tmp_path / "bundles"
-        self.images: FakeImages | None = None
-
-    async def _clients(self) -> GcpBatchClients:
-        return GcpBatchClients(
-            batch=self.batch,
-            secrets=self.secrets,
-            named=self.named,
-            images=self.images,
-            batch_cas=self.cas,
-            reservations=getattr(self, "reservations", None),
-            capacity=self.capacity,
-        )
-
-    async def launch(
-        self, spec: JobSpec, observer: RecordingObserver | None = None
-    ) -> RunHandle:
-        """Submit (Deciding) then one poll: Reserving -> Creating."""
-        handle = await self.runner.submit(spec)
-        return await self.runner.status(handle, observer=observer)
-
-    def spec(self, job_id: UUID | None = None, **kwargs: object) -> JobSpec:
-        return JobSpec(
-            job_id=job_id or uuid4(),
-            harbor_job_config={
-                "tasks": [{"path": str(bundle_path(self.bundle_root, DIGEST))}],
-                "agents": [{"name": "oracle"}],
-                "n_attempts": 2,
-                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
-            },
-            environment="gcpbatch",
-            environment_kwargs={"project_id": PROJECT, "region": REGION, **kwargs},
-            extra_env={"REWARDKIT_JUDGE": "codex"},
-            credential=CredentialMaterial(
-                env={"OPENAI_API_KEY": "sk-byo"}, source=CredentialSource.BYO_API_KEY
-            ),
-            litellm_key=None,
-        )
-
-    async def ship_done(
-        self,
-        job_id: UUID,
-        phase: BatchPhase,
-        *,
-        status: RunStatus = RunStatus.SUCCEEDED,
-    ) -> PhaseDone:
-        """Stage what the VM would: an output tree in CAS and a done.json."""
-        tree = self.runner.job_dir(job_id).parent / f"vm-{phase.value}-{job_id}"
-        out = tree / "jobs" / str(job_id)
-        out.mkdir(parents=True)
-        (out / "result.json").write_text(
-            json.dumps({"id": str(job_id), "phase": phase})
-        )
-        (tree / "hmac.key").write_text("k")
-        stored = await self.cas.put_dir_layered(tree)
-        done = PhaseDone(
-            job_id=job_id,
-            phase=phase,
-            status=status,
-            harbor_exit_code=0 if status is RunStatus.SUCCEEDED else 1,
-            output_digest=stored.digest,
-            started_at=self.now,
-            finished_at=self.now + timedelta(minutes=3),
-            image_digests={"img:1": "sha256:img"},
-        )
-        await self.named.write(
-            done_object(job_id, phase), done.model_dump_json().encode()
-        )
-        return done
-
-    def job_name(self, job_id: UUID, phase: BatchPhase) -> str:
-        return self.batch._name(batch_job_id(job_id, phase))
 
 
 class RecoveryHarness:
@@ -664,7 +233,7 @@ class RecoveryHarness:
         self.delays: list[float] = []
         self.runner = GcpBatchRunner(
             tmp_path / "runs",
-            settings=_settings(),
+            settings=batch_settings(),
             task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
             clients=self.clients,
             clock=clock,
@@ -1047,14 +616,14 @@ async def test_preflight_names_missing_kwargs_and_credentials() -> None:
     assert any("not GCS" in r for r in reasons)
     assert (
         preflight_reasons(
-            _settings(),
+            batch_settings(),
             task_cas=CasLocation(bucket="b", project=PROJECT),
             environment_kwargs={"project_id": PROJECT, "region": REGION},
         )
         == []
     )
     mismatch = preflight_reasons(
-        _settings(),
+        batch_settings(),
         task_cas=CasLocation(bucket="b", project=PROJECT),
         environment_kwargs={"project_id": "other", "region": REGION},
     )
@@ -1281,7 +850,7 @@ async def test_dataset_selects_its_baked_boot_image_for_both_phases(
     baked = "projects/proj/global/images/family/ge-batch-apex-agents"
     h = Harness(
         tmp_path,
-        settings=_settings(dataset_boot_images={"apex-agents": baked}),
+        settings=batch_settings(dataset_boot_images={"apex-agents": baked}),
     )
     spec = h.spec(dataset="apex-agents", provisioning_model="SPOT")
     handle = await h.launch(spec)
@@ -1648,7 +1217,7 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
             project=PROJECT,
             signing_service_account="signer@proj.iam.gserviceaccount.com",
         ),
-        gcpbatch=_settings(reserve_first=True, zones=["us-east1-b"]),
+        gcpbatch=batch_settings(reserve_first=True, zones=["us-east1-b"]),
     )
     runner = build_gcp_batch_runner(settings, Secrets())  # type: ignore[arg-type]
     assert runner is not None
@@ -1789,7 +1358,7 @@ def _reserving(
 ) -> Harness:
     h = Harness(
         tmp_path,
-        settings=_settings(
+        settings=batch_settings(
             reserve_first=True,
             zones=["us-east1-b", "us-east1-c"],
             fallback_machine_type="c2d-standard-4",
@@ -1826,7 +1395,9 @@ def _two_regions(
 ) -> Harness:
     h = Harness(
         tmp_path,
-        settings=_settings(reserve_first=True, placements=TWO_REGIONS, **overrides),
+        settings=batch_settings(
+            reserve_first=True, placements=TWO_REGIONS, **overrides
+        ),
     )
     h.reservations = FakeReservations(available)  # type: ignore[attr-defined]
     h.batch.reservations = h.reservations  # type: ignore[attr-defined]
@@ -2313,7 +1884,7 @@ async def test_a_stall_reports_the_candidate_actually_chosen_next(
     tmp_path: Path,
 ) -> None:
     """Deriving `candidate_index + 1` would start siblings in a dead region."""
-    h = Harness(tmp_path, settings=_settings(placements=FOUR_REGIONS))
+    h = Harness(tmp_path, settings=batch_settings(placements=FOUR_REGIONS))
     assert h.capacity is not None
     for region in ("us-west1", "us-west2"):
         h.capacity.quota[(region, "CPUS")] = (8.0, 8.0)  # no headroom
@@ -2369,7 +1940,7 @@ async def test_a_newer_handle_schema_is_refused_and_never_replaced(
 
 
 def test_preflight_accepts_any_declared_candidate_region() -> None:
-    settings = _settings(
+    settings = batch_settings(
         placements=[
             {"region": REGION, "zones": [], "machine_types": ["e2-standard-4"]},
             {
@@ -2490,7 +2061,11 @@ async def test_a_stall_in_zone_b_persists_the_target_then_releases_then_tries_zo
     assert typed.agent.reservation != first.reservation
     assert typed.agent.attempt == 1 and typed.advance_pending is None
     assert typed.agent.zone == "us-east1-c" and typed.agent.reservation_state == "held"
-    assert obs.events[-1] == ("started", 0, REGION, "us-east1-c", "e2-standard-4", 1)
+    # The hold is reported with its zone and shape just before the create.
+    assert obs.events[-2:] == [
+        ("started", 0, REGION, "us-east1-c", "e2-standard-4", 1),
+        ("ended", 0, 1, "held", None),
+    ]
 
 
 async def test_all_zones_of_region_1_exhausted_places_in_region_2(
@@ -2514,6 +2089,7 @@ async def test_all_zones_of_region_1_exhausted_places_in_region_2(
     assert obs.ended() == [
         ("ended", 0, 0, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED"),
         ("ended", 0, 0, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED"),
+        ("ended", 1, 0, "held", None),
     ]
     assert obs.cancel_checks >= 3
 
@@ -2526,7 +2102,10 @@ async def test_a_not_offered_error_advances_to_the_next_zone(tmp_path: Path) -> 
     obs = RecordingObserver()
     handle = await h.launch(h.spec(), obs)
     assert _typed(handle).agent.zone == "us-east1-c"
-    assert obs.ended() == [("ended", 0, 0, "not_offered", "MACHINE_TYPE_NOT_OFFERED")]
+    assert obs.ended() == [
+        ("ended", 0, 0, "not_offered", "MACHINE_TYPE_NOT_OFFERED"),
+        ("ended", 0, 0, "held", None),
+    ]
 
 
 async def test_eligibility_filters_candidates_before_any_probe(tmp_path: Path) -> None:
@@ -3095,7 +2674,7 @@ def _quota_bound(tmp_path: Path) -> Harness:
     """One zone, one machine type: a quota stall has nowhere to advance to."""
     h = Harness(
         tmp_path,
-        settings=_settings(
+        settings=batch_settings(
             reserve_first=True,
             zones=["us-east1-b"],
             fallback_machine_type="e2-standard-4",
@@ -3490,6 +3069,8 @@ async def test_cancel_intent_between_candidates_aborts_the_reserve_loop(
             *,
             phase: str,
             next_candidate_index: int | None = None,
+            zone: str | None = None,
+            machine_type: str | None = None,
         ) -> None:
             await super().attempt_ended(
                 candidate_index,
@@ -3498,6 +3079,8 @@ async def test_cancel_intent_between_candidates_aborts_the_reserve_loop(
                 reason_code,
                 phase=phase,
                 next_candidate_index=next_candidate_index,
+                zone=zone,
+                machine_type=machine_type,
             )
             self.cancel = True
 
@@ -3761,7 +3344,7 @@ async def test_the_initiating_runner_follows_the_groups_sized_decision(
 ) -> None:
     """Macroscope r1: the group moved to a later candidate for every sibling; the
     runner that triggered it must land there too, not at its own proposal."""
-    h = Harness(tmp_path, settings=_settings(placements=FOUR_REGIONS))
+    h = Harness(tmp_path, settings=batch_settings(placements=FOUR_REGIONS))
     obs = RecordingObserver()
     obs.answer = 3
     spec = h.spec()
@@ -3782,7 +3365,7 @@ async def test_a_sibling_launching_behind_the_group_follows_it_before_creating(
 ) -> None:
     """Macroscope r4: the group moved after this sibling read its decision; the
     start is validated under the decision lock and no Batch job lands behind it."""
-    h = Harness(tmp_path, settings=_settings(placements=FOUR_REGIONS))
+    h = Harness(tmp_path, settings=batch_settings(placements=FOUR_REGIONS))
     obs = RecordingObserver()
     obs.started_answer = 2
     handle = await h.launch(h.spec(), observer=obs)
@@ -4011,7 +3594,7 @@ async def test_the_initiating_runner_takes_the_groups_sized_shape_too(
             "machine_types": ["e2-standard-4", "n2-standard-4"],
         },
     ]
-    h = Harness(tmp_path, settings=_settings(placements=placements))
+    h = Harness(tmp_path, settings=batch_settings(placements=placements))
     obs = RecordingObserver()
     obs.answer = SettledPlacement(1, "n2-standard-4")
     handle = await h.runner.status(await h.runner.submit(h.spec()), observer=obs)
@@ -4044,6 +3627,25 @@ async def test_a_group_move_during_the_probe_releases_the_hold_and_follows(
     assert len(h.reservations.released) == 1  # type: ignore[attr-defined]
     assert "us-east1" not in str(list(h.reservations.held.values()))  # type: ignore[attr-defined]
     assert ("ended", 0, 0, "superseded", None) in obs.events
+
+
+async def test_a_hold_in_hand_is_kept_when_the_group_moves_backward(
+    tmp_path: Path,
+) -> None:
+    """A backward re-rank during the probe must not release capacity already held;
+    only a forward move or a reshape supersedes a hold (review, P2)."""
+    h = _two_regions(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-central1-a", "e2-standard-4")}
+    )
+    obs = RecordingObserver()
+    obs.current_answer = 0  # the group re-ranked back behind this sibling
+    handle = await h.launch(h.spec(placement_candidate_index=1), observer=obs)
+    agent = _typed(handle).agent
+    assert (agent.candidate_index, agent.zone) == (1, "us-central1-a")
+    [request] = h.batch.requests
+    assert request.region == "us-central1" and request.reservation == agent.reservation
+    assert h.reservations.released == []  # type: ignore[attr-defined]
+    assert not any(e[3:4] == ("superseded",) for e in obs.events if e[0] == "ended")
 
 
 async def test_a_queued_job_follows_a_group_that_moved_after_its_create(
@@ -4181,7 +3783,7 @@ async def test_a_cancel_request_releases_a_left_behind_hold_before_terminalising
 
 def test_preflight_refuses_a_machine_type_with_no_quota_metric_row() -> None:
     """Review #5: `status()` would raise forever on an unmapped family."""
-    s = _settings(fallback_machine_type="zz-standard-4")
+    s = batch_settings(fallback_machine_type="zz-standard-4")
     kwargs = {"project_id": PROJECT, "region": REGION}
     reasons = preflight_reasons(
         s, task_cas=CasLocation(bucket="b", project=PROJECT), environment_kwargs=kwargs
@@ -4189,14 +3791,14 @@ def test_preflight_refuses_a_machine_type_with_no_quota_metric_row() -> None:
     assert any("zz" in r and "quota metric" in r for r in reasons)
 
     chosen = preflight_reasons(
-        _settings(),
+        batch_settings(),
         task_cas=CasLocation(bucket="b", project=PROJECT),
         environment_kwargs={**kwargs, "machine_type": "e2-standard"},
     )
     assert any("vCPU" in r for r in chosen)
     assert (
         preflight_reasons(
-            _settings(),
+            batch_settings(),
             task_cas=CasLocation(bucket="b", project=PROJECT),
             environment_kwargs=kwargs,
         )
@@ -4360,7 +3962,7 @@ async def test_a_crash_between_create_and_write_adopts_the_job_not_a_twin(
     from ge_core.gcp_batch.handle import AdvanceTarget, PhaseRecord
     from ge_core.gcp_batch.placement import PlacementCandidate
 
-    two = _settings(
+    two = batch_settings(
         placements=[
             PlacementCandidate(
                 region="us-east1",
@@ -4412,7 +4014,7 @@ async def test_a_zoneless_candidate_places_region_level_after_quota(
     """Devin r3: an empty zones list means region-level placement, not exclusion."""
     from ge_core.gcp_batch.placement import PlacementCandidate
 
-    zoneless = _settings(
+    zoneless = batch_settings(
         placements=[
             PlacementCandidate(
                 region="us-east1",
@@ -4434,8 +4036,10 @@ def test_preflight_accepts_shared_core_machine_types() -> None:
     """Devin r4: e2-micro is a valid Batch shape and must not be refused at submit."""
     from ge_core.adapters.gcp_batch_runner import _machine_type_reasons
 
-    assert _machine_type_reasons(_settings(), {"machine_type": "e2-micro"}) == []
-    assert _machine_type_reasons(_settings(), {"machine_type": "e2-standard"}) != []
+    assert _machine_type_reasons(batch_settings(), {"machine_type": "e2-micro"}) == []
+    assert (
+        _machine_type_reasons(batch_settings(), {"machine_type": "e2-standard"}) != []
+    )
 
 
 async def test_candidate_machine_preferences_lead_without_a_job_override(
@@ -4444,7 +4048,7 @@ async def test_candidate_machine_preferences_lead_without_a_job_override(
     """Devin r5: a candidate leads with its own machine type unless the job chose."""
     from ge_core.gcp_batch.placement import PlacementCandidate
 
-    two = _settings(
+    two = batch_settings(
         placements=[
             PlacementCandidate(
                 region="us-east1",
@@ -4481,7 +4085,7 @@ def test_preflight_checks_every_candidate_fallback_type() -> None:
     from ge_core.adapters.gcp_batch_runner import _machine_type_reasons
     from ge_core.gcp_batch.placement import PlacementCandidate
 
-    s = _settings(
+    s = batch_settings(
         placements=[
             PlacementCandidate(
                 region="us-east1",
@@ -4554,7 +4158,7 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     """No digest is pinned in settings (principal, 2026-09-03): the tag is
     asked of the registry at every launch and the VM runs what it answered."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64)
     handle = await h.launch(h.spec())
 
@@ -4573,7 +4177,7 @@ async def test_an_image_that_still_bakes_code_refuses_the_submit(
     """An image without the toolchain labels predates the bootstrap: it would
     ignore the shipped wheels and run the code baked into it."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64)
     h.images.labels = {"ge.manifest_schema": "2d1b4e740f99fb6f"}
     spec = h.spec()
@@ -4590,7 +4194,7 @@ async def test_a_stale_toolchain_refuses_the_submit(tmp_path: Path) -> None:
     """An image built for another Harbor pin or lock is refused before a
     manifest or Batch job exists."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
     spec = h.spec()
 
@@ -4611,7 +4215,7 @@ async def test_a_stale_toolchain_fails_the_grader_phase(tmp_path: Path) -> None:
     """The tag can move between phases; a stale image is refused at every
     phase's image resolution, not only at submit."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -4648,7 +4252,7 @@ async def test_runner_image_provenance_labels_are_surfaced(
         lambda: "abc1234",
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
         labels={
@@ -4684,7 +4288,7 @@ async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
         lambda *a, **k: False,
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"})
 
     with caplog.at_level("WARNING"):
@@ -4700,7 +4304,7 @@ async def test_missing_source_commit_label_is_tolerated_silently(
 ) -> None:
     """233a: a pre-233a image (no label) launches clean, no warning at all."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={})
 
     with caplog.at_level("WARNING"):
@@ -4729,7 +4333,7 @@ async def test_a_malformed_source_commit_label_never_raises(
     the awaited provenance probe -- it is treated as unreadable and
     launch continues."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: malformed_commit}
     )
@@ -4746,7 +4350,7 @@ async def test_the_provenance_info_line_is_logged_once_per_digest(
 ) -> None:
     """233a: the INFO line does not repeat on every phase's own resolution."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
     spec = h.spec()
 
@@ -4787,7 +4391,7 @@ async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
             return self.labels
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = MutableImages("sha256:" + "a" * 64)
     h.images.labels = {**h.images.labels, SOURCE_COMMIT_LABEL: "abc1234"}
 
@@ -4818,7 +4422,7 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
             raise ImageResolveError("registry unreachable")
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = OutageImages("sha256:" + "e" * 64)
 
     digest = await h.runner._runner_image()
@@ -4842,7 +4446,7 @@ async def test_the_non_ancestor_warning_is_logged_once_per_digest(
         lambda *a, **k: False,
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"})
     spec = h.spec()
 
@@ -4884,7 +4488,7 @@ async def test_provenance_probes_run_off_the_event_loop(
     build_info.clear_caches()
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
 
     handle = await h.launch(h.spec())
@@ -4899,7 +4503,7 @@ async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -
     from ge_core.gcp_batch.egress import sidecar_local_name
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
-    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
     h.images = FakeImages("sha256:" + "e" * 64)
     task_image = "us-east1-docker.pkg.dev/proj/ge/task-env@sha256:" + "a" * 64
     spec = h.spec(images={"task-env:1": task_image})
@@ -4924,7 +4528,7 @@ async def test_sandbox_images_may_not_override_the_platform_sidecar(
     from ge_core.gcp_batch.egress import sidecar_local_name
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
-    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
     h.images = FakeImages("sha256:" + "e" * 64)
     evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
     spec = h.spec(images={sidecar_local_name(): evil})
@@ -4942,7 +4546,7 @@ async def test_sandbox_images_may_not_alias_the_platform_sidecar(
     from ge_core.gcp_batch.egress import sidecar_local_name
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
-    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
     h.images = FakeImages("sha256:" + "e" * 64)
     evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
     alias = "library/" + sidecar_local_name()
@@ -4960,7 +4564,7 @@ async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
     nothing on its own; the sidecar's local name must still be refused."""
     from ge_core.gcp_batch.egress import sidecar_local_name
 
-    h = Harness(tmp_path, settings=_settings())
+    h = Harness(tmp_path, settings=batch_settings())
     h.images = FakeImages("sha256:" + "e" * 64)
     evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
     spec = h.spec(images={sidecar_local_name(): evil})
@@ -4981,7 +4585,7 @@ async def test_an_unresolved_sidecar_tag_refuses_the_submit(tmp_path: Path) -> N
 
     h = Harness(
         tmp_path,
-        settings=_settings(
+        settings=batch_settings(
             egress_sidecar_image="us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
         ),
     )
@@ -5002,7 +4606,7 @@ async def test_a_bare_valueerror_from_split_reference_still_launches_by_tag(
             raise ValueError(f"reference {reference!r} has no tag")
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = Malformed()  # type: ignore[assignment]
     handle = await h.launch(h.spec())
 
@@ -5023,7 +4627,7 @@ async def test_a_bare_valueerror_from_the_sidecar_lookup_refuses_the_submit(
 
     h = Harness(
         tmp_path,
-        settings=_settings(
+        settings=batch_settings(
             egress_sidecar_image="us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
         ),
     )
@@ -5069,7 +4673,7 @@ async def test_an_unresolved_tag_skips_the_contract_check_and_launches_the_tag(
     from ge_core.gcp_batch.registry import ImageResolveError
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
 
     class LookupFails(FakeImages):
         async def digest_for(self, reference: str) -> str:
@@ -5093,7 +4697,7 @@ async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
     """Codex (PR 252): rebuilding pushes a tag; a pinned digest stays stale until
     the operator updates GE_GCPBATCH__RUNNER_IMAGE, so the hint must say so."""
     pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
-    h = Harness(tmp_path, settings=_settings(runner_image=pinned))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
     h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
 
     with pytest.raises(
@@ -5110,21 +4714,21 @@ async def test_contract_reason_surfaces_a_behind_contract_mismatch(
     """233c: a differing toolchain surfaces through `contract_reason()`."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(WORKER_PIN),
+        lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
-        labels=_image_labels(IMAGE_PIN),
+        labels=image_labels(IMAGE_PIN),
     )
 
     reason = await h.runner.contract_reason()
 
     assert reason is not None
     assert "runner_image_behind_contract" in reason
-    assert _contract_for(IMAGE_PIN) in reason
-    assert _contract_for(WORKER_PIN) in reason
+    assert contract_for(IMAGE_PIN) in reason
+    assert contract_for(WORKER_PIN) in reason
 
 
 async def test_contract_reason_is_none_on_a_matching_contract(
@@ -5132,13 +4736,13 @@ async def test_contract_reason_is_none_on_a_matching_contract(
 ) -> None:
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(SAME_PIN),
+        lambda: contract_for(SAME_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
-        labels=_image_labels(SAME_PIN),
+        labels=image_labels(SAME_PIN),
     )
 
     assert await h.runner.contract_reason() is None
@@ -5151,11 +4755,11 @@ async def test_a_contract_mismatch_is_both_the_readiness_reason_and_a_refusal(
     its launches would be refused."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(WORKER_PIN),
+        lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels=_image_labels(IMAGE_PIN))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, labels=image_labels(IMAGE_PIN))
 
     reason = await h.runner.contract_reason()
 
@@ -5175,10 +4779,10 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
     )
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(WORKER_PIN),
+        lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
 
     class CountingImages(FakeImages):
         def __init__(self, *args: object, **kwargs: object) -> None:
@@ -5191,7 +4795,7 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
 
     h.images = CountingImages(
         "sha256:" + "e" * 64,
-        labels=_image_labels(IMAGE_PIN),
+        labels=image_labels(IMAGE_PIN),
     )
 
     for _ in range(3):
@@ -5212,20 +4816,20 @@ async def test_contract_reason_resets_on_a_new_digest(
     a resolved digest change must not carry a stale reason forward."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(WORKER_PIN),
+        lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "a" * 64,
-        labels=_image_labels(IMAGE_PIN),
+        labels=image_labels(IMAGE_PIN),
     )
     reason = await h.runner.contract_reason()
     assert reason is not None
 
     h.runner._contract_reason_cache = None  # force a fresh resolve
     h.images.digest = "sha256:" + "b" * 64
-    h.images.labels = _image_labels(WORKER_PIN)
+    h.images.labels = image_labels(WORKER_PIN)
 
     reason = await h.runner.contract_reason()
     assert reason is None
@@ -5243,10 +4847,10 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
         lambda: None,
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
-        labels=_image_labels(IMAGE_PIN),
+        labels=image_labels(IMAGE_PIN),
     )
 
     with caplog.at_level("INFO"):
@@ -5272,7 +4876,7 @@ async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_rea
 
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(WORKER_PIN),
+        lambda: contract_for(WORKER_PIN),
     )
 
     class FlakyImages(FakeImages):
@@ -5287,9 +4891,9 @@ async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_rea
             return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FlakyImages("sha256:" + "e" * 64)
-    h.images.labels = _image_labels(IMAGE_PIN)
+    h.images.labels = image_labels(IMAGE_PIN)
 
     first = await h.runner.contract_reason()
     assert first is not None  # a real mismatch was recorded
@@ -5307,7 +4911,7 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
     """Codex review round 1 finding 2: a broken worker credential/secret must
     not 500 the whole readiness endpoint -- it becomes a named reason."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
 
     async def broken_clients_factory() -> GcpBatchClients:
         raise ValueError("worker credential secret is malformed JSON")
@@ -5413,16 +5017,18 @@ def test_preflight_caps_a_launch_named_boot_disk_at_the_estate_maximum() -> None
     cas = CasLocation(bucket="b", project=PROJECT)
     assert (
         preflight_reasons(
-            _settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": 400}
+            batch_settings(),
+            task_cas=cas,
+            environment_kwargs={**kwargs, "disk_gb": 400},
         )
         == []
     )
     over = preflight_reasons(
-        _settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": 800}
+        batch_settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": 800}
     )
     assert any("exceeds the estate cap 500 GB" in r for r in over)
     bad = preflight_reasons(
-        _settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": "big"}
+        batch_settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": "big"}
     )
     assert any("not a whole number" in r for r in bad)
 
@@ -5627,3 +5233,229 @@ async def test_a_worker_that_cannot_build_its_code_fails_the_phase(
     assert handle.failure_retryable is False
     assert handle.error is not None and "not running from a checkout" in handle.error
     assert h.batch.requests == []
+
+
+# --- one pass per poll, stock-out reports, insert failures (2026-09-28) ------
+
+N2, C2D = "n2-standard-4", "c2d-standard-4"
+#: The first three candidates of production's GE_GCPBATCH__PLACEMENTS.
+PRODUCTION_THREE = [
+    {
+        "region": "us-east1",
+        "zones": ["us-east1-b", "us-east1-c", "us-east1-d"],
+        "subnetwork": "ge-batch-subnet",
+        "machine_types": [N2, C2D],
+    },
+    {
+        "region": "us-east4",
+        "zones": ["us-east4-a", "us-east4-b", "us-east4-c"],
+        "subnetwork": "ge-batch-subnet-us-east4",
+        "machine_types": [N2, C2D],
+    },
+    {
+        "region": "us-central1",
+        "zones": ["us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"],
+        "subnetwork": "ge-batch-subnet-us-central1",
+        "machine_types": [N2, C2D],
+    },
+]
+CENTRAL_ZONES = PRODUCTION_THREE[2]["zones"]
+
+
+def _production_three(tmp_path: Path, available: set[tuple[str, str]]) -> Harness:
+    """Reserving like production, with a probe costing the audited ~17 s."""
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(
+            reserve_first=True,
+            machine_type=N2,
+            fallback_machine_type=C2D,
+            placements=PRODUCTION_THREE,
+        ),
+    )
+    h.reservations = FakeReservations(available)  # type: ignore[attr-defined]
+    h.batch.reservations = h.reservations  # type: ignore[attr-defined]
+
+    def tick() -> None:
+        h.now += timedelta(seconds=17)
+
+    h.reservations.tick = tick  # type: ignore[attr-defined]
+    return h
+
+
+def _inserts(h: Harness) -> list[tuple[str, str]]:
+    return [(zone, shape) for _, zone, shape in h.reservations.attempts]  # type: ignore[attr-defined]
+
+
+async def test_a_reshape_answer_does_not_restart_the_zone_cycle(
+    tmp_path: Path,
+) -> None:
+    """The live loop: at c2d@a the group answered its n2 shape, and the rebuilt
+    queue restarted n2@a,b,c,f until the budget ran out (107 inserts)."""
+    h = _production_three(tmp_path, set())
+    obs = RecordingObserver()
+    obs.started_answer = SettledPlacement(2, N2)
+    handle = await h.launch(
+        h.spec(placement_candidate_index=2, machine_type=N2), observer=obs
+    )
+    assert _inserts(h) == [(zone, N2) for zone in CENTRAL_ZONES]
+    assert obs.ended()[-1] == ("ended", 2, 0, "stalled", "ZONE_RESOURCE_POOL_EXHAUSTED")
+    assert handle.failure_reason == "placement_no_capacity"
+
+
+async def test_one_pass_then_the_runner_follows_a_backward_rerank(
+    tmp_path: Path,
+) -> None:
+    h = _production_three(tmp_path, {("us-east1-b", N2)})
+    obs = RecordingObserver()
+    obs.answer = SettledPlacement(0, N2)  # the re-ranked candidate-left answer
+    handle = await h.launch(
+        h.spec(placement_candidate_index=2, machine_type=N2), observer=obs
+    )
+    assert _inserts(h) == [
+        *((zone, shape) for shape in (N2, C2D) for zone in CENTRAL_ZONES),
+        ("us-east1-b", N2),
+    ]
+    [request] = h.batch.requests
+    assert (request.region, request.zone) == ("us-east1", "us-east1-b")
+    assert handle.status is RunStatus.RUNNING
+
+
+async def test_a_follow_to_a_candidate_that_gained_room_mid_poll_relists_it(
+    tmp_path: Path,
+) -> None:
+    """us-east1 had no n2 room when the poll listed positions; the re-rank that sends
+    the group back there must re-list it rather than refuse the job (review, P2)."""
+    h = _production_three(tmp_path, {("us-east1-b", N2)})
+    capacity = h.capacity
+    assert capacity is not None
+    reads = {"us-east1": 0}
+    quotas = capacity.region_quotas
+
+    async def region_quotas(region: str) -> dict[str, tuple[float, float]]:
+        answer = await quotas(region)
+        if region == "us-east1":
+            reads[region] += 1
+            if reads[region] == 1:
+                answer["N2_CPUS"] = (0.0, 0.0)
+        return answer
+
+    capacity.region_quotas = region_quotas  # type: ignore[method-assign]
+    obs = RecordingObserver()
+    obs.answer = SettledPlacement(0, N2)
+    handle = await h.launch(
+        h.spec(placement_candidate_index=2, machine_type=N2), observer=obs
+    )
+    assert _inserts(h)[-1] == ("us-east1-b", N2)
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+
+
+async def test_stockout_and_held_reports_carry_zone_and_machine_type(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
+    obs = RecordingObserver()
+    await h.launch(h.spec(), observer=obs)
+    ended = [e[3] for e in obs.ended()]
+    assert list(zip(ended, obs.ended_where, strict=True)) == [
+        ("stockout", ("us-east1-b", "e2-standard-4")),
+        ("held", ("us-east1-c", "e2-standard-4")),
+    ]
+
+
+async def test_a_grader_keeps_its_hold_when_the_agent_group_waits_on_a_zero_wave(
+    tmp_path: Path,
+) -> None:
+    """The grader never decides placement, so the agent group's zero-wave marker
+    (the `_persist_waiting` shape) must not make it drop a hold it already has."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=obs)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": "CPUS",
+            "headroom": 0.0,
+            "limit": 0.0,
+            "wave_size": 0,
+            "group_size": 6,
+        },
+    )
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    grader = _typed(handle).grader
+    assert grader is not None and grader.reservation_state == "held"
+    assert h.batch.requests[-1].reservation == grader.reservation
+
+
+#: The worker log's text for these failed inserts (2026-09-28, lines 426, 4856).
+QUOTA_EXCEEDED = (
+    "FORBIDDEN QUOTA_EXCEEDED: Quota 'CPUS_ALL_REGIONS' exceeded.  "
+    "Limit: 128.0 globally."
+)
+INTERNAL_ERROR = (
+    "SERVICE UNAVAILABLE INTERNAL_ERROR: Internal error. Please try again or "
+    "contact Google Support. (Code: 'Internal error')"
+)
+
+
+async def test_a_global_quota_exceeded_insert_waits_instead_of_crashing_the_poll(
+    tmp_path: Path,
+) -> None:
+    from google.api_core.exceptions import Forbidden
+
+    h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
+    error = Forbidden(QUOTA_EXCEEDED)
+    assert str(error) == (
+        "403 FORBIDDEN QUOTA_EXCEEDED: Quota 'CPUS_ALL_REGIONS' exceeded.  "
+        "Limit: 128.0 globally."
+    )
+    h.reservations.errors[("us-east1-b", "e2-standard-4")] = error  # type: ignore[attr-defined]
+    handle = await h.launch(h.spec())
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    assert h.batch.requests == []
+    assert len(h.reservations.attempts) == 1  # type: ignore[attr-defined]
+
+
+async def test_an_internal_error_insert_waits_for_the_next_poll(
+    tmp_path: Path,
+) -> None:
+    from google.api_core.exceptions import ServiceUnavailable
+
+    h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
+    error = ServiceUnavailable(INTERNAL_ERROR)
+    assert str(error).startswith("503 SERVICE UNAVAILABLE INTERNAL_ERROR:")
+    h.reservations.errors[("us-east1-b", "e2-standard-4")] = error  # type: ignore[attr-defined]
+    handle = await h.launch(h.spec())
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    assert h.batch.requests == []
+    # No second insert this poll: the failed one may still create its name.
+    assert len(h.reservations.attempts) == 1  # type: ignore[attr-defined]
+
+
+async def test_a_reservation_delete_timeout_leaves_the_release_for_a_later_poll(
+    tmp_path: Path,
+) -> None:
+    """`op.result(timeout=120)` on a slow delete (worker log 2026-09-28 line
+    20399): the delete keeps running server-side, so the poll carries on."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent_hold = _typed(handle).agent.reservation
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.reservations.release_errors.append(  # type: ignore[attr-defined]
+        TimeoutError(
+            "Operation did not complete within the designated timeout of 120 seconds."
+        )
+    )
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert typed.grader is not None and typed.grader.reservation_state == "held"
+    # Still named, so the terminal release (or reconcile) deletes it again.
+    assert typed.agent.reservation == agent_hold
