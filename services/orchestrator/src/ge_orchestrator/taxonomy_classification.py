@@ -24,6 +24,7 @@ from ge_core.task_taxonomy import (
     FallbackReason,
     TaxonomyAssignment,
     TaxonomyEvidence,
+    best_guess_classification,
     resolve_classification,
 )
 from ge_core.taxonomy_evidence import (
@@ -50,9 +51,10 @@ _Outcome = tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]
 
 
 class TaxonomyClassificationRefused(ValueError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
+    def __init__(self, code: str, *, task_id: str | None = None) -> None:
+        super().__init__(code if task_id is None else f"{code}: task {task_id}")
         self.code = code
+        self.task_id = task_id
 
 
 class TaxonomyClassificationRetryable(RuntimeError):
@@ -190,7 +192,17 @@ async def classify_evidence(
     if second.requires_fallback:
         if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
             raise TaxonomyClassificationRetryable("taxonomy_provider_unavailable")
-        raise TaxonomyClassificationRefused("taxonomy_classification_unresolved")
+        guess = best_guess_classification((primary_response, fallback_response))
+        if guess is None:
+            raise TaxonomyClassificationRefused(
+                "taxonomy_classification_unresolved", task_id=evidence.task_id
+            )
+        index, assignments = guess
+        return (
+            assignments,
+            FallbackReason.LOW_CONFIDENCE_BEST_GUESS,
+            (JEV_MODEL, FALLBACK_MODEL)[index],
+        )
     return second.assignments, first.fallback_reason, FALLBACK_MODEL
 
 
@@ -242,7 +254,9 @@ async def _classify_batch(
         None,
     )
     if refused is not None:
-        raise TaxonomyClassificationRefused(refused.code) from refused
+        raise TaxonomyClassificationRefused(
+            refused.code, task_id=refused.task_id
+        ) from refused
     results: dict[str, _Outcome] = {}
     for (digest, _), outcome in zip(rows, outcomes, strict=True):
         if isinstance(outcome, BaseException):

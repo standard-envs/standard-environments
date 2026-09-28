@@ -19,6 +19,8 @@ sources:
   - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
   - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
+  - "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
@@ -87,8 +89,15 @@ non-UTF-8 prose by using a deterministic replacement character, and
 classification memory is bounded by the concurrency window. OpenRouter's Jev
 decisions endpoint (`typesafe/jev-1.13`) is
 the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
-for transport, schema, confidence, ambiguity, or capacity failures. An
-unresolved task stops publication. Authentication rejections stop without
+for transport, schema, confidence, ambiguity, or capacity failures. When both
+routes leave a task unresolved on confidence, publication proceeds on a best
+guess: the response whose weakest primary is strongest supplies every primary
+plus its secondaries at or above 0.90, and the report row carries
+`fallback_reason: low_confidence_best_guess` (from either model). The validator
+accepts a sub-0.90 primary only under that marker, and the classify activity
+counts the marked rows in `classification_unresolved_total`, which no longer
+fails the workflow. A task with no structurally valid response still stops
+publication, and the refusal names the task. Authentication rejections stop without
 fallback or outage retries; route-specific request failures can use the fallback.
 Each OpenRouter request makes up to four attempts with jittered exponential
 backoff for timeouts, 5xx, 429 (honouring `Retry-After` up to 30 seconds), and
@@ -110,8 +119,8 @@ is installed through a same-directory temporary file and exclusive link, so a
 worker crash cannot leave a partial document at the authoritative path. When
 both OpenRouter routes fail in transport, Temporal retries the classify activity.
 Rate limits do not invoke the fallback; the activity preserves `Retry-After`
-seconds or HTTP dates as the next retry delay. Schema, confidence, capacity, and
-unresolved decisions remain terminal. Each completed batch is stored as an
+seconds or HTTP dates as the next retry delay. Schema and unusable decisions
+remain terminal. Each completed batch is stored as an
 immutable progress record, keeping checkpoint writes linear and preventing a
 concurrent shorter attempt from replacing a longer prefix. A retry re-extracts
 and validates its task prefix and evidence digests before resuming, so only the

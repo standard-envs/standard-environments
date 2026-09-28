@@ -17,6 +17,7 @@ from ge_core.task_taxonomy import (
     TaxonomyAxis,
     TaxonomyEvidence,
     assignments_are_valid,
+    best_guess_classification,
     resolve_classification,
 )
 
@@ -272,3 +273,62 @@ def test_materialized_assignments_enforce_confidence_and_axis_capacity() -> None
             TaxonomyAssignment(TaxonomyAxis.DOMAIN, "health_medicine", 0.97, False),
         )
     )
+
+
+def _decisions(domain: float, secondary: float = 0.95) -> ClassifierResponse:
+    return ClassifierResponse(
+        decisions=(
+            AxisDecision(
+                TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("natural_sciences", domain),
+                secondary=(SecondaryScore("engineering", secondary),),
+            ),
+            AxisDecision(
+                TaxonomyAxis.CAPABILITY,
+                primary=PrimaryChoice("analysis_reasoning", 0.97),
+            ),
+            AxisDecision(
+                TaxonomyAxis.ENVIRONMENT,
+                secondary=(SecondaryScore("text_only", 0.96),),
+            ),
+        )
+    )
+
+
+def test_best_guess_keeps_primaries_and_only_confident_secondaries() -> None:
+    weak = _decisions(0.51, secondary=0.70)
+
+    assert resolve_classification(weak).requires_fallback
+    guess = best_guess_classification((weak,))
+
+    assert guess is not None
+    index, assignments = guess
+    assert index == 0
+    assert assignments_are_valid(assignments, allow_low_confidence_primary=True)
+    assert not assignments_are_valid(assignments)
+    assert {(item.key, item.primary) for item in assignments} == {
+        ("natural_sciences", True),
+        ("analysis_reasoning", True),
+        ("text_only", False),
+    }
+
+
+def test_best_guess_prefers_the_response_with_the_strongest_weakest_primary() -> None:
+    responses = (_decisions(0.40), ClassifierResponse(error=ClassificationError.SCHEMA))
+    assert best_guess_classification(responses) is not None
+    assert best_guess_classification(responses[1:]) is None
+    stronger = (_decisions(0.40), _decisions(0.80), _decisions(0.80))
+    index, _ = best_guess_classification(stronger) or (-1, ())
+    assert index == 1
+
+
+def test_best_guess_rejects_structurally_invalid_decisions() -> None:
+    missing_primary = ClassifierResponse(
+        decisions=(
+            AxisDecision(TaxonomyAxis.DOMAIN),
+            AxisDecision(TaxonomyAxis.CAPABILITY),
+            AxisDecision(TaxonomyAxis.ENVIRONMENT),
+        )
+    )
+
+    assert best_guess_classification((missing_primary,)) is None

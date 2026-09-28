@@ -19,6 +19,7 @@ from ge_core.task_taxonomy import (
     SecondaryScore,
     TaxonomyAxis,
 )
+from ge_core.taxonomy_report import TaxonomyReportInvalid, taxonomy_report_from_document
 from ge_orchestrator.dataset_activities import DatasetActivities
 from ge_orchestrator.dataset_workflow import DatasetWorkflowInput
 from ge_orchestrator.taxonomy_classification import (
@@ -242,6 +243,8 @@ async def test_report_refuses_when_both_classifiers_are_unresolved(
         )
 
     assert caught.value.code == "taxonomy_classification_unresolved"
+    assert caught.value.task_id in {"incident-1", "incident-2"}
+    assert f"task {caught.value.task_id}" in str(caught.value)
 
 
 @pytest.mark.asyncio
@@ -888,3 +891,162 @@ async def test_activity_keeps_successes_of_a_batch_with_one_retryable_failure(
     assert result.task_total == len(manifest["tasks"]) == 8  # type: ignore[arg-type]
     assert primary.calls == ["incident-7"]
     assert not (tmp_path / PROGRESS_NAME).exists()
+
+
+def _weak_response(domain: float, capability: float = 0.97) -> ClassifierResponse:
+    return ClassifierResponse(
+        decisions=(
+            AxisDecision(
+                TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("general_cross_domain", domain),
+                secondary=(SecondaryScore("software_computing", 0.10),),
+            ),
+            AxisDecision(
+                TaxonomyAxis.CAPABILITY,
+                primary=PrimaryChoice("workflow_execution", capability),
+                secondary=(SecondaryScore("tool_api_use", 0.93),),
+            ),
+            AxisDecision(
+                TaxonomyAxis.ENVIRONMENT,
+                secondary=(SecondaryScore("web_browser", 0.96),),
+            ),
+        )
+    )
+
+
+def _domain(report: TaxonomyReport, index: int = 0):
+    return next(
+        item
+        for item in report.tasks[index].assignments
+        if item.axis is TaxonomyAxis.DOMAIN and item.primary
+    )
+
+
+@pytest.mark.asyncio
+async def test_report_keeps_the_strongest_guess_when_both_routes_are_low_confidence(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.51)),
+        FakeClassifier(_weak_response(0.62)),
+    )
+
+    assert [task.fallback_reason for task in report.tasks] == [
+        "low_confidence_best_guess"
+    ] * 2
+    assert report.tasks[0].resolved_model == FALLBACK_MODEL
+    assert _domain(report).confidence == 0.62
+    assert report.low_confidence_total == 2
+    path = tmp_path / "taxonomy-classification.v1.json"
+    write_report(path, report)
+    assert read_report(path) == report
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+async def test_best_guess_can_come_from_the_primary_route(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_weak_response(0.55)),
+    )
+
+    assert report.tasks[0].resolved_model == JEV_MODEL
+    assert report.tasks[0].fallback_reason == "low_confidence_best_guess"
+    assert _domain(report).confidence == 0.80
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+async def test_low_primary_then_valid_fallback_takes_the_normal_path(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.51)),
+        FakeClassifier(_accepted_response()),
+    )
+
+    assert report.tasks[0].fallback_reason == "low_primary_confidence"
+    assert report.tasks[0].resolved_model == FALLBACK_MODEL
+    assert report.low_confidence_total == 0
+
+
+@pytest.mark.asyncio
+async def test_best_guess_without_a_usable_response_names_the_task(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    schema_failure = ClassifierResponse(error=ClassificationError.SCHEMA)
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(schema_failure),
+            FakeClassifier(schema_failure),
+        )
+
+    assert caught.value.code == "taxonomy_classification_unresolved"
+    assert "incident-" in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_report_validator_rejects_a_low_primary_without_the_marker(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_weak_response(0.55)),
+    )
+    document = report.document
+    document["tasks"][0]["fallback_reason"] = None
+
+    with pytest.raises(TaxonomyReportInvalid):
+        taxonomy_report_from_document(document)
+
+
+@pytest.mark.asyncio
+async def test_activity_counts_best_guesses_on_the_run_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=FakeClassifier(_weak_response(0.51)),
+        taxonomy_fallback=FakeClassifier(_weak_response(0.62)),
+    )
+    updates: list[dict[str, object]] = []
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        updates.append(values)
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+
+    result = await activities.classify(
+        DatasetWorkflowInput(
+            run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+        )
+    )
+
+    assert result.task_total == 2
+    assert result.unresolved_total == 2
+    assert updates[-1]["classification_unresolved_total"] == 2

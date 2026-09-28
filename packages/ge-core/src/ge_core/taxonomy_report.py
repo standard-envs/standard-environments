@@ -76,6 +76,13 @@ class TaxonomyReport:
         }
 
     @property
+    def low_confidence_total(self) -> int:
+        return sum(
+            task.fallback_reason == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
+            for task in self.tasks
+        )
+
+    @property
     def report_bytes(self) -> bytes:
         return canonical_taxonomy_report_json(self.document)
 
@@ -181,17 +188,18 @@ def taxonomy_report_from_document(value: object) -> TaxonomyReport:
                 TaxonomyAssignment(axis, key, float(confidence), primary)
             )
         materialized = tuple(assignments)
-        if primary_axes != required_primaries or not assignments_are_valid(
-            materialized
-        ):
-            raise TaxonomyReportInvalid
         fallback_reason = raw_task["fallback_reason"]
         if fallback_reason is not None:
             try:
                 fallback_reason = FallbackReason(fallback_reason).value
             except (TypeError, ValueError) as exc:
                 raise TaxonomyReportInvalid from exc
-        if (strings["resolved_model"] == OPENROUTER_JEV_MODEL) != (
+        best_guess = fallback_reason == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
+        if primary_axes != required_primaries or not assignments_are_valid(
+            materialized, allow_low_confidence_primary=best_guess
+        ):
+            raise TaxonomyReportInvalid
+        if not best_guess and (strings["resolved_model"] == OPENROUTER_JEV_MODEL) != (
             fallback_reason is None
         ):
             raise TaxonomyReportInvalid

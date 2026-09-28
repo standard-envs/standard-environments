@@ -871,14 +871,14 @@ class DatasetActivities:
             ) from exc
         except TaxonomyClassificationRefused as exc:
             raise ApplicationError(
-                exc.code,
+                str(exc),
                 type=exc.code,
                 non_retryable=True,
             ) from exc
         result = ClassificationResult(
             report_digest=report.digest,
             task_total=len(report.tasks),
-            unresolved_total=0,
+            unresolved_total=report.low_confidence_total,
         )
         await self._update(
             request.run_id,

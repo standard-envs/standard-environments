@@ -18,6 +18,7 @@ from ge_api.db.tables import (
 )
 from ge_core.task_taxonomy import (
     TAXONOMY_REGISTRY,
+    FallbackReason,
     TaxonomyAssignment,
     TaxonomyAxis,
     assignments_are_valid,
@@ -210,7 +211,11 @@ async def persist_controlled_taxonomy(
                 )
             )
         if set(primary_labels) != required_primaries or not assignments_are_valid(
-            tuple(materialized)
+            tuple(materialized),
+            allow_low_confidence_primary=(
+                document.get("fallback_reason")
+                == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
+            ),
         ):
             raise ControlledTaxonomyReportInvalid
         task.domain = primary_labels[TaxonomyAxis.DOMAIN]

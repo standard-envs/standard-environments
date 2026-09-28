@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -371,6 +372,7 @@ class FallbackReason(StrEnum):
     LOW_PRIMARY_CONFIDENCE = "low_primary_confidence"
     SECONDARY_NEAR_THRESHOLD = "secondary_near_threshold"
     CAPACITY_EXCEEDED = "capacity_exceeded"
+    LOW_CONFIDENCE_BEST_GUESS = "low_confidence_best_guess"
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,6 +398,7 @@ def assignments_are_valid(
     *,
     registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
     minimum_confidence: float = 0.90,
+    allow_low_confidence_primary: bool = False,
 ) -> bool:
     """Check a materialized assignment set against one registry version."""
     if not _valid_probability(minimum_confidence):
@@ -411,7 +414,10 @@ def assignments_are_valid(
             or registry.term(*identity) is None
             or identity in seen
             or not _valid_probability(assignment.confidence)
-            or assignment.confidence < minimum_confidence
+            or (
+                assignment.confidence < minimum_confidence
+                and not (assignment.primary and allow_low_confidence_primary)
+            )
             or (assignment.primary and assignment.axis in primary_axes)
         ):
             return False
@@ -501,7 +507,80 @@ def resolve_classification(
     return ClassificationResolution(assignments=tuple(assignments))
 
 
+def _usable_assignments(
+    response: ClassifierResponse,
+    registry: TaxonomyRegistry,
+    secondary_threshold: float,
+) -> tuple[tuple[TaxonomyAssignment, ...], float] | None:
+    if response.error is not None:
+        return None
+    decisions = {decision.axis: decision for decision in response.decisions}
+    if len(decisions) != len(response.decisions) or set(decisions) != set(
+        registry.axes
+    ):
+        return None
+    assignments: list[TaxonomyAssignment] = []
+    weakest = 1.0
+    for axis in registry.axes:
+        policy = registry.policy_for(axis)
+        decision = decisions[axis]
+        if policy.requires_primary != (decision.primary is not None):
+            return None
+        seen: set[str] = set()
+        chosen: list[TaxonomyAssignment] = []
+        if decision.primary is not None:
+            primary = decision.primary
+            if registry.term(axis, primary.key) is None or not _valid_probability(
+                primary.confidence
+            ):
+                return None
+            seen.add(primary.key)
+            weakest = min(weakest, primary.confidence)
+            chosen.append(
+                TaxonomyAssignment(axis, primary.key, primary.confidence, primary=True)
+            )
+        secondaries: list[TaxonomyAssignment] = []
+        for secondary in decision.secondary:
+            if (
+                secondary.key in seen
+                or registry.term(axis, secondary.key) is None
+                or not _valid_probability(secondary.score)
+            ):
+                return None
+            seen.add(secondary.key)
+            if secondary.score >= secondary_threshold:
+                secondaries.append(
+                    TaxonomyAssignment(
+                        axis, secondary.key, secondary.score, primary=False
+                    )
+                )
+        secondaries.sort(key=lambda item: -item.confidence)
+        chosen.extend(secondaries[: policy.max_selections - len(chosen)])
+        assignments.extend(chosen)
+    return tuple(assignments), weakest
+
+
+def best_guess_classification(
+    responses: Sequence[ClassifierResponse],
+    *,
+    registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+    secondary_threshold: float = 0.90,
+) -> tuple[int, tuple[TaxonomyAssignment, ...]] | None:
+    """Pick the response whose weakest primary is strongest, keeping every primary.
+
+    Returns the chosen response's index and its assignments, or None when no
+    response carries a structurally valid decision. Earlier responses win ties.
+    """
+    best: tuple[int, tuple[TaxonomyAssignment, ...], float] | None = None
+    for index, response in enumerate(responses):
+        usable = _usable_assignments(response, registry, max(secondary_threshold, 0.90))
+        if usable is not None and (best is None or usable[1] > best[2]):
+            best = (index, usable[0], usable[1])
+    return None if best is None else (best[0], best[1])
+
+
 __all__ = [
+    "best_guess_classification",
     "AxisDecision",
     "AxisPolicy",
     "ClassificationError",
