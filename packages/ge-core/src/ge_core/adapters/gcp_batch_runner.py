@@ -2824,7 +2824,6 @@ _NOT_OFFERED_MARKS = ("machineType", "machine type", "Machine type")
 _INSERT_FAILURE_MARKS = (
     ("QUOTA_EXCEEDED", "quota_exceeded"),
     ("INTERNAL_ERROR", "transient"),
-    ("BACKEND_ERROR", "transient"),
 )
 _WAIT_OUTCOMES = frozenset(outcome for _, outcome in _INSERT_FAILURE_MARKS)
 
