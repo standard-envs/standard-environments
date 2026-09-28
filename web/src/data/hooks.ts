@@ -469,10 +469,14 @@ export function useDatasetLeaderboard(
       "leaderboard",
       query.limit ?? 20,
       query.offset ?? 0,
+      query.missingLimit ?? 20,
+      query.missingOffset ?? 0,
     ],
     queryFn: async ({ signal }) =>
       (await datasetApi.fetchDatasetLeaderboard(datasetId, signal, query)) ?? null,
     enabled,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 

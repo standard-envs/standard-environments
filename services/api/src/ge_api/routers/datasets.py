@@ -364,8 +364,10 @@ async def get_dataset_leaderboard(
     dataset_id: UUID,
     limit: Annotated[int, Query(ge=1)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    missing_limit: Annotated[int, Query(ge=1)] = 20,
+    missing_offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DatasetLeaderboardPage:
-    """Strictly comparable full-coverage rounds; contributor identity is absent."""
+    """Public complete rounds plus the caller's nearest completable round."""
     # Visitors share one slot: they are one anonymous caller to this limiter.
     principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)
@@ -380,8 +382,15 @@ async def get_dataset_leaderboard(
                         detail=f"no dataset {dataset_id}",
                     )
                 limit = min(limit, settings.max_page_size)
+                missing_limit = min(missing_limit, settings.max_page_size)
                 leaderboard = await dataset_leaderboard(
-                    session, dataset_id, limit=limit, offset=offset
+                    session,
+                    principal,
+                    dataset_id,
+                    limit=limit,
+                    offset=offset,
+                    missing_limit=missing_limit,
+                    missing_offset=missing_offset,
                 )
     except TimeoutError as exc:
         raise HTTPException(
@@ -396,6 +405,7 @@ async def get_dataset_leaderboard(
         offset=offset,
         dataset_id=dataset_id,
         task_count=leaderboard.task_count,
+        nearest_incomplete_round=leaderboard.nearest_incomplete_round,
     )
 
 

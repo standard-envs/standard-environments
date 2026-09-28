@@ -24,6 +24,7 @@ import {
   queryKeys,
   transcriptFromAtif,
   useAgentRoster,
+  useDatasetLeaderboard,
   useForkComparison,
   MAX_CALL_ROWS,
   MAX_TRANSCRIPT_ROWS,
@@ -114,6 +115,41 @@ describe("queryKeys", () => {
   /** Invalidating the task must not blow away the criteria cache and vice versa. */
   it("keeps criteria under the task prefix so a task invalidation reaches it", () => {
     expect(queryKeys.criteria("t1").slice(0, 2)).toEqual(queryKeys.task("t1"));
+  });
+});
+
+describe("useDatasetLeaderboard", () => {
+  it("refreshes only stale open leaderboards when the window regains focus", async () => {
+    const fetchLeaderboard = vi
+      .spyOn(datasetApi, "fetchDatasetLeaderboard")
+      .mockResolvedValue(undefined);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(fetchLeaderboard).toHaveBeenCalledTimes(1));
+      const query = client.getQueryCache().find({
+        queryKey: [
+          ...queryKeys.dataset("dataset-1", "dev-contributor"),
+          "leaderboard",
+          20,
+          0,
+          20,
+          0,
+        ],
+      });
+      const options = query?.options as unknown as {
+        staleTime?: number;
+        refetchOnWindowFocus?: boolean | "always";
+      };
+      expect(options.staleTime).toBe(30_000);
+      expect(options.refetchOnWindowFocus).toBe(true);
+    } finally {
+      mounted.unmount();
+      client.clear();
+    }
   });
 });
 

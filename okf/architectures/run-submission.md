@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-27T23:37:16Z"
+timestamp: "2026-09-28T14:44:58Z"
 status: stable
 verified:
   by: "claude/main-vm-1-app"
@@ -192,11 +192,19 @@ the submitted agent settings, so later comparisons do not infer configuration
 from mutable catalog state. The persisted identity includes coarse agent and
 judge credential-source/provider categories, but never credential identifiers,
 account details, routing endpoints, or secrets. The community leaderboard's
-public projection removes those funding-route categories; incomplete retained
-evidence is reported as unresolved rather than guessed. The leaderboard is
+ranked public rows remove those funding-route categories. Its owner-only incomplete
+round projection retains the coarse agent and judge routes and persisted digest
+needed to reproduce that round, but never a credential id or secret. Incomplete
+retained evidence is reported as unresolved rather than guessed. The leaderboard is
 strictly read-only. It neither submits replacement work nor changes retry lineage;
-it groups only completed public trials whose configuration and full
-publication-task coverage can be proven.
+it groups only completed public trials whose configuration can be proven. A
+ranked round still requires full publication-task coverage. For a signed-in
+caller, the same response reports only that submitter's highest-coverage round
+that can still be completed by fresh launches, preferring the earliest reachable
+round when coverage ties. Non-public or hidden missing tasks and ordinals already
+consumed by ineligible attempts disqualify a candidate. Missing task ids and names
+are separately paged and link into the existing submission flow; a visitor
+receives no personal progress suggestion.
 
 ## Launch options (2026-09-14, layer 2)
 

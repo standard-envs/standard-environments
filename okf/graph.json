@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T15:39:36.037907+00:00",
+    "extracted_at": "2026-09-28T15:58:21.786857+00:00",
     "root_path": ".",
     "node_count": 415,
     "edge_count": 987,
@@ -777,13 +777,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-27T23:25:21Z",
+      "timestamp": "2026-09-28T14:44:58Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "93bf4d6a1846980cc045fd83182ec53415d4a855a738233b598f643b41dffd5a",
-        "word_count": 6498,
+        "sha256": "c0f107c378a2bfa20cfa24d98b836f7fe21fab1ca40954faf64d3a44d06f2b1d",
+        "word_count": 6640,
         "verified_count": 1
       }
     },
@@ -802,13 +802,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-27T23:37:16Z",
+      "timestamp": "2026-09-28T14:44:58Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "502ca116027accf7ee0ec3fd42ea7d4c7abf83977cae0e56376dabafe31b5f3a",
-        "word_count": 8454,
+        "sha256": "3772439f29b97f644e4f5e7ad886fdbf5cabcf3d3521ed20893ed86b7412534a",
+        "word_count": 8552,
         "verified_count": 1
       }
     },
@@ -1031,13 +1031,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-27T23:25:21Z",
+      "timestamp": "2026-09-28T14:44:58Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cba2fe92eafc35b49feedda1086b809596941f189e615b51ef4d38a302c61365",
-        "word_count": 2205,
+        "sha256": "d19dc8010c347568248516f7cc2bef1b607975baf023f6ab291b21bf88b9bd62",
+        "word_count": 2345,
         "verified_count": 1
       }
     },
@@ -14434,7 +14434,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 244,
+        "line_number": 245,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -14460,7 +14460,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 513,
+        "line_number": 521,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -14475,7 +14475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 514,
+        "line_number": 522,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -14490,7 +14490,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 515,
+        "line_number": 523,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -14504,7 +14504,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 515,
+        "line_number": 523,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -14518,7 +14518,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 538,
+        "line_number": 546,
         "raw_target": "aws-batch.md"
       }
     },
@@ -14532,7 +14532,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 637,
+        "line_number": 645,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14546,7 +14546,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 831,
+        "line_number": 839,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -16443,7 +16443,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 309,
+        "line_number": 322,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }

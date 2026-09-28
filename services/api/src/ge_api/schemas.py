@@ -2582,6 +2582,22 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     judge: DatasetLeaderboardJudgeConfigurationRead
 
 
+class DatasetLeaderboardProgressJudgeConfigurationRead(
+    DatasetLeaderboardJudgeConfigurationRead
+):
+    """Judge identity needed to continue a caller-owned round."""
+
+    credential_source: CredentialSource | None = None
+    credential_provider: CredentialProvider | None = None
+
+
+class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfigurationRead):
+    """Full reproducible identity for a caller-owned incomplete round."""
+
+    credential_source: CredentialSource
+    judge: DatasetLeaderboardProgressJudgeConfigurationRead
+
+
 class DatasetLeaderboardRow(BaseModel):
     """One complete community-assembled benchmark round."""
 
@@ -2598,9 +2614,31 @@ class DatasetLeaderboardRow(BaseModel):
     imported_task_count: int = Field(ge=0)
 
 
+class DatasetLeaderboardMissingTaskRead(BaseModel):
+    """One task absent from the closest comparable round."""
+
+    task_id: UUID
+    name: str
+
+
+class DatasetLeaderboardProgressRead(BaseModel):
+    """The comparable incomplete round nearest to full dataset coverage."""
+
+    configuration: DatasetLeaderboardProgressConfigurationRead
+    round_number: int = Field(ge=1)
+    covered_task_count: int = Field(ge=1)
+    task_count: int = Field(ge=1)
+    latest_completed_at: datetime
+    missing_task_total: int = Field(ge=1)
+    missing_task_limit: int = Field(ge=1)
+    missing_task_offset: int = Field(ge=0)
+    missing_tasks: list[DatasetLeaderboardMissingTaskRead]
+
+
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     dataset_id: UUID
     task_count: int = Field(ge=0)
+    nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None
 
 
 class RunRead(BaseModel):
