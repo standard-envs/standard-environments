@@ -623,3 +623,16 @@ it("workbench names the empty state for an archive whose members were all capped
     await screen.findByText("This run left no retained outputs."),
   ).toBeInTheDocument();
 });
+
+it("keeps the sandbox stage visible once a trial replaces the pending panel (PR 523)", async () => {
+  await renderActiveWorkbench({
+    job: { status: "running", stage: "grading", trialIds: [TRIAL_ID], liveTrialIds: [] },
+    fetchImpl: async (input) =>
+      String(input).endsWith("/artifacts")
+        ? Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)])
+        : Response.json(RETRY_STATE_UNAVAILABLE),
+  });
+
+  expect(await screen.findByRole("tab", { name: "Outputs" })).toBeInTheDocument();
+  expect(screen.getByTitle("sandbox stage")).toHaveTextContent("grading");
+});

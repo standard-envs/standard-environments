@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-28T18:52:50.135437+00:00",
+    "extracted_at": "2026-09-28T19:25:50.819143+00:00",
     "root_path": ".",
     "node_count": 421,
     "edge_count": 998,
@@ -499,8 +499,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a009d7b69e43b8122dd16dd34de463b6b7252323f5e2003e19e25d088d17e06e",
-        "word_count": 3034,
+        "sha256": "c9d30749e94003c9064306f9be6836dc320141dfe5f6132d9056125b2cf33bd5",
+        "word_count": 3068,
         "verified_count": 1
       }
     },
@@ -777,13 +777,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-28T14:44:58Z",
+      "timestamp": "2026-09-28T17:06:14Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c0f107c378a2bfa20cfa24d98b836f7fe21fab1ca40954faf64d3a44d06f2b1d",
-        "word_count": 6640,
+        "sha256": "b7af9581381434ec7f5c6dd7a43221058c6601ca166bc03d94287690fe4b9440",
+        "word_count": 6718,
         "verified_count": 1
       }
     },
@@ -802,13 +802,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-28T14:44:58Z",
+      "timestamp": "2026-09-28T17:06:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3772439f29b97f644e4f5e7ad886fdbf5cabcf3d3521ed20893ed86b7412534a",
-        "word_count": 8552,
+        "sha256": "d68f0f27d0e3c5f9df1907a18100606d1b5dcb0e6dd74cad18a54447d8dd19fd",
+        "word_count": 8582,
         "verified_count": 1
       }
     },
@@ -1031,12 +1031,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-28T14:44:58Z",
+      "timestamp": "2026-09-28T17:06:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d19dc8010c347568248516f7cc2bef1b607975baf023f6ab291b21bf88b9bd62",
+        "sha256": "f05547641b106f44d882597b82a58c5ee8285f079f6070cc45dbd60563b3fb49",
         "word_count": 2345,
         "verified_count": 1
       }
@@ -1784,8 +1784,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9aa148128dba91acf1e4c9d934ecff9391d85df6af4ab6f9931acffb29d12a08",
-        "word_count": 4192,
+        "sha256": "e5f258ea76da3f12facf78dee79ff105e38545e3b42a244eacba60959091dc22",
+        "word_count": 4268,
         "verified_count": 1
       }
     },
@@ -1805,12 +1805,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-28T17:06:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "11e5b1d8ec89112c66f7b011f2eaf3d0cd4c394a0d0632462b7baca25c22903b",
+        "sha256": "f44adc1b9cf27033efffb273f37d863150133ad279ed938e4c576be25217dc87",
         "word_count": 2799,
         "verified_count": 1
       }
@@ -1858,12 +1858,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-27T23:25:21Z",
+      "timestamp": "2026-09-28T17:06:14Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ef02a68f75a0b9853d55d8b9d5915bbf36ae5f516cab77dc0623511d7ae3c932",
+        "sha256": "3f8bf51c255b103ee0e58f06bc08e6f30df2e60c567936be2a8e4cb4977b2e9b",
         "word_count": 2138,
         "verified_count": 1
       }
@@ -12397,7 +12397,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 333,
+        "line_number": 336,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -14675,7 +14675,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 839,
+        "line_number": 843,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -20081,7 +20081,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 63,
+        "line_number": 70,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -20095,7 +20095,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 86,
+        "line_number": 93,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -20109,7 +20109,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 207,
+        "line_number": 214,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -20123,7 +20123,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 363,
+        "line_number": 370,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -20137,7 +20137,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 426,
+        "line_number": 433,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

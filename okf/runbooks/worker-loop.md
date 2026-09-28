@@ -60,6 +60,13 @@ job-<id>: bind -> [wait / prepare] -> admitted -> launch -> poll -> terminalize 
                                                    +-- JobRunner -> Harbor --+
 ```
 
+`JobService.admit` captures its owned, waiting job IDs under the admission lock.
+The Studio and run-group passes and every claim use that set. A workflow that
+marks another job ready during the pass leaves it for the next pass, so it cannot
+claim without the lane and group reservations computed for it.
+The ID filters bind arrays so a large waiting queue does not exhaust SQL parameters.
+AWS candidate ranking applies the set before its per-tick limit.
+
 The runner selects local Docker or GCP Batch through configured adapters.
 The [AWS lane](../architectures/aws-batch.md) adds separate acquisition,
 dispatch and polling; the poll holds the job row FOR NO KEY UPDATE so the grader

@@ -39,7 +39,7 @@ from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
-from ge_worker.store import claim_readiness_conditions
+from ge_worker.store import claim_readiness_conditions, job_id_filter
 
 logger = logging.getLogger(__name__)
 
@@ -429,6 +429,7 @@ async def studio_admission_for_tick(
     claim_environments: Collection[str] | None = None,
     skip_job_ids: Collection[UUID] | None = None,
     deployment: str | None = None,
+    candidate_job_ids: Collection[UUID] | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -497,15 +498,16 @@ async def studio_admission_for_tick(
                 *claim_readiness_conditions(datetime.now(UTC), deployment),
                 ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
                 *(
+                    [job_id_filter(candidate_job_ids)]
+                    if candidate_job_ids is not None
+                    else []
+                ),
+                *(
                     [JobSubmission.environment.in_(list(claim_environments))]
                     if claim_environments is not None
                     else []
                 ),
-                *(
-                    [JobSubmission.job_id.notin_(list(skip_job_ids))]
-                    if skip_job_ids
-                    else []
-                ),
+                *([job_id_filter(skip_job_ids, exclude=True)] if skip_job_ids else []),
             )
             .order_by(
                 JobSubmission.available_at,
