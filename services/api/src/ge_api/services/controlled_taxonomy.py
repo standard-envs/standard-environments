@@ -8,6 +8,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -84,14 +85,17 @@ async def persist_controlled_taxonomy(
     documents = _task_documents(report)
     if set(documents) != {name for name, _ in tasks}:
         raise ControlledTaxonomyReportInvalid
-    task_ids = [task.task_id for _, task in tasks]
+    # One array bind, not an expanding IN: asyncpg refuses over 32,767 arguments.
+    any_task_id = sa.any_(
+        sa.literal([task.task_id for _, task in tasks], ARRAY(sa.Uuid))
+    )
     classifications = (
         {
             row.task_id: row
             for row in (
                 await session.scalars(
                     sa.select(TaskTaxonomyClassificationRun).where(
-                        TaskTaxonomyClassificationRun.task_id.in_(task_ids),
+                        TaskTaxonomyClassificationRun.task_id == any_task_id,
                         (
                             TaskTaxonomyClassificationRun.rollout_operation_id
                             == rollout_operation_id
@@ -149,7 +153,7 @@ async def persist_controlled_taxonomy(
     await session.flush()
     await session.execute(
         sa.delete(TaskTaxonomyAssignment).where(
-            TaskTaxonomyAssignment.task_id.in_(task_ids),
+            TaskTaxonomyAssignment.task_id == any_task_id,
             TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
         )
     )
