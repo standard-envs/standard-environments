@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Boot script for the main VM (Terraform: infra/control-plane/dev/main_vm.tf).
-# Idempotent: installs Docker and cloudflared, mounts the scratch disk, writes the
-# env files and Temporal client pairs from Secret Manager, and starts ge-release.
+# Main VM boot script (infra/control-plane/dev/main_vm.tf), idempotent: Docker, cloudflared,
+# the scratch disk, env files and Temporal pairs from Secret Manager, then ge-release.
 set -euo pipefail
 
 readonly DATA_DEVICE=/dev/disk/by-id/google-ge-data

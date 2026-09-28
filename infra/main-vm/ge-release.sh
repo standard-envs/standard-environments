@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Applies the release named by the instance's `ge-release` metadata (KTD10): each
-# change is validated, pulled by digest, health-checked and reported as ge/release.
-# `none` stops the stack. `--once` handles the current value and exits.
+# Applies each change to the `ge-release` metadata (KTD10): validate, pull by digest, check
+# health, report ge/release. `none` stops the stack; `--once` handles one value and exits.
 set -euo pipefail
 
 readonly MD="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"

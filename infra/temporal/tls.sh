@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# mTLS for the hosted Temporal frontend: `init` puts the CA and server certificate in Secret
-# Manager once; `client <name> <dir>` mints one process's client certificate into <dir>;
-# `client-secret <name>` mints it into <prefix>-client-<name>-{cert,key} for a deployed host.
+# mTLS for hosted Temporal: `init` stores the CA and server pair once; `client <name> <dir>`
+# mints a client pair into <dir>, `client-secret <name>` into <prefix>-client-<name>-{cert,key}.
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT (the GCP project id)}"
