@@ -477,6 +477,11 @@ async def dataset_leaderboard(
     )
     candidate_eligible = eligible.alias("candidate_eligible_trial")
     candidate_attempts = numbered_attempts.alias("candidate_task_attempts")
+    # CanonicalDatasetTask.environment_type records bundle topology (whether
+    # the task ships a Docker recipe), not the execution identity persisted in
+    # evaluation_config. The runner selects environment.type and source_build
+    # for the lane, so comparing those unrelated fields would hide rounds that
+    # a fresh launch on the same lane can complete.
     blocking_missing_task = (
         sa.select(1)
         .select_from(CanonicalDatasetTask)
