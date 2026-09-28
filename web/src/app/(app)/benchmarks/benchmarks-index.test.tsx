@@ -170,11 +170,14 @@ describe("BenchmarksPage", () => {
           harnessVersion: "2.1.266",
           reasoningEffort: "xhigh",
           agentOptions: { reasoning_effort: "xhigh" },
+          credentialSource: "byo_oauth",
           judge: {
             backend: "claude-code",
             model: "claude-haiku-4-5-20251001",
             effort: "provider_default",
             modelQuantization: null,
+            credentialSource: "byo_api_key",
+            credentialProvider: "anthropic",
           },
         },
         roundNumber: 2,
@@ -236,6 +239,9 @@ describe("BenchmarksPage", () => {
     expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
     expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
       'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default · Options: reasoning_effort="xhigh"',
+    );
+    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
+      "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",
     );
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(

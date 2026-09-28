@@ -360,6 +360,17 @@ function IncompleteRoundProgress({
         {` · ${configuration.harness} ${configuration.harnessVersion}`}
         {` · ${configuration.reasoningEffort} · round #${progress.roundNumber}`}
       </p>
+      {configuration.credentialSource ? (
+        <p className="mt-1 text-faint">
+          {`Credential route: ${configuration.credentialSource}`}
+          {configuration.judge.credentialSource
+            ? ` · Judge route: ${configuration.judge.credentialSource}`
+            : ""}
+          {configuration.judge.credentialProvider
+            ? ` (${configuration.judge.credentialProvider})`
+            : ""}
+        </p>
+      ) : null}
       <p className="mt-1 text-faint">
         {`Judge: ${configuration.judge.backend}/${configuration.judge.model}`}
         {configuration.judge.modelQuantization ? ` · ${configuration.judge.modelQuantization}` : ""}

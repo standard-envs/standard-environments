@@ -525,6 +525,10 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert (progress["covered_task_count"], progress["task_count"]) == (2, 3)
     assert progress["round_number"] == 1
     assert progress["configuration"]["harness_version"] == "1.0.0"
+    assert progress["configuration"]["digest"] == _digest("evaluation-1.0.0")
+    assert progress["configuration"]["credential_source"] == "platform"
+    assert progress["configuration"]["judge"]["credential_source"] == "platform"
+    assert progress["configuration"]["judge"]["credential_provider"] == "openai"
     assert (
         progress["missing_task_total"],
         progress["missing_task_limit"],

@@ -2582,6 +2582,22 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     judge: DatasetLeaderboardJudgeConfigurationRead
 
 
+class DatasetLeaderboardProgressJudgeConfigurationRead(
+    DatasetLeaderboardJudgeConfigurationRead
+):
+    """Judge identity needed to continue a caller-owned round."""
+
+    credential_source: CredentialSource | None = None
+    credential_provider: CredentialProvider | None = None
+
+
+class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfigurationRead):
+    """Full reproducible identity for a caller-owned incomplete round."""
+
+    credential_source: CredentialSource
+    judge: DatasetLeaderboardProgressJudgeConfigurationRead
+
+
 class DatasetLeaderboardRow(BaseModel):
     """One complete community-assembled benchmark round."""
 
@@ -2608,7 +2624,7 @@ class DatasetLeaderboardMissingTaskRead(BaseModel):
 class DatasetLeaderboardProgressRead(BaseModel):
     """The comparable incomplete round nearest to full dataset coverage."""
 
-    configuration: DatasetLeaderboardConfigurationRead
+    configuration: DatasetLeaderboardProgressConfigurationRead
     round_number: int = Field(ge=1)
     covered_task_count: int = Field(ge=1)
     task_count: int = Field(ge=1)

@@ -32,7 +32,12 @@ import {
   gateWireSchema,
   mapCriteria,
 } from "./authoring-client";
-import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
+import {
+  credentialSourceWireSchema,
+  taskPageWireSchema,
+  taskReadWireSchema,
+  trialWireSchema,
+} from "./client";
 import { listTrials as listCorpusTrials } from "./real";
 import {
   evaluationConfigurationFromWire,
@@ -192,7 +197,7 @@ export interface DatasetLeaderboardMissingTask {
 }
 
 export interface DatasetLeaderboardProgress {
-  readonly configuration: EvaluationConfiguration;
+  readonly configuration: DatasetLeaderboardProgressConfiguration;
   readonly roundNumber: number;
   readonly coveredTaskCount: number;
   readonly taskCount: number;
@@ -201,6 +206,15 @@ export interface DatasetLeaderboardProgress {
   readonly missingTaskLimit: number;
   readonly missingTaskOffset: number;
   readonly missingTasks: readonly DatasetLeaderboardMissingTask[];
+}
+
+export interface DatasetLeaderboardProgressConfiguration
+  extends EvaluationConfiguration {
+  readonly credentialSource: z.infer<typeof credentialSourceWireSchema>;
+  readonly judge: EvaluationConfiguration["judge"] & {
+    readonly credentialSource: z.infer<typeof credentialSourceWireSchema> | null;
+    readonly credentialProvider: string | null;
+  };
 }
 
 export interface DatasetLeaderboardPage {
@@ -265,6 +279,15 @@ const datasetDetailWireSchema = datasetWireSchema.extend({
   created_at: z.string().datetime({ offset: true }),
 });
 
+const datasetLeaderboardProgressConfigurationWireSchema =
+  evaluationConfigurationWireSchema.extend({
+    credential_source: credentialSourceWireSchema,
+    judge: evaluationConfigurationWireSchema.shape.judge.extend({
+      credential_source: credentialSourceWireSchema.nullable().default(null),
+      credential_provider: z.string().nullable().default(null),
+    }),
+  });
+
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
     configuration: evaluationConfigurationWireSchema,
@@ -284,7 +307,7 @@ const datasetLeaderboardWireSchema = z.object({
   offset: z.number().int().nonnegative(),
   task_count: z.number().int().nonnegative(),
   nearest_incomplete_round: z.object({
-    configuration: evaluationConfigurationWireSchema,
+    configuration: datasetLeaderboardProgressConfigurationWireSchema,
     round_number: z.number().int().positive(),
     covered_task_count: z.number().int().positive(),
     task_count: z.number().int().positive(),
@@ -298,6 +321,21 @@ const datasetLeaderboardWireSchema = z.object({
     })),
   }).nullable().optional(),
 });
+
+function leaderboardProgressConfigurationFromWire(
+  wire: z.infer<typeof datasetLeaderboardProgressConfigurationWireSchema>,
+): DatasetLeaderboardProgressConfiguration {
+  const configuration = evaluationConfigurationFromWire(wire);
+  return {
+    ...configuration,
+    credentialSource: wire.credential_source,
+    judge: {
+      ...configuration.judge,
+      credentialSource: wire.judge.credential_source,
+      credentialProvider: wire.judge.credential_provider,
+    },
+  };
+}
 
 function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummary {
   return {
@@ -583,7 +621,7 @@ export async function fetchDatasetLeaderboard(
     offset: page.offset,
     taskCount: page.task_count,
     nearestIncompleteRound: page.nearest_incomplete_round ? {
-      configuration: evaluationConfigurationFromWire(
+      configuration: leaderboardProgressConfigurationFromWire(
         page.nearest_incomplete_round.configuration,
       ),
       roundNumber: page.nearest_incomplete_round.round_number,

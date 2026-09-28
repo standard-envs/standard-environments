@@ -3504,11 +3504,132 @@
         "title": "DatasetLeaderboardPage",
         "type": "object"
       },
+      "DatasetLeaderboardProgressConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Full reproducible identity for a caller-owned incomplete round.",
+        "properties": {
+          "agent_options": {
+            "additionalProperties": true,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "title": "Harness Version",
+            "type": "string"
+          },
+          "judge": {
+            "$ref": "#/components/schemas/DatasetLeaderboardProgressJudgeConfigurationRead"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "reasoning_effort": {
+            "title": "Reasoning Effort",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "model_provider",
+          "model_name",
+          "harness",
+          "harness_version",
+          "reasoning_effort",
+          "judge",
+          "credential_source"
+        ],
+        "title": "DatasetLeaderboardProgressConfigurationRead",
+        "type": "object"
+      },
+      "DatasetLeaderboardProgressJudgeConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Judge identity needed to continue a caller-owned round.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "credential_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effort": {
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          }
+        },
+        "required": [
+          "backend",
+          "model",
+          "effort"
+        ],
+        "title": "DatasetLeaderboardProgressJudgeConfigurationRead",
+        "type": "object"
+      },
       "DatasetLeaderboardProgressRead": {
         "description": "The comparable incomplete round nearest to full dataset coverage.",
         "properties": {
           "configuration": {
-            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+            "$ref": "#/components/schemas/DatasetLeaderboardProgressConfigurationRead"
           },
           "covered_task_count": {
             "minimum": 1.0,

@@ -256,7 +256,10 @@ and each score is the mean of one primary score per task. For a signed-in caller
 the response also identifies that submitter's highest-coverage round that remains
 completable by fresh launches, preferring the earliest reachable round when
 coverage ties. A non-public or hidden missing task, or a failed attempt that
-already consumed the required ordinal, excludes the candidate. Opening the table
+already consumed the required ordinal, excludes the candidate. That private
+progress projection includes the coarse agent and judge credential routes and
+persisted digest needed to reproduce the round, but no credential id or secret.
+Opening the table
 or a missing-task link does not create a run, alter membership, or publish data.
 Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort and judge selectors, so catalog metadata is not used to guess

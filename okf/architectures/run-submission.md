@@ -192,8 +192,10 @@ the submitted agent settings, so later comparisons do not infer configuration
 from mutable catalog state. The persisted identity includes coarse agent and
 judge credential-source/provider categories, but never credential identifiers,
 account details, routing endpoints, or secrets. The community leaderboard's
-public projection removes those funding-route categories; incomplete retained
-evidence is reported as unresolved rather than guessed. The leaderboard is
+ranked public rows remove those funding-route categories. Its owner-only incomplete
+round projection retains the coarse agent and judge routes and persisted digest
+needed to reproduce that round, but never a credential id or secret. Incomplete
+retained evidence is reported as unresolved rather than guessed. The leaderboard is
 strictly read-only. It neither submits replacement work nor changes retry lineage;
 it groups only completed public trials whose configuration can be proven. A
 ranked round still requires full publication-task coverage. For a signed-in

@@ -560,11 +560,14 @@ describe("fetchDatasetLeaderboard", () => {
           harness_version: "2.1.266",
           reasoning_effort: "xhigh",
           agent_options: {},
+          credential_source: "byo_oauth",
           judge: {
             backend: "claude-code",
             model: "claude-haiku-4-5-20251001",
             effort: "provider_default",
             model_quantization: null,
+            credential_source: "byo_api_key",
+            credential_provider: "anthropic",
           },
         },
         round_number: 1,
@@ -604,6 +607,11 @@ describe("fetchDatasetLeaderboard", () => {
         configuration: {
           harnessVersion: "2.1.266",
           reasoningEffort: "xhigh",
+          credentialSource: "byo_oauth",
+          judge: {
+            credentialSource: "byo_api_key",
+            credentialProvider: "anthropic",
+          },
         },
       },
       items: [{

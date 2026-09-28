@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     DatasetLeaderboardConfigurationRead,
     DatasetLeaderboardMissingTaskRead,
+    DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
     DatasetLeaderboardRow,
 )
@@ -606,6 +607,7 @@ async def dataset_leaderboard(
         sa.select(
             round_total.c.total,
             *page.c,
+            nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
@@ -657,7 +659,9 @@ async def dataset_leaderboard(
     if result_rows and result_rows[0]["progress_config"] is not None:
         candidate = result_rows[0]
         nearest_incomplete_round = DatasetLeaderboardProgressRead(
-            configuration=_public_configuration(candidate["progress_config"]),
+            configuration=_progress_configuration(
+                candidate["progress_config"], candidate["progress_config_digest"]
+            ),
             round_number=candidate["progress_round_number"],
             covered_task_count=candidate["progress_covered_tasks"],
             task_count=task_count,
@@ -671,6 +675,34 @@ async def dataset_leaderboard(
             ],
         )
     return DatasetLeaderboard(rows, total, task_count, nearest_incomplete_round)
+
+
+def _progress_configuration(
+    document: dict[str, Any], digest: str
+) -> DatasetLeaderboardProgressConfigurationRead:
+    """Project the route identity needed to continue the caller's own round."""
+    judge = document["judge"]
+    return DatasetLeaderboardProgressConfigurationRead.model_validate(
+        {
+            "digest": digest,
+            "model_provider": document["model_provider"],
+            "model_name": document["model_name"],
+            "model_quantization": document.get("model_quantization"),
+            "harness": document["harness"],
+            "harness_version": document["harness_version"],
+            "reasoning_effort": document["reasoning_effort"],
+            "agent_options": document["agent_options"],
+            "credential_source": document["credential_source"],
+            "judge": {
+                "backend": judge["backend"],
+                "model": judge["model"],
+                "effort": judge["effort"],
+                "model_quantization": judge.get("model_quantization"),
+                "credential_source": judge.get("credential_source"),
+                "credential_provider": judge.get("credential_provider"),
+            },
+        }
+    )
 
 
 def _public_configuration(

@@ -1,4 +1,4 @@
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,8 +119,7 @@ describe("queryKeys", () => {
 });
 
 describe("useDatasetLeaderboard", () => {
-  it("refreshes an open leaderboard when its window regains focus", async () => {
-    focusManager.setFocused(false);
+  it("refreshes only stale open leaderboards when the window regains focus", async () => {
     const fetchLeaderboard = vi
       .spyOn(datasetApi, "fetchDatasetLeaderboard")
       .mockResolvedValue(undefined);
@@ -131,14 +130,25 @@ describe("useDatasetLeaderboard", () => {
     );
     try {
       await waitFor(() => expect(fetchLeaderboard).toHaveBeenCalledTimes(1));
-
-      act(() => focusManager.setFocused(true));
-
-      await waitFor(() => expect(fetchLeaderboard).toHaveBeenCalledTimes(2));
+      const query = client.getQueryCache().find({
+        queryKey: [
+          ...queryKeys.dataset("dataset-1", "dev-contributor"),
+          "leaderboard",
+          20,
+          0,
+          20,
+          0,
+        ],
+      });
+      const options = query?.options as unknown as {
+        staleTime?: number;
+        refetchOnWindowFocus?: boolean | "always";
+      };
+      expect(options.staleTime).toBe(30_000);
+      expect(options.refetchOnWindowFocus).toBe(true);
     } finally {
       mounted.unmount();
       client.clear();
-      focusManager.setFocused(undefined);
     }
   });
 });

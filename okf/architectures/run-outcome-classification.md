@@ -519,7 +519,10 @@ Incomplete progress is separate and actionable: it is shown only for the signed-
 submitter's own round, every missing task must be visible to that submitter, and a
 candidate is skipped when an ineligible attempt already consumed a missing task's
 ordinal. The missing-task total is exact while ids and names use their own bounded
-page. Visitors see the completed leaderboard without personal progress.
+page. Its owner-only configuration includes the agent and judge credential-source
+categories, optional judge provider, and persisted digest needed to reproduce the
+same round; it never includes a credential identifier or secret. Visitors see the
+completed leaderboard without personal progress.
 
 Rows rank by mean primary `reward`, then completion time. They expose model,
 provider, model and judge quantization, harness/version, reasoning effort, judge
@@ -531,7 +534,7 @@ identical while omitted credential and environment categories cannot be tested
 against the persisted digest. Cost and runtime are summed from the trials that
 report them and carry explicit coverage counts, so missing optional telemetry does
 not erase a valid score or masquerade as complete metadata. Submitter identity,
-credentials, funding route, and worker lane are absent. The benchmark library
+credentials, funding route, and worker lane are absent from ranked rows. The benchmark library
 opens this table inline from each card and labels partial cost/runtime coverage.
 Its bounded pages include previous and next controls, so every row in the exact
 total remains reachable.
