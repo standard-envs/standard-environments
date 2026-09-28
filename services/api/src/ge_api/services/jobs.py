@@ -91,6 +91,7 @@ from ge_api.services.model_catalogs import (
     credential_ref,
     enumeration_credential,
     rejected_elsewhere,
+    selected_account_catalog,
 )
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
 from ge_api.services.regrade import (
@@ -2005,8 +2006,8 @@ async def _validate_models_for_selected_credential(
                 served_cache[row.id] = await service.catalog(row.id, credential=ref)
                 if rejected_elsewhere(served_cache[row.id], credential):
                     # The rejected key is not the one launching (Codex, 391 r3).
-                    served_cache[row.id] = await service.catalog(
-                        row.id, credential=credential_ref(credential)
+                    served_cache[row.id] = await selected_account_catalog(
+                        session, service, row, credential
                     )
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
