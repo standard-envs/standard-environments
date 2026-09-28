@@ -166,7 +166,7 @@ async def classify_evidence(
     evidence: TaxonomyEvidence,
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
-) -> tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]:
+) -> _Outcome:
     primary_response = await primary.classify(evidence)
     if primary_response.error is ClassificationError.RATE_LIMIT:
         raise TaxonomyClassificationRetryable(
