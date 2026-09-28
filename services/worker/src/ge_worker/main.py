@@ -44,6 +44,7 @@ from ge_worker.activities import (
     fail_fast,
     fail_fast_causes,
 )
+from ge_worker.control_lease import ControlLease, acquire_control_lease
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.schedules import ensure_schedules
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
@@ -79,9 +80,18 @@ async def run() -> None:
         [queue for scope, queue in queues.items() if scope != "shared"],
     )
 
-    sessionmaker = get_sessionmaker(database_settings(settings, get_api_settings()))
+    database = database_settings(settings, get_api_settings())
+    sessionmaker = get_sessionmaker(database)
+    lease: ControlLease | None = None
     try:
         await assert_database_schema_current(sessionmaker)
+        # The flock sees one host; two hosts on one deployment's control race too.
+        if "control" in queues:
+            lease = await acquire_control_lease(
+                database.required_database_url(),
+                get_settings().deployment,
+                on_lost=_stop_on,
+            )
     except BaseException:
         locks.release()
         raise
@@ -141,8 +151,15 @@ async def run() -> None:
     finally:
         await service.close()
         await dispose_engine()
+        if lease is not None:
+            await lease.release()
         locks.release()
         logger.info("worker stopped")
+
+
+def _stop_on(cause: WorkerFailFast) -> None:
+    fail_fast_causes.append(cause)
+    fail_fast.set()
 
 
 def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings:
