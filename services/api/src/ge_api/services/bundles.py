@@ -74,7 +74,7 @@ from ge_api.services.task_taxonomy import (
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
-from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, resolve_instruction_path
+from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
@@ -353,7 +353,7 @@ def parse_bundle(
         MISSING_REQUIRED_FILE_MESSAGES[required]
         for required in REQUIRED_FILES
         if not (
-            resolve_instruction_path(root)
+            has_required_instruction(root, raw)
             if required == ROOT_INSTRUCTION
             else (root / required).is_file()
         )

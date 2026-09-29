@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
-from ge_core.harbor.task_instruction import resolve_instruction_path
+from ge_core.harbor.task_instruction import (
+    has_required_instruction,
+    resolve_instruction_path,
+)
 
 PROFILE_VERSION = "1"
 
@@ -218,11 +221,23 @@ def write_example_criteria(task_dir: Path) -> None:
     )
 
 
+def _has_instruction(task_dir: Path) -> bool:
+    try:
+        config = tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = {}
+    return has_required_instruction(task_dir, config)
+
+
 def check_structure(task_dir: Path) -> list[Finding]:
     """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
     findings = []
     for name in REQUIRED_FILES:
-        present = (task_dir / name).is_file()
+        present = (
+            _has_instruction(task_dir)
+            if name == "instruction.md"
+            else (task_dir / name).is_file()
+        )
         findings.append(
             Finding(f"file {name}", present, "present" if present else "missing")
         )

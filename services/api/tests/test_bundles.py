@@ -314,17 +314,48 @@ def test_parse_canary_is_strict_and_instruction_only(tmp_path: Path) -> None:
     assert parse_bundle(root).canary_present is True
 
 
-def test_parse_bundle_accepts_step_instructions_in_place_of_a_root_one(
+def _declare_steps(root: Path, *names: str) -> None:
+    toml = root / "task.toml"
+    steps = "".join(f'\n[[steps]]\nname = "{name}"\n' for name in names)
+    toml.write_text(toml.read_text() + steps)
+
+
+def test_parse_bundle_accepts_declared_step_instructions_in_place_of_a_root_one(
     tmp_path: Path,
 ) -> None:
     root = write_bundle(tmp_path / "multi-step")
     (root / "instruction.md").unlink()
+    _declare_steps(root, "1", "2")
     assert parse_bundle(root).schema_valid is False
 
-    (root / "steps" / "1").mkdir(parents=True)
-    (root / "steps" / "1" / "instruction.md").write_text("Step one.\n")
+    for name in ("1", "2"):
+        (root / "steps" / name).mkdir(parents=True)
+        (root / "steps" / name / "instruction.md").write_text(f"Step {name}.\n")
 
     assert parse_bundle(root).schema_valid is True
+
+
+def test_parse_bundle_rejects_a_declared_step_without_an_instruction(
+    tmp_path: Path,
+) -> None:
+    root = write_bundle(tmp_path / "half-steps")
+    (root / "instruction.md").unlink()
+    _declare_steps(root, "1", "2")
+    (root / "steps" / "1").mkdir(parents=True)
+    (root / "steps" / "1" / "instruction.md").write_text("Step 1.\n")
+
+    assert parse_bundle(root).schema_valid is False
+
+
+def test_parse_bundle_rejects_step_files_that_task_toml_does_not_declare(
+    tmp_path: Path,
+) -> None:
+    root = write_bundle(tmp_path / "undeclared-steps")
+    (root / "instruction.md").unlink()
+    (root / "steps" / "1").mkdir(parents=True)
+    (root / "steps" / "1" / "instruction.md").write_text("Step 1.\n")
+
+    assert parse_bundle(root).schema_valid is False
 
 
 def test_parse_bundle_still_requires_a_root_instruction_for_a_single_step_task(

@@ -34,7 +34,11 @@ from ge_api.services.harbor_dataset_import import (
     verifier_environment_mode,
 )
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
-from ge_core.harbor.task_instruction import ordered_step_names
+from ge_core.harbor.task_instruction import (
+    ROOT_INSTRUCTION,
+    STEPS_DIR,
+    ordered_step_names,
+)
 from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -854,13 +858,13 @@ def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
 
 def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | None:
     """Root instruction.md, else the first sorted step's (multi-step tasks)."""
-    root_instruction = _read_regular(root_fd, task_root / "instruction.md")
+    root_instruction = _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
     if root_instruction is not None:
         return root_instruction
-    listing = _directory_names(root_fd, task_root / "steps")
+    listing = _directory_names(root_fd, task_root / STEPS_DIR)
     for step in ordered_step_names(listing[0] if listing else ()):
         step_instruction = _read_regular(
-            root_fd, task_root / "steps" / step / "instruction.md"
+            root_fd, task_root / STEPS_DIR / step / ROOT_INSTRUCTION
         )
         if step_instruction is not None:
             return step_instruction
