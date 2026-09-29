@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T13:26:18.863355+00:00",
+    "extracted_at": "2026-09-29T14:37:15.908905+00:00",
     "root_path": ".",
     "node_count": 427,
     "edge_count": 1025,
@@ -639,13 +639,13 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-29T02:14:38Z",
+      "timestamp": "2026-09-29T14:37:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3621d3c36a000a7ace492258a2cbafa42489991187c4602f6d3c67eb77de1c70",
-        "word_count": 1224,
+        "sha256": "f439029217b814e4083d603bfffcc3bbc71564f753d913667091b01122e52448",
+        "word_count": 1261,
         "verified_count": 1
       }
     },
@@ -1584,13 +1584,13 @@
       ],
       "description": "Provision, rehearse, execute, verify, and roll back the offline transfer from the local GE PostgreSQL database to its dedicated Cloud SQL instance.",
       "resource": "infra/control-plane/scripts/migrate_ge_database.sh",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-29T14:37:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "61eaf7e4a9fbb8c75b0bc1a34efa88a36a02958338b22c759a572b08cef8b0a4",
-        "word_count": 2180,
+        "sha256": "eb766318c4c19c8680af5697301cf7e03a3cc110220e0cfd48ff349e1a9a8a04",
+        "word_count": 2197,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T13:26:00Z",
+      "timestamp": "2026-09-29T14:36:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "72fc428d9d26f0874c381abef184fa509330ac627fc777c23f8ea6d15976299d",
-        "word_count": 2347,
+        "sha256": "dfc3b55a721f4cc9012feb62b325a45c1b4053e1349ee7a3bdb82eff6bc3a09f",
+        "word_count": 2405,
         "verified_count": 1
       }
     },
@@ -19976,7 +19976,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 187,
+        "line_number": 192,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -19990,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 256,
+        "line_number": 261,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
