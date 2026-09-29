@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     evaluation_config,
+    judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
 )
 from ge_core.models.credential import (
@@ -72,17 +74,21 @@ async def backfill_evaluation_configs(
     quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     gateway_models_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
-    harbor_config_by_job: dict[UUID, dict[str, object]] = {}
+    execution_by_job: dict[UUID, tuple[str, datetime, dict[str, object]]] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
     judge_providers_by_job: dict[UUID, CredentialProvider] = {}
     agent_providers_by_job: dict[UUID, CredentialProvider] = {}
+    agent_credential_ids_by_job: dict[UUID, UUID] = {}
+    judge_credential_ids_by_job: dict[UUID, UUID] = {}
     if job_ids:
         job_query = (
             sa.select(
                 JobSubmission.job_id,
                 JobSubmission.retry_of_trial_id,
                 JobSubmission.source_agent_job_id,
+                JobSubmission.environment,
+                JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
             )
             .where(JobSubmission.job_id.in_(job_ids))
@@ -98,11 +104,20 @@ async def backfill_evaluation_configs(
                 retry_of_trial_id,
                 source_agent_job_id,
                 _,
+                _,
+                _,
             ) in job_rows
         }
-        harbor_config_by_job = {
-            row_job_id: harbor_job_config
-            for row_job_id, _, _, harbor_job_config in job_rows
+        execution_by_job = {
+            row_job_id: (environment, submitted_at, harbor_job_config)
+            for (
+                row_job_id,
+                _,
+                _,
+                environment,
+                submitted_at,
+                harbor_job_config,
+            ) in job_rows
         }
         source_job_ids = {
             source_agent_job_id
@@ -172,10 +187,12 @@ async def backfill_evaluation_configs(
                 JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE)),
             )
         )
-        for source_job_id, role, _, kind, provider in judge_rows:
+        for source_job_id, role, credential_id, kind, provider in judge_rows:
             if role == CredentialRole.AGENT:
                 agent_providers_by_job[source_job_id] = provider
+                agent_credential_ids_by_job[source_job_id] = credential_id
             else:
+                judge_credential_ids_by_job[source_job_id] = credential_id
                 judge_sources_by_job[source_job_id] = credential_source_for(kind)
                 judge_providers_by_job[source_job_id] = provider
 
@@ -207,10 +224,8 @@ async def backfill_evaluation_configs(
                 if trial.job_id is not None
                 else None
             )
-            harbor_config = (
-                harbor_config_by_job.get(trial.job_id)
-                if trial.job_id is not None
-                else None
+            execution = (
+                execution_by_job.get(trial.job_id) if trial.job_id is not None else None
             )
             document = evaluation_config(
                 payload,
@@ -237,9 +252,23 @@ async def backfill_evaluation_configs(
                     if trial.job_id is not None
                     else False
                 ),
+                judge_credential_exposed=(
+                    judge_credential_exposed_to_agent(
+                        execution[0],
+                        execution[1],
+                        execution[2],
+                        has_distinct_judge_credential=(
+                            trial.job_id in judge_credential_ids_by_job
+                            and judge_credential_ids_by_job[trial.job_id]
+                            != agent_credential_ids_by_job.get(trial.job_id)
+                        ),
+                    )
+                    if execution is not None
+                    else False
+                ),
                 judge_model_exposed=(
                     judge_model_exposed_to_agent(
-                        harbor_config or {},
+                        execution[2] if execution is not None else {},
                         model=gateway_models_by_job[trial.job_id][0],
                         judge_model=gateway_models_by_job[trial.job_id][1],
                     )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -47,6 +48,33 @@ async def _bind_judge_credential(
         JobCredential(
             job_id=job_id,
             role=CredentialRole.JUDGE,
+            credential_id=credential.credential_id,
+        )
+    )
+    await session.flush()
+    return credential.credential_id
+
+
+async def _bind_agent_credential(
+    session,
+    job_id: UUID,
+    provider: CredentialProvider = CredentialProvider.OPENAI,
+) -> UUID:
+    credential = UserCredential(
+        user_id="dev-admin",
+        provider=provider,
+        kind=CredentialKind.API_KEY,
+        label=f"agent-{job_id}",
+        secret_ref=f"test:agent-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="test agent credential",
+    )
+    session.add(credential)
+    await session.flush()
+    session.add(
+        JobCredential(
+            job_id=job_id,
+            role=CredentialRole.AGENT,
             credential_id=credential.credential_id,
         )
     )
@@ -260,10 +288,12 @@ async def test_backfill_accepts_role_isolated_gcp_agent_and_judge_credentials(
             submitted_by="dev-admin",
             status=RunStatus.SUCCEEDED,
             environment="gcpbatch",
+            submitted_at=datetime(2026, 9, 22, tzinfo=UTC),
             harbor_job_config={"agents": [{"name": "codex"}]},
         )
     )
     await session.flush()
+    await _bind_agent_credential(session, job_id)
     await _bind_judge_credential(session, job_id)
     session.add(Job(job_id=job_id, n_total_trials=1))
     await session.flush()
@@ -279,8 +309,40 @@ async def test_backfill_accepts_role_isolated_gcp_agent_and_judge_credentials(
     assert trial.evaluation_config_digest is not None
 
 
-async def test_backfill_accepts_masked_runner_owned_antigravity_oauth_path(
-    session, users
+async def test_backfill_refuses_gcp_run_before_role_isolation(session, users) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            submitted_at=datetime(2026, 9, 21, tzinfo=UTC),
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    await _bind_agent_credential(session, job_id)
+    await _bind_judge_credential(session, job_id)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    await session.refresh(trial)
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+
+
+@pytest.mark.parametrize("bind_agent", [True, False])
+async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
+    session, users, bind_agent
 ) -> None:
     job_id = uuid4()
     agent_credential = UserCredential(
@@ -315,27 +377,29 @@ async def test_backfill_accepts_masked_runner_owned_antigravity_oauth_path(
         )
     )
     await session.flush()
-    session.add_all(
-        [
+    rows = [
+        JobCredential(
+            job_id=job_id,
+            role=CredentialRole.JUDGE,
+            credential_id=judge_credential.credential_id,
+        ),
+        JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+        JobEnv(
+            job_id=job_id,
+            name="REWARDKIT_MODEL",
+            value="claude-haiku-4-5-20251001",
+        ),
+        Job(job_id=job_id, n_total_trials=1),
+    ]
+    if bind_agent:
+        rows.append(
             JobCredential(
                 job_id=job_id,
                 role=CredentialRole.AGENT,
                 credential_id=agent_credential.credential_id,
-            ),
-            JobCredential(
-                job_id=job_id,
-                role=CredentialRole.JUDGE,
-                credential_id=judge_credential.credential_id,
-            ),
-            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="claude-code"),
-            JobEnv(
-                job_id=job_id,
-                name="REWARDKIT_MODEL",
-                value="claude-haiku-4-5-20251001",
-            ),
-            Job(job_id=job_id, n_total_trials=1),
-        ]
-    )
+            )
+        )
+    session.add_all(rows)
     await session.flush()
     trial = Trial(
         trial_id=uuid4(),
@@ -371,11 +435,17 @@ async def test_backfill_accepts_masked_runner_owned_antigravity_oauth_path(
 
     report = await backfill_evaluation_configs(session)
 
-    assert report.projected_trial_ids == [trial.trial_id]
     await session.refresh(trial)
-    assert trial.evaluation_config is not None
-    assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
-    assert trial.evaluation_config["judge"]["model"] == ("claude-haiku-4-5-20251001")
+    if bind_agent:
+        assert report.projected_trial_ids == [trial.trial_id]
+        assert trial.evaluation_config is not None
+        assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
+        assert trial.evaluation_config["judge"]["model"] == (
+            "claude-haiku-4-5-20251001"
+        )
+    else:
+        assert report.unresolved_trial_ids == [trial.trial_id]
+        assert trial.evaluation_config is None
 
 
 async def test_backfill_accepts_gcp_agent_phase_with_shared_agent_judge_credential(

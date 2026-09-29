@@ -285,7 +285,8 @@ comparable when Harbor retains a masked path only if the job's agent credential
 provider matches the harness; the path itself is never identity or public output.
 Distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
-contributed agent container. A fresh run remains intentionally unresolved when one
+contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
+unresolved because they predate the metadata and Compose host-control guards. A fresh run remains intentionally unresolved when one
 gateway key exposes a distinct judge model; a grader-only replacement remains
 eligible because no agent phase receives that capability.
 

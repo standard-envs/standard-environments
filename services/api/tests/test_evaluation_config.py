@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from importlib import import_module
 from uuid import uuid4
 
@@ -6,6 +7,7 @@ import pytest
 from ge_api.db.tables import Trial
 from ge_api.services.evaluation_config import (
     evaluation_config,
+    judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
     public_reasoning_effort,
     retained_reasoning_effort,
@@ -543,21 +545,61 @@ def test_runner_owned_oauth_paths_are_admitted_only_for_the_matching_route(
     )
 
 
-def test_masked_runner_oauth_path_requires_matching_bound_credential() -> None:
+@pytest.mark.parametrize(
+    (
+        "harness",
+        "version",
+        "provider_name",
+        "model",
+        "path_name",
+        "credential_provider",
+        "wrong_provider",
+        "masked_path",
+    ),
+    (
+        (
+            "codex",
+            "0.22.0",
+            "openai",
+            "gpt-5.5",
+            "CODEX_AUTH_JSON_PATH",
+            CredentialProvider.OPENAI,
+            CredentialProvider.ANTIGRAVITY,
+            "/var****son",
+        ),
+        (
+            "antigravity-cli",
+            "1.1.28",
+            "antigravity",
+            "gemini-3.8-flash-high",
+            "AGY_AUTH_JSON_PATH",
+            CredentialProvider.ANTIGRAVITY,
+            CredentialProvider.OPENAI,
+            "/wor****son",
+        ),
+    ),
+)
+def test_masked_runner_oauth_path_requires_matching_bound_credential(
+    harness: str,
+    version: str,
+    provider_name: str,
+    model: str,
+    path_name: str,
+    credential_provider: CredentialProvider,
+    wrong_provider: CredentialProvider,
+    masked_path: str,
+) -> None:
     trial = {
         "agent_info": {
-            "name": "antigravity-cli",
-            "version": "1.1.28",
-            "model_info": {
-                "provider": "antigravity",
-                "name": "gemini-3.8-flash-high",
-            },
+            "name": harness,
+            "version": version,
+            "model_info": {"provider": provider_name, "name": model},
         },
         "config": {
             "agent": {
-                "name": "antigravity-cli",
-                "model_name": "antigravity/gemini-3.8-flash-high",
-                "env": {"AGY_AUTH_JSON_PATH": "/wor****son"},
+                "name": harness,
+                "model_name": f"{provider_name}/{model}",
+                "env": {path_name: masked_path},
                 "kwargs": {},
             }
         },
@@ -570,29 +612,44 @@ def test_masked_runner_oauth_path_requires_matching_bound_credential() -> None:
         evaluation_config(
             trial,
             credential_source=CredentialSource.BYO_OAUTH,
-            agent_credential_provider=CredentialProvider.OPENAI,
+            agent_credential_provider=wrong_provider,
         )
         is None
     )
-    trial["config"]["agent"]["env"]["AGY_AUTH_JSON_PATH"] = "/tmp/not-runner-owned.json"
+    for invalid_path in (
+        "/abcdefghij",
+        "wor****son/",
+        "/wor**son",
+        "****",
+        "/tmp/not-runner-owned.json",
+    ):
+        trial["config"]["agent"]["env"][path_name] = invalid_path
+        assert (
+            evaluation_config(
+                trial,
+                credential_source=CredentialSource.BYO_OAUTH,
+                agent_credential_provider=credential_provider,
+            )
+            is None
+        )
+    trial["config"]["agent"]["env"][path_name] = masked_path
     assert (
         evaluation_config(
             trial,
-            credential_source=CredentialSource.BYO_OAUTH,
-            agent_credential_provider=CredentialProvider.ANTIGRAVITY,
+            credential_source=CredentialSource.BYO_API_KEY,
+            agent_credential_provider=credential_provider,
         )
         is None
     )
-    trial["config"]["agent"]["env"]["AGY_AUTH_JSON_PATH"] = "/wor****son"
     projected = evaluation_config(
         trial,
         credential_source=CredentialSource.BYO_OAUTH,
-        agent_credential_provider=CredentialProvider.ANTIGRAVITY,
+        agent_credential_provider=credential_provider,
     )
 
     assert projected is not None
-    assert projected[0]["model_name"] == "gemini-3.8-flash-high"
-    assert "AGY_AUTH_JSON_PATH" not in str(projected[0])
+    assert projected[0]["model_name"] == model
+    assert path_name not in str(projected[0])
 
 
 def test_unknown_agent_controls_and_non_placeholder_env_are_unresolved() -> None:
@@ -872,6 +929,19 @@ def test_unknown_funding_source_leaves_configuration_unresolved() -> None:
 
 def test_explicit_judge_credential_exposure_leaves_configuration_unresolved() -> None:
     assert resolved_config(payload(), judge_credential_exposed=True) is None
+    before_isolation = datetime(2026, 9, 21, tzinfo=UTC)
+    assert judge_credential_exposed_to_agent(
+        "gcpbatch",
+        before_isolation,
+        {"agents": [{"name": "codex"}]},
+        has_distinct_judge_credential=True,
+    )
+    assert not judge_credential_exposed_to_agent(
+        "gcpbatch",
+        before_isolation,
+        {"source_jobs": [{"action": "regrade"}]},
+        has_distinct_judge_credential=True,
+    )
 
 
 def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:

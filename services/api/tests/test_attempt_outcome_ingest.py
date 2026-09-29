@@ -3,6 +3,7 @@ ingest, never a scored zero; the run group counts it as failed, not void."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -358,8 +359,9 @@ async def test_live_ingest_excludes_shared_gateway_key_with_distinct_judge_model
 
 @pytest.mark.parametrize("credentials_shared", [True, False])
 @pytest.mark.parametrize("via_job_ingest", [True, False])
+@pytest.mark.parametrize("submitted_before_isolation", [True, False])
 async def test_gcp_role_channels_keep_agent_and_judge_credentials_comparable(
-    session, users, via_job_ingest, credentials_shared
+    session, users, via_job_ingest, credentials_shared, submitted_before_isolation
 ) -> None:
     trial_id = uuid4()
     job_id = uuid4()
@@ -394,6 +396,12 @@ async def test_gcp_role_channels_keep_agent_and_judge_credentials_comparable(
             job_id=job_id,
             submitted_by=users["contributor"],
             environment="gcpbatch",
+            submitted_at=datetime(
+                2026,
+                9,
+                21 if submitted_before_isolation else 22,
+                tzinfo=UTC,
+            ),
             harbor_job_config={"agents": [{"name": "claude-code"}]},
         )
     )
@@ -459,13 +467,21 @@ async def test_gcp_role_channels_keep_agent_and_judge_credentials_comparable(
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None
-    assert trial.evaluation_config is not None
-    assert trial.evaluation_config["judge"]["model"] == ("claude-haiku-4-5-20251001")
-    assert trial.evaluation_config_digest is not None
+    comparable = credentials_shared or not submitted_before_isolation
+    if comparable:
+        assert trial.evaluation_config is not None
+        assert trial.evaluation_config["judge"]["model"] == (
+            "claude-haiku-4-5-20251001"
+        )
+        assert trial.evaluation_config_digest is not None
+    else:
+        assert trial.evaluation_config is None
+        assert trial.evaluation_config_digest is None
 
 
+@pytest.mark.parametrize("via_job_ingest", [True, False])
 async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
-    session, users
+    session, users, via_job_ingest
 ) -> None:
     job_id = uuid4()
     trial_id = uuid4()
@@ -518,8 +534,6 @@ async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
         ]
     )
     await session.flush()
-    session.add(Job(job_id=job_id, harbor_payload={}))
-    await session.flush()
     result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
     result["agent_info"] = {
         "name": "antigravity-cli",
@@ -538,14 +552,26 @@ async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
         }
     }
 
-    await ingest_trial_result(
-        session,
-        result,
-        job_id=job_id,
-        submitted_by=users["contributor"],
-        credential_id=agent_credential.credential_id,
-        credential_source=CredentialSource.BYO_OAUTH,
-    )
+    if via_job_ingest:
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [result]},
+            submitted_by=users["contributor"],
+            credential_id=agent_credential.credential_id,
+            credential_source=CredentialSource.BYO_OAUTH,
+        )
+    else:
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            result,
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            credential_id=agent_credential.credential_id,
+            credential_source=CredentialSource.BYO_OAUTH,
+        )
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None

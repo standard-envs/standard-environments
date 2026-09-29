@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import PurePath
 from typing import Any
 from uuid import UUID
@@ -48,6 +49,8 @@ PUBLIC_REASONING_EFFORTS = frozenset(
     effort for provider in MODEL_PROVIDERS.values() for effort in provider.effort_values
 )
 JUDGE_ENV_NAMES = JOB_ENV_SELECTOR_NAMES
+# First full UTC day after the metadata and Compose host-control guards reached main.
+GCP_ROLE_ISOLATION_ENFORCED_AT = datetime(2026, 9, 22, tzinfo=UTC)
 _AGENT_CONTROL_DEFAULTS: dict[str, object] = {
     "import_path": None,
     "n_concurrent": None,
@@ -134,6 +137,28 @@ def public_evaluation_configuration_digest(document: Mapping[str, object]) -> st
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
+
+
+def judge_credential_exposed_to_agent(
+    environment: str,
+    submitted_at: datetime,
+    harbor_job_config: Mapping[str, object],
+    *,
+    has_distinct_judge_credential: bool,
+) -> bool:
+    """Whether a GCP run predates the agent-container isolation boundary."""
+    source_jobs = harbor_job_config.get("source_jobs")
+    grading_only = (
+        isinstance(source_jobs, list)
+        and bool(source_jobs)
+        and not harbor_job_config.get("agents")
+    )
+    return (
+        environment == "gcpbatch"
+        and has_distinct_judge_credential
+        and submitted_at < GCP_ROLE_ISOLATION_ENFORCED_AT
+        and not grading_only
+    )
 
 
 def judge_model_exposed_to_agent(
