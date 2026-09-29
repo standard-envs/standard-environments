@@ -37,8 +37,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          # The commit this run migrates and Deploy then releases. The decision spans
-          # everything since the last run whose migrate job succeeded.
+          # The commit this run migrates and Deploy then releases: Deploy reads this run's
+          # head_sha, which is this github.sha, so one commit holds even if main moved
+          # after the window opened. The decision spans everything since the last run
+          # whose migrate job succeeded.
           TESTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail

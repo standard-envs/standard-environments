@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -41,7 +42,9 @@ def _block(mode: str) -> dict[str, str]:
 def test_each_local_mode_loads_and_uses_the_local_temporal(
     mode: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.chdir(tmp_path)  # no stray .env
+    monkeypatch.chdir(tmp_path)  # no stray .env, and no ambient GE_* settings
+    for name in [name for name in os.environ if name.startswith("GE_")]:
+        monkeypatch.delenv(name)
     for key, value in _block(mode).items():
         monkeypatch.setenv(key, value)
 

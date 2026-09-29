@@ -16,8 +16,9 @@ if [[ -d "${worktree}" ]]; then
   git -C "${worktree}" checkout --quiet --detach "${commit}"
 else
   git -C "${checkout}" worktree add --quiet --detach "${worktree}" "${commit}"
-  ln -sfn "${checkout}/.env" "${worktree}/.env"
 fi
+# A worktree made by hand may lack .env; one written there is kept.
+[[ -e "${worktree}/.env" || -L "${worktree}/.env" ]] || ln -s "${checkout}/.env" "${worktree}/.env"
 (cd "${worktree}" && uv sync --frozen --quiet)
 unit=ge-dataset-orchestrator
 systemctl --user restart "${unit}"

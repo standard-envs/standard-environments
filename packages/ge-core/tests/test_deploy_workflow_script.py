@@ -64,7 +64,14 @@ def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["services/api/src/ge_api/main.py", "web/src/app/page.tsx", "uv.lock"],
+    [
+        "services/api/src/ge_api/main.py",
+        "web/src/app/page.tsx",
+        "uv.lock",
+        # The image build and beast's `uv sync` run from the root workspace.
+        "pyproject.toml",
+        ".python-version",
+    ],
 )
 def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
     mod = _load()
@@ -99,7 +106,9 @@ def test_a_rollback_to_another_database_head_is_refused_with_the_runbook(
     target.write_text(json.dumps({"commit": "1111111", "alembic_head": "aaa"}))
     current.write_text(json.dumps({"commit": "2222222", "alembic_head": "bbb"}))
 
-    status = mod.main(["rollback", "--target", str(target), "--current", str(current)])
+    status = mod.main(
+        ["check-head", "--target", str(target), "--current", str(current)]
+    )
 
     assert status == 1
 
@@ -107,7 +116,7 @@ def test_a_rollback_to_another_database_head_is_refused_with_the_runbook(
 def test_a_rollback_on_the_same_database_head_is_allowed() -> None:
     mod = _load()
 
-    refusal = mod.rollback_refusal(
+    refusal = mod.release_refusal(
         {"commit": "1111111", "alembic_head": "aaa"},
         {"commit": "2222222", "alembic_head": "aaa"},
     )
@@ -118,7 +127,7 @@ def test_a_rollback_on_the_same_database_head_is_allowed() -> None:
 def test_the_refusal_names_the_migration_runbook() -> None:
     mod = _load()
 
-    refusal = mod.rollback_refusal(
+    refusal = mod.release_refusal(
         {"commit": "1111111", "alembic_head": "aaa"},
         {"commit": "2222222", "alembic_head": "bbb"},
     )
@@ -260,7 +269,7 @@ def test_a_rollback_is_judged_against_the_database_head() -> None:
 
 def test_a_refusal_names_the_database_head() -> None:
     mod = _load()
-    refusal = mod.rollback_refusal(
+    refusal = mod.release_refusal(
         {"commit": "c1", "alembic_head": "h1"}, {"alembic_head": "h2"}
     )
     assert refusal is not None
@@ -350,3 +359,16 @@ def test_after_a_failed_release_the_next_window_releases_again(
         s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
     )
     assert "last-release.sh newest-state" in check["run"]
+
+
+def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
+    """PR 527 review: a later window's Migrate can take the shared queue before this
+    run's Deploy starts, so a fresh build is checked like a rollback."""
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name", "").startswith("Resolve the release")
+    ]
+    before_check, found, _ = resolve["run"].partition("deploy_decide.py check-head")
+    assert found
+    assert "exit 0" not in before_check

@@ -26,6 +26,9 @@ permissions:
 
 jobs:
   pending:
+    # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
+    # (the laptop runs production until cutover), so Deploy stays paused as asked; only
+    # a window's Migrate, admitted before a later pause, deploys through it.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
@@ -143,14 +146,14 @@ jobs:
           set -euo pipefail
           if [ -n "$BUILT" ]; then
             printf '%s' "$BUILT" > "$RUNNER_TEMP/payload.json"
-            exit 0
+          else
+            infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
           fi
-          infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
           # The database's head, not the last release's: a migration can land while the
-          # release after it fails.
-          jq -n --arg head "$(infra/main-vm/last-release.sh schema)" '{alembic_head: $head}' \
-            > "$RUNNER_TEMP/current.json"
-          uv run --no-project python scripts/deploy_decide.py rollback \
+          # release after it fails, or a later window's before this one's release starts.
+          head="$(infra/main-vm/last-release.sh schema)"
+          jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
+          uv run --no-project python scripts/deploy_decide.py check-head \
             --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
 
       - name: Open the Deployment

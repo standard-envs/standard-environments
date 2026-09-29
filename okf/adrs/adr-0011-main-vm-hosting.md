@@ -9,7 +9,7 @@ tags:
   - gcp
   - release
   - security
-timestamp: "2026-09-28T22:00:00Z"
+timestamp: "2026-09-29T00:50:00Z"
 status: stable
 sources:
   - "infra/control-plane/dev/main_vm.tf"
@@ -26,9 +26,9 @@ sources:
   - ".github/workflows/deploy.yml"
 verified:
   by: "claude/main-vm-3-release"
-  at: "2026-09-28T22:00:00Z"
+  at: "2026-09-29T00:50:00Z"
   details: "Written for layer 3 of the main-VM plan: each decision read against the Terraform, the VM scripts and the four workflows as built; the Cloudflare tunnel and redirects were created and checked live."
-  method: "Main VM layer 3 (2026-09-28): read against main_vm.tf, deployer.tf (release bucket, getGuestAttributes only), network_app.tf, vault.tf, infra/main-vm/*, and build-images.yml, release-window.yml, migrate-database.yml and deploy.yml; terraform test 4 runs and the watcher, set-release and workflow suites green; tunnel ge-main answered 530 (no connector yet) and the three redirect names answered 301 on 2026-09-28."
+  method: "PR 527 third round (2026-09-29): the consequence now says any release, not only a rollback, is refused across a different Alembic head or while a failed newest migration run leaves the head unknown; read against deploy.yml and last-release.sh. Earlier: Main VM layer 3 (2026-09-28): read against main_vm.tf, deployer.tf (release bucket, getGuestAttributes only), network_app.tf, vault.tf, infra/main-vm/*, and build-images.yml, release-window.yml, migrate-database.yml and deploy.yml; terraform test 4 runs and the watcher, set-release and workflow suites green; tunnel ge-main answered 530 (no connector yet) and the three redirect names answered 301 on 2026-09-28."
   status: pass
 related:
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
@@ -101,8 +101,9 @@ the owner on one site, and to release from the Mac or on a timer, not on every m
   uses its own deployment name or database and the local Temporal dev server.
 - A migration merged today reaches production in the next window, with the code that
   needs it; that window's release waits for the owner to approve the migration
-  environment. A rollback reuses an earlier release's recorded digests and is refused
-  across a different Alembic head.
+  environment. A rollback reuses an earlier release's recorded digests. Any release is
+  refused across a different Alembic head, or while the newest migration run's outcome
+  leaves the head unknown.
 - The nightly window depends on the schedule's actor being the owner (the last to
   change its cron), since Migrate database admits only the owner's actor id.
 - A release waits up to 30 s for the VM's next poll; overlapping releases are refused

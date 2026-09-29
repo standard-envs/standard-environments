@@ -1,5 +1,5 @@
 """The Deploy workflow's two decisions (KTD9): whether anything deployable changed,
-and whether a rollback target needs a database head other than the current one."""
+and whether a release needs a database head other than the current one."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ DEPLOYABLE = (
     "web/",
     "images/",
     "uv.lock",
+    "pyproject.toml",
+    ".python-version",
     "scripts/build_hosted_image.py",
     "scripts/temporal-dev.sh",
     "scripts/build_batch_runner_image.py",
@@ -46,17 +48,17 @@ def should_deploy(since: str, head: str, *, cwd: Path = REPO_ROOT) -> bool:
     return not since or bool(deployable(changed_since(since, head, cwd=cwd)))
 
 
-def rollback_refusal(
+def release_refusal(
     target: dict[str, object], current: dict[str, object]
 ) -> str | None:
     """A release built for another database head would be refused by the worker's
-    schema gate, so the rollback is refused here with the way forward."""
+    schema gate, so it is refused here with the way forward."""
     if target.get("alembic_head") == current.get("alembic_head"):
         return None
     return (
         f"release {target.get('commit')} expects database head "
         f"{target.get('alembic_head')}, but the database is at "
-        f"{current.get('alembic_head')}; see {MIGRATION_RUNBOOK} before rolling back"
+        f"{current.get('alembic_head')}; see {MIGRATION_RUNBOOK} before releasing it"
     )
 
 
@@ -83,11 +85,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     admitted = commands.add_parser("admitted", help="print admitted=true|false")
     admitted.add_argument("--jobs", type=Path, required=True)
-    rollback = commands.add_parser(
-        "rollback", help="exit 1 when the target needs another database head"
+    check_head = commands.add_parser(
+        "check-head", help="exit 1 when the release needs another database head"
     )
-    rollback.add_argument("--target", type=Path, required=True)
-    rollback.add_argument("--current", type=Path, required=True)
+    check_head.add_argument("--target", type=Path, required=True)
+    check_head.add_argument("--current", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command == "pending":
@@ -98,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         decided = migration_admitted(json.loads(args.jobs.read_text()))
         print(f"admitted={'true' if decided else 'false'}")
         return 0
-    refusal = rollback_refusal(
+    refusal = release_refusal(
         json.loads(args.target.read_text()), json.loads(args.current.read_text())
     )
     if refusal:

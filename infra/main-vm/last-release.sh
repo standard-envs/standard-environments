@@ -35,11 +35,21 @@ if [[ "${mode}" == newest-state ]]; then
 fi
 
 if [[ "${mode}" == schema ]]; then
-  # The migrate job's Deployments (Actions makes them); its commit names the head it applied.
-  applied="$(newest_success database-migration-dev "")"
-  [[ -n "${applied}" ]] || { echo "last-release: no applied migration on record" >&2; exit 1; }
+  # The migrate job's newest Deployment (Actions makes them); its commit names the head.
+  # A failed run may have committed its upgrade first, so the head is then unknown.
+  runbook=okf/runbooks/approved-database-migrations.md
+  newest="$(gh api "repos/${repo}/deployments?environment=database-migration-dev&per_page=1" \
+    --jq '.[0] // empty | "\(.id):\(.sha)"')"
+  [[ -n "${newest}" ]] || { echo "last-release: no applied migration on record" >&2; exit 1; }
+  state="$(gh api "repos/${repo}/deployments/${newest%%:*}/statuses?per_page=1" \
+    --jq '.[0].state // empty')"
+  if [[ "${state}" != success ]]; then
+    echo "last-release: the newest migration run (${newest#*:}) did not succeed, so the" \
+      "database head is unknown; get a migration run to success first ($runbook)" >&2
+    exit 1
+  fi
   gh api -H "Accept: application/vnd.github.raw" \
-    "repos/${repo}/contents/services/api/src/ge_api/db/schema_revision.py?ref=${applied#*:}" \
+    "repos/${repo}/contents/services/api/src/ge_api/db/schema_revision.py?ref=${newest#*:}" \
     | sed -n 's/^ALEMBIC_HEAD = "\(.*\)"$/\1/p'
   exit 0
 fi

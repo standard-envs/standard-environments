@@ -43,7 +43,7 @@ from ge_core.ports.runner import JobRunner
 
 
 @pytest.fixture
-def local_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+def hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # Hermetic on purpose: Settings loads `.env` from the CURRENT directory,
     # so a developer checkout whose .env configures real backends (GCS
     # storage landed in .env with 5cf85f4) silently flips "the defaults" this
@@ -53,7 +53,12 @@ def local_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.chdir(tmp_path)
     for name in [name for name in os.environ if name.startswith("GE_")]:
         monkeypatch.delenv(name)
-    return Settings(data_dir=tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def local_settings(hermetic: Path) -> Settings:
+    return Settings(data_dir=hermetic)
 
 
 def test_defaults_are_fully_local(local_settings: Settings) -> None:
@@ -344,10 +349,10 @@ def test_env_vars_drive_the_switch(monkeypatch: pytest.MonkeyPatch, tmp_path) ->
     ["localhost:7233", "127.0.0.1:7234", "[::1]:7233", "temporal.localhost:7233"],
 )
 def test_a_local_stack_accepts_a_loopback_temporal(
-    tmp_path: Path, endpoint: str
+    hermetic: Path, endpoint: str
 ) -> None:
     settings = Settings(
-        data_dir=tmp_path, environment_name="local", temporal={"endpoint": endpoint}
+        data_dir=hermetic, environment_name="local", temporal={"endpoint": endpoint}
     )
 
     assert settings.temporal.endpoint == endpoint
@@ -355,20 +360,20 @@ def test_a_local_stack_accepts_a_loopback_temporal(
 
 @pytest.mark.parametrize("endpoint", ["ge-temporal:7233", "10.122.0.2:7233"])
 def test_a_local_stack_refuses_the_hosted_temporal(
-    tmp_path: Path, endpoint: str
+    hermetic: Path, endpoint: str
 ) -> None:
     """D6: shared and isolated local stacks alike use the local dev server."""
     with pytest.raises(ValueError, match="GE_TEMPORAL__ENDPOINT") as refused:
         Settings(
-            data_dir=tmp_path, environment_name="local", temporal={"endpoint": endpoint}
+            data_dir=hermetic, environment_name="local", temporal={"endpoint": endpoint}
         )
 
     assert "mise run temporal" in str(refused.value)
 
 
-def test_a_deployed_stack_reaches_the_hosted_temporal(tmp_path: Path) -> None:
+def test_a_deployed_stack_reaches_the_hosted_temporal(hermetic: Path) -> None:
     settings = Settings(
-        data_dir=tmp_path,
+        data_dir=hermetic,
         environment_name="prod",
         identity={"backend": "oidc", "workos_client_id": "client_x"},
         temporal={"endpoint": "ge-temporal:7233"},

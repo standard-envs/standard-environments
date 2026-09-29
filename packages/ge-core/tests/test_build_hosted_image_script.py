@@ -250,3 +250,27 @@ def test_reuse_builds_when_the_tag_was_never_pushed(monkeypatch, capsys) -> None
     assert status == 0
     record = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert record["ref"] == f"r.example/p/ge/web@sha256:{'d' * 64}"
+
+
+def test_reuse_stops_when_the_registry_fails_for_another_reason(monkeypatch) -> None:
+    """PR 527 review: an expired credential or a network error is not a missing tag;
+    rebuilding would overwrite the digest the merge pushed."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
+    real_run = mod.subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[:4] != ["docker", "buildx", "imagetools", "inspect"]:
+            return real_run(command, *args, **kwargs)
+        return mod.subprocess.CompletedProcess(
+            command, 1, "", "ERROR: failed to authorize: 401 Unauthorized\n"
+        )
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+
+    with pytest.raises(SystemExit, match="401 Unauthorized"):
+        mod.main(
+            ["web", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+            + ["--reuse"]
+        )

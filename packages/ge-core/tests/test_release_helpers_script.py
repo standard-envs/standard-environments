@@ -135,32 +135,51 @@ def test_a_github_api_error_is_not_read_as_no_release(
     assert done.stdout == ""
 
 
+def _migrations(tmp_path: Path, runs: list[tuple[int, str, str, str]]) -> None:
+    """The migrate job's Deployments, newest first: (id, sha, state, head at sha)."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [{"id": id_, "sha": sha, "task": "deploy"} for id_, sha, _, _ in runs],
+    )
+    for id_, sha, state, head in runs:
+        _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": state}])
+        (tmp_path / "api" / f"contents_{sha}.py").write_text(
+            f'"""The schema revision this code expects."""\n\nALEMBIC_HEAD = "{head}"\n'
+        )
+
+
 def test_the_database_head_is_the_last_applied_migrations(
     github: dict[str, str], tmp_path: Path
 ) -> None:
     """Review of layer 3: a rollback is judged against the database, which a
     migration can move while the release after it fails."""
-    applied, failed = "a" * 40, "b" * 40
-    repo = "repos/davidbzyk/general-environments"
-    _api(
-        tmp_path,
-        f"{repo}/deployments",
-        [
-            {"id": 21, "sha": failed, "task": "deploy"},
-            {"id": 20, "sha": applied, "task": "deploy"},
-        ],
+    _migrations(
+        tmp_path, [(21, "a" * 40, "success", "h2"), (20, "b" * 40, "success", "h1")]
     )
-    _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "failure"}])
-    _api(tmp_path, f"{repo}/deployments/20/statuses", [{"state": "success"}])
-    for sha, head in ((applied, "h2"), (failed, "h3")):
-        (tmp_path / "api" / f"contents_{sha}.py").write_text(
-            f'"""The schema revision this code expects."""\n\nALEMBIC_HEAD = "{head}"\n'
-        )
 
     done = _last(github, "schema")
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "h2"
+
+
+def test_after_a_failed_migration_run_the_database_head_is_unknown(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """PR 527 review: migrate.py can commit the upgrade and the job still fail in the
+    report that follows, so the last success no longer names the database head."""
+    _migrations(
+        tmp_path, [(21, "b" * 40, "failure", "h3"), (20, "a" * 40, "success", "h2")]
+    )
+
+    done = _last(github, "schema")
+
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert "did not succeed" in done.stderr
+    assert "approved-database-migrations.md" in done.stderr
 
 
 def test_with_nothing_on_record_the_last_sha_is_empty(
@@ -321,3 +340,39 @@ def test_newest_state_is_the_latest_release_attempts_even_when_it_failed(
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "failure"
+
+
+def test_a_worktree_made_by_hand_gets_the_env_link(beast: dict[str, object]) -> None:
+    """PR 527 review: the runbook's manual `git worktree add` leaves no .env, and the
+    orchestrator reads its base settings from there."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    first, second = beast["commits"]  # type: ignore[misc]
+    _git(
+        root / "checkout",
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        str(root / "ge-release"),
+        first,
+    )
+
+    done = _release(beast, second)
+
+    assert done.returncode == 0, done.stderr
+    worktree = root / "ge-release"
+    assert (worktree / ".env").resolve() == (root / "checkout" / ".env").resolve()
+
+
+def test_a_hand_written_env_in_the_worktree_is_kept(beast: dict[str, object]) -> None:
+    root: Path = beast["root"]  # type: ignore[assignment]
+    first, second = beast["commits"]  # type: ignore[misc]
+    worktree = root / "ge-release"
+    _git(root / "checkout", "worktree", "add", "-q", "--detach", str(worktree), first)
+    (worktree / ".env").write_text("GE_API_DATABASE_URL=beast\n")
+
+    done = _release(beast, second)
+
+    assert done.returncode == 0, done.stderr
+    assert not (worktree / ".env").is_symlink()
+    assert (worktree / ".env").read_text() == "GE_API_DATABASE_URL=beast\n"

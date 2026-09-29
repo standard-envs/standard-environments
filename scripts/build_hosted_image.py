@@ -141,7 +141,8 @@ def build_command(
 
 
 def pushed_reference(tag: str) -> str | None:
-    """The digest reference a pushed tag already names, or None when it is absent."""
+    """The digest reference a pushed tag already names, or None when it is absent;
+    any other registry failure stops the build rather than overwrite the tag."""
     inspected = subprocess.run(
         [
             "docker",
@@ -156,7 +157,9 @@ def pushed_reference(tag: str) -> str | None:
         text=True,
     )
     if inspected.returncode != 0:
-        return None
+        if "not found" in inspected.stderr:
+            return None
+        raise SystemExit(f"inspecting {tag} failed: {inspected.stderr.strip()}")
     return f"{tag.rsplit(':', 1)[0]}@{json.loads(inspected.stdout)['digest']}"
 
 
