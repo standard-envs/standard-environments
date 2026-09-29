@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T16:44:46.292381+00:00",
+    "extracted_at": "2026-09-29T19:24:15.324816+00:00",
     "root_path": ".",
     "node_count": 434,
-    "edge_count": 1039,
-    "density": 0.005529,
+    "edge_count": 1040,
+    "density": 0.005534,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -611,8 +611,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6229f496a257d646ac4e14822a6a42ba84ba62f58569bfeb7609bbf6edb38e91",
-        "word_count": 8822,
+        "sha256": "b9056ba9df283a7a3fcb9b154f1a47697f28d6f7a0f81bd5818c834a3da0dced",
+        "word_count": 8857,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-29T12:47:21Z",
+      "timestamp": "2026-09-29T19:24:14Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "30d41aece5af136d92bceff26e25ea23449d1c23eb111ab35a9c18953960e8ac",
-        "word_count": 6723,
+        "sha256": "066bdfaa680553d4335c8d6859b1ebb69e4bfea8ce4c83d434e5ac8cfd2f99f9",
+        "word_count": 6757,
         "verified_count": 1
       }
     },
@@ -1063,8 +1063,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cbcd8c80ded422003e5b3f9dfa9e528d3d2c176c915113212739db1b730b63ef",
-        "word_count": 2608,
+        "sha256": "10511f90072edc1786e75b389375932a7e3b1d21e0716cdc2a56a44b82546f4b",
+        "word_count": 2704,
         "verified_count": 1
       }
     },
@@ -1091,8 +1091,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6ceae1b957d7097bad1e8864ad6bb2c769acd605a377b3f1d6353af9b5758d04",
-        "word_count": 497,
+        "sha256": "5664ff014a2cd9466a7b9c27ff92ad8f8e84cfd16111576640b2051595cbee5f",
+        "word_count": 578,
         "verified_count": 1
       }
     },
@@ -17076,6 +17076,18 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/settings.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/settings.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -17168,7 +17180,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 187,
+        "line_number": 199,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -17182,7 +17194,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 349,
+        "line_number": 361,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }
