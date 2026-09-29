@@ -827,7 +827,12 @@ class DatasetActivities:
                 def checkpoint_results(
                     done: Sequence[TaskTaxonomyResult],
                 ) -> Awaitable[None]:
-                    return asyncio.to_thread(write_progress_results, cache_dir, done)
+                    return asyncio.to_thread(
+                        write_progress_results,
+                        cache_dir,
+                        done,
+                        self._settings.taxonomy_primary_confidence_bar,
+                    )
 
                 resume_results = await asyncio.to_thread(
                     read_progress_results, cache_dir

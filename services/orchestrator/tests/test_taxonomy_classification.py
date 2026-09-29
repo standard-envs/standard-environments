@@ -1725,6 +1725,31 @@ async def test_a_fresh_result_replaces_a_cached_row_that_failed_the_bar(
     cache = tmp_path / "cache"
     write_progress_results(cache, weak.tasks[:1])
 
-    write_progress_results(cache, strong.tasks[:1])
+    write_progress_results(cache, strong.tasks[:1], 0.85)
 
     assert read_progress_results(cache) == strong.tasks[:1]
+
+
+@pytest.mark.asyncio
+async def test_a_readable_row_that_clears_the_bar_survives_a_later_writer(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    first = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_accepted_response()),
+    )
+    later = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    cache = tmp_path / "cache"
+    write_progress_results(cache, first.tasks[:1])
+
+    write_progress_results(cache, later.tasks[:1])
+
+    assert read_progress_results(cache) == first.tasks[:1]

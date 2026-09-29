@@ -588,7 +588,11 @@ def _cache_path(path: Path, digest: str) -> Path:
     return path / f".cache-{digest.replace(':', '-')}.json"
 
 
-def write_progress_results(path: Path, results: Sequence[TaskTaxonomyResult]) -> None:
+def write_progress_results(
+    path: Path,
+    results: Sequence[TaskTaxonomyResult],
+    confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
+) -> None:
     path.mkdir(parents=True, exist_ok=True)
     for result in results:
         single = TaxonomyReport(
@@ -600,12 +604,13 @@ def write_progress_results(path: Path, results: Sequence[TaskTaxonomyResult]) ->
         try:
             write_report(cache, single)
         except FileExistsError:
-            # An entry that no longer reads, or that a fresh result replaces, is stale.
+            # Only an entry that no longer reads or fails the bar is stale.
             try:
                 current = read_report(cache).tasks
+                stale = not all(_clears_bar(row, confidence_bar) for row in current)
             except (TaxonomyClassificationRefused, FileNotFoundError):
-                current = ()
-            if current != single.tasks:
+                stale = True
+            if stale:
                 cache.unlink(missing_ok=True)
                 with contextlib.suppress(FileExistsError):
                     write_report(cache, single)
