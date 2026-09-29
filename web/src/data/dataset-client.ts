@@ -178,7 +178,6 @@ export interface DatasetDetail extends DatasetSummary {
 }
 
 export interface DatasetLeaderboardRow {
-  readonly rowId: string;
   readonly configuration: EvaluationConfiguration;
   readonly roundNumber: number;
   readonly score: number;
@@ -294,7 +293,6 @@ const datasetLeaderboardProgressConfigurationWireSchema =
 
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
-    row_id: z.string().min(1).optional(),
     configuration: evaluationConfigurationWireSchema,
     round_number: z.number().int().positive(),
     score: z.number(),
@@ -647,11 +645,7 @@ export async function fetchDatasetLeaderboard(
         name: task.name,
       })),
     } : null,
-    items: page.items.map((row, index) => ({
-      // During a rolling deploy an older API can omit row_id. The fallback is
-      // unique across its ordered pages; new APIs provide the stable ID.
-      rowId: row.row_id
-        ?? `${row.configuration.digest}:${row.round_number}:${page.offset + index}`,
+    items: page.items.map((row) => ({
       configuration: evaluationConfigurationFromWire(row.configuration),
       roundNumber: row.round_number,
       score: row.score,
@@ -708,10 +702,7 @@ export async function fetchAllDatasetLeaderboard(
       }
       items.push(...page.items);
     }
-    if (
-      items.length !== first.total
-      || new Set(items.map((item) => item.rowId)).size !== items.length
-    ) {
+    if (items.length !== first.total) {
       throw new LeaderboardSnapshotChangedError();
     }
     return { ...first, items };
@@ -719,7 +710,7 @@ export async function fetchAllDatasetLeaderboard(
 
   // Offset pages are separate reads, so a completing/regraded round can move
   // between requests. Accept a multi-page result only after two consecutive
-  // reads observe the same ordered row IDs; otherwise restart the aggregation.
+  // reads observe the same ordered public rows; otherwise restart the aggregation.
   let previous: DatasetLeaderboardPage | undefined;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     let current: DatasetLeaderboardPage | undefined;
@@ -736,7 +727,7 @@ export async function fetchAllDatasetLeaderboard(
       current
       && prior
       && current.total === prior.total
-      && current.items.every((item, index) => item.rowId === prior.items[index]?.rowId)
+      && JSON.stringify(current.items) === JSON.stringify(prior.items)
     ) {
       return current;
     }

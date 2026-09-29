@@ -519,7 +519,6 @@ describe("fetchDatasetLeaderboard", () => {
   it("maps strict configuration and partial metadata coverage", async () => {
     const fetch = vi.fn().mockResolvedValue(json({
       items: [{
-        row_id: "completed-round-1",
         configuration: {
           digest: DIGEST,
           model_provider: "openai",
@@ -621,7 +620,6 @@ describe("fetchDatasetLeaderboard", () => {
         },
       },
       items: [{
-        rowId: "completed-round-1",
         roundNumber: 2,
         costCoveredTasks: 200,
         runtimeSeconds: null,
@@ -642,8 +640,7 @@ describe("fetchDatasetLeaderboard", () => {
   });
 
   it("loads every completed round across server-clamped pages", async () => {
-    const row = (rowId: string, roundNumber: number) => ({
-      row_id: rowId,
+    const row = (roundNumber: number) => ({
       configuration: {
         digest: DIGEST,
         model_provider: "openai",
@@ -683,10 +680,10 @@ describe("fetchDatasetLeaderboard", () => {
       nearest_incomplete_round: null,
     });
     const fetch = vi.fn()
-      .mockResolvedValueOnce(page(row("completed-round-1", 1), 0))
-      .mockResolvedValueOnce(page(row("completed-round-2", 2), 1))
-      .mockResolvedValueOnce(page(row("completed-round-1", 1), 0))
-      .mockResolvedValueOnce(page(row("completed-round-2", 2), 1));
+      .mockResolvedValueOnce(page(row(1), 0))
+      .mockResolvedValueOnce(page(row(2), 1))
+      .mockResolvedValueOnce(page(row(1), 0))
+      .mockResolvedValueOnce(page(row(2), 1));
     vi.stubGlobal("fetch", fetch);
 
     const result = await fetchAllDatasetLeaderboard(
@@ -695,10 +692,7 @@ describe("fetchDatasetLeaderboard", () => {
       { limit: 500, offset: 0 },
     );
 
-    expect(result?.items.map((item) => item.rowId)).toEqual([
-      "completed-round-1",
-      "completed-round-2",
-    ]);
+    expect(result?.items.map((item) => item.roundNumber)).toEqual([1, 2]);
     expect(fetch.mock.calls[0]?.[0]).toContain("limit=500&offset=0");
     expect(fetch.mock.calls[1]?.[0]).toContain("limit=500&offset=1");
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -732,8 +726,7 @@ describe("fetchDatasetLeaderboard", () => {
   });
 
   it("restarts multi-page aggregation when completed-round ordering changes", async () => {
-    const row = (rowId: string, roundNumber: number) => ({
-      row_id: rowId,
+    const row = (roundNumber: number) => ({
       configuration: {
         digest: DIGEST,
         model_provider: "openai",
@@ -774,14 +767,14 @@ describe("fetchDatasetLeaderboard", () => {
     });
     const fetch = vi.fn()
       // First read sees the old ordering.
-      .mockResolvedValueOnce(page(row("completed-round-1", 1), 0))
-      .mockResolvedValueOnce(page(row("completed-round-2", 2), 1))
+      .mockResolvedValueOnce(page(row(1), 0))
+      .mockResolvedValueOnce(page(row(2), 1))
       // The confirmation sees a newly ordered result and triggers a restart.
-      .mockResolvedValueOnce(page(row("completed-round-3", 3), 0))
-      .mockResolvedValueOnce(page(row("completed-round-1", 1), 1))
+      .mockResolvedValueOnce(page(row(3), 0))
+      .mockResolvedValueOnce(page(row(1), 1))
       // The next read confirms that the new ordering is stable.
-      .mockResolvedValueOnce(page(row("completed-round-3", 3), 0))
-      .mockResolvedValueOnce(page(row("completed-round-1", 1), 1));
+      .mockResolvedValueOnce(page(row(3), 0))
+      .mockResolvedValueOnce(page(row(1), 1));
     vi.stubGlobal("fetch", fetch);
 
     const result = await fetchAllDatasetLeaderboard(
@@ -790,10 +783,7 @@ describe("fetchDatasetLeaderboard", () => {
       { limit: 500, offset: 0 },
     );
 
-    expect(result?.items.map((item) => item.rowId)).toEqual([
-      "completed-round-3",
-      "completed-round-1",
-    ]);
+    expect(result?.items.map((item) => item.roundNumber)).toEqual([3, 1]);
     expect(fetch).toHaveBeenCalledTimes(6);
   });
 

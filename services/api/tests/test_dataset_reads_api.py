@@ -1331,7 +1331,7 @@ async def test_leaderboard_failures_do_not_shift_another_submitters_round(
     assert "submitted_by" not in page["items"][0]
 
 
-async def test_leaderboard_rows_have_stable_submitter_scoped_ids(
+async def test_leaderboard_keeps_same_configuration_submitter_rounds_separate(
     client, session, two_publications
 ) -> None:
     memberships = list(
@@ -1370,19 +1370,7 @@ async def test_leaderboard_rows_have_stable_submitter_scoped_ids(
     rows = response.json()["items"]
     assert len(rows) == 2
     assert {row["round_number"] for row in rows} == {1}
-    assert len({row["row_id"] for row in rows}) == 2
     assert all("submitted_by" not in row for row in rows)
-    old_submitter_derived_ids = {
-        hashlib.sha256(
-            (
-                f"{two_publications['alpha']}\0{row['configuration']['digest']}\0"
-                f"user:{submitted_by}\0{row['round_number']}"
-            ).encode()
-        ).hexdigest()
-        for row in rows
-        for submitted_by in (READER, STRANGER)
-    }
-    assert old_submitter_derived_ids.isdisjoint({row["row_id"] for row in rows})
 
 
 async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(

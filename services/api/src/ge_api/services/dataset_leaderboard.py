@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -386,7 +385,6 @@ async def dataset_leaderboard(
     )
     eligible = (
         sa.select(
-            numbered.c.root_trial_id,
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.round_submitter,
@@ -421,9 +419,6 @@ async def dataset_leaderboard(
             eligible.c.config,
             eligible.c.round_submitter,
             eligible.c.round_number,
-            sa.func.min(sa.cast(eligible.c.root_trial_id, sa.Text)).label(
-                "round_anchor"
-            ),
             sa.func.avg(eligible.c.reward).label("score"),
             sa.func.max(eligible.c.finished_at).label("completed_at"),
             sa.func.count().label("covered_tasks"),
@@ -623,11 +618,6 @@ async def dataset_leaderboard(
         configuration = _public_configuration(row["config"])
         rows.append(
             DatasetLeaderboardRow(
-                # Anchor the public identifier to an unguessable lineage UUID,
-                # not the deliberately redacted submitter identity.
-                row_id=hashlib.sha256(
-                    f"{dataset_id}\0{row['round_anchor']}".encode()
-                ).hexdigest(),
                 configuration=configuration,
                 round_number=row["round_number"],
                 score=float(row["score"]),

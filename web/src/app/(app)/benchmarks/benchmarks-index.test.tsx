@@ -195,7 +195,6 @@ describe("BenchmarksPage", () => {
         }],
       },
       items: [{
-        rowId: "completed-round-1",
         configuration: {
           digest: `sha256:${"a".repeat(64)}`,
           modelProvider: "openai",
