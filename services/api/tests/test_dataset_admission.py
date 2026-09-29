@@ -2397,6 +2397,22 @@ def test_full_validation_ignores_a_stale_root_file_once_steps_are_declared(
     assert _details(report, "conversion_index:coverage_mismatch") == []
 
 
+def test_full_validation_rejects_a_missing_later_declared_step_instruction(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _make_multistep(tmp_path, definition, receipt)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    (task_root / "steps" / "b" / "instruction.md").unlink()
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "instruction digest" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
 def test_full_validation_rejects_a_missing_first_declared_step_instruction(
     tmp_path: Path,
 ) -> None:

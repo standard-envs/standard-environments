@@ -865,12 +865,17 @@ def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | No
         declared = declared_step_names(tomllib.loads((task_toml or b"").decode()))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         declared = []
-    first = ordered_step_names(declared)[:1]
-    if not first:
+    if not declared:
         return _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
-    if not is_step_name(first[0]):
+    instructions = {
+        name: _read_regular(root_fd, task_root / STEPS_DIR / name / ROOT_INSTRUCTION)
+        if is_step_name(name)
+        else None
+        for name in declared
+    }
+    if any(text is None for text in instructions.values()):
         return None
-    return _read_regular(root_fd, task_root / STEPS_DIR / first[0] / ROOT_INSTRUCTION)
+    return instructions[ordered_step_names(declared)[0]]
 
 
 def _read_regular_limited(

@@ -118,3 +118,11 @@ def test_a_missing_first_declared_step_does_not_fall_through_to_the_next(
     (task / "steps" / "a" / "instruction.md").unlink()
 
     assert resolve_instruction_path(task) is None
+
+
+def test_a_nameless_declared_step_fails_the_instruction_check(tmp_path: Path) -> None:
+    task = _task(tmp_path / "t", root_text=None, steps={"a": "one"})
+    toml = task / "task.toml"
+    toml.write_text(toml.read_text() + "\n[[steps]]\ntimeout_sec = 5\n")
+
+    assert not has_required_instruction(task)

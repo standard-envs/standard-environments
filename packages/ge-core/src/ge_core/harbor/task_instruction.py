@@ -21,14 +21,13 @@ def ordered_step_names(names: Iterable[str]) -> list[str]:
 
 
 def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
-    """Names of the `[[steps]]` a task.toml declares; empty for a single-step task."""
+    """Names of the `[[steps]]` a task.toml declares, "" for a nameless entry."""
     steps = task_toml.get(STEPS_DIR)
     if not isinstance(steps, list):
         return []
     return [
-        s["name"]
+        s["name"] if isinstance(s, Mapping) and isinstance(s.get("name"), str) else ""
         for s in steps
-        if isinstance(s, Mapping) and isinstance(s.get("name"), str)
     ]
 
 
