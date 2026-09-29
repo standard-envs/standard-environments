@@ -14,6 +14,7 @@ status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - resource: "infra/control-plane/dev/github_migrations.tf"
+  - resource: "infra/control-plane/dev/db_dumps.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -32,6 +33,7 @@ related:
   - "okf/architectures/security-threat-model.md"
   - "okf/runbooks/cloud-sql-database-cutover.md"
   - "okf/runbooks/approved-database-migrations.md"
+  - "okf/runbooks/nightly-database-dumps.md"
 depends_on:
   - "okf/architectures/content-addressed-storage.md"
 implements: []
@@ -65,7 +67,8 @@ consume database sessions. Before adding replicas, measure live connection
 high-water marks and keep headroom for Alembic and operator sessions. Managed
 transaction pooling is not placed in front of the dedicated `LISTEN` session.
 
-Development is zonal with daily backups and seven-day PITR; the reviewed plan
+Development is zonal with daily backups and seven-day PITR (plus the
+[nightly dumps](../runbooks/nightly-database-dumps.md), which outlive the instance); the reviewed plan
 was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill remains
 pending. Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.

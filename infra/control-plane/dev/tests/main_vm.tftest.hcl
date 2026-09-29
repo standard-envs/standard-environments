@@ -169,16 +169,16 @@ run "the_connection_alert_reaches_an_operator_when_one_is_named" {
   command = plan
 
   variables {
-    main_vm_enabled     = true
-    main_vm_alert_email = "ops@example.com"
+    main_vm_enabled = true
+    alert_email     = "ops@example.com"
   }
 
   assert {
     condition = (
       length(google_monitoring_alert_policy.cloud_sql_connections["ge-dev-main"].notification_channels) == 1
-      && google_monitoring_notification_channel.main_vm_alerts["ops@example.com"].labels.email_address == "ops@example.com"
+      && google_monitoring_notification_channel.alerts["ops@example.com"].labels.email_address == "ops@example.com"
     )
-    error_message = "With main_vm_alert_email set, the 300-connection alert emails that address."
+    error_message = "With alert_email set, the 300-connection alert emails that address."
   }
 }
 

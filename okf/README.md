@@ -122,6 +122,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Platform Gateway on Cloud Run](runbooks/platform-gateway-cloud-run.md)
 - [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
 - [Runbook: Main VM](runbooks/main-vm.md)
+- [Runbook: Nightly Database Dumps](runbooks/nightly-database-dumps.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

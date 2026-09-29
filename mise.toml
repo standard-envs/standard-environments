@@ -188,6 +188,18 @@ infra/main-vm/set-release.sh "$("${tf[@]}" main_vm_instance)" "$("${tf[@]}" main
   "$("${tf[@]}" main_vm_release_bucket)" "${GE_RELEASE:?set GE_RELEASE to the release JSON or none}"
 '''
 
+[tasks."db-dumps:pull"]
+description = "Copy database dumps this Mac lacks into GE_DB_DUMP_DEST (default ~/Backups/ge-db-dumps); never deletes"
+run = 'GE_DB_DUMP_BUCKET="${GE_DB_DUMP_BUCKET:-$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)}" infra/db-dumps/pull.sh'
+
+[tasks."db-dumps:restore"]
+description = "Restore a dump file into a new local ge_test_* database and print its Alembic head"
+run = "infra/db-dumps/restore.sh"
+
+[tasks."db-dumps:pull-install"]
+description = "Install the launchd agent that runs db-dumps:pull nightly (GE_DB_DUMP_DEST picks the folder)"
+run = "infra/db-dumps/install-pull-agent.sh"
+
 [tasks."control-plane:db:prepare"]
 description = "Resolve protected GE dev Cloud SQL outputs before IAM impersonation"
 run = "infra/control-plane/scripts/prepare_database_target.sh"
