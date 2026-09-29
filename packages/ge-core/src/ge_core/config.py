@@ -671,6 +671,15 @@ class SecretsSettings(BaseModel):
 DEFAULT_MAX_CREDENTIALS_PER_USER = 20
 
 
+def _is_loopback(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -773,6 +782,19 @@ class Settings(BaseSettings):
             and self.identity.backend is IdentityBackend.DEV_HEADER
         ):
             raise ValueError("dev_header identity is local-only")
+        return self
+
+    @model_validator(mode="after")
+    def local_temporal_is_loopback(self) -> Settings:
+        """D6: a local stack never reaches the hosted server, so its dispatcher,
+        sweeps and workflows can never act on production's namespace."""
+        host = self.temporal.endpoint.rpartition(":")[0].strip("[]").casefold()
+        if self.is_local_environment and not _is_loopback(host):
+            raise ValueError(
+                f"GE_TEMPORAL__ENDPOINT={self.temporal.endpoint} is not loopback: "
+                "a local stack uses the local server "
+                "(`mise run temporal`, localhost:7233)"
+            )
         return self
 
     @property

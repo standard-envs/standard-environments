@@ -66,6 +66,20 @@ set -euo pipefail
 uv run python scripts/migrations_report.py "$@"
 """
 
+[tasks."dev:db"]
+description = "Create and migrate this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
+shell = "bash -c"
+run = """
+set -euo pipefail
+name="ge_test_dev_$(id -un | tr -c 'a-z0-9\\n' '_')"
+admin="postgresql://ge:ge@localhost:5432/postgres"
+[ "$(psql "$admin" -tAc "select 1 from pg_database where datname = '${name}'")" = 1 ] \\
+  || psql "$admin" -qc "create database ${name}"
+url="postgresql+asyncpg://ge:ge@localhost:5432/${name}"
+(cd services/api && GE_MIGRATE_DATABASE_URL="$url" uv run python scripts/migrate.py)
+echo "GE_API_DATABASE_URL=${url}"
+"""
+
 [tasks.temporal]
 description = "Temporal dev server on :7233, UI on :8233 (logs/temporal-<date>.log)"
 shell = "bash -c"

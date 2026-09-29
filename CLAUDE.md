@@ -57,7 +57,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    The report is the `result` field of the last event whose `type` is `result`; a dirty tree gets no receipt.
 7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
-9. GitHub Actions runs no tests: the pre-push gate is the test record, and CI on `main` only marks the merge that `migrate-database.yml` follows.
+9. GitHub Actions runs no tests: the pre-push gate is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and `migrate-database.yml` follows the release window.
 
 ## Agents
 

@@ -1413,6 +1413,34 @@ def test_review_receipt_reads_the_sha_of_an_annotated_base(tmp_path: Path) -> No
     assert "is not the merge base" in module.reviewed_head(refused, BASE)[1]
 
 
+def test_review_receipt_expands_a_short_head_that_names_one_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Layer 3's review wrote `head_sha: 8f9ff1e05`; a prefix naming exactly one
+    commit is that commit, and the push is then judged on the full SHA."""
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    shas = []
+    for name in ("main", "branch"):
+        (tmp_path / name).write_text(name)
+        subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+        subprocess.run([*git, "commit", "-qm", name], cwd=tmp_path, check=True)
+        shas.append(
+            subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+            ).strip()
+        )
+    main, reviewed = shas
+    review = tmp_path / ".review"
+    review.mkdir()
+    (review / f"{reviewed[:9]}.json").write_text(_review_receipt(reviewed[:9], main))
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(review / f"{reviewed[:9]}.json", main) == (reviewed, "")
+    assert module.refusal(review, reviewed, main) is None
+
+
 def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -> None:
     path = tmp_path / "receipt.json"
     path.write_text(_review_receipt(HEAD, BASE))

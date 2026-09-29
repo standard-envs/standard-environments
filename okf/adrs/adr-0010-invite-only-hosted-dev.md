@@ -25,12 +25,13 @@ verified:
   by: "claude/main-vm-2-infra"
   at: "2026-09-28T18:30:00Z"
   details: "Decision 4 and the vault consequence are amended by the main-VM plan: the VM is the e2-standard-2 main VM on hosted Temporal behind a Cloudflare tunnel, with the KMS vault; the rest of the decision stands."
-  method: "Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  method: "Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/runbooks/main-vm.md"
   - "okf/architectures/gcp-control-plane.md"
+  - "okf/adrs/adr-0011-main-vm-hosting.md"
 depends_on:
   - "okf/runbooks/workos-auth-foundation.md"
 ---
@@ -39,7 +40,7 @@ depends_on:
 
 ## Status
 
-Accepted. Decision 4 amended 2026-09-28 by the main-VM plan (see Amendment).
+Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28); the access decisions stand.
 
 ## Date
 
@@ -79,8 +80,8 @@ an operator-level friend must not be able to spend them.
    in Artifact Registry. The hosted API launches trials only on `gcpbatch`
    (`RunnerSettings.allowed_lanes`).
 
-**Amendment (2026-09-28).** The friends VM and production are one machine, the
-e2-standard-2 `ge-dev-main` ([runbook](../runbooks/main-vm.md)). It has no external IP
+**Superseded (2026-09-28) by [ADR-0011](adr-0011-main-vm-hosting.md).** The friends VM and
+production are one machine, the e2-standard-2 `ge-dev-main` ([runbook](../runbooks/main-vm.md)). It has no external IP
 and no Caddy: a Cloudflare tunnel on the host is the edge. The worker uses the hosted
 Temporal server over VPC peering, the orchestrator runs on beast, and credentials are
 in the KMS vault instead of the file vault on a snapshotted disk.
@@ -101,8 +102,7 @@ in the KMS vault instead of the file vault on a snapshotted disk.
   pipeline, or launches on the platform keys, and every dev keeps their own
   provider credentials in Settings, which no one else can see or use.
 
-- Friends' provider keys live in the file vault on the VM's data disk, which has
-  a daily snapshot schedule. Moving the vault to Secret Manager is later work.
+- Friends' provider keys live in the KMS vault (ADR-0011), not a file vault on a disk.
 - While the VM is up the laptop runs no worker or orchestrator against the shared
   database: since PR 503 two control-queue workers, or two Temporal servers,
   would both start workflows for the same job rows.

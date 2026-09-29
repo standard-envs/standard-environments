@@ -1,0 +1,187 @@
+name: Deploy
+
+on:
+  # The release window's migration run finished (or found none due): release main (KTD9).
+  workflow_run:
+    workflows: [Migrate database]
+    types: [completed]
+    branches: [main]
+  # Rollback: re-release the digests an earlier production Deployment recorded.
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Commit of an earlier production release"
+        required: true
+
+# Shared with migrate-database.yml: no window migrates while a release is rolling out.
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  deployments: write
+  id-token: write
+
+jobs:
+  pending:
+    # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
+    # (the laptop runs production until cutover), so Deploy stays paused as asked; only
+    # a window's Migrate, admitted before a later pause, deploys through it.
+    if: >-
+      github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+      && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.run_attempt == 1
+      && (github.event.workflow_run.event == 'workflow_run' || vars.DEPLOY_PAUSED != 'true')))
+    runs-on: [self-hosted, beast]
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.check.outputs.deploy }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether anything deployable changed since the last production release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          MIGRATE_RUN: ${{ github.event.workflow_run.id }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            # The input reaches git and the Deployments API: a full sha only.
+            [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]] || { echo "release must be a 40-character commit sha" >&2; exit 1; }
+            echo "commit=$RELEASE" >> "$GITHUB_OUTPUT"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          # A window's migration was decided before any later pause, and may have
+          # committed; a window paused before deciding skipped `pending`.
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MIGRATE_RUN}/jobs" > "$RUNNER_TEMP/jobs.json"
+          admitted="$(uv run --no-project python scripts/deploy_decide.py admitted --jobs "$RUNNER_TEMP/jobs.json")"
+          if [ "$admitted" != admitted=true ]; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          since="$(infra/main-vm/last-release.sh sha)"
+          # A failed attempt (a rollback can change the VM, then fail on beast) is retried.
+          retry=()
+          state="$(infra/main-vm/last-release.sh newest-state)"
+          [ -n "$state" ] && [ "$state" != success ] && retry=(--retry)
+          uv run --no-project python scripts/deploy_decide.py pending \
+            --since "$since" --head "$HEAD_SHA" "${retry[@]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: pending
+    if: needs.pending.outputs.deploy == 'true' && github.event_name == 'workflow_run'
+    environment: production
+    runs-on: [self-hosted, beast]
+    timeout-minutes: 90
+    outputs:
+      payload: ${{ steps.payload.outputs.payload }}
+    env:
+      COMMIT: ${{ needs.pending.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pending.outputs.commit }}
+          persist-credentials: false
+      - name: Name both images by digest, reusing what Build images pushed on merge
+        run: |
+          set -euo pipefail
+          for image in control-plane web; do
+            uv run python scripts/build_hosted_image.py "$image" \
+              --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
+          done
+      - name: Assemble the release payload
+        id: payload
+        run: |
+          set -euo pipefail
+          head="$(uv run python -c 'from ge_api.db.schema_revision import ALEMBIC_HEAD; print(ALEMBIC_HEAD)')"
+          payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
+            --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
+            '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, alembic_head: $head}')"
+          echo "payload=$payload" >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: [pending, build]
+    if: >-
+      always() && needs.pending.outputs.deploy == 'true'
+      && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
+    environment: production
+    runs-on: [self-hosted, beast]
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ needs.pending.outputs.commit }}
+      BUILT: ${{ needs.build.outputs.payload }}
+      GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
+      MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
+      MAIN_VM_RELEASE_BUCKET: ${{ vars.MAIN_VM_RELEASE_BUCKET }}
+    steps:
+      - name: Require the configured production environment
+        run: |
+          set -euo pipefail
+          test -n "$GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER"
+          test -n "$GCP_DEPLOYER_SERVICE_ACCOUNT"
+          test -n "$MAIN_VM_INSTANCE"
+          test -n "$MAIN_VM_ZONE"
+          test -n "$MAIN_VM_RELEASE_BUCKET"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the release (a fresh build, or a rollback's recorded digests)
+        run: |
+          set -euo pipefail
+          if [ -n "$BUILT" ]; then
+            printf '%s' "$BUILT" > "$RUNNER_TEMP/payload.json"
+          else
+            infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
+          fi
+          # The database's head, not the last release's: a migration can land while the
+          # release after it fails, or a later window's before this one's release starts.
+          head="$(infra/main-vm/last-release.sh schema)"
+          jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
+          uv run --no-project python scripts/deploy_decide.py check-head \
+            --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
+
+      - name: Open the Deployment
+        run: |
+          set -euo pipefail
+          jq -n --arg ref "$COMMIT" --slurpfile payload "$RUNNER_TEMP/payload.json" \
+            '{ref: $ref, environment: "production", task: "main-vm-release", auto_merge: false, required_contexts: [],
+              payload: $payload[0], description: "main VM release"}' > "$RUNNER_TEMP/deployment.json"
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/deployments" --input "$RUNNER_TEMP/deployment.json" --jq .id)"
+          echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
+          gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Release to the main VM and wait for its report
+        run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
+
+      - name: Move beast's dataset worker to the release
+        run: infra/beast/release.sh "$(jq -r .commit "$RUNNER_TEMP/payload.json")"
+
+      - name: Record the outcome
+        if: always() && env.DEPLOYMENT_ID != ''
+        env:
+          OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
+            -f state="$OUTCOME" \
+            -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

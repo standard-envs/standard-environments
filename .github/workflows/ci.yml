@@ -1,7 +1,7 @@
 name: CI
 
 # Tests run only on dispatch (the local pre-push gate is the record); a push to main
-# runs `merged`, the success migrate-database.yml chains on. Re-add pull_request: to resume.
+# runs only `merged`, and build-images.yml follows its success. Re-add pull_request: to resume.
 on:
   push:
     branches: [main]

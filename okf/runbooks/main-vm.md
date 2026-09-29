@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-09-28T18:30:00Z"
+timestamp: "2026-09-29T00:50:00Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/main-vm-2-infra"
-  at: "2026-09-28T18:30:00Z"
+  at: "2026-09-29T00:50:00Z"
   details: "Rewritten from the hosted dev VM runbook for the main VM: hosted Temporal over peering with per-process certificates, a Cloudflare tunnel instead of Caddy, the KMS vault, and releases the VM polls from a bucket."
-  method: "PR 525 Codex round (2026-09-28): beast's user unit needs lingering (read Linger=no on beast), so the install steps enable it; a failed tunnel-token read leaves the running tunnel alone. Earlier: Layer 3 review of PR 525's watcher (2026-09-28): a release is healthy only if no container restarts within 30 s of the health checks, each image key must name its own repository (control-plane, web), and unused images are pruned after a healthy report; test_ge_release_watcher_script red then green. Earlier: PR 525 review, web isolation (2026-09-28): web runs as uid 1000 with cap_drop ALL and no-new-privileges, and ge-web-egress.service loads a table rejecting that uid's TCP to 169.254.169.254 except port 53; the ruleset was loaded and exercised in a privileged container (uid 1000 reset in 2 ms on port 80, root untouched, port 53 passed the rule); test_main_vm_compose red then green. Earlier: PR 525 review, release pointer (2026-09-28): releases moved from the ge-release metadata key to gs://<project>-main-vm-release/release.json, which ge-release.sh polls every 30 s and set-release.sh writes with ifGenerationMatch; the deployer lost setMetadata, zoneOperations.get and actAs on the runtime account, and reports carry ge/release-generation instead of a cksum, so the retry key and none:<time> are gone. The GCS JSON API was probed live (404 missing, x-goog-generation, 304 on ifGenerationNotMatch, 412 on a stale ifGenerationMatch, a new generation per write); test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: startup.sh installs Docker at pinned versions; deploy.env.previous is kept only for an identical retry (commit and digests), test_main_vm_compose and test_ge_release_watcher_script red then green. The rollback now stops the VM, then retags prod rows to local before the vault moves back (retag-deployment refuses in-flight rows); each client pair is one secret, <prefix>-client-<name>, split on the VM. Earlier: Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
+  method: "PR 527 third round (2026-09-29): every release, not only a rollback, is judged against the database head, and last-release.sh schema refuses when the newest migration run did not succeed (it may have committed before failing); --reuse stops on a registry error other than not found; root pyproject.toml and .python-version are deployable; release.sh links a missing worktree .env and keeps a written one; test_deploy_workflow_script, test_release_helpers_script and test_build_hosted_image_script red then green. A Migrate dispatched while paused does not deploy (the pause holds), and Deploy releases Migrate's own head_sha, which equals its github.sha; both answered with notes at the code. Earlier: PR 527 second round (2026-09-28): Deploy follows a window Migrate admitted (its pending job ran, per the jobs API read from run 36500855710) whatever the pause says later, and a failed newest attempt forces the next release (last-release.sh newest-state, deploy_decide pending --retry); test_deploy_workflow_script and test_release_helpers_script red then green. Earlier: PR 527 review (2026-09-28): beast's override is environment prod with OIDC identity (test_the_override_is_a_deployed_environment_the_settings_accept red then green), and release.sh fails when the orchestrator restarts within 30 s of its restart. Earlier: Layer 3 review (2026-09-28): only deploy.yml's Deployments (task main-vm-release) count as releases, a rollback is judged against the newest successful migration's head and runs while paused, and Migrate decides on the commit it migrates; test_release_helpers_script and test_deploy_workflow_script red then green. Earlier: Main VM layer 3 (2026-09-28): builds on merge and a nightly release window replace deploy-on-merge; migrations follow the window, not a merge; Deploy reuses the merge-built images by sha-<commit> tag; the Cloudflare tunnel ge-main and its redirects are recorded as created. Read against .github/workflows/{build-images,release-window,migrate-database,deploy}.yml and scripts/build_hosted_image.py --reuse; test_deploy_workflow_script and test_build_hosted_image_script red then green. Earlier: PR 525 Codex round (2026-09-28): beast's user unit needs lingering (read Linger=no on beast), so the install steps enable it; a failed tunnel-token read leaves the running tunnel alone. Earlier: Layer 3 review of PR 525's watcher (2026-09-28): a release is healthy only if no container restarts within 30 s of the health checks, each image key must name its own repository (control-plane, web), and unused images are pruned after a healthy report; test_ge_release_watcher_script red then green. Earlier: PR 525 review, web isolation (2026-09-28): web runs as uid 1000 with cap_drop ALL and no-new-privileges, and ge-web-egress.service loads a table rejecting that uid's TCP to 169.254.169.254 except port 53; the ruleset was loaded and exercised in a privileged container (uid 1000 reset in 2 ms on port 80, root untouched, port 53 passed the rule); test_main_vm_compose red then green. Earlier: PR 525 review, release pointer (2026-09-28): releases moved from the ge-release metadata key to gs://<project>-main-vm-release/release.json, which ge-release.sh polls every 30 s and set-release.sh writes with ifGenerationMatch; the deployer lost setMetadata, zoneOperations.get and actAs on the runtime account, and reports carry ge/release-generation instead of a cksum, so the retry key and none:<time> are gone. The GCS JSON API was probed live (404 missing, x-goog-generation, 304 on ifGenerationNotMatch, 412 on a stale ifGenerationMatch, a new generation per write); test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: startup.sh installs Docker at pinned versions; deploy.env.previous is kept only for an identical retry (commit and digests), test_main_vm_compose and test_ge_release_watcher_script red then green. The rollback now stops the VM, then retags prod rows to local before the vault moves back (retag-deployment refuses in-flight rows); each client pair is one secret, <prefix>-client-<name>, split on the VM. Earlier: Layer 2 second review (2026-09-28): a release is healthy only when /health/ready and the web say status ok and every compose service runs; a same-commit retry keeps deploy.env.previous; a failed stop retries as none:<time>; test_ge_release_watcher_script and test_set_release_script red then green, plus loop and failure-branch coverage. Earlier: Layer 2 review fixes (2026-09-28): a release reads only ge-release from metadata and takes its registry, Cloud SQL instance, Temporal endpoint and compose file from what startup.sh wrote at boot; the deployer gains compute.zoneOperations.get so gcloud can wait on setMetadata; an identical failed release is retried with a retry key. test_ge_release_watcher_script, test_set_release_script and the Terraform tests red then green. Earlier: Main VM layer 2 (2026-09-28): read against infra/main-vm/{compose.yaml,startup.sh,ge-release.sh,set-release.sh,env.example}, infra/temporal/tls.sh client-secret, main_vm.tf, deployer.tf, network_app.tf and mise.toml main-vm:release; test_ge_release_watcher_script, test_set_release_script, test_temporal_tls_script and the Terraform tests (5 runs) green. The metadata server's wait_for_change contract was probed live on ge-dev-temporal: an unset key answers 404, an unchanged etag returns 200 with the same ETag after timeout_sec, and a request without Metadata-Flavor gets 403. Earlier: Main VM layer 1 (2026-09-28): the control-plane image stages its runner-code wheels at /opt/ge/runner-code. Earlier: Written as the hosted dev VM runbook against scripts/build_hosted_image.py, images/*/Dockerfile and infra/hosted-vm/*."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -105,10 +105,14 @@ re-mints every client.
 - `ge-main-control-plane-env` and `ge-main-web-env`: whole env files, with the names in
   `infra/main-vm/env.example`. The Temporal endpoint, Cloud SQL instance and image
   digests are not in them: the endpoint and instance come from `release.conf`, the digests from each release.
-- `ge-main-cloudflared-token`: the tunnel token from the Cloudflare dashboard. The
-  tunnel's public hostname routes to `http://127.0.0.1:3000`; that route lives in
-  Cloudflare, not on the VM. Until the secret has a version, the boot script logs
-  that the tunnel stays down and starts everything else.
+- `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
+  (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
+  only route, `general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
+  not on the VM; any other hostname gets 404. Until the secret has a version, the boot
+  script logs that the tunnel stays down and starts everything else. The
+  `genenvs.ai`, `www.genenvs.ai` and `www.general-environments.ai` names are
+  proxied placeholders that a Single Redirect rule sends to `https://general-environments.ai`
+  with a 301, path and query kept.
 
 ## 3. Rerun the boot script
 
@@ -157,6 +161,53 @@ Every write is a new generation, so setting a failed release again runs it again
 
 `GE_RELEASE=none` stops the stack (`compose down`) and reports `none stopped`.
 
+### Automatic builds and releases
+
+Four workflows on the `beast` self-hosted runner carry a merge to production:
+
+| Workflow | When | What it does |
+|---|---|---|
+| Build images | CI's `merged` marker on every push to `main` | builds both images tagged `sha-<commit>` when the images' paths changed since the last production release |
+| Release window | nightly at 07:00 UTC, or `gh workflow run release-window.yml` | opens a release of `main` unless `DEPLOY_PAUSED` is `true` |
+| Migrate database | after the release window, or dispatched by hand | applies `main`'s migrations if any landed since the last applied run |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | names both images by digest (reusing the merge's build), writes the release to the bucket, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment |
+
+Merges never migrate, so production's code and schema change together in one window.
+Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
+afterwards, because the migration may already have committed; a pause stops the next
+window, not one already admitted. When the newest release attempt did not succeed, the
+next window releases `main` again even if nothing changed since the last success.
+To roll back, set `DEPLOY_PAUSED=true` first, so the next window cannot re-release the
+head being undone, then run `gh workflow run deploy.yml -f release=<sha of an earlier
+production release>`; a rollback dispatch runs while paused. It reuses that release's
+recorded digests. Every release, a window's as well as a rollback, is refused when its
+Alembic head differs from the database's: the head at the newest migration run, which
+must have succeeded, since a failed run may have committed its upgrade first
+([approved migrations](approved-database-migrations.md)). The check also stops a window's
+release when a later window's migration took the shared queue before it.
+Clear `DEPLOY_PAUSED` once the fix is on `main`.
+Deploy reuses the merge's `sha-<commit>` digest when the registry says it exists, builds
+when it answers "not found", and stops on any other registry error rather than overwrite
+the tag. The root `pyproject.toml` and `.python-version` count as deployable, since the
+image build and beast's `uv sync` read them.
+
+Set up once:
+
+1. Register beast as a repository runner with the label `beast` (Settings → Actions →
+   Runners), running as the user that owns `~/ge-release`, with `docker buildx`, `uv`,
+   `gh`, `gcloud` and `jq` on its path and `gcloud auth configure-docker us-east1-docker.pkg.dev`
+   done for the pushing account.
+2. Create the environment `production` and set the repository variables from
+   `terraform output`: `GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER`
+   (`deploy_workload_identity_provider`), `GCP_DEPLOYER_SERVICE_ACCOUNT`
+   (`deployer_service_account`), `MAIN_VM_INSTANCE`, `MAIN_VM_ZONE` and
+   `MAIN_VM_RELEASE_BUCKET` (`main_vm_release_bucket`).
+3. Keep `DEPLOY_PAUSED=true` until cutover step 6.
+
+A scheduled run's actor is whoever last changed its cron, and Migrate database admits
+only the principal's actor id, so after the first nightly window check that Migrate
+database ran rather than skipped.
+
 ## 5. Cut over from the laptop
 
 1. Count non-terminal `job_submissions` by lane. Docker jobs finish or are cancelled on
@@ -169,8 +220,8 @@ Every write is a new generation, so setting a failed release again runs it again
    until it exits 0: nothing referenced is missing, corrupt or mismatched.
 5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's rows to the VM's
    deployment (`--dry-run` counts them first).
-6. Release. The VM worker takes the control lease for `prod`, ensures its Schedules and
-   starts its dispatcher.
+6. Set `DEPLOY_PAUSED=false` and run `gh workflow run release-window.yml`. The VM worker
+   takes the control lease for `prod`, ensures its Schedules and starts its dispatcher.
 7. Bind the owner's WorkOS subject to `dev-admin` with the owner-mapping script
    ([identity lifecycle](workos-identity-lifecycle.md)); never by email.
 
@@ -208,11 +259,14 @@ Dataset publish, image builds, catalog sync and the submit-time registry probe r
 beast's orchestrator, natively, because image builds need beast's docker. It runs from
 `~/ge-release`, a worktree of beast's checkout pinned to the release commit
 (`git worktree add --detach ~/ge-release <commit>`, then `uv sync --frozen`, with `.env`
-symlinked from the checkout), so development on beast never changes what it runs.
+symlinked from the checkout; `release.sh` makes the link when it is missing and keeps a
+`.env` written there), so development on beast never changes what it runs.
 
 It reaches the hosted server over the tailnet with its own `beast-orchestrator` pair
 (`tls.sh client beast-orchestrator ~/.config/ge/temporal`). Put the overrides in
-`infra/beast/env.example` into `~/.config/ge/orchestrator.env`, then install the user unit:
+`infra/beast/env.example` into `~/.config/ge/orchestrator.env`. It names environment `prod`
+with OIDC identity, because a `local` stack refuses the hosted endpoint and a deployed one
+refuses `dev_header`. Then install the user unit:
 
 ```
 install -D -m 0644 infra/beast/ge-dataset-orchestrator.service ~/.config/systemd/user/

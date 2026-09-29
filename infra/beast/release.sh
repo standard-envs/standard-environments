@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Moves beast's dataset worker to a release commit: its own worktree, synced from
+# the lockfile, then restarted (okf/runbooks/main-vm.md). Usage: release.sh <commit>
+set -euo pipefail
+
+commit="${1:?usage: release.sh <commit>}"
+if ! [[ "${commit}" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "release.sh: not a full commit sha: ${commit}" >&2
+  exit 2
+fi
+checkout="${GE_CHECKOUT:-${HOME}/Projects/general-environments}"
+worktree="${GE_RELEASE_WORKTREE:-${HOME}/ge-release}"
+
+git -C "${checkout}" fetch --quiet origin
+if [[ -d "${worktree}" ]]; then
+  git -C "${worktree}" checkout --quiet --detach "${commit}"
+else
+  git -C "${checkout}" worktree add --quiet --detach "${worktree}" "${commit}"
+fi
+# A worktree made by hand may lack .env; one written there is kept.
+[[ -e "${worktree}/.env" || -L "${worktree}/.env" ]] || ln -s "${checkout}/.env" "${worktree}/.env"
+(cd "${worktree}" && uv sync --frozen --quiet)
+unit=ge-dataset-orchestrator
+systemctl --user restart "${unit}"
+# restart returns once the Type=simple process spawns; a startup crash shows only as
+# Restart=on-failure restarts, so the release waits and checks the unit stayed up.
+restarts="$(systemctl --user show -p NRestarts --value "${unit}")"
+sleep "${GE_RELEASE_SETTLE_SECONDS:-30}"
+if ! systemctl --user is-active --quiet "${unit}" \
+  || [[ "$(systemctl --user show -p NRestarts --value "${unit}")" != "${restarts}" ]]; then
+  echo "release.sh: ${unit} did not stay up on ${commit}; see journalctl --user -u ${unit}" >&2
+  exit 1
+fi
+echo "release.sh: ${unit} runs ${commit}"

@@ -132,3 +132,145 @@ def test_the_control_plane_image_points_the_worker_at_its_runner_code() -> None:
 
     assert "COPY runner-code /opt/ge/runner-code" in dockerfile
     assert "GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code" in dockerfile
+
+
+def test_json_ends_with_the_pushed_reference_the_deploy_payload_reads(
+    monkeypatch, capsys
+) -> None:
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+
+    def build(command: list[str]) -> int:
+        metadata = Path(command[command.index("--metadata-file") + 1])
+        metadata.write_text(json.dumps({"containerimage.digest": "sha256:" + "b" * 64}))
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+
+    status = mod.main(
+        ["web", "--registry", "r.example/p/ge", "--image-version", "sha-abc", "--json"]
+    )
+
+    assert status == 0
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert record["image"] == "web"
+    assert record["tag"] == "r.example/p/ge/web:sha-abc"
+    assert record["ref"] == f"r.example/p/ge/web@sha256:{'b' * 64}"
+    assert len(record["commit"]) == 40
+
+
+def test_json_is_never_printed_when_buildx_reports_no_digest(
+    monkeypatch, capsys
+) -> None:
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(mod.subprocess, "call", lambda _command: 0)
+
+    with pytest.raises(SystemExit, match="reported no digest"):
+        mod.main(["web", "--json"])
+    assert "{" not in capsys.readouterr().out
+
+
+def _registry(monkeypatch, mod, manifests: dict[str, str]) -> list[list[str]]:
+    """`docker buildx imagetools inspect` over pushed tags, as probed on 2026-09-28:
+    the index JSON with its digest, or exit 1 and "not found"."""
+    inspected: list[list[str]] = []
+    real_run = mod.subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[:4] != ["docker", "buildx", "imagetools", "inspect"]:
+            return real_run(command, *args, **kwargs)
+        inspected.append(command)
+        digest = manifests.get(command[4])
+        if digest is None:
+            return mod.subprocess.CompletedProcess(
+                command, 1, "", f"ERROR: {command[4]}: not found\n"
+            )
+        index = {"schemaVersion": 2, "digest": digest, "manifests": []}
+        return mod.subprocess.CompletedProcess(command, 0, json.dumps(index), "")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    return inspected
+
+
+def test_reuse_names_the_digest_already_pushed_for_the_tag_without_building(
+    monkeypatch, capsys
+) -> None:
+    """A release promotes the images CI built on merge, not a rebuild of them."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
+    tag = "r.example/p/ge/web:sha-abc"
+    inspected = _registry(monkeypatch, mod, {tag: "sha256:" + "c" * 64})
+
+    status = mod.main(
+        ["web", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--json", "--reuse"]
+    )
+
+    assert status == 0
+    assert inspected[0][4] == tag
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert record["ref"] == f"r.example/p/ge/web@sha256:{'c' * 64}"
+    assert record["tag"] == tag
+
+
+def test_reuse_builds_when_the_tag_was_never_pushed(monkeypatch, capsys) -> None:
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    _registry(monkeypatch, mod, {})
+
+    def build(command: list[str]) -> int:
+        metadata = Path(command[command.index("--metadata-file") + 1])
+        metadata.write_text(json.dumps({"containerimage.digest": "sha256:" + "d" * 64}))
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+
+    status = mod.main(
+        ["web", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--json", "--reuse"]
+    )
+
+    assert status == 0
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert record["ref"] == f"r.example/p/ge/web@sha256:{'d' * 64}"
+
+
+def test_reuse_stops_when_the_registry_fails_for_another_reason(monkeypatch) -> None:
+    """PR 527 review: an expired credential or a network error is not a missing tag;
+    rebuilding would overwrite the digest the merge pushed."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
+    real_run = mod.subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[:4] != ["docker", "buildx", "imagetools", "inspect"]:
+            return real_run(command, *args, **kwargs)
+        return mod.subprocess.CompletedProcess(
+            command, 1, "", "ERROR: failed to authorize: 401 Unauthorized\n"
+        )
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+
+    with pytest.raises(SystemExit, match="401 Unauthorized"):
+        mod.main(
+            ["web", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+            + ["--reuse"]
+        )
