@@ -7,9 +7,14 @@ application runtime or account signup. Developer sign-in links to
 From the repository root, run `python3 -m http.server 3203 --directory landing/public`
 and open `http://127.0.0.1:3203` to preview the page.
 
-From `landing/`, `npx wrangler deploy` deploys `public/` as Cloudflare Workers
-Static Assets using `wrangler.jsonc`. The command returns the Worker's
-`workers.dev` address for review.
+Every owner merge to `main` that touches `landing/**` deploys it:
+`.github/workflows/deploy-landing.yml` installs the lockfile's wrangler and runs
+`wrangler deploy`, which uploads `public/` as Workers Static Assets using
+`wrangler.jsonc`. The workflow needs, in the repository's `landing` environment, the
+secret `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template, scoped to this
+account and the `general-environments.ai` zone) and the variable
+`CLOUDFLARE_ACCOUNT_ID`. By hand: `corepack pnpm install` then
+`corepack pnpm exec wrangler deploy` from `landing/`.
 
 Before moving the apex hostname:
 

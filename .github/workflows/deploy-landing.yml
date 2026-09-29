@@ -1,0 +1,38 @@
+name: Deploy landing
+
+# The apex's coming-soon page (landing/, the ge-coming-soon Worker) ships on every
+# merge that touches it; the VM release chain never carries it.
+on:
+  push:
+    branches: [main]
+    paths: ["landing/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-landing
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: landing
+    defaults:
+      run:
+        working-directory: landing
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the lockfile's wrangler
+        run: corepack pnpm install --frozen-lockfile
+      - name: Deploy the Worker and its apex custom domain
+        run: corepack pnpm exec wrangler deploy
