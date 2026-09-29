@@ -42,6 +42,8 @@ def read_task_toml(task_dir: Path) -> dict[str, Any]:
 
 def _step_instruction(task_dir: Path, name: str) -> Path | None:
     """The step's instruction file, never through a symlinked steps/ or step dir."""
+    if name in {"", ".", ".."} or Path(name).parts != (name,):
+        return None
     steps = task_dir / STEPS_DIR
     step = steps / name
     if steps.is_symlink() or step.is_symlink():

@@ -86,3 +86,19 @@ def test_a_symlinked_step_directory_is_not_followed(tmp_path: Path) -> None:
 
     assert resolve_instruction_path(task) is None
     assert not has_required_instruction(task)
+
+
+@pytest.mark.parametrize("name", ["../outside", "ABS", "a/b", ".."])
+def test_a_step_name_that_leaves_the_steps_directory_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    task = _task(tmp_path / "t", root_text=None, steps={})
+    for reachable in (task / "outside", tmp_path / "abs", task / "steps" / "a"):
+        reachable.mkdir(parents=True)
+        (reachable / "instruction.md").write_text("secret")
+    (task / "instruction.md").write_text("root")
+    name = str(tmp_path / "abs") if name == "ABS" else name
+    (task / "task.toml").write_text(f'[[steps]]\nname = "{name}"\n')
+
+    assert resolve_instruction_path(task) == task / "instruction.md"
+    assert not has_required_instruction(task)
