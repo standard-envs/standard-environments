@@ -61,7 +61,7 @@ def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
         "general-envs-poc-20260824:us-east1:ge-dev-pg" in first["run"]
     )
     assert 'test "$GE_DATABASE_NAME" = ge' in first["run"]
-    assert config["concurrency"]["cancel-in-progress"] == "false"
+    assert job["concurrency"]["cancel-in-progress"] == "false"
 
 
 def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None:

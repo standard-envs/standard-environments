@@ -165,8 +165,8 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
     assert run["workflows"] == ["Migrate database"]
     assert run["branches"] == ["main"]
     assert workflow["on"]["workflow_dispatch"]["inputs"]["release"]["required"] is True
-    assert workflow["concurrency"] == {
-        "group": "production-release",
+    assert workflow["jobs"]["apply"]["concurrency"] == {
+        "group": "production-deploy",
         "cancel-in-progress": False,
     }
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
@@ -315,16 +315,18 @@ def test_every_file_an_image_archives_is_deployable() -> None:
     assert uncovered == []
 
 
-def test_migrations_and_deploys_share_one_queue() -> None:
-    """PR 527 review: a later merge must not migrate while a release built for the
-    previous head is still rolling out."""
-    migrate = _workflow(WORKFLOWS / "migrate-database.yml")["concurrency"]
-    deploy = _workflow()["concurrency"]
-    assert (
-        migrate
-        == deploy
-        == {"group": "production-release", "cancel-in-progress": False}
-    )
+def test_a_deploy_never_cancels_a_waiting_migration() -> None:
+    """#532 review: a group keeps one waiting run, so a Deploy sharing Migrate's queue
+    cancelled the newer merge's Migrate. Each kind queues alone, on its acting job."""
+    migrate = _workflow(WORKFLOWS / "migrate-database.yml")
+    deploy = _workflow()
+    assert "concurrency" not in migrate and "concurrency" not in deploy
+    migrating = migrate["jobs"]["migrate"]["concurrency"]
+    releasing = deploy["jobs"]["apply"]["concurrency"]
+    assert migrating == {"group": "production-migrate", "cancel-in-progress": False}
+    assert releasing == {"group": "production-deploy", "cancel-in-progress": False}
+    assert "concurrency" not in migrate["jobs"]["pending"]
+    assert "concurrency" not in deploy["jobs"]["pending"]
 
 
 # `actions/runs/<id>/jobs` for Migrate runs, as read on 2026-09-28 (run 36500855710

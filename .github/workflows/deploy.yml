@@ -14,11 +14,6 @@ on:
         description: "Commit of an earlier production release"
         required: true
 
-# Shared with migrate-database.yml: nothing migrates while a release is rolling out.
-concurrency:
-  group: production-release
-  cancel-in-progress: false
-
 permissions:
   actions: read
   contents: read
@@ -113,6 +108,10 @@ jobs:
 
   apply:
     needs: [pending, build]
+    # One release at a time; a newer one replacing a waiting one ships a later main.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
     if: >-
       always() && needs.pending.outputs.deploy == 'true'
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
