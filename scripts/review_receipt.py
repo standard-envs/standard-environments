@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 REVIEW_MODEL = "claude-opus-5-5"
+_SHAS = re.compile(r"\b[0-9a-f]{40}\b").findall
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -41,8 +42,9 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         return None, f"the review covers {head or 'no commit'}, not a full commit SHA"
     if head == base:
         return None, "the review reviews no change: its head is the merge base"
-    # The review may annotate its base after the SHA, as in "<sha> (merge-base ...)".
-    if not base or (str(scope.get("base") or "").split() or [""])[0] != base:
+    # The review writes "<sha> (merge-base ...)" or "origin/main (merge-base <sha>)".
+    named = str(scope.get("base") or "")
+    if not base or ((named.split() or [""])[0] != base and base not in _SHAS(named)):
         return None, (
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )
