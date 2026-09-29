@@ -257,6 +257,8 @@ async def _classify_batch(
     ):
         # A wave that all met the in-flight 402 never sees an idle account, so one
         # task goes alone: only then can the provider's answer mean spent credit.
+        # Another activity's traffic keeps it retryable; the next attempt is a
+        # Retry-After later, by which time that traffic has settled.
         try:
             outcomes[0] = await classify_one(*rows[0])
         except (TaxonomyClassificationRefused, TaxonomyClassificationRetryable) as exc:
@@ -365,6 +367,8 @@ async def build_report(
     checkpoint: Callable[[int, TaxonomyReport], Awaitable[None]] | None = None,
     reset_checkpoint: Callable[[], Awaitable[None]] | None = None,
     resume_results: Sequence[TaskTaxonomyResult] = (),
+    load_results: Callable[[Sequence[str]], Awaitable[Sequence[TaskTaxonomyResult]]]
+    | None = None,
     checkpoint_results: Callable[[Sequence[TaskTaxonomyResult]], Awaitable[None]]
     | None = None,
     confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
@@ -441,6 +445,14 @@ async def build_report(
             lightweight.append((evidence.title, evidence.task_id, digest))
             if digest not in cache:
                 unique.setdefault(digest, evidence)
+
+        if load_results is not None and unique:
+            for stored in await load_results(tuple(unique)):
+                if stored.evidence_digest in unique and _clears_bar(
+                    stored, confidence_bar
+                ):
+                    cache[stored.evidence_digest] = _outcome_of(stored)
+                    del unique[stored.evidence_digest]
 
         names = {digest: (name, task_id) for name, task_id, digest in lightweight}
 
@@ -616,9 +628,15 @@ def write_progress_results(
                     write_report(cache, single)
 
 
-def read_progress_results(path: Path) -> tuple[TaskTaxonomyResult, ...]:
+def read_progress_results(
+    path: Path, digests: Sequence[str] | None = None
+) -> tuple[TaskTaxonomyResult, ...]:
     try:
-        entries = sorted(path.glob(".cache-*.json"))
+        entries = (
+            sorted(path.glob(".cache-*.json"))
+            if digests is None
+            else [_cache_path(path, digest) for digest in digests]
+        )
     except OSError:
         return ()
     results: list[TaskTaxonomyResult] = []
@@ -626,7 +644,7 @@ def read_progress_results(path: Path) -> tuple[TaskTaxonomyResult, ...]:
         try:
             results.extend(read_report(entry).tasks)
         except (OSError, TaxonomyClassificationRefused):
-            continue
+            continue  # a missing or unreadable row is just a miss
     return tuple(results)
 
 

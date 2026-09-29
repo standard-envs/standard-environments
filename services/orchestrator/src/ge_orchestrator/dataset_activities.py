@@ -834,9 +834,10 @@ class DatasetActivities:
                         self._settings.taxonomy_primary_confidence_bar,
                     )
 
-                resume_results = await asyncio.to_thread(
-                    read_progress_results, cache_dir
-                )
+                def load_results(
+                    digests: Sequence[str],
+                ) -> Awaitable[Sequence[TaskTaxonomyResult]]:
+                    return asyncio.to_thread(read_progress_results, cache_dir, digests)
 
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None
@@ -848,7 +849,7 @@ class DatasetActivities:
                         resume=resume,
                         checkpoint=checkpoint,
                         reset_checkpoint=reset_checkpoint,
-                        resume_results=resume_results,
+                        load_results=load_results,
                         checkpoint_results=checkpoint_results,
                         confidence_bar=self._settings.taxonomy_primary_confidence_bar,
                         tally=tally,
@@ -887,7 +888,7 @@ class DatasetActivities:
                             resume=resume,
                             checkpoint=checkpoint,
                             reset_checkpoint=reset_checkpoint,
-                            resume_results=resume_results,
+                            load_results=load_results,
                             checkpoint_results=checkpoint_results,
                             confidence_bar=(
                                 self._settings.taxonomy_primary_confidence_bar

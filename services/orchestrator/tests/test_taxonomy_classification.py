@@ -1753,3 +1753,26 @@ async def test_a_readable_row_that_clears_the_bar_survives_a_later_writer(
     write_progress_results(cache, later.tasks[:1])
 
     assert read_progress_results(cache) == first.tasks[:1]
+
+
+@pytest.mark.asyncio
+async def test_cache_rows_are_loaded_for_the_current_batch_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
+    asked: list[int] = []
+
+    async def load_results(digests):
+        asked.append(len(digests))
+        return ()
+
+    await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+        load_results=load_results,
+    )
+
+    assert asked == [1, 1]
