@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
 from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
+from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, step_instruction_paths
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
@@ -271,12 +272,15 @@ def build_task_scaffold(
 
 
 def instruction_has_canary(root: Path) -> bool:
-    """Recognize the supported canary forms in ``instruction.md`` only."""
-    instruction = Path(root) / "instruction.md"
-    if not instruction.is_file():
-        return False
-    text = instruction.read_text(encoding="utf-8", errors="replace")
-    return bool(_HARBOR_CANARY.search(text) or _LEGACY_CANARY.search(text))
+    """Recognize the supported canary forms in every instruction a task carries."""
+    root = Path(root)
+    paths = [root / ROOT_INSTRUCTION, *step_instruction_paths(root)]
+    for path in paths:
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if _HARBOR_CANARY.search(text) or _LEGACY_CANARY.search(text):
+                return True
+    return False
 
 
 def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:

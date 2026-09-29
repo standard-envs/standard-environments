@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
+from ge_core.harbor.task_instruction import resolve_instruction_path
 
 PROFILE_VERSION = "1"
 
@@ -260,8 +261,7 @@ def check_structure(task_dir: Path) -> list[Finding]:
 
 def check_canary(task_dir: Path) -> Finding:
     """Check the instruction carries a canary string and a GUID (SPEC 3.4.3)."""
-    path = task_dir / "instruction.md"
-    if not path.is_file():
+    if resolve_instruction_path(task_dir) is None:
         return Finding("canary GUID", False, "instruction.md missing")
 
     if instruction_has_canary(task_dir):
