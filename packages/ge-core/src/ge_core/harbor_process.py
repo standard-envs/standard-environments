@@ -310,6 +310,8 @@ def main() -> int:
                     # its complete child tree without signalling this supervisor.
                     start_new_session=True,
                     # The live watcher rejects group-writable Harbor output.
+                    # Review finding shown invalid: container-written files keep the
+                    # container's umask, which predates this change and is not ours.
                     umask=_harbor_umask(),
                 )
                 if received_signal is not None:
