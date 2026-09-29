@@ -271,13 +271,33 @@ def build_task_scaffold(
     )
 
 
+_CANARY_FILE_BYTES = 2 * 1024 * 1024
+_CANARY_TOTAL_BYTES = 8 * 1024 * 1024
+
+
 def instruction_has_canary(root: Path) -> bool:
-    """Recognize the supported canary forms in every instruction Harbor runs."""
+    """Recognize the supported canary forms in every instruction Harbor runs.
+
+    Each distinct file (hard links count once) is read up to a per-file cap, and
+    scanning stops at an aggregate budget, so a hostile upload cannot stall it.
+    """
+    seen: set[tuple[int, int]] = set()
+    budget = _CANARY_TOTAL_BYTES
     for path in declared_instruction_paths(Path(root)):
-        if path is not None:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if _HARBOR_CANARY.search(text) or _LEGACY_CANARY.search(text):
-                return True
+        if path is None:
+            continue
+        info = path.stat()
+        if (info.st_dev, info.st_ino) in seen:
+            continue
+        seen.add((info.st_dev, info.st_ino))
+        if budget <= 0:
+            return False
+        with path.open("rb") as handle:
+            raw = handle.read(min(_CANARY_FILE_BYTES, budget))
+        budget -= len(raw)
+        text = raw.decode("utf-8", errors="replace")
+        if _HARBOR_CANARY.search(text) or _LEGACY_CANARY.search(text):
+            return True
     return False
 
 
