@@ -13,8 +13,9 @@ Every owner merge to `main` that touches `landing/**` deploys it:
 `wrangler.jsonc`. The workflow needs, in the repository's `landing` environment, the
 secret `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template, scoped to this
 account and the `general-environments.ai` zone) and the variable
-`CLOUDFLARE_ACCOUNT_ID`. By hand: `corepack pnpm install` then
-`corepack pnpm exec wrangler deploy` from `landing/`.
+`CLOUDFLARE_ACCOUNT_ID`. By hand from `landing/`: `corepack pnpm install --frozen-lockfile`,
+then `corepack pnpm exec wrangler deploy`. A run that finds a newer `landing/` on `main`
+steps aside for that change's own run.
 
 Before moving the apex hostname:
 

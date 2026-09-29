@@ -43,8 +43,8 @@ def test_the_deploy_runs_the_wrangler_the_lockfile_pins() -> None:
     runs = [step.get("run", "") for step in _workflow()["jobs"]["deploy"]["steps"]]
     pinned = json.loads((LANDING / "package.json").read_text())["devDependencies"]
 
-    assert "corepack pnpm install --frozen-lockfile" in runs
-    assert "corepack pnpm exec wrangler deploy" in runs
+    assert "pnpm install --frozen-lockfile" in runs
+    assert "pnpm exec wrangler deploy" in runs
     assert f"version: {pinned['wrangler']}" in (LANDING / "pnpm-lock.yaml").read_text()
     assert "minimumReleaseAge: 20160" in (LANDING / "pnpm-workspace.yaml").read_text()
 
@@ -54,3 +54,38 @@ def test_the_worker_serves_the_apex_as_its_custom_domain() -> None:
 
     assert '"name": "ge-coming-soon"' in config
     assert '{ "pattern": "general-environments.ai", "custom_domain": true }' in config
+
+
+def test_node_and_pnpm_come_from_the_repo_pins_not_the_runner_image() -> None:
+    """Codex: corepack is not bundled with every Node the hosted image may carry."""
+    steps = _workflow()["jobs"]["deploy"]["steps"]
+    uses = {step.get("uses", "").split("@")[0]: step for step in steps}
+    package = json.loads((LANDING / "package.json").read_text())
+
+    assert uses["actions/setup-node"]["with"]["node-version-file"] == ".nvmrc"
+    pnpm = uses["pnpm/action-setup"]["with"]["version"]
+    assert f"pnpm@{pnpm}" == package["packageManager"]
+    assert not any("corepack" in step.get("run", "") for step in steps)
+
+
+def test_a_run_behind_a_newer_landing_on_main_deploys_nothing() -> None:
+    """Codex: runs in one concurrency group can start out of order, so an older run
+    compares main's landing/ tree with its own and steps aside when they differ."""
+    steps = _workflow()["jobs"]["deploy"]["steps"]
+    guard, rest = steps[0], steps[1:]
+
+    assert guard["id"] == "newest"
+    assert 'git/trees/$1" --jq' in guard["run"] and '"landing"' in guard["run"]
+    assert all(step["if"] == "steps.newest.outputs.deploy == 'true'" for step in rest)
+
+
+def test_dependabot_keeps_the_landing_package_current() -> None:
+    """Codex: dependabot watched only /web, so the deploy CLI would age silently."""
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    (landing,) = [
+        u
+        for u in config["updates"]
+        if u["package-ecosystem"] == "npm" and u["directory"] == "/landing"
+    ]
+
+    assert landing["cooldown"]["default-days"] == 14

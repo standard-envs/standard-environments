@@ -29,10 +29,39 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Step aside when main already has a newer landing/
+        id: newest
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Runs in one group can start out of order; the newer landing/ has its own run.
+          landing() {
+            gh api "repos/${GITHUB_REPOSITORY}/git/trees/$1" --jq '.tree[] | select(.path == "landing") | .sha'
+          }
+          if [ "$(landing main)" = "$(landing "${GITHUB_SHA}")" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main has a newer landing/; its own run deploys it"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.newest.outputs.deploy == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: steps.newest.outputs.deploy == 'true'
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: "10.32.1"
+          run_install: false
+      - if: steps.newest.outputs.deploy == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
       - name: Install the lockfile's wrangler
-        run: corepack pnpm install --frozen-lockfile
+        if: steps.newest.outputs.deploy == 'true'
+        run: pnpm install --frozen-lockfile
       - name: Deploy the Worker and its apex custom domain
-        run: corepack pnpm exec wrangler deploy
+        if: steps.newest.outputs.deploy == 'true'
+        run: pnpm exec wrangler deploy
