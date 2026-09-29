@@ -232,3 +232,92 @@ def test_temporary_database_is_destroyed_after_an_interrupted_destructive_change
 
     assert not _database_exists(isolated_url)
     assert _constraint_exists(migrated_database, constraint)
+
+
+def _tables(database_url: str) -> set[str]:
+    engine = sa.create_engine(database_url.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.connect() as connection:
+            return set(sa.inspect(connection).get_table_names())
+    finally:
+        engine.dispose()
+
+
+def _drop_templates_of(base_url: str) -> None:
+    base = sa.engine.make_url(base_url)
+    admin = base.set(database="postgres", drivername="postgresql+psycopg")
+    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as connection:
+            for name in connection.scalars(
+                sa.text(
+                    "SELECT datname FROM pg_database WHERE starts_with(datname, :p)"
+                ),
+                {"p": f"{base.database}_tp"},
+            ).all():
+                connection.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}"'))
+    finally:
+        engine.dispose()
+
+
+def test_an_added_migration_reaches_databases_cloned_after_it(
+    database_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The template is keyed on the migrations, so a new one is never cloned stale."""
+    import shutil
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    api_root = tmp_path / "api"
+    api_root.mkdir()
+    shutil.copy(testing.API_ROOT / "alembic.ini", api_root / "alembic.ini")
+    shutil.copytree(testing.API_ROOT / "migrations", api_root / "migrations")
+    config = Config(str(api_root / "alembic.ini"))
+    config.set_main_option("script_location", str(api_root / "migrations"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    monkeypatch.setattr(testing, "API_ROOT", api_root)
+    base = sa.engine.make_url(database_url)
+    probe_base = base.set(database=f"{base.database}_tplprobe").render_as_string(
+        hide_password=False
+    )
+    try:
+        with temporary_migrated_database(probe_base, purpose="before") as url:
+            assert "template_probe" not in _tables(url)
+        (api_root / "migrations" / "versions" / "9999_template_probe.py").write_text(
+            f'revision = "templateprobe"\ndown_revision = "{head}"\n'
+            "from alembic import op\n\n\n"
+            "def upgrade():\n"
+            '    op.execute("CREATE TABLE template_probe (id integer)")\n\n\n'
+            "def downgrade():\n"
+            '    op.execute("DROP TABLE template_probe")\n'
+        )
+        with temporary_migrated_database(probe_base, purpose="after") as url:
+            assert "template_probe" in _tables(url)
+    finally:
+        _drop_templates_of(probe_base)
+
+
+def test_isolated_databases_are_clones_of_one_migrated_template(
+    database_url: str,
+) -> None:
+    with (
+        temporary_migrated_database(database_url, purpose="first") as first,
+        temporary_migrated_database(database_url, purpose="second") as second,
+    ):
+        assert first != second
+        assert _tables(first) == _tables(second)
+        assert "alembic_version" in _tables(first)
+    assert testing.migrated_template(database_url).startswith(
+        f"{sa.engine.make_url(database_url).database[:46]}_tpl_"
+    )
+
+
+def test_long_base_names_sharing_a_prefix_never_share_a_template() -> None:
+    first = "ge_test_" + "a" * 40 + "_gw1"
+    second = "ge_test_" + "a" * 40 + "_gw10"
+
+    stems = {testing._template_stem(first), testing._template_stem(second)}
+
+    assert len(stems) == 2
+    assert all(len(stem) + len("_tpl_") + 12 <= 63 for stem in stems)

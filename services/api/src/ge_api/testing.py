@@ -23,6 +23,7 @@ cannot leave a row behind for the next one to trip over.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -188,12 +189,115 @@ def recreate_worker_database(url: str, worker: str) -> None:
     ensure_database(url)
 
 
-@contextmanager
-def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]:
-    """Yield a migrated sibling database and always destroy it afterward."""
+def _upgrade_to_head(url: sa.URL) -> None:
     from alembic import command
     from alembic.config import Config
 
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    sync_url = url.set(drivername="postgresql+psycopg").render_as_string(
+        hide_password=False
+    )
+    config.set_main_option("sqlalchemy.url", sync_url)
+    config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+    command.upgrade(config, "head")
+
+
+def _migrations_digest() -> str:
+    """Content hash of every migration, so any migration edit names a new template."""
+    root = API_ROOT / "migrations"
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:12]
+
+
+def _terminate(connection: sa.Connection, database_name: str) -> None:
+    connection.execute(
+        sa.text(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = :name AND backend_type = 'client backend' "
+            "AND pid <> pg_backend_pid()"
+        ),
+        {"name": database_name},
+    )
+
+
+def _drop(connection: sa.Connection, database_name: str) -> None:
+    _terminate(connection, database_name)
+    connection.execute(
+        sa.text(  # noqa: S608 - generated safe test-only identifier
+            f'DROP DATABASE IF EXISTS "{database_name}"'
+        )
+    )
+
+
+_TEMPLATES: dict[str, str] = {}
+
+
+def _template_stem(database: str) -> str:
+    """The base name, or a hashed prefix of it when a template name would not fit."""
+    limit = 63 - len("_tpl_") - 12
+    if len(database) <= limit:
+        return database
+    return (
+        f"{database[: limit - 9]}_{hashlib.sha256(database.encode()).hexdigest()[:8]}"
+    )
+
+
+def migrated_template(base_url: str) -> str:
+    """A migrated template owned by this base database, built once per migration set.
+
+    Named from the base (so each xdist worker clones only its own) and the
+    migrations' content hash; built under a scratch name and renamed only once
+    fully migrated, so an interrupted build is never cloned.
+    """
+    base = sa.engine.make_url(base_url)
+    if not base.database or re.fullmatch(r"ge_test[a-z0-9_]*", base.database) is None:
+        raise ValueError("a migrated template requires a ge_test database")
+    stem = _template_stem(base.database)
+    name = f"{stem}_tpl_{_migrations_digest()}"
+    if _TEMPLATES.get(base_url) == name:
+        return name
+    admin = base.set(database="postgres", drivername="postgresql+psycopg")
+    admin_engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    try:
+        with admin_engine.connect() as connection:
+            owned = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT datname FROM pg_database WHERE "
+                        "starts_with(datname, :tpl) OR starts_with(datname, :tpb)"
+                    ),
+                    {"tpl": f"{stem}_tpl_", "tpb": f"{stem}_tpb_"},
+                )
+            )
+            for stale in sorted(owned - {name}):
+                _drop(connection, stale)
+            if name not in owned:
+                build = f"{stem}_tpb_{uuid4().hex[:12]}"
+                connection.execute(
+                    sa.text(f'CREATE DATABASE "{build}"')  # noqa: S608
+                )
+                try:
+                    _upgrade_to_head(base.set(database=build))
+                    _terminate(connection, build)
+                    connection.execute(
+                        sa.text(f'ALTER DATABASE "{build}" RENAME TO "{name}"')
+                    )
+                except BaseException:
+                    _drop(connection, build)
+                    raise
+    finally:
+        admin_engine.dispose()
+    _TEMPLATES[base_url] = name
+    return name
+
+
+@contextmanager
+def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]:
+    """Yield a migrated sibling database and always destroy it afterward."""
     base = sa.engine.make_url(base_url)
     if (
         not base.database
@@ -201,6 +305,7 @@ def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]
         or re.fullmatch(r"[a-z0-9-]{1,42}", purpose) is None
     ):
         raise ValueError("temporary database requires a database and safe purpose")
+    template = migrated_template(base_url)
     suffix = f"_{purpose.replace('-', '_')}_{uuid4().hex[:12]}"
     database_name = f"{base.database[: 63 - len(suffix)]}{suffix}"
     temporary = base.set(database=database_name)
@@ -209,39 +314,20 @@ def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]
     created = False
     try:
         with admin_engine.connect() as connection:
+            _terminate(connection, template)
             connection.execute(
-                sa.text(  # noqa: S608 - generated safe test-only identifier
-                    f'CREATE DATABASE "{database_name}"'
+                sa.text(  # noqa: S608 - generated safe test-only identifiers
+                    f'CREATE DATABASE "{database_name}" TEMPLATE "{template}" '
+                    "STRATEGY FILE_COPY"
                 )
             )
             created = True
-
-        config = Config(str(API_ROOT / "alembic.ini"))
-        config.set_main_option("script_location", str(API_ROOT / "migrations"))
-        sync_url = temporary.set(drivername="postgresql+psycopg").render_as_string(
-            hide_password=False
-        )
-        config.set_main_option("sqlalchemy.url", sync_url)
-        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
-        command.upgrade(config, "head")
         yield temporary.render_as_string(hide_password=False)
     finally:
         try:
             if created:
                 with admin_engine.connect() as connection:
-                    connection.execute(
-                        sa.text(
-                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                            "WHERE datname = :name AND backend_type = 'client backend' "
-                            "AND pid <> pg_backend_pid()"
-                        ),
-                        {"name": database_name},
-                    )
-                    connection.execute(
-                        sa.text(  # noqa: S608 - generated safe test-only identifier
-                            f'DROP DATABASE IF EXISTS "{database_name}"'
-                        )
-                    )
+                    _drop(connection, database_name)
         finally:
             admin_engine.dispose()
 
