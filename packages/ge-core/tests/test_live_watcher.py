@@ -27,6 +27,8 @@ from ge_core.scrubber import Scrubber
 JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
 FIXTURE = Path(__file__).parent / "data" / "codex_live"
 
+pytestmark = pytest.mark.usefixtures("private_umask")
+
 
 def _claimed(step: dict) -> dict:
     return {key: step.get(key) for key in ("step_id", "timestamp", "source", "message")}

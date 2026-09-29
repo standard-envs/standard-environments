@@ -547,6 +547,28 @@ async def test_submit_makes_the_platform_job_directory_owner_only(
     assert stat.S_IMODE(runner.job_dir(spec.job_id).stat().st_mode) == 0o700
 
 
+async def test_harbor_never_inherits_a_group_writable_umask(tmp_path: Path) -> None:
+    probe = tmp_path / "umask"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"#!{sys.executable}\nimport os, pathlib\n"
+        f"pathlib.Path({str(probe)!r}).write_text(oct(os.umask(0)))\n"
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path, harbor_bin=str(harbor))
+
+    previous = os.umask(0o002)
+    try:
+        await runner.submit(_spec())
+    finally:
+        os.umask(previous)
+
+    deadline = time.monotonic() + 10
+    while not probe.exists() and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    assert int(probe.read_text(), 8) & 0o022 == 0o022
+
+
 async def test_failed_supervisor_spawn_removes_role_channel_material(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
