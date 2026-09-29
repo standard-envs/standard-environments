@@ -181,11 +181,7 @@ async def classify_evidence(
         )
     if primary_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(primary_response))
-    first = resolve_classification(
-        primary_response,
-        primary_threshold=confidence_bar,
-        secondary_threshold=confidence_bar,
-    )
+    first = resolve_classification(primary_response, primary_threshold=confidence_bar)
     if not first.requires_fallback:
         return first.assignments, None, JEV_MODEL
     fallback_response = await fallback.classify(evidence)
@@ -196,17 +192,11 @@ async def classify_evidence(
         )
     if fallback_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(fallback_response))
-    second = resolve_classification(
-        fallback_response,
-        primary_threshold=confidence_bar,
-        secondary_threshold=confidence_bar,
-    )
+    second = resolve_classification(fallback_response, primary_threshold=confidence_bar)
     if second.requires_fallback:
         if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
             raise TaxonomyClassificationRetryable("taxonomy_provider_unavailable")
-        guess = best_guess_classification(
-            (primary_response, fallback_response), secondary_threshold=confidence_bar
-        )
+        guess = best_guess_classification((primary_response, fallback_response))
         if guess is None:
             raise TaxonomyClassificationRefused(
                 "taxonomy_classification_unresolved", task_id=evidence.task_id
@@ -330,6 +320,9 @@ async def build_report(
         raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
     cache: dict[str, _Outcome] = {}
     results: list[TaskTaxonomyResult] = []
+    # Reused rows are not re-judged against a raised confidence_bar: progress lives in
+    # the run's own envelope, so only a same-run retry after a mid-run config change
+    # reaches it, and every reused row still clears the 0.75 floor the validator checks.
     for stored in resume_results:
         cache[stored.evidence_digest] = _outcome_of(stored)
     if resume is not None:

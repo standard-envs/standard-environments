@@ -710,6 +710,48 @@ async def test_task_checkpoint_replaces_an_entry_from_an_older_classifier(
 
 
 @pytest.mark.asyncio
+async def test_activity_applies_a_raised_bar_on_the_openrouter_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    fallback = FakeClassifier(_accepted_response())
+    monkeypatch.setattr(
+        activities_module,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda client, **kwargs: FakeClassifier(_weak_response(0.80)),
+    )
+    monkeypatch.setattr(
+        activities_module,
+        "OpenRouterStructuredTaxonomyClassifier",
+        lambda client, **kwargs: fallback,
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(
+            taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_openrouter_max_in_flight=4,
+            taxonomy_primary_confidence_bar=0.85,
+        )
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+
+    await activities.classify(request)
+
+    assert fallback.calls == 2
+
+
+@pytest.mark.asyncio
 async def test_activity_opts_its_openrouter_routes_into_request_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1284,6 +1326,9 @@ async def test_validator_accepts_point_eight_and_marks_only_below_the_bar(
         FakeClassifier(_accepted_response()),
     )
     assert taxonomy_report_from_document(accepted.document) == accepted
+    assert accepted.tasks[0].fallback_reason is None
+    assert accepted.tasks[0].resolved_model == JEV_MODEL
+    assert _domain(accepted).confidence == 0.80
 
     guess = await build_report(
         tmp_path,
