@@ -18,9 +18,9 @@ sources:
   - "docs/spike/a2-sep/task.toml"
   - "docs/spike/a3-mcp/task.toml"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "admission-multistep-instruction"
+  at: "2026-09-29T01:54:37Z"
+  method: "Multi-step instruction (2026-09-28): read against ge_core.harbor.task_instruction and scaffold.instruction_has_canary; test_canary_in_any_step_instruction_is_detected red before, green after."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -65,6 +65,7 @@ The root descriptor for the task. It specifies CPU and memory allocations, agent
 
 ### 2. `instruction.md`
 Contains the precise problem prompt presented to the agent. It may include scenario context, file locations, expected output formats, and constraints.
+A multi-step task has no root file; each step carries `steps/<name>/instruction.md`, the first sorted step stands in as the task's instruction, and the canary check reads the root file and every step file.
 
 ### 3. `environment/`
 Defines the world container where the agent operates. For two-VM setups, this container runs on Phase 1 (Agent VM) with agent tools and MCP servers.
