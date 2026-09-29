@@ -214,8 +214,8 @@ async def test_workflow_refuses_partial_dataset_before_publish() -> None:
     ]
 
 
-async def test_workflow_refuses_unresolved_taxonomy_before_publish() -> None:
-    class UnresolvedActivities(SuccessfulActivities):
+async def test_workflow_publishes_flagged_low_confidence_taxonomy() -> None:
+    class BestGuessActivities(SuccessfulActivities):
         @activity.defn(name="dataset_classify")
         async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
             self.calls.append("classify")
@@ -225,20 +225,13 @@ async def test_workflow_refuses_unresolved_taxonomy_before_publish() -> None:
                 unresolved_total=1,
             )
 
-    activities = UnresolvedActivities()
+    activities = BestGuessActivities()
 
-    with pytest.raises(WorkflowFailureError) as caught:
-        await _run_workflow(activities)
+    result = await _run_workflow(activities)
 
-    assert isinstance(caught.value.cause, ApplicationError)
-    assert caught.value.cause.type == "taxonomy_classification_incomplete"
-    assert activities.calls == [
-        "prepare",
-        "convert",
-        "curate",
-        "classify",
-        "mark_failed:taxonomy_classification_incomplete",
-    ]
+    assert result.status == "succeeded"
+    assert "publish" in activities.calls
+    assert not any(call.startswith("mark_failed") for call in activities.calls)
 
 
 async def test_workflow_refuses_partial_taxonomy_before_publish() -> None:

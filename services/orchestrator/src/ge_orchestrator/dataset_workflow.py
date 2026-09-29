@@ -66,6 +66,7 @@ class CurationResult:
 class ClassificationResult:
     report_digest: str
     task_total: int
+    # Tasks published on a flagged low-confidence best guess.
     unresolved_total: int
 
 
@@ -179,10 +180,7 @@ class DatasetPublishWorkflow:
                 classified = await _activity(
                     "dataset_classify", request, ClassificationResult
                 )
-                if (
-                    classified.task_total != curated.task_total
-                    or classified.unresolved_total != 0
-                ):
+                if classified.task_total != curated.task_total:
                     await _activity(
                         "dataset_mark_failed",
                         DatasetFailureInput(

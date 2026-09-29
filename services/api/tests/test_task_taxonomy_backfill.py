@@ -1958,6 +1958,61 @@ async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
     )
 
 
+@pytest.mark.parametrize("exhausted_route", ["primary", "fallback"])
+async def test_controlled_backfill_aborts_when_provider_credits_are_exhausted(
+    session, users, bundle_storage, tmp_path, exhausted_route
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/credits-{exhausted_route}-{uuid4().hex}",
+    )
+    exhausted = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.PERMANENT,
+            usage=ClassifierUsage(cost_usd=Decimal(0), model="typesafe/jev-1.13"),
+            credits_exhausted=True,
+        )
+    )
+    schema = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.SCHEMA,
+            usage=ClassifierUsage(
+                input_tokens=20,
+                output_tokens=2,
+                cost_usd=Decimal("0.01"),
+                model="typesafe/jev-1.13",
+                request_id="schema-response",
+            ),
+        )
+    )
+    primary, fallback = (
+        (exhausted, schema) if exhausted_route == "primary" else (schema, exhausted)
+    )
+
+    with pytest.raises(ControlledBackfillRetryableError, match="credits exhausted"):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=fallback,
+            apply=True,
+            limit=1,
+        )
+
+    assert (
+        await session.scalar(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id == task.task_id
+            )
+        )
+        is None
+    )
+
+
 async def test_retryable_batch_reports_completed_request_cost(
     session, users, bundle_storage, tmp_path
 ) -> None:

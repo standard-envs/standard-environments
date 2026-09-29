@@ -50,7 +50,10 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
-from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.controlled_taxonomy import (
+    ControlledTaxonomyReportInvalid,
+    persist_controlled_taxonomy,
+)
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
 from ge_core.models.trial import CostMeasurementSource
@@ -313,6 +316,70 @@ async def test_controlled_taxonomy_persists_more_tasks_than_one_statement_can_bi
     assert await session.scalar(
         sa.select(sa.func.count()).select_from(TaskTaxonomyAssignment)
     ) == 2 * len(tasks)
+
+
+async def test_low_confidence_best_guess_publishes_only_when_flagged(
+    session, users
+) -> None:
+    task = Task(
+        org="example",
+        name=f"best-guess-taxonomy-{uuid4()}",
+        version=1,
+        digest="sha256:" + "5" * 64,
+        contributor_id=users["admin"],
+        title="Best guess taxonomy",
+    )
+    session.add(task)
+    await session.flush()
+
+    def report(fallback_reason: str | None) -> dict[str, object]:
+        return {
+            "format_version": "ge.task-taxonomy-classification/v1",
+            "taxonomy_version": "v1",
+            "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+            "tasks": [
+                {
+                    "harbor_name": f"{task.org}/{task.name}",
+                    "source_task_id": task.name,
+                    "evidence_digest": "sha256:" + "6" * 64,
+                    "provider": "openrouter",
+                    "requested_model": "typesafe/jev-1.13",
+                    "resolved_model": "typesafe/jev-1.13",
+                    "fallback_reason": fallback_reason,
+                    "assignments": [
+                        {
+                            "axis": "domain",
+                            "key": "general_cross_domain",
+                            "confidence": 0.51,
+                            "primary": True,
+                        },
+                        {
+                            "axis": "capability",
+                            "key": "workflow_execution",
+                            "confidence": 0.97,
+                            "primary": True,
+                        },
+                    ],
+                }
+            ],
+        }
+
+    with pytest.raises(ControlledTaxonomyReportInvalid):
+        await persist_controlled_taxonomy(
+            session,
+            tasks=[(f"{task.org}/{task.name}", task)],
+            report=report(None),
+            report_digest="sha256:" + "7" * 64,
+        )
+    await persist_controlled_taxonomy(
+        session,
+        tasks=[(f"{task.org}/{task.name}", task)],
+        report=report("low_confidence_best_guess"),
+        report_digest="sha256:" + "7" * 64,
+    )
+
+    assert task.domain == "General & Cross-domain"
+    assert task.category == "Workflow Execution"
 
 
 async def test_task_taxonomy_rejects_an_invalid_kind(session) -> None:

@@ -9,7 +9,7 @@ import os
 import shutil
 import stat
 import tomllib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -67,6 +67,7 @@ from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, may_spend_pla
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
+    TAXONOMY_REQUEST_ATTEMPTS,
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
@@ -76,6 +77,7 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.taxonomy_report import TaskTaxonomyResult
 
 from .dataset_workflow import (
     CatalogSyncResult,
@@ -94,10 +96,12 @@ from .taxonomy_classification import (
     TaxonomyReport,
     build_report,
     read_progress,
+    read_progress_results,
     read_report,
     remove_progress,
     require_report_matches_manifest,
     write_progress,
+    write_progress_results,
     write_report,
 )
 
@@ -782,7 +786,9 @@ class DatasetActivities:
         progress_path = context.envelope_root / PROGRESS_NAME
         try:
             try:
-                report = await asyncio.to_thread(read_report, report_path)
+                report = await asyncio.to_thread(
+                    read_report, report_path, task_total=len(tasks)
+                )
             except FileNotFoundError:
                 try:
                     resume = await asyncio.to_thread(read_progress, progress_path)
@@ -802,6 +808,17 @@ class DatasetActivities:
                 def reset_checkpoint() -> Awaitable[None]:
                     return asyncio.to_thread(remove_progress, progress_path)
 
+                def checkpoint_results(
+                    done: Sequence[TaskTaxonomyResult],
+                ) -> Awaitable[None]:
+                    return asyncio.to_thread(
+                        write_progress_results, progress_path, done
+                    )
+
+                resume_results = await asyncio.to_thread(
+                    read_progress_results, progress_path
+                )
+
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None
                     report = await build_report(
@@ -812,6 +829,8 @@ class DatasetActivities:
                         resume=resume,
                         checkpoint=checkpoint,
                         reset_checkpoint=reset_checkpoint,
+                        resume_results=resume_results,
+                        checkpoint_results=checkpoint_results,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -824,22 +843,37 @@ class DatasetActivities:
                         ) from None
                     async with httpx.AsyncClient() as client:
                         secret = key.get_secret_value()
+                        limiter = asyncio.Semaphore(
+                            self._settings.taxonomy_openrouter_max_in_flight
+                        )
                         report = await build_report(
                             context.envelope_root,
                             manifest,
-                            OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+                            OpenRouterJevTaxonomyClassifier(
+                                client,
+                                api_key=secret,
+                                limiter=limiter,
+                                max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
+                            ),
                             OpenRouterStructuredTaxonomyClassifier(
-                                client, api_key=secret
+                                client,
+                                api_key=secret,
+                                limiter=limiter,
+                                max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
                             ),
                             resume=resume,
                             checkpoint=checkpoint,
                             reset_checkpoint=reset_checkpoint,
+                            resume_results=resume_results,
+                            checkpoint_results=checkpoint_results,
                         )
                 await asyncio.to_thread(write_report, report_path, report)
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except FileExistsError:
-            report = await asyncio.to_thread(read_report, report_path)
+            report = await asyncio.to_thread(
+                read_report, report_path, task_total=len(tasks)
+            )
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except TaxonomyClassificationRetryable as exc:
@@ -855,14 +889,14 @@ class DatasetActivities:
             ) from exc
         except TaxonomyClassificationRefused as exc:
             raise ApplicationError(
-                exc.code,
+                str(exc),
                 type=exc.code,
                 non_retryable=True,
             ) from exc
         result = ClassificationResult(
             report_digest=report.digest,
             task_total=len(report.tasks),
-            unresolved_total=0,
+            unresolved_total=report.low_confidence_total,
         )
         await self._update(
             request.run_id,
@@ -887,7 +921,9 @@ class DatasetActivities:
         if getattr(context.run, "taxonomy_report_digest", None) is not None:
             try:
                 taxonomy_report = await asyncio.to_thread(
-                    read_report, context.envelope_root / REPORT_NAME
+                    read_report,
+                    context.envelope_root / REPORT_NAME,
+                    task_total=context.definition.task_count,
                 )
                 manifest_path = (
                     context.envelope_root / "harbor-dataset-manifest.v1.json"
