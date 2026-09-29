@@ -730,6 +730,7 @@ async def test_a_402_while_our_other_request_is_in_flight_is_still_a_rate_limit(
 
     assert rejected.error is ClassificationError.RATE_LIMIT
     assert rejected.retry_after_seconds == 120
+    assert rejected.in_flight_budget
     assert not rejected.credits_exhausted
 
 

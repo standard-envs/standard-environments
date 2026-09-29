@@ -120,9 +120,9 @@ other 402 means credits are exhausted and refuses at once as
 credit and re-run. OpenRouter also answers a nearly spent balance with
 `in_flight_budget_exhausted` (`Retry-After: 120`), so that marker counts as
 exhaustion when none of the activity's own requests was in flight at send or at
-reply (the worker's one shared `InFlightLimiter` counts them across activities; when every task of a batch meets the marker, `_classify_batch` retries one task alone so an idle account can answer; another process using the key is indistinguishable, so the message says credit or in-flight budget). A semaphore shared by
+reply (the worker's one shared `InFlightLimiter` counts them across activities; when every task of a batch meets that 402 (not a 429), `_classify_batch` retries one task alone so an idle account can answer; another process using the key is indistinguishable, so the message says credit or in-flight budget). A semaphore shared by
 both routes (`taxonomy_openrouter_max_in_flight`, default 4) bounds in-flight
-requests within one classify activity. The adapters default to one attempt, so the
+requests across the classify activities of one worker. The adapters default to one attempt, so the
 controlled backfill still counts every provider call in its cost accounting, and
 it aborts the whole batch as retryable when either route reports exhausted credits.
 The envelope retains the canonical report.

@@ -1616,7 +1616,9 @@ class InFlightWaveClassifier:
         others += self.active - 1
         self.active -= 1
         if others:
-            return ClassifierResponse(error=ClassificationError.RATE_LIMIT)
+            return ClassifierResponse(
+                error=ClassificationError.RATE_LIMIT, in_flight_budget=True
+            )
         return ClassifierResponse(
             error=ClassificationError.PERMANENT, credits_exhausted=True
         )
@@ -1688,3 +1690,41 @@ async def test_concurrent_activities_share_one_in_flight_limiter(
     assert len(limiters) == 4
     assert len({id(limiter) for limiter in limiters}) == 1
     assert isinstance(limiters[0], InFlightLimiter)
+
+
+@pytest.mark.asyncio
+async def test_a_wave_of_plain_429s_is_not_probed(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.RATE_LIMIT))
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(
+            tmp_path, _manifest(), primary, FakeClassifier(_accepted_response())
+        )
+
+    assert primary.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_result_replaces_a_cached_row_that_failed_the_bar(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    weak = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_accepted_response()),
+    )
+    strong = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    cache = tmp_path / "cache"
+    write_progress_results(cache, weak.tasks[:1])
+
+    write_progress_results(cache, strong.tasks[:1])
+
+    assert read_progress_results(cache) == strong.tasks[:1]

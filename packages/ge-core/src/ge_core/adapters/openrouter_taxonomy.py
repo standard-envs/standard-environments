@@ -347,6 +347,7 @@ class _OpenRouterTaxonomyClassifier:
                 return ClassifierResponse(
                     error=ClassificationError.RATE_LIMIT,
                     retry_after_seconds=exc.retry_after,
+                    in_flight_budget=status_code == 402,
                 )
             if status_code == 402:
                 return ClassifierResponse(

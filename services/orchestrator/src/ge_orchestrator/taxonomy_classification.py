@@ -86,10 +86,12 @@ class TaxonomyClassificationRetryable(RuntimeError):
         code: str,
         *,
         retry_after_seconds: float | None = None,
+        in_flight_budget: bool = False,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.retry_after_seconds = retry_after_seconds
+        self.in_flight_budget = in_flight_budget
 
 
 def _regular_bytes(path: Path, limit: int) -> tuple[bytes, bool]:
@@ -198,6 +200,7 @@ async def classify_evidence(
         raise TaxonomyClassificationRetryable(
             "taxonomy_provider_rate_limited",
             retry_after_seconds=primary_response.retry_after_seconds,
+            in_flight_budget=primary_response.in_flight_budget,
         )
     if primary_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(primary_response))
@@ -209,6 +212,7 @@ async def classify_evidence(
         raise TaxonomyClassificationRetryable(
             "taxonomy_provider_rate_limited",
             retry_after_seconds=fallback_response.retry_after_seconds,
+            in_flight_budget=fallback_response.in_flight_budget,
         )
     if fallback_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(fallback_response))
@@ -248,8 +252,7 @@ async def _classify_batch(
         return_exceptions=True,
     )
     if len(rows) > 1 and all(
-        isinstance(o, TaxonomyClassificationRetryable)
-        and o.code == "taxonomy_provider_rate_limited"
+        isinstance(o, TaxonomyClassificationRetryable) and o.in_flight_budget
         for o in outcomes
     ):
         # A wave that all met the in-flight 402 never sees an idle account, so one
@@ -597,10 +600,12 @@ def write_progress_results(path: Path, results: Sequence[TaskTaxonomyResult]) ->
         try:
             write_report(cache, single)
         except FileExistsError:
-            # An entry another deployment wrote no longer reads; take its place.
+            # An entry that no longer reads, or that a fresh result replaces, is stale.
             try:
-                read_report(cache)
+                current = read_report(cache).tasks
             except (TaxonomyClassificationRefused, FileNotFoundError):
+                current = ()
+            if current != single.tasks:
                 cache.unlink(missing_ok=True)
                 with contextlib.suppress(FileExistsError):
                     write_report(cache, single)
