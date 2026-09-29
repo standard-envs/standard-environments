@@ -312,13 +312,13 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       ) : (
         <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
       )}
-      <nav aria-label="Leaderboard pages" className="flex items-center justify-end gap-2 px-2 pt-3 text-faint">
+      <nav aria-label="Completed round pages" className="flex items-center justify-end gap-2 px-2 pt-3 text-faint">
         <span>{pageSummary}</span>
         <Button size="sm" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>
-          Previous leaderboard
+          Previous rounds
         </Button>
         <Button size="sm" disabled={shown === 0 || last >= page.total} onClick={() => setOffset(page.offset + page.limit)}>
-          Next leaderboard
+          Next rounds
         </Button>
       </nav>
       </section>

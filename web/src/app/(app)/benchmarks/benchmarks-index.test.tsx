@@ -234,6 +234,9 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
     expect(screen.getByText("1–1 of 1 completed rounds")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Completed round pages" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous rounds" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next rounds" })).toBeDisabled();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
