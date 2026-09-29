@@ -60,12 +60,29 @@ def rollback_refusal(
     )
 
 
+def migration_admitted(jobs: dict[str, object]) -> bool:
+    """Whether a Migrate run's `pending` job decided (it skips when paused): once it
+    has, its migration may have committed, so Deploy must follow."""
+    listed = jobs.get("jobs")
+    return isinstance(listed, list) and any(
+        isinstance(job, dict)
+        and job.get("name") == "pending"
+        and job.get("conclusion") == "success"
+        for job in listed
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     pending = commands.add_parser("pending", help="print deploy=true|false")
     pending.add_argument("--since", default="")
     pending.add_argument("--head", required=True)
+    pending.add_argument(
+        "--retry", action="store_true", help="the last release attempt did not succeed"
+    )
+    admitted = commands.add_parser("admitted", help="print admitted=true|false")
+    admitted.add_argument("--jobs", type=Path, required=True)
     rollback = commands.add_parser(
         "rollback", help="exit 1 when the target needs another database head"
     )
@@ -74,8 +91,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "pending":
-        decision = should_deploy(args.since, args.head)
+        decision = args.retry or should_deploy(args.since, args.head)
         print(f"deploy={'true' if decision else 'false'}")
+        return 0
+    if args.command == "admitted":
+        decided = migration_admitted(json.loads(args.jobs.read_text()))
+        print(f"admitted={'true' if decided else 'false'}")
         return 0
     refusal = rollback_refusal(
         json.loads(args.target.read_text()), json.loads(args.current.read_text())

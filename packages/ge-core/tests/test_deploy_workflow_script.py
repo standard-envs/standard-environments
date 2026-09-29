@@ -237,10 +237,11 @@ def test_a_rollback_runs_while_releases_are_paused() -> None:
     """Review of layer 3: pause first so the next window cannot re-release the head
     a rollback undid, then roll back."""
     condition = _workflow()["jobs"]["pending"]["if"]
-    assert (
-        "github.event_name == 'workflow_dispatch' || (vars.DEPLOY_PAUSED != 'true'"
-        in condition
+    dispatch, _, window = condition.partition(
+        "github.event_name == 'workflow_dispatch' ||"
     )
+    assert window, "a rollback dispatch is its own branch of the condition"
+    assert "DEPLOY_PAUSED" not in dispatch
 
 
 def test_migrate_decides_on_the_commit_it_migrates_and_deploy_releases() -> None:
@@ -299,3 +300,53 @@ def test_migrations_and_deploys_share_one_queue() -> None:
         == deploy
         == {"group": "production-release", "cancel-in-progress": False}
     )
+
+
+# `actions/runs/<id>/jobs` for Migrate runs, as read on 2026-09-28 (run 36500855710
+# decided no migration was due; a window paused before deciding skips `pending`).
+NOTHING_DUE = {
+    "total_count": 2,
+    "jobs": [
+        {"name": "pending", "status": "completed", "conclusion": "success"},
+        {"name": "migrate", "status": "completed", "conclusion": "skipped"},
+    ],
+}
+PAUSED = {
+    "total_count": 2,
+    "jobs": [
+        {"name": "pending", "status": "completed", "conclusion": "skipped"},
+        {"name": "migrate", "status": "completed", "conclusion": "skipped"},
+    ],
+}
+
+
+def test_a_window_admitted_by_migrate_deploys_even_if_paused_since() -> None:
+    """PR 527 review: once Migrate's `pending` decided, its migration may have
+    committed, so Deploy follows that decision rather than a later pause."""
+    mod = _load()
+    assert mod.migration_admitted(NOTHING_DUE) is True
+    assert mod.migration_admitted(PAUSED) is False
+    condition = _workflow()["jobs"]["pending"]["if"]
+    assert "github.event.workflow_run.event == 'workflow_run'" in condition
+    check = next(
+        s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    )
+    assert "deploy_decide.py admitted" in check["run"]
+
+
+def test_after_a_failed_release_the_next_window_releases_again(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PR 527 review: a rollback can leave the VM changed and the Deployment failed;
+    the next window must not read "nothing changed" against the older success."""
+    mod = _load()
+    head = _git(ROOT, "rev-parse", "HEAD")
+
+    assert mod.main(["pending", "--since", head, "--head", head]) == 0
+    assert capsys.readouterr().out.strip() == "deploy=false"
+    assert mod.main(["pending", "--since", head, "--head", head, "--retry"]) == 0
+    assert capsys.readouterr().out.strip() == "deploy=true"
+    check = next(
+        s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    )
+    assert "last-release.sh newest-state" in check["run"]

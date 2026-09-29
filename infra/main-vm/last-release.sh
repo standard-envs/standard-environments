@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The newest successful production release among GitHub Deployments (KTD9), the one for
-# <commit>, or the database's Alembic head. Usage: last-release.sh sha | payload [<commit>] | schema
+# <commit>, the newest attempt's state, or the database's Alembic head.
+# Usage: last-release.sh sha | payload [<commit>] | newest-state | schema
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | schema}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | newest-state | schema}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -23,6 +24,15 @@ newest_success() {
     fi
   done
 }
+
+if [[ "${mode}" == newest-state ]]; then
+  # The newest deploy.yml attempt, successful or not; empty with none on record.
+  newest="$(gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
+    --jq '.[0].id // empty')"
+  [[ -z "${newest}" ]] && exit 0
+  gh api "repos/${repo}/deployments/${newest}/statuses?per_page=1" --jq '.[0].state // empty'
+  exit 0
+fi
 
 if [[ "${mode}" == schema ]]; then
   # The migrate job's Deployments (Actions makes them); its commit names the head it applied.

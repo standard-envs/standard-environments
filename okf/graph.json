@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T00:01:15.720344+00:00",
+    "extracted_at": "2026-09-29T00:06:15.011216+00:00",
     "root_path": ".",
     "node_count": 426,
     "edge_count": 1023,
@@ -1701,8 +1701,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2d31ab334a1a9a77b66d6a10b32cd54909187e3ae3cb902553997cc4295d4c49",
-        "word_count": 1833,
+        "sha256": "92ca0ae698b980facd02a18229949adfd0e1c13184101f431412303013f492c8",
+        "word_count": 1886,
         "verified_count": 1
       }
     },
@@ -19947,7 +19947,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 214,
+        "line_number": 218,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

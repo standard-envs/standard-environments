@@ -312,3 +312,12 @@ def test_the_last_release_stops_at_the_first_success(
         "3",
         "2",
     ]
+
+
+def test_newest_state_is_the_latest_release_attempts_even_when_it_failed(
+    github: dict[str, str],
+) -> None:
+    done = _last(github, "newest-state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "failure"
