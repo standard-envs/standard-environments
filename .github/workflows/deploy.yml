@@ -1,7 +1,7 @@
 name: Deploy
 
 on:
-  # A merge's (or a hand) Migrate database finished, migrating or finding none due:
+  # Migrate database finished for a merge or a dispatch, whether or not it migrated:
   # release the commit it decided on (KTD9).
   workflow_run:
     workflows: [Migrate database]
