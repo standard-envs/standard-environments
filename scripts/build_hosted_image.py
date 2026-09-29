@@ -83,10 +83,20 @@ def _stage_control_plane(context: Path) -> None:
             "harbor-rewardkit",
         )
     )
+    _stage_app(context)
+    _stage_runner_code(context)
+
+
+def _stage_app(context: Path) -> None:
+    """The image's WORKDIR; the committed smoke ledger proves gateway harnesses."""
     app = context / "app"
     app.mkdir()
-    _archive(app, "scripts/temporal-dev.sh", "services/api/scripts")
-    _stage_runner_code(context)
+    _archive(
+        app,
+        "scripts/temporal-dev.sh",
+        "services/api/scripts",
+        "okf/research/gateway-smokes.json",
+    )
 
 
 def _stage_runner_code(context: Path) -> None:
