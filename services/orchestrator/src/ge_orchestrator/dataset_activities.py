@@ -99,7 +99,6 @@ from .taxonomy_classification import (
     TaxonomyReport,
     build_report,
     cache_path,
-    prune_progress_results,
     read_progress,
     read_progress_results,
     read_report,
@@ -894,7 +893,6 @@ class DatasetActivities:
                     tally.reused,
                 )
                 await asyncio.to_thread(
-                    prune_progress_results,
                     cache_dir,
                     {task.evidence_digest for task in report.tasks},
                 )

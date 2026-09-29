@@ -1578,3 +1578,20 @@ async def test_exhausted_credit_stops_the_activity_with_an_operator_message(
     assert caught.value.type == "taxonomy_provider_credits_exhausted"
     assert caught.value.non_retryable
     assert "add credit" in caught.value.message
+
+
+@pytest.mark.asyncio
+async def test_a_run_over_fewer_tasks_keeps_the_rows_another_run_paid_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_accepted_response())
+    activities, first = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, first.run_id)
+    await activities.classify(first)
+    second = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+    _envelope_for(tmp_path, second.run_id, only_first=True)
+    await activities.classify(second)
+
+    assert len(list((tmp_path / "taxonomy-cache").rglob(".cache-*.json"))) == 2

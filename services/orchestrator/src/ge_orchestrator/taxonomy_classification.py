@@ -10,7 +10,7 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -608,14 +608,6 @@ def read_progress_results(path: Path) -> tuple[TaskTaxonomyResult, ...]:
     return tuple(results)
 
 
-def prune_progress_results(path: Path, keep: Collection[str]) -> None:
-    kept = {_cache_path(path, digest).name for digest in keep}
-    with contextlib.suppress(OSError):
-        for entry in path.glob(".cache-*.json"):
-            if entry.name not in kept:
-                entry.unlink(missing_ok=True)
-
-
 def remove_progress(path: Path) -> None:
     try:
         if path.is_dir():
@@ -649,7 +641,6 @@ __all__ = [
     "TaxonomyReport",
     "build_report",
     "cache_path",
-    "prune_progress_results",
     "read_progress",
     "read_progress_results",
     "read_report",
