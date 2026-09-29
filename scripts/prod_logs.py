@@ -220,8 +220,8 @@ def stream(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], int] = time.time_ns,
 ) -> Cursor:
-    """Polls until `passes` run out, draining a backlog without sleeping; a failed
-    read keeps the cursor and prints gcloud's own error."""
+    """Polls until `passes` caught-up passes (or failed reads) run out, draining a
+    backlog without sleeping; a failed read keeps the cursor and prints why."""
     while passes is None or passes > 0:
         caught_up = True
         try:
@@ -231,8 +231,10 @@ def stream(
             print(f"prod_logs: read failed, retrying: {detail}", file=sys.stderr)
         except json.JSONDecodeError as exc:
             print(f"prod_logs: unreadable reply, retrying: {exc}", file=sys.stderr)
+        if not caught_up:
+            continue
         passes = None if passes is None else passes - 1
-        if passes != 0 and caught_up:
+        if passes != 0:
             sleep(interval)
     return cursor
 

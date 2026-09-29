@@ -385,6 +385,32 @@ def test_a_stop_during_the_write_still_saves_the_cursor(
     assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:59:00Z x"]
 
 
+def test_once_writes_the_whole_requested_backlog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: `--once` stopped after the first narrowed window of a full page."""
+    mod = _load()
+    monkeypatch.setattr(mod, "PAGE", 2)
+    fake = FakeLogging(
+        mod,
+        [
+            _entry(str(i), "api", f"2026-09-29T19:00:{i:02d}Z",
+                   f"2026-09-29T19:00:{i:02d}.5Z", str(i))
+            for i in range(1, 7)
+        ],
+    )  # fmt: skip
+    naps: list[float] = []
+
+    mod.stream(
+        fake, "p", "vm", mod.Cursor(mod.ns("2026-09-29T19:00:00Z")), tmp_path,
+        interval=5.0, passes=1, sleep=naps.append,
+        clock=lambda: mod.ns("2026-09-29T19:01:00Z"),
+    )  # fmt: skip
+
+    assert len(_lines(tmp_path / "prod-api-2026-09-29.log")) == 6
+    assert naps == []
+
+
 def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
     tmp_path: Path,
 ) -> None:
