@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T14:37:15.908905+00:00",
+    "extracted_at": "2026-09-29T14:40:55.471669+00:00",
     "root_path": ".",
     "node_count": 427,
     "edge_count": 1025,
@@ -352,13 +352,13 @@
       ],
       "description": "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, migrates, and releases through a bucket the VM polls.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T02:14:38Z",
+      "timestamp": "2026-09-29T14:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "370247b63321d965351b6a9d70eb11f7cf4aa62b0a0e4184d71250fd219199ce",
-        "word_count": 697,
+        "sha256": "7fee960ea4fab1c35e0afb734bee02837234e2ac56094bd9764034373f074809",
+        "word_count": 725,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T14:36:00Z",
+      "timestamp": "2026-09-29T14:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dfc3b55a721f4cc9012feb62b325a45c1b4053e1349ee7a3bdb82eff6bc3a09f",
-        "word_count": 2405,
+        "sha256": "3c43d8861ad26c6907f6e2f74070ec1df55b3b4005258ebd56f49f32e8b7e954",
+        "word_count": 2410,
         "verified_count": 1
       }
     },
@@ -19976,7 +19976,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 192,
+        "line_number": 193,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -19990,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 261,
+        "line_number": 262,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
