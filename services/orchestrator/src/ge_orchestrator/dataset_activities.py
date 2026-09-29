@@ -61,6 +61,7 @@ from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, may_spend_pla
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
+    TAXONOMY_REQUEST_ATTEMPTS,
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
@@ -842,10 +843,16 @@ class DatasetActivities:
                             context.envelope_root,
                             manifest,
                             OpenRouterJevTaxonomyClassifier(
-                                client, api_key=secret, limiter=limiter
+                                client,
+                                api_key=secret,
+                                limiter=limiter,
+                                max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
                             ),
                             OpenRouterStructuredTaxonomyClassifier(
-                                client, api_key=secret, limiter=limiter
+                                client,
+                                api_key=secret,
+                                limiter=limiter,
+                                max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
                             ),
                             resume=resume,
                             checkpoint=checkpoint,

@@ -38,7 +38,9 @@ _DEADLINE_SECONDS = 30.0
 _MAX_REQUEST_BODY = 131_072
 _MAX_RESPONSE_BODY = 1_048_576
 _MAX_ERROR_BODY = 8_192
-_MAX_ATTEMPTS = 4
+#: Attempts for a caller that opts into retries; the default single attempt keeps
+#: one classify() call equal to one provider call for cost accounting.
+TAXONOMY_REQUEST_ATTEMPTS = 4
 _BACKOFF_BASE_SECONDS = 1.0
 _MAX_RETRY_DELAY_SECONDS = 30.0
 _IN_FLIGHT_BUDGET_REASON = b"in_flight_budget_exhausted"
@@ -205,6 +207,7 @@ class _OpenRouterTaxonomyClassifier:
         limiter: asyncio.Semaphore | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random.random,
+        max_attempts: int = 1,
     ) -> None:
         self._http = http
         self._api_key = api_key
@@ -214,6 +217,7 @@ class _OpenRouterTaxonomyClassifier:
         self._limiter = limiter
         self._sleep = sleep
         self._jitter = jitter
+        self._max_attempts = max_attempts
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}()"
@@ -259,14 +263,14 @@ class _OpenRouterTaxonomyClassifier:
                 error=ClassificationError.SCHEMA,
                 usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
             )
-        for attempt in range(_MAX_ATTEMPTS):
+        for attempt in range(self._max_attempts):
             response = await self._classify_once(body)
             if response.error not in (
                 ClassificationError.TRANSPORT,
                 ClassificationError.RATE_LIMIT,
             ):
                 return response
-            if attempt == _MAX_ATTEMPTS - 1:
+            if attempt == self._max_attempts - 1:
                 return response
             delay = _BACKOFF_BASE_SECONDS * 2**attempt * (0.5 + self._jitter() / 2)
             if response.retry_after_seconds is not None:
@@ -351,6 +355,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         limiter: asyncio.Semaphore | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random.random,
+        max_attempts: int = 1,
     ) -> None:
         super().__init__(
             http,
@@ -361,6 +366,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             limiter=limiter,
             sleep=sleep,
             jitter=jitter,
+            max_attempts=max_attempts,
         )
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
@@ -503,6 +509,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         limiter: asyncio.Semaphore | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random.random,
+        max_attempts: int = 1,
     ) -> None:
         super().__init__(
             http,
@@ -513,6 +520,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             limiter=limiter,
             sleep=sleep,
             jitter=jitter,
+            max_attempts=max_attempts,
         )
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:

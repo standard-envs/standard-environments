@@ -523,8 +523,17 @@ def write_progress_results(path: Path, results: Sequence[TaskTaxonomyResult]) ->
             classifier_version=CLASSIFIER_VERSION,
             tasks=(result,),
         )
-        with contextlib.suppress(FileExistsError):
-            write_report(_cache_path(path, result.evidence_digest), single)
+        cache = _cache_path(path, result.evidence_digest)
+        try:
+            write_report(cache, single)
+        except FileExistsError:
+            # An entry another deployment wrote no longer reads; take its place.
+            try:
+                read_report(cache)
+            except (TaxonomyClassificationRefused, FileNotFoundError):
+                cache.unlink(missing_ok=True)
+                with contextlib.suppress(FileExistsError):
+                    write_report(cache, single)
 
 
 def read_progress_results(path: Path) -> tuple[TaskTaxonomyResult, ...]:
