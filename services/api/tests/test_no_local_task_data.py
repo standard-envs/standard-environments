@@ -1,9 +1,5 @@
-"""The control plane reads a stored task's small files, never the whole bundle.
-
-Bundles are written by `put_dir_layered`, exactly as the importer stores them
-(`ingest.py:876`), and wrapped in `WholeBundleGuard`, which fails the test on
-any whole-bundle copy (2026-09-29 incident: 9.5 GB written before a 524).
-"""
+"""The control plane reads a stored task's small files, never the whole bundle; bundles
+stored as `ingest.py:876` does, wrapped in `WholeBundleGuard` (2026-09-29 incident)."""
 
 from __future__ import annotations
 
@@ -142,6 +138,50 @@ async def test_gcpbatch_run_group_submit_reads_only_admission_files(
     assert all(isinstance(entry, SandboxPreflightPending) for entry in resolved)
     allowed = set().union(*[await _admission_digests(storage, d) for d in digests])
     assert guard.reads and set(guard.reads) <= allowed
+
+
+async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
+    tmp_path, monkeypatch
+) -> None:
+    """Review: batch admission let LegacyTarballBundle escape as a 500; like the docker
+    lane it is a refusal naming `ge-ingest restore-layered`."""
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    tarball = await storage.put_dir(_apex_root(tmp_path / "t", "apex-agents/t"))
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="restore-layered"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=_source_settings(),
+            tasks=[_indexed(tarball.digest, "apex-agents")],
+            session=AsyncMock(),
+            storage=storage,
+        )
+
+
+async def test_a_tarball_task_on_awsbatch_is_refused_by_name_not_a_500(
+    tmp_path, session
+) -> None:
+    from test_aws_sandbox_preflight import configured, seed_images, task_bundle
+
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_aws_sandbox
+
+    storage, task = await task_bundle(tmp_path)
+    await seed_images(session, task=task)
+    root = write_bundle(tmp_path / "legacy", name="plain/legacy")
+    task.archive_digest = (await storage.put_dir(root)).digest
+
+    with pytest.raises(JobSubmissionRefused, match="restore-layered"):
+        await resolve_aws_sandbox(
+            settings=configured(), storage=storage, task=task, gateway=None,
+            session=session,
+        )  # fmt: skip
 
 
 async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
@@ -336,6 +376,32 @@ async def test_an_uploaded_bundle_is_stored_as_a_layer_manifest(
     assert response.status_code == 201, response.text
     archive = response.json()["task"]["archive_digest"]
     assert await bundle_storage.get_prefix(archive, 1) == b"{"
+
+
+async def test_an_uploaded_bundle_with_a_symlink_is_refused_not_a_500(
+    client, users, bundle_dir
+) -> None:
+    """Review: the layered default raises a bare ValueError on a symlink, which the
+    route answered with a 500; it is a bundle the upload refuses (422)."""
+    import io
+    import tarfile
+
+    from ge_api.testing import as_user
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        tar.add(bundle_dir, arcname=".")
+        link = tarfile.TarInfo("tests/alias.sh")
+        link.type, link.linkname = tarfile.SYMTYPE, "../task.toml"
+        tar.addfile(link)
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "tests/alias.sh" in response.json()["detail"]
 
 
 async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(

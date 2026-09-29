@@ -547,6 +547,11 @@ async def prepare_bundle(
     """
     metadata = parse_bundle(source_dir, dataset=dataset, dataset_id=dataset_id)
     digest = harbor_content_digest(source_dir)
+    if layered and (
+        link := next((p for p in sorted(source_dir.rglob("*")) if p.is_symlink()), None)
+    ):
+        # A layer manifest holds regular files; its ValueError answered a 500.
+        raise BundleError(f"bundle contains a symlink: {link.relative_to(source_dir)}")
     # Deterministic re-pack, so identical content lands on one blob.
     stored = (
         await storage.put_dir_layered(source_dir)

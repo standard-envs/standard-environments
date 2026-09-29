@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T22:02:42.240215+00:00",
+    "extracted_at": "2026-09-29T22:35:31.935243+00:00",
     "root_path": ".",
     "node_count": 435,
     "edge_count": 1041,
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-29T20:33:53Z",
+      "timestamp": "2026-09-29T22:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "16046a7fd66d96eb3aad046fd8d73d76f551ac01f43337abcb6035da0f9d287b",
-        "word_count": 9060,
+        "sha256": "796326875d9f771a2b74320d499b674081cf55f6378c050ecf5f4e9853baaa97",
+        "word_count": 9090,
         "verified_count": 1
       }
     },
@@ -1833,13 +1833,13 @@
       ],
       "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-29T20:33:53Z",
+      "timestamp": "2026-09-29T22:35:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a8f16705b00ae4c952b5ac817268d071946a4aef0103173806512c0d6fd5cd07",
-        "word_count": 4721,
+        "sha256": "e29f33d75c659baccad928fda6e42163b886ece95e4d59a1682102c23ccfd635",
+        "word_count": 4737,
         "verified_count": 1
       }
     },
@@ -15182,7 +15182,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 548,
+        "line_number": 550,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -15197,7 +15197,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 549,
+        "line_number": 551,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -15212,7 +15212,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 550,
+        "line_number": 552,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15226,7 +15226,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 550,
+        "line_number": 552,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15240,7 +15240,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 573,
+        "line_number": 575,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15254,7 +15254,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 672,
+        "line_number": 674,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15268,7 +15268,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 873,
+        "line_number": 875,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -20927,7 +20927,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 224,
+        "line_number": 225,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -20941,7 +20941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 412,
+        "line_number": 413,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -20955,7 +20955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 475,
+        "line_number": 476,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

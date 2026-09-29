@@ -12,8 +12,8 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
-from contextlib import AsyncExitStack, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -33,7 +33,7 @@ from ge_api.services.task_runtime import (
 )
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.aws_batch.resources import task_resources
-from ge_core.bundle import admission_view
+from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import require_workload_image_names
 from ge_core.gcp_batch.manifest import CasLocation
@@ -70,6 +70,20 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+
+
+@asynccontextmanager
+async def _admission(
+    storage: ObjectStorage, archive_digest: str, lane: str
+) -> AsyncIterator[Path]:
+    """`admission_view` for a batch lane: a legacy tarball is refused by name."""
+    try:
+        async with admission_view(storage, archive_digest) as root:
+            yield root
+    except LegacyTarballBundle as exc:
+        raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+
+
 #: Starts the dataset image publish workflow for a task org; returns
 #: `(workflow_id, run_id)` so a caller can bind an await to the exact run
 #: that started (422), or `None` when no publisher is configured.
@@ -327,7 +341,7 @@ async def resolve_sandbox(
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
     else:
-        async with admission_view(storage, task.archive_digest) as root:
+        async with _admission(storage, task.archive_digest, GCPBATCH) as root:
             toml_path = root / "task.toml"
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
@@ -741,7 +755,7 @@ class _GroupFacts:
 
 async def _group_facts(task: StoredRunSubject, storage: ObjectStorage) -> _GroupFacts:
     assert task.archive_digest is not None
-    async with admission_view(storage, task.archive_digest) as root:
+    async with _admission(storage, task.archive_digest, GCPBATCH) as root:
         sources = _admission_sources(root, GCPBATCH)
         approved = (
             _approved_sources(root, sources, task, GCPBATCH)
@@ -868,7 +882,7 @@ async def resolve_aws_sandbox(
     if reasons:
         raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
     assert task.archive_digest is not None
-    async with admission_view(storage, task.archive_digest) as root:
+    async with _admission(storage, task.archive_digest, "awsbatch") as root:
         return await _aws_admission(
             root,
             settings=settings,

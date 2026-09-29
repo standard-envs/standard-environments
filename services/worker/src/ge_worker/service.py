@@ -247,6 +247,8 @@ logger = logging.getLogger(__name__)
 #: 457: the upload runs inside a poll, so it may not hold the loop for long; the
 #: backfill command uploads whatever a poll gave up on.
 _SHIP_DEADLINE_SECONDS = 600.0
+#: At most one bundle cache sweep per this many seconds; each walks the whole cache.
+_BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 #: From the claim: the group's intent follows a regional inspection capped at 5 s;
 #: after this a reservation with none (a refused group) acquires alone.
@@ -555,6 +557,7 @@ class JobService:
         self._trial_watcher = trial_watcher or TrialWatcher()
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
+        self._bundle_sweep_after = 0.0
         #: 422: built lazily, one client for every held job's poll.
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
@@ -1960,6 +1963,10 @@ class JobService:
     async def _bound_bundle_cache(self, session: AsyncSession) -> None:
         """Keep the local bundle cache under its cap; a bundle an unfinished job
         names is never evicted, and a filesystem error never blocks a launch."""
+        now = time.monotonic()
+        if now < self._bundle_sweep_after:
+            return
+        self._bundle_sweep_after = now + _BUNDLE_SWEEP_SECONDS
         paths = await session.scalars(
             sa.select(JobSubmission.harbor_job_config["tasks"]).where(
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))

@@ -388,6 +388,28 @@ async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
     assert len(runner.submissions) == 1
 
 
+async def test_a_burst_of_local_launches_sweeps_the_bundle_cache_once(
+    session, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: every local launch walked and stat'ed the whole cache, 40 walks for a
+    40-task group; one sweep per interval bounds it the same."""
+    sweeps: list[object] = []
+    monkeypatch.setattr(
+        "ge_worker.service.evict_bundles", lambda *a, **k: sweeps.append(a) or []
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    for _ in range(40):
+        await service._bound_bundle_cache(session)
+    assert len(sweeps) == 1
+
+    service._bundle_sweep_after = 0.0  # the interval has passed
+    await service._bound_bundle_cache(session)
+    assert len(sweeps) == 2
+
+
 async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
