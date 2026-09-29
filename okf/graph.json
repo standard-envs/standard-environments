@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T20:17:55.522941+00:00",
+    "extracted_at": "2026-09-29T21:25:56.442437+00:00",
     "root_path": ".",
-    "node_count": 434,
-    "edge_count": 1040,
-    "density": 0.005534,
+    "node_count": 435,
+    "edge_count": 1041,
+    "density": 0.005514,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -357,8 +357,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a4a56ef2b62341f72889017e7d4ce2abb4353b2b4f8b60912332e9148f098ba8",
-        "word_count": 735,
+        "sha256": "fead3aadb9af0aa38d4de30a03bbb896d0bc18497ec96420398686a7956ec32b",
+        "word_count": 743,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T19:05:00Z",
+      "timestamp": "2026-09-29T21:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "989d2e8247c94f38cd4eb49ec395f798cd9e1004f8b224be8dbe7f39d9703968",
-        "word_count": 2485,
+        "sha256": "4aa76399366ba111bf927a8dd9abf5f0131da55bedacce535fc6fa633c1487b2",
+        "word_count": 2522,
         "verified_count": 1
       }
     },
@@ -7972,6 +7972,25 @@
         "codebase"
       ],
       "description": "Referenced target: scripts/build_hosted_image.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".github/workflows/deploy-landing.yml",
+      "label": "Deploy Landing",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": ".github",
+      "source_file": ".github/workflows/deploy-landing.yml",
+      "status": "unverified",
+      "tags": [
+        ".github"
+      ],
+      "description": "Referenced target: .github/workflows/deploy-landing.yml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -19895,6 +19914,18 @@
     },
     {
       "source": "okf/runbooks/main-vm.md",
+      "target": ".github/workflows/deploy-landing.yml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".github/workflows/deploy-landing.yml"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
       "target": "images/control-plane/Dockerfile",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -20167,7 +20198,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 92,
+        "line_number": 95,
         "raw_target": "temporal-server.md"
       }
     },
@@ -20181,7 +20212,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 199,
+        "line_number": 205,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -20195,7 +20226,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 268,
+        "line_number": 274,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
