@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T10:10:51.192577+00:00",
+    "extracted_at": "2026-09-29T12:39:34.462044+00:00",
     "root_path": ".",
     "node_count": 427,
     "edge_count": 1025,
@@ -1474,13 +1474,13 @@
       ],
       "description": "Migrate the GE database after every merge that added a migration, or on an owner dispatch that makes the same decision; Deploy follows.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-29T10:10:00Z",
+      "timestamp": "2026-09-29T12:39:00Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "051e271c4e0951de5016ce9d55173a3e1fb6e94866097eabdb8e704e0c535337",
-        "word_count": 895,
+        "sha256": "854988db7b559d48f98af130da7c3d9ca944535daaf8b9301f9c04a2fb7eb30e",
+        "word_count": 912,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T10:10:00Z",
+      "timestamp": "2026-09-29T12:39:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b171e2b005b9f1c16c955131a0fd51917d0ac984f5797174455577384074b2a0",
-        "word_count": 2216,
+        "sha256": "79710a295596f8eb2225330589c6602770c8e5d841ade1e3c6a14b4cfb6ee694",
+        "word_count": 2250,
         "verified_count": 1
       }
     },
@@ -19990,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 248,
+        "line_number": 250,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

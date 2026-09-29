@@ -1,4 +1,6 @@
 name: Migrate database
+# Deploy reads the commit from this title: the owner's Build commit, not main's tip.
+run-name: Migrate database ${{ github.event.workflow_run.head_sha || github.sha }}
 
 on:
   # A hand deploy from the Mac: the same decision as a merge's, and Deploy follows.
@@ -32,11 +34,9 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          # The commit this run migrates and Deploy then releases: Deploy reads this run's
-          # head_sha, which is this github.sha, so one commit holds even if main moved
-          # after Build images finished. The decision spans everything since the last run
-          # whose migrate job succeeded.
-          TESTED_SHA: ${{ github.sha }}
+          # The commit the owner's Build ran for (github.sha is main's tip, which anyone
+          # may have moved); a dispatch uses main. Spans everything since the last success.
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           applied=""
@@ -79,8 +79,10 @@ jobs:
   migrate:
     needs: pending
     if: needs.pending.outputs.migrate == 'true'
-    # Its own queue: a newer migration replacing a waiting one covers it, while a Deploy
-    # in this queue would cancel it (#532). Deploy's check-head keeps the two consistent.
+    # Its own queue (owner's call, #532): a shared one let a Deploy cancel a newer waiting
+    # Migrate. Deploy's check-head keeps old code off a newer schema; a migration landing
+    # mid-rollout fails that release's health check and the newer release behind it ships,
+    # a delay the owner accepted over a lock spanning both workflows.
     concurrency:
       group: production-migrate
       cancel-in-progress: false
@@ -88,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      MIGRATION_SHA: ${{ github.sha }}
+      MIGRATION_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_MIGRATOR_SERVICE_ACCOUNT: ${{ vars.GCP_MIGRATOR_SERVICE_ACCOUNT }}
       GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}

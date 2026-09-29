@@ -51,7 +51,9 @@ def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
     assert job["needs"] == "pending"
     assert job["if"] == "needs.pending.outputs.migrate == 'true'"
     assert job["environment"] == "database-migration-dev"
-    assert job["env"]["MIGRATION_SHA"] == "${{ github.sha }}"
+    assert job["env"]["MIGRATION_SHA"] == (
+        "${{ github.event.workflow_run.head_sha || github.sha }}"
+    )
     assert job["timeout-minutes"] == "60"
     first = job["steps"][0]
     assert first["name"] == "Require the configured migration environment"

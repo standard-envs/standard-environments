@@ -269,12 +269,24 @@ def test_a_rollback_runs_while_releases_are_paused() -> None:
     assert "DEPLOY_PAUSED" not in dispatch
 
 
-def test_migrate_decides_on_the_commit_it_migrates_and_deploy_releases() -> None:
+BUILT = "${{ github.event.workflow_run.head_sha || github.sha }}"
+
+
+def test_a_merge_migrates_and_deploys_the_commit_its_build_ran_for() -> None:
+    """#532 review: github.sha is main's tip, which another actor may have moved; the
+    chain carries the owner's Build commit, handed to Deploy in Migrate's run name."""
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
     (check,) = [
         s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
-    assert check["env"]["TESTED_SHA"] == "${{ github.sha }}"
+    assert check["env"]["TESTED_SHA"] == BUILT
+    assert migrate["jobs"]["migrate"]["env"]["MIGRATION_SHA"] == BUILT
+    assert migrate["run-name"] == f"Migrate database {BUILT}"
+    (decide,) = [
+        s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    ]
+    assert decide["env"]["TITLE"] == "${{ github.event.workflow_run.display_title }}"
+    assert "workflow_run.head_sha" not in WORKFLOW.read_text()
 
 
 def test_a_rollback_is_judged_against_the_database_head() -> None:
