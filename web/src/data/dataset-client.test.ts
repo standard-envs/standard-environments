@@ -684,6 +684,8 @@ describe("fetchDatasetLeaderboard", () => {
     });
     const fetch = vi.fn()
       .mockResolvedValueOnce(page(row("completed-round-1", 1), 0))
+      .mockResolvedValueOnce(page(row("completed-round-2", 2), 1))
+      .mockResolvedValueOnce(page(row("completed-round-1", 1), 0))
       .mockResolvedValueOnce(page(row("completed-round-2", 2), 1));
     vi.stubGlobal("fetch", fetch);
 
@@ -699,6 +701,73 @@ describe("fetchDatasetLeaderboard", () => {
     ]);
     expect(fetch.mock.calls[0]?.[0]).toContain("limit=500&offset=0");
     expect(fetch.mock.calls[1]?.[0]).toContain("limit=500&offset=1");
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("restarts multi-page aggregation when completed-round ordering changes", async () => {
+    const row = (rowId: string, roundNumber: number) => ({
+      row_id: rowId,
+      configuration: {
+        digest: DIGEST,
+        model_provider: "openai",
+        model_name: "gpt-5.5",
+        model_quantization: null,
+        harness: "codex",
+        harness_version: "1.2.3",
+        reasoning_effort: "high",
+        agent_options: {},
+        judge: {
+          backend: "codex",
+          model: "gpt-5.2",
+          effort: "high",
+          model_quantization: null,
+        },
+      },
+      round_number: roundNumber,
+      score: 0.5,
+      completed_at: `2026-09-2${roundNumber}T10:00:00Z`,
+      task_count: 240,
+      cost_usd: null,
+      cost_covered_tasks: 0,
+      runtime_seconds: null,
+      runtime_covered_tasks: 0,
+      attempt_count: 240,
+      imported_task_count: 0,
+    });
+    const page = (item: ReturnType<typeof row>, offset: number) => json({
+      items: [item],
+      total: 2,
+      limit: 1,
+      offset,
+      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      task_count: 240,
+      incomplete_round_total: 0,
+      incomplete_round_offset: 0,
+      nearest_incomplete_round: null,
+    });
+    const fetch = vi.fn()
+      // First read sees the old ordering.
+      .mockResolvedValueOnce(page(row("completed-round-1", 1), 0))
+      .mockResolvedValueOnce(page(row("completed-round-2", 2), 1))
+      // The confirmation sees a newly ordered result and triggers a restart.
+      .mockResolvedValueOnce(page(row("completed-round-3", 3), 0))
+      .mockResolvedValueOnce(page(row("completed-round-1", 1), 1))
+      // The next read confirms that the new ordering is stable.
+      .mockResolvedValueOnce(page(row("completed-round-3", 3), 0))
+      .mockResolvedValueOnce(page(row("completed-round-1", 1), 1));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchAllDatasetLeaderboard(
+      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      undefined,
+      { limit: 500, offset: 0 },
+    );
+
+    expect(result?.items.map((item) => item.rowId)).toEqual([
+      "completed-round-3",
+      "completed-round-1",
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(6);
   });
 
   it("returns undefined without fetching for the derived corpus", async () => {

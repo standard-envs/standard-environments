@@ -667,39 +667,81 @@ export async function fetchDatasetLeaderboard(
   };
 }
 
+class LeaderboardSnapshotChangedError extends Error {}
+
 /** Fetch every completed round while preserving one inline leaderboard table. */
 export async function fetchAllDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
   query: DatasetLeaderboardQuery = {},
 ): Promise<DatasetLeaderboardPage | undefined> {
-  let first = await fetchDatasetLeaderboard(datasetId, signal, query);
-  const requestedIncompleteOffset = query.incompleteOffset ?? 0;
-  if (first && !first.nearestIncompleteRound && requestedIncompleteOffset > 0) {
-    const nextIncompleteOffset = Math.max(0, first.incompleteRoundTotal - 1);
-    if (nextIncompleteOffset !== requestedIncompleteOffset) {
-      first = first.incompleteRoundTotal === 0
-        ? { ...first, incompleteRoundOffset: 0 }
-        : await fetchDatasetLeaderboard(datasetId, signal, {
-            ...query,
-            incompleteOffset: nextIncompleteOffset,
-          });
+  const readAllPages = async (): Promise<DatasetLeaderboardPage | undefined> => {
+    let first = await fetchDatasetLeaderboard(datasetId, signal, query);
+    const requestedIncompleteOffset = query.incompleteOffset ?? 0;
+    if (first && !first.nearestIncompleteRound && requestedIncompleteOffset > 0) {
+      const nextIncompleteOffset = Math.max(0, first.incompleteRoundTotal - 1);
+      if (nextIncompleteOffset !== requestedIncompleteOffset) {
+        first = first.incompleteRoundTotal === 0
+          ? { ...first, incompleteRoundOffset: 0 }
+          : await fetchDatasetLeaderboard(datasetId, signal, {
+              ...query,
+              incompleteOffset: nextIncompleteOffset,
+            });
+      }
     }
-  }
-  if (!first || first.items.length >= first.total) return first;
+    if (!first || first.items.length >= first.total) return first;
 
-  const items = [...first.items];
-  while (items.length < first.total) {
-    const page = await fetchDatasetLeaderboard(datasetId, signal, {
-      ...query,
-      offset: first.offset + items.length,
-    });
-    if (!page || page.items.length === 0) {
-      throw new Error("Leaderboard pagination stopped before every completed round loaded.");
+    const items = [...first.items];
+    while (items.length < first.total) {
+      const page = await fetchDatasetLeaderboard(datasetId, signal, {
+        ...query,
+        offset: first.offset + items.length,
+      });
+      if (
+        !page
+        || page.items.length === 0
+        || page.total !== first.total
+        || page.offset !== first.offset + items.length
+      ) {
+        throw new LeaderboardSnapshotChangedError();
+      }
+      items.push(...page.items);
     }
-    items.push(...page.items);
+    if (
+      items.length !== first.total
+      || new Set(items.map((item) => item.rowId)).size !== items.length
+    ) {
+      throw new LeaderboardSnapshotChangedError();
+    }
+    return { ...first, items };
+  };
+
+  // Offset pages are separate reads, so a completing/regraded round can move
+  // between requests. Accept a multi-page result only after two consecutive
+  // reads observe the same ordered row IDs; otherwise restart the aggregation.
+  let previous: DatasetLeaderboardPage | undefined;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    let current: DatasetLeaderboardPage | undefined;
+    try {
+      current = await readAllPages();
+    } catch (error) {
+      if (!(error instanceof LeaderboardSnapshotChangedError)) throw error;
+      previous = undefined;
+      continue;
+    }
+    if (!current || current.items.length <= current.limit) return current;
+    const prior = previous;
+    if (
+      current
+      && prior
+      && current.total === prior.total
+      && current.items.every((item, index) => item.rowId === prior.items[index]?.rowId)
+    ) {
+      return current;
+    }
+    previous = current;
   }
-  return { ...first, items };
+  throw new Error("Leaderboard changed while loading completed rounds; retry the request.");
 }
 
 /* ── the corpus task list ─────────────────────────────────────────────── */
