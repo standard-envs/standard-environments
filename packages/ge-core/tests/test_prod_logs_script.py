@@ -7,6 +7,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 from datetime import date
@@ -354,6 +355,34 @@ def test_a_second_stream_on_the_same_cursor_is_refused(
         mod.main(["p", "vm", "--once"])
     assert fake.queries == []
     held.close()
+
+
+def test_a_stop_during_the_write_still_saves_the_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: Ctrl-C between the appended lines and the saved cursor made the next
+    start append that batch again."""
+    mod = _load()
+    fake = FakeLogging(
+        mod, [_entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "x")]
+    )
+    state = tmp_path / ".prod-logs-p-vm.json"
+    write = mod.append
+
+    def append_then_ctrl_c(entries, logs):
+        write(entries, logs)
+        signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr(mod, "append", append_then_ctrl_c)
+    floor = mod.ns("2026-09-29T19:50:00Z")
+    with pytest.raises(KeyboardInterrupt):
+        mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON),
+                 tmp_path, state)  # fmt: skip
+    monkeypatch.setattr(mod, "append", write)
+
+    mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON), tmp_path)
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:59:00Z x"]
 
 
 def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(

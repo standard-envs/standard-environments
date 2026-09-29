@@ -7,6 +7,7 @@ import argparse
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -144,8 +145,31 @@ def exclusive(state: Path) -> Iterator[None]:
         yield
 
 
+@contextmanager
+def deferred_stop() -> Iterator[None]:
+    """SIGINT and SIGTERM wait for the block, so lines and cursor land together."""
+    pending: list[int] = []
+    stops = (signal.SIGINT, signal.SIGTERM)
+    previous = {
+        sig: signal.signal(sig, lambda got, _: pending.append(got)) for sig in stops
+    }
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        for got in pending:
+            signal.raise_signal(got)
+
+
 def poll(
-    run: Gcloud, project: str, instance: str, cursor: Cursor, now: int, logs: Path
+    run: Gcloud,
+    project: str,
+    instance: str,
+    cursor: Cursor,
+    now: int,
+    logs: Path,
+    state: Path | None = None,
 ) -> bool:
     """Writes one window and reports whether it reached now; a full page halves the
     window, since `--order` sorts by timestamp and could skip receive times."""
@@ -171,12 +195,15 @@ def poll(
             continue
         break
     fresh = [e for e in entries + ahead if str(e.get("insertId")) not in cursor.seen]
-    append(fresh, logs)
-    for entry in fresh:
-        cursor.seen[str(entry.get("insertId"))] = ns(str(entry["receiveTimestamp"]))
-    cursor.at = end
-    horizon = end - _nanos(OVERLAP)
-    cursor.seen = {k: v for k, v in cursor.seen.items() if v > horizon}
+    with deferred_stop():
+        append(fresh, logs)
+        for entry in fresh:
+            cursor.seen[str(entry.get("insertId"))] = ns(str(entry["receiveTimestamp"]))
+        cursor.at = end
+        horizon = end - _nanos(OVERLAP)
+        cursor.seen = {k: v for k, v in cursor.seen.items() if v > horizon}
+        if state is not None:
+            cursor.save(state)
     return end == until
 
 
@@ -198,9 +225,7 @@ def stream(
     while passes is None or passes > 0:
         caught_up = True
         try:
-            caught_up = poll(run, project, instance, cursor, clock(), logs)
-            if state is not None:
-                cursor.save(state)
+            caught_up = poll(run, project, instance, cursor, clock(), logs, state)
         except subprocess.CalledProcessError as exc:
             detail = (exc.stderr or "").strip() or str(exc)
             print(f"prod_logs: read failed, retrying: {detail}", file=sys.stderr)
