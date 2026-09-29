@@ -5,7 +5,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-db-dumps-pull"
-bucket="${GE_DB_DUMP_BUCKET:-general-envs-poc-20260824-db-dumps}"
+# Terraform names the bucket; the agent carries it, so pull.sh states it nowhere.
+bucket="${GE_DB_DUMP_BUCKET:-$(terraform -chdir="${here}/../control-plane/dev" output -raw db_dump_bucket)}"
 dest="${GE_DB_DUMP_DEST:-${HOME}/Backups/ge-db-dumps}"
 hour="${GE_DB_DUMP_PULL_HOUR:-8}"
 gcloud_bin="$(command -v gcloud)" || {

@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - database
   - backup
-timestamp: "2026-09-29T03:00:00Z"
+timestamp: "2026-09-29T02:47:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/db_dumps.tf"
@@ -25,8 +25,8 @@ covers:
   - "scripts/build_hosted_image.py"
 verified:
   by: "claude/nightly-db-dumps"
-  at: "2026-09-29T03:00:00Z"
-  method: "Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
+  at: "2026-09-29T02:47:00Z"
+  method: "Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
   status: pass
 stale_after: "2027-03-29"
 related:
@@ -69,7 +69,8 @@ under 10 MB, a table-of-contents with fewer than 100 `TABLE DATA` entries or wit
 `alert_email` feeds the one notification channel, shared with the main VM's connection alert.
 The address is never committed: put `alert_email = "<address>"` in
 `infra/control-plane/dev/local.auto.tfvars` (gitignored, loaded automatically), or export
-`TF_VAR_alert_email`, for every plan and apply. A plan without it plans to delete the channel.
+`TF_VAR_alert_email`, for every plan and apply. A plan without it plans to delete the channel,
+and once `db_dump_image` is set the plan refuses to run without it.
 
 Two policies email it once the job exists: `ge-dev-db-dump failed` (any failed execution) and
 `ge-dev-db-dump stale` (no successful execution in 26 hours, held for an hour so a new job can
@@ -113,17 +114,15 @@ The `ge-db-dump:` line says which check failed. When the dump nears 1 GB, raise 
 
 ## Restore a dump
 
-Restore into a local `ge_test_*` database, never into Cloud SQL directly:
+Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
+`restore.sh` refuses any other name:
 
 ```sh
-gcloud storage cp gs://general-envs-poc-20260824-db-dumps/ge/2026/10/<name>.dump /tmp/
-psql postgresql://ge:ge@localhost:5432/postgres -c 'create database ge_test_restore'
-pg_restore --dbname=postgresql://ge:ge@localhost:5432/ge_test_restore \
-  --no-owner --no-acl --exit-on-error /tmp/<name>.dump
-psql postgresql://ge:ge@localhost:5432/ge_test_restore -Atc 'select version_num from alembic_version'
+gcloud storage cp gs://"$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)"/ge/2026/10/<name>.dump /tmp/
+mise run db-dumps:restore /tmp/<name>.dump ge_test_restore
 ```
 
-The head must equal the manifest's `alembic_head`. Reading an ARCHIVE object costs a small
+It prints the restored database's Alembic head. That head must equal the manifest's `alembic_head`. Reading an ARCHIVE object costs a small
 per-GB fee. Putting a restored copy back into production is a cutover, done with the
 [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
 

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T02:28:18.866697+00:00",
+    "extracted_at": "2026-09-29T02:47:42.231485+00:00",
     "root_path": ".",
     "node_count": 435,
     "edge_count": 1040,
@@ -1723,13 +1723,13 @@
       ],
       "description": "Turn on, check, restore from, and copy to a Mac the nightly pg_dump of the ge database, which no rule ever deletes.",
       "resource": "infra/db-dumps/dump.sh",
-      "timestamp": "2026-09-29T03:00:00Z",
+      "timestamp": "2026-09-29T02:47:00Z",
       "stale_after": "2027-03-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ad1268329468ad2fdcd00c5dfebb984845e25b26c57d502d5d8dfa2c7d32dad5",
-        "word_count": 869,
+        "sha256": "3873c81ec2835e22dd63a2554dbc3f47a2e04c44b858bd52d58bedd515eb5bba",
+        "word_count": 883,
         "verified_count": 1
       }
     },
@@ -20336,7 +20336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "cutover runbook",
-        "line_number": 94,
+        "line_number": 95,
         "raw_target": "cloud-sql-database-cutover.md",
         "reference_count": 2
       }

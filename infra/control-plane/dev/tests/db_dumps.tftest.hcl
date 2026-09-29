@@ -107,6 +107,16 @@ run "an_image_must_be_pinned_by_digest" {
   expect_failures = [var.db_dump_image]
 }
 
+run "a_job_without_an_alert_address_is_refused" {
+  command = plan
+
+  variables {
+    db_dump_image = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/db-dump@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  expect_failures = [var.db_dump_image]
+}
+
 run "the_job_runs_nightly_as_the_dump_account_and_alerts" {
   command = plan
 

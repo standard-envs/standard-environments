@@ -123,4 +123,10 @@ variable "db_dump_image" {
     condition     = var.db_dump_image == null || can(regex("@sha256:[0-9a-f]{64}$", var.db_dump_image))
     error_message = "db_dump_image must be digest-pinned."
   }
+
+  # Its alerts need somewhere to go, and local.auto.tfvars is absent from other worktrees.
+  validation {
+    condition     = var.db_dump_image == null || var.alert_email != null
+    error_message = "db_dump_image needs alert_email (local.auto.tfvars or TF_VAR_alert_email), or a failed night is silent."
+  }
 }

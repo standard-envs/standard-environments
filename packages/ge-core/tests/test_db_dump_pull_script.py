@@ -33,6 +33,7 @@ case "$1 $2" in
     name="${3#gs://$FAKE_BUCKET/}"
     if grep -qxF "$name" "$FAKE_ROOT/broken" 2>/dev/null; then
       printf 'half' >"$4"
+      echo "ERROR: (gcloud.storage.cp) Reauthentication required." >&2
       exit 1
     fi
     cp "$FAKE_ROOT/bucket/$name" "$4" ;;
@@ -157,6 +158,40 @@ def test_a_failed_copy_fails_the_run_and_leaves_no_partial_file(mac: Mac) -> Non
     ]
 
 
+def test_a_failed_copy_logs_what_gcloud_said(mac: Mac) -> None:
+    """Opus review: an unattended failure must say why without a manual rerun."""
+    mac.put(f"{NIGHT}.dump", "dump-bytes")
+    (mac.root / "broken").write_text(f"{NIGHT}.dump\n")
+
+    done = mac.pull()
+
+    assert done.returncode == 1
+    assert "Reauthentication required" in done.stdout + done.stderr
+
+
+def test_the_bucket_is_named_by_the_agent_not_the_script(mac: Mac) -> None:
+    """Opus review: Terraform's db_dump_bucket output is the one bucket name."""
+    del mac.env["GE_DB_DUMP_BUCKET"]
+
+    done = mac.pull()
+
+    assert done.returncode == 2
+    assert "GE_DB_DUMP_BUCKET" in done.stderr
+    assert mac.calls() == []
+
+
+def test_copies_are_readable_only_by_this_user(mac: Mac) -> None:
+    """Dumps hold user emails; the copy must not be group or world readable."""
+    mac.put(f"{NIGHT}.dump", "dump-bytes")
+
+    done = mac.pull()
+
+    assert done.returncode == 0, done.stderr
+    copied = mac.dest / f"{NIGHT}.dump"
+    assert copied.stat().st_mode & 0o077 == 0
+    assert copied.parent.stat().st_mode & 0o077 == 0
+
+
 def test_an_empty_bucket_is_not_an_error(mac: Mac) -> None:
     done = mac.pull()
 
@@ -218,3 +253,24 @@ def test_installing_creates_the_default_folder(mac: Mac) -> None:
 
     assert done.returncode == 0, done.stderr
     assert (Path(mac.env["HOME"]) / "Backups" / "ge-db-dumps").is_dir()
+
+
+def test_the_installer_names_the_bucket_terraform_created(mac: Mac) -> None:
+    """Opus review: the bucket comes from Terraform's output, not a literal."""
+    fake = mac.root / "bin" / "terraform"
+    fake.write_text(
+        '#!/bin/sh\necho "$*" >>"$FAKE_ROOT/terraform"\nprintf renamed-db-dumps\n'
+    )
+    fake.chmod(0o755)
+    del mac.env["GE_DB_DUMP_BUCKET"]
+
+    done = _install(mac)
+
+    assert done.returncode == 0, done.stderr
+    plist = (
+        mac.root
+        / "home/Library/LaunchAgents/com.general-environments.ge-db-dumps-pull.plist"
+    )
+    agent = plistlib.loads(plist.read_bytes())
+    assert agent["EnvironmentVariables"]["GE_DB_DUMP_BUCKET"] == "renamed-db-dumps"
+    assert "output -raw db_dump_bucket" in (mac.root / "terraform").read_text()

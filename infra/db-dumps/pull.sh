@@ -2,8 +2,13 @@
 # Copy dump objects this Mac does not have yet from the dump bucket, with the operator's
 # own gcloud login; it never deletes or replaces a local or remote copy.
 set -euo pipefail
+umask 077 # the dumps hold user emails
 
-bucket="${GE_DB_DUMP_BUCKET:-general-envs-poc-20260824-db-dumps}"
+bucket="${GE_DB_DUMP_BUCKET:-}"
+if [[ -z "${bucket}" ]]; then
+  echo "ge-db-dumps-pull: set GE_DB_DUMP_BUCKET (install-pull-agent.sh writes it)" >&2
+  exit 2
+fi
 dest="${GE_DB_DUMP_DEST:-${HOME}/Backups/ge-db-dumps}"
 
 log() {
@@ -51,5 +56,6 @@ while IFS= read -r url; do
   fi
 done <"${listing}"
 
+[[ "${failed}" -eq 0 ]] || cat "${errors}" >&2
 log "copied ${copied} new object(s) to ${dest}, ${failed} failed"
 [[ "${failed}" -eq 0 ]]
