@@ -2397,6 +2397,22 @@ def test_full_validation_ignores_a_stale_root_file_once_steps_are_declared(
     assert _details(report, "conversion_index:coverage_mismatch") == []
 
 
+def test_full_validation_blocks_instead_of_crashing_on_a_nul_step_name(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _make_multistep(tmp_path, definition, receipt)
+    toml = tmp_path / "enterpriseops" / "tasks" / "incident-1" / "task.toml"
+    toml.write_bytes(toml.read_bytes() + b'\n[[steps]]\nname = "a\\u0000b"\n')
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "instruction digest" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
 def test_full_validation_rejects_a_missing_later_declared_step_instruction(
     tmp_path: Path,
 ) -> None:

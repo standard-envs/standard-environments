@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, resolve_instruction_path
+from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.layer_manifest import digest_bytes
 from ge_core.task_taxonomy import TaxonomyEvidence
 
@@ -96,15 +96,15 @@ def taxonomy_evidence_from_bundle(
             for key, value in environment.items()
             if isinstance(key, str) and isinstance(value, (str, int, float, bool))
         )
+    instruction_path = resolve_instruction_path(bundle)
+    if instruction_path is None:
+        raise TaxonomyEvidenceError("taxonomy_evidence_missing")
     return TaxonomyEvidence(
         task_id=task_id,
         benchmark_id=benchmark_id,
         title=title,
         summary=summary,
-        instructions=_bounded_text(
-            resolve_instruction_path(bundle) or bundle / ROOT_INSTRUCTION,
-            required=True,
-        ),
+        instructions=_bounded_text(instruction_path, required=True),
         readme=_bounded_text(bundle / "README.md"),
         source_labels=tuple(source_labels),
         declared_tools=tuple(declared_tools),

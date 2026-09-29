@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, resolve_instruction_path
+from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
     MAX_RAW_BYTES_PER_POLL,
@@ -881,7 +881,9 @@ def _task_instruction(task_dir: Path) -> str | None:
     on; *task_dir* comes from the watcher's validated trial `config.json`."""
     # Multi-step trials keep agent logs under trial/steps/<name>/agent, which the
     # tailer does not read yet, so this opens only single-step-shaped streams.
-    path = resolve_instruction_path(task_dir) or task_dir / ROOT_INSTRUCTION
+    path = resolve_instruction_path(task_dir)
+    if path is None:
+        return None
     text = _read_unfollowed(path, _MAX_INSTRUCTION_BYTES)
     if not text:
         return None

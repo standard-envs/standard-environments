@@ -867,15 +867,14 @@ def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | No
         declared = []
     if not declared:
         return _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
-    instructions = {
-        name: _read_regular(root_fd, task_root / STEPS_DIR / name / ROOT_INSTRUCTION)
-        if is_step_name(name)
-        else None
+    if not all(
+        is_step_name(name)
+        and _regular_exists(root_fd, task_root / STEPS_DIR / name / ROOT_INSTRUCTION)
         for name in declared
-    }
-    if any(text is None for text in instructions.values()):
+    ):
         return None
-    return instructions[ordered_step_names(declared)[0]]
+    first = ordered_step_names(declared)[0]
+    return _read_regular(root_fd, task_root / STEPS_DIR / first / ROOT_INSTRUCTION)
 
 
 def _read_regular_limited(

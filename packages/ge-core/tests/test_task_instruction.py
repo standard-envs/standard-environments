@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.harbor.task_instruction import (
+    declared_instruction_paths,
     has_required_instruction,
     resolve_instruction_path,
 )
@@ -140,3 +141,42 @@ def test_a_symlinked_instruction_file_is_not_followed(tmp_path: Path) -> None:
     for task in (multi, single):
         assert resolve_instruction_path(task) is None
         assert not has_required_instruction(task)
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        "[steps]\nname = 'a'\n",
+        '[[steps]]\nname = "a"\n[[steps]]\nname = "a"\n',
+        '[[steps]]\nname = "a\\u0000b"\n',
+        "".join(f'[[steps]]\nname = "s{i}"\n' for i in range(257)),
+    ],
+    ids=["non-list", "duplicate", "nul", "over-cap"],
+)
+def test_a_malformed_steps_declaration_fails_even_with_a_root_file(
+    tmp_path: Path, toml: str
+) -> None:
+    task = _task(tmp_path / "t", root_text="root", steps={})
+    (task / "task.toml").write_text(toml)
+
+    assert not has_required_instruction(task)
+    assert resolve_instruction_path(task) is None
+
+
+def test_taxonomy_evidence_refuses_a_stale_root_when_the_first_step_is_missing(
+    tmp_path: Path,
+) -> None:
+    task = _task(tmp_path / "t", root_text="stale", steps={"a": "one"})
+    (task / "steps" / "a" / "instruction.md").unlink()
+
+    with pytest.raises(TaxonomyEvidenceError):
+        _evidence(task)
+
+
+def test_repeated_step_declarations_are_refused_not_rescanned(tmp_path: Path) -> None:
+    task = _task(tmp_path / "t", root_text=None, steps={"a": "one"})
+    toml = task / "task.toml"
+    toml.write_text(toml.read_text() + '[[steps]]\nname = "a"\n' * 3)
+
+    assert not has_required_instruction(task)
+    assert len(declared_instruction_paths(task)) == 1

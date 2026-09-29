@@ -138,7 +138,9 @@ def _project_workspace(
     root: Path,
     expected_digest: str,
 ) -> WorkspaceProjection:
-    instruction_path = resolve_instruction_path(root) or root / "instruction.md"
+    instruction_path = resolve_instruction_path(root)
+    if instruction_path is None:
+        raise AuthoringValidationError("task bundle has no regular instruction.md")
     instruction = _read_text(instruction_path, label="instruction.md")
     task_toml = _read_text(root / "task.toml", label="task.toml")
     sources = _criteria_sources(root)
