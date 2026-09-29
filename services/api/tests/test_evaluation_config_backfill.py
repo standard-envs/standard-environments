@@ -340,11 +340,12 @@ async def test_backfill_refuses_gcp_run_before_role_isolation(session, users) ->
     assert trial.evaluation_config_digest is None
 
 
-@pytest.mark.parametrize("bind_agent", [True, False])
+@pytest.mark.parametrize("agent_binding", ["current", "source", "none"])
 async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
-    session, users, bind_agent
+    session, users, agent_binding
 ) -> None:
     job_id = uuid4()
+    source_job_id = uuid4() if agent_binding == "source" else None
     agent_credential = UserCredential(
         user_id="dev-admin",
         provider=CredentialProvider.ANTIGRAVITY,
@@ -365,7 +366,7 @@ async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
     )
     session.add_all([agent_credential, judge_credential])
     await session.flush()
-    session.add(
+    submissions = [
         JobSubmission(
             job_id=job_id,
             env=[],
@@ -373,9 +374,24 @@ async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
             submitted_by="dev-admin",
             status=RunStatus.SUCCEEDED,
             environment="gcpbatch",
+            source_agent_job_id=source_job_id,
             harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
         )
-    )
+    ]
+    if source_job_id is not None:
+        submissions.insert(
+            0,
+            JobSubmission(
+                job_id=source_job_id,
+                env=[],
+                credentials=[],
+                submitted_by="dev-admin",
+                status=RunStatus.SUCCEEDED,
+                environment="gcpbatch",
+                harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+            ),
+        )
+    session.add_all(submissions)
     await session.flush()
     rows = [
         JobCredential(
@@ -391,10 +407,10 @@ async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
         ),
         Job(job_id=job_id, n_total_trials=1),
     ]
-    if bind_agent:
+    if agent_binding != "none":
         rows.append(
             JobCredential(
-                job_id=job_id,
+                job_id=source_job_id or job_id,
                 role=CredentialRole.AGENT,
                 credential_id=agent_credential.credential_id,
             )
@@ -436,7 +452,7 @@ async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
     report = await backfill_evaluation_configs(session)
 
     await session.refresh(trial)
-    if bind_agent:
+    if agent_binding != "none":
         assert report.projected_trial_ids == [trial.trial_id]
         assert trial.evaluation_config is not None
         assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"

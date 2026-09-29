@@ -1044,6 +1044,27 @@ async def ingest_job_result(
         ),
         None,
     )
+    if agent_credential is None and locked_job.source_agent_job_id is not None:
+        agent_credential = (
+            (
+                await session.execute(
+                    sa.select(
+                        JobCredential.credential_id,
+                        UserCredential.provider,
+                    )
+                    .join(
+                        UserCredential,
+                        UserCredential.credential_id == JobCredential.credential_id,
+                    )
+                    .where(
+                        JobCredential.job_id == locked_job.source_agent_job_id,
+                        JobCredential.role == CredentialRole.AGENT,
+                    )
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
     agent_credential_id, agent_credential_provider = (
         agent_credential if agent_credential is not None else (credential_id, None)
     )
@@ -1500,6 +1521,7 @@ async def ingest_trial_result(
             route_model = gateway_quantizations_row.model
             route_judge_model = gateway_quantizations_row.judge_model
     source_quantization_proven = True
+    source_agent_job_id: UUID | None = None
     if job_id is not None:
         lineage = (
             await session.execute(
@@ -1509,6 +1531,8 @@ async def ingest_trial_result(
                 ).where(JobSubmission.job_id == job_id)
             )
         ).one_or_none()
+        if lineage is not None:
+            source_agent_job_id = lineage.source_agent_job_id
         if lineage is not None and lineage.retry_of_trial_id is not None:
             source_quantization = await source_agent_quantization(
                 session,
@@ -1556,6 +1580,27 @@ async def ingest_trial_result(
             ),
             None,
         )
+        if loaded_agent_credential is None and source_agent_job_id is not None:
+            loaded_agent_credential = (
+                (
+                    await session.execute(
+                        sa.select(
+                            JobCredential.credential_id,
+                            UserCredential.provider,
+                        )
+                        .join(
+                            UserCredential,
+                            UserCredential.credential_id == JobCredential.credential_id,
+                        )
+                        .where(
+                            JobCredential.job_id == source_agent_job_id,
+                            JobCredential.role == CredentialRole.AGENT,
+                        )
+                    )
+                )
+                .tuples()
+                .one_or_none()
+            )
         loaded_agent_credential_id, loaded_agent_provider = (
             loaded_agent_credential
             if loaded_agent_credential is not None

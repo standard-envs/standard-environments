@@ -81,6 +81,7 @@ async def backfill_evaluation_configs(
     agent_providers_by_job: dict[UUID, CredentialProvider] = {}
     agent_credential_ids_by_job: dict[UUID, UUID] = {}
     judge_credential_ids_by_job: dict[UUID, UUID] = {}
+    source_job_ids: set[UUID] = set()
     if job_ids:
         job_query = (
             sa.select(
@@ -183,7 +184,7 @@ async def backfill_evaluation_configs(
                 UserCredential.credential_id == JobCredential.credential_id,
             )
             .where(
-                JobCredential.job_id.in_(job_ids),
+                JobCredential.job_id.in_(job_ids | source_job_ids),
                 JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE)),
             )
         )
@@ -201,6 +202,7 @@ async def backfill_evaluation_configs(
     raced: list[UUID] = []
     for trial in trials:
         payload = trial.harbor_payload or {}
+        source_agent_job_id: UUID | None = None
         model_quantization, judge_model_quantization = (
             quantizations_by_job.get(trial.job_id, (None, None))
             if trial.job_id is not None
@@ -218,6 +220,12 @@ async def backfill_evaluation_configs(
                     unresolved.append(trial.trial_id)
                     continue
                 model_quantization = source_quantizations_by_job[source_agent_job_id]
+        agent_credential_job_id = trial.job_id
+        if (
+            agent_credential_job_id not in agent_providers_by_job
+            and source_agent_job_id is not None
+        ):
+            agent_credential_job_id = source_agent_job_id
         try:
             judge_credential_source = (
                 judge_sources_by_job.get(trial.job_id)
@@ -243,8 +251,8 @@ async def backfill_evaluation_configs(
                     else None
                 ),
                 agent_credential_provider=(
-                    agent_providers_by_job.get(trial.job_id)
-                    if trial.job_id is not None
+                    agent_providers_by_job.get(agent_credential_job_id)
+                    if agent_credential_job_id is not None
                     else None
                 ),
                 uses_gateway_route=(
@@ -259,8 +267,9 @@ async def backfill_evaluation_configs(
                         execution[2],
                         has_distinct_judge_credential=(
                             trial.job_id in judge_credential_ids_by_job
+                            and agent_credential_job_id is not None
                             and judge_credential_ids_by_job[trial.job_id]
-                            != agent_credential_ids_by_job.get(trial.job_id)
+                            != agent_credential_ids_by_job.get(agent_credential_job_id)
                         ),
                     )
                     if execution is not None

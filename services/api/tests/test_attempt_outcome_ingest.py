@@ -480,10 +480,12 @@ async def test_gcp_role_channels_keep_agent_and_judge_credentials_comparable(
 
 
 @pytest.mark.parametrize("via_job_ingest", [True, False])
+@pytest.mark.parametrize("agent_credential_from_source", [True, False])
 async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
-    session, users, via_job_ingest
+    session, users, via_job_ingest, agent_credential_from_source
 ) -> None:
     job_id = uuid4()
+    source_job_id = uuid4() if agent_credential_from_source else None
     trial_id = uuid4()
     agent_credential = UserCredential(
         user_id=users["contributor"],
@@ -505,18 +507,29 @@ async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
     )
     session.add_all([agent_credential, judge_credential])
     await session.flush()
+    if source_job_id is not None:
+        session.add(
+            JobSubmission(
+                job_id=source_job_id,
+                submitted_by=users["contributor"],
+                environment="gcpbatch",
+                harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+            )
+        )
+        await session.flush()
     session.add(
         JobSubmission(
             job_id=job_id,
             submitted_by=users["contributor"],
             environment="gcpbatch",
+            source_agent_job_id=source_job_id,
             harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
         )
     )
     session.add_all(
         [
             JobCredential(
-                job_id=job_id,
+                job_id=source_job_id or job_id,
                 role=CredentialRole.AGENT,
                 credential_id=agent_credential.credential_id,
             ),
