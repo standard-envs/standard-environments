@@ -139,11 +139,14 @@ async def create_submission(
             status_code=status.HTTP_409_CONFLICT, detail=exc.detail()
         ) from exc
     except IllegalTransition as exc:
+        # A draft is refused only by the gate; a task past draft names its state.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 "task has not passed the validity gate; "
                 "a nop agent must score 0.0 and the oracle 1.0 before review"
+                if exc.source is ReviewState.DRAFT
+                else str(exc)
             ),
         ) from exc
     return SubmissionRead.model_validate(submission)

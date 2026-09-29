@@ -430,6 +430,41 @@ async def test_accepted_task_cannot_be_submitted_again(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Submission)) == 0
 
 
+async def test_resubmitting_an_accepted_task_names_its_state_over_http(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """Review of the benchmark-acceptance PR: the 409 said the validity gate had
+    not passed, which is not why an accepted task is refused."""
+    admin = Principal(user_id=users["admin"], role=Role.ADMIN)
+    task = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            admin,
+            write_bundle(tmp_path / "benchmark", name="bench/widget"),
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        )
+    ).task
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
+    await session.commit()
+
+    response = await client.post(
+        "/review/submissions",
+        json={"task_id": str(task.task_id), "target": "review_only"},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert "'accepted' to 'submitted'" in detail
+    assert "validity gate" not in detail
+
+
 async def test_a_contributor_cannot_submit_someone_elses_task(
     session, users, bundle_storage, tmp_path, pass_gate
 ) -> None:
