@@ -1,6 +1,11 @@
+import json
+import os
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
+from test_release_helpers_script import FAKE_GH
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/migrate-database.yml"
@@ -10,15 +15,15 @@ def workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_migration_runs_on_owner_dispatch_or_the_release_window() -> None:
-    """Main VM layer 3: the release window triggers it (not CI), unless releases are
-    paused; the `pending` job starts the approval-gated migrate job only when a
-    migration is pending since the last applied run (PR 426)."""
+def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
+    """Every merge migrates once Build images succeeds, unless releases are paused;
+    the `pending` job starts the approval-gated migrate job only when a migration is
+    pending since the last applied run (PR 426)."""
     config = workflow()
     assert config["on"] == {
         "workflow_dispatch": "",
         "workflow_run": {
-            "workflows": ["Release window"],
+            "workflows": ["Build images"],
             "types": ["completed"],
             "branches": ["main"],
         },
@@ -32,7 +37,6 @@ def test_migration_runs_on_owner_dispatch_or_the_release_window() -> None:
     )
     assert "environment" not in pending
     check = pending["steps"][-1]["run"]
-    assert 'if [ "$EVENT" = workflow_dispatch ]' in check
     # Codex r2: scan deployment records, never one jobs request per no-op run.
     assert (
         'gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment='
@@ -121,3 +125,110 @@ def test_migration_pins_proxy_and_verifies_repository_head() -> None:
     assert "scripts/migrate.py" in migrate
     assert "scripts/migrations_report.py" in migrate
     assert 'grep -F "head ${expected}, 0 pending"' in migrate
+
+
+REPO = "repos/davidbzyk/general-environments"
+
+
+@pytest.fixture
+def main(tmp_path: Path) -> Path:
+    """A main with an applied commit, then a docs commit and a migration commit."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (
+        ("init", "-q", "-b", "main"),
+        ("config", "user.email", "t@example.com"),
+        ("config", "user.name", "t"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+    for tag, path in (
+        ("applied", "README.md"),
+        ("docs", "okf/runbooks/x.md"),
+        ("migration", "services/api/migrations/versions/0002_x.py"),
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(f"{tag}\n")
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", tag], check=True)
+        subprocess.run(["git", "-C", str(repo), "tag", tag], check=True)
+    return repo
+
+
+def _sha(repo: Path, tag: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", tag],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _decide(
+    tmp_path: Path, repo: Path, event: str, head: str, runs: list[tuple[str, str]]
+) -> str:
+    """Run `pending`'s script as Actions would, over `database-migration-dev`
+    Deployments newest first as (commit, newest status) pairs."""
+    api = tmp_path / "api"
+    api.mkdir(exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "gh").write_text(FAKE_GH)
+    (bin_dir / "gh").chmod(0o755)
+    listed = [{"id": len(runs) - i, "sha": sha} for i, (sha, _) in enumerate(runs)]
+    (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(json.dumps(listed))
+    for deployment, (_, state) in zip(listed, runs, strict=True):
+        name = f"{REPO}/deployments/{deployment['id']}/statuses".replace("/", "_")
+        (api / f"{name}.json").write_text(json.dumps([{"state": state}]))
+    output = tmp_path / "output"
+    output.write_text("")
+    (check,) = [s for s in workflow()["jobs"]["pending"]["steps"] if s.get("id")]
+    done = subprocess.run(
+        ["bash", "-c", check["run"]],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_API": str(api),
+            "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+            "GITHUB_OUTPUT": str(output),
+            # The event name, which the decision must not depend on.
+            "EVENT": event,
+            "TESTED_SHA": _sha(repo, head),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    return output.read_text().strip()
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
+def test_a_hand_deploy_decides_like_a_merge(
+    tmp_path: Path, main: Path, event: str
+) -> None:
+    """Principal, 2026-09-29: a dispatched Migrate with nothing pending needs no
+    approval, so Deploy follows it without a click; one with a migration migrates."""
+    applied = [(_sha(main, "applied"), "success")]
+
+    assert _decide(tmp_path, main, event, "docs", applied) == "migrate=false"
+    assert _decide(tmp_path, main, event, "migration", applied) == "migrate=true"
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
+def test_a_failed_run_never_counts_as_applied(
+    tmp_path: Path, main: Path, event: str
+) -> None:
+    runs = [(_sha(main, "migration"), "failure"), (_sha(main, "applied"), "success")]
+
+    assert _decide(tmp_path, main, event, "migration", runs) == "migrate=true"
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
+def test_a_failed_newest_run_migrates_even_with_nothing_pending(
+    tmp_path: Path, main: Path, event: str
+) -> None:
+    """last-release.sh schema holds every release after a failed newest run, so a
+    run with nothing pending must still migrate or releases would wait forever."""
+    runs = [(_sha(main, "applied"), "failure"), (_sha(main, "applied"), "success")]
+
+    assert _decide(tmp_path, main, event, "docs", runs) == "migrate=true"

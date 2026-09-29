@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -171,24 +172,39 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
 
 
-def test_the_release_window_opens_nightly_or_by_hand_on_beast() -> None:
-    window = _workflow(WORKFLOWS / "release-window.yml")
-
-    assert window["name"] == "Release window"
-    assert window["on"]["schedule"] == [{"cron": "0 7 * * *"}]
-    assert "workflow_dispatch" in window["on"]
-    (job,) = window["jobs"].values()
-    assert job["runs-on"] == ["self-hosted", "beast"]
-    assert "github.actor_id == '130847618'" in job["if"]
-    assert "vars.DEPLOY_PAUSED != 'true'" in job["if"]
+CHAIN = ("ci.yml", "build-images.yml", "migrate-database.yml", "deploy.yml")
 
 
-def test_migrations_follow_the_release_window_not_a_merge() -> None:
-    """Code and schema move together: a merge no longer migrates, the window does."""
+def test_releases_have_no_window_or_schedule() -> None:
+    """Principal, 2026-09-29: every merge deploys, so the nightly window is gone."""
+    assert not (WORKFLOWS / "release-window.yml").exists()
+    for name in CHAIN:
+        triggers = _workflow(WORKFLOWS / name)["on"]
+        assert "schedule" not in triggers, name
+        assert "Release window" not in triggers.get("workflow_run", {}).get(
+            "workflows", []
+        ), name
+
+
+def test_every_merge_chains_ci_build_migrate_deploy() -> None:
+    """Each hop names the previous workflow's `name:`, so a rename cannot silently
+    cut a merge off from production."""
+    for upstream, downstream in pairwise(CHAIN):
+        run = _workflow(WORKFLOWS / downstream)["on"]["workflow_run"]
+        assert run == {
+            "workflows": [_workflow(WORKFLOWS / upstream)["name"]],
+            "types": ["completed"],
+            "branches": ["main"],
+        }, downstream
+
+
+def test_every_merge_migrates_after_its_images_build() -> None:
+    """Code and schema move together: Migrate follows Build images, then Deploy
+    follows Migrate, unless releases are paused."""
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
 
     run = migrate["on"]["workflow_run"]
-    assert run["workflows"] == ["Release window"]
+    assert run["workflows"] == ["Build images"]
     assert run["branches"] == ["main"]
     assert "vars.DEPLOY_PAUSED != 'true'" in migrate["jobs"]["pending"]["if"]
 
@@ -243,13 +259,13 @@ def test_only_deploy_ymls_own_deployment_is_a_release() -> None:
 
 
 def test_a_rollback_runs_while_releases_are_paused() -> None:
-    """Review of layer 3: pause first so the next window cannot re-release the head
+    """Review of layer 3: pause first so the next merge cannot re-release the head
     a rollback undid, then roll back."""
     condition = _workflow()["jobs"]["pending"]["if"]
-    dispatch, _, window = condition.partition(
+    dispatch, _, chained = condition.partition(
         "github.event_name == 'workflow_dispatch' ||"
     )
-    assert window, "a rollback dispatch is its own branch of the condition"
+    assert chained, "a rollback dispatch is its own branch of the condition"
     assert "DEPLOY_PAUSED" not in dispatch
 
 
@@ -300,7 +316,7 @@ def test_every_file_an_image_archives_is_deployable() -> None:
 
 
 def test_migrations_and_deploys_share_one_queue() -> None:
-    """PR 527 review: a second window must not migrate while a release built for the
+    """PR 527 review: a later merge must not migrate while a release built for the
     previous head is still rolling out."""
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")["concurrency"]
     deploy = _workflow()["concurrency"]
@@ -312,7 +328,7 @@ def test_migrations_and_deploys_share_one_queue() -> None:
 
 
 # `actions/runs/<id>/jobs` for Migrate runs, as read on 2026-09-28 (run 36500855710
-# decided no migration was due; a window paused before deciding skips `pending`).
+# decided no migration was due; a Migrate paused before deciding skips `pending`).
 NOTHING_DUE = {
     "total_count": 2,
     "jobs": [
@@ -329,7 +345,7 @@ PAUSED = {
 }
 
 
-def test_a_window_admitted_by_migrate_deploys_even_if_paused_since() -> None:
+def test_a_merge_admitted_by_migrate_deploys_even_if_paused_since() -> None:
     """PR 527 review: once Migrate's `pending` decided, its migration may have
     committed, so Deploy follows that decision rather than a later pause."""
     mod = _load()
@@ -343,11 +359,11 @@ def test_a_window_admitted_by_migrate_deploys_even_if_paused_since() -> None:
     assert "deploy_decide.py admitted" in check["run"]
 
 
-def test_after_a_failed_release_the_next_window_releases_again(
+def test_after_a_failed_release_the_next_merge_releases_again(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """PR 527 review: a rollback can leave the VM changed and the Deployment failed;
-    the next window must not read "nothing changed" against the older success."""
+    the next merge must not read "nothing changed" against the older success."""
     mod = _load()
     head = _git(ROOT, "rev-parse", "HEAD")
 
@@ -362,7 +378,7 @@ def test_after_a_failed_release_the_next_window_releases_again(
 
 
 def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
-    """PR 527 review: a later window's Migrate can take the shared queue before this
+    """PR 527 review: a later merge's Migrate can take the shared queue before this
     run's Deploy starts, so a fresh build is checked like a rollback."""
     (resolve,) = [
         step

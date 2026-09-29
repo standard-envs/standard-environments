@@ -1,7 +1,8 @@
 name: Deploy
 
 on:
-  # The release window's migration run finished (or found none due): release main (KTD9).
+  # A merge's (or a hand) Migrate database finished, migrating or finding none due:
+  # release the commit it decided on (KTD9).
   workflow_run:
     workflows: [Migrate database]
     types: [completed]
@@ -13,7 +14,7 @@ on:
         description: "Commit of an earlier production release"
         required: true
 
-# Shared with migrate-database.yml: no window migrates while a release is rolling out.
+# Shared with migrate-database.yml: nothing migrates while a release is rolling out.
 concurrency:
   group: production-release
   cancel-in-progress: false
@@ -28,7 +29,7 @@ jobs:
   pending:
     # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
     # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a window's Migrate, admitted before a later pause, deploys through it.
+    # a merge's Migrate, admitted before a later pause, deploys through it.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
@@ -62,8 +63,8 @@ jobs:
             exit 0
           fi
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          # A window's migration was decided before any later pause, and may have
-          # committed; a window paused before deciding skipped `pending`.
+          # A merge's migration was decided before any later pause, and may have
+          # committed; a Migrate paused before deciding skipped `pending`.
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MIGRATE_RUN}/jobs" > "$RUNNER_TEMP/jobs.json"
           admitted="$(uv run --no-project python scripts/deploy_decide.py admitted --jobs "$RUNNER_TEMP/jobs.json")"
           if [ "$admitted" != admitted=true ]; then
@@ -150,7 +151,7 @@ jobs:
             infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
           fi
           # The database's head, not the last release's: a migration can land while the
-          # release after it fails, or a later window's before this one's release starts.
+          # release after it fails, or a later merge's before this one's release starts.
           head="$(infra/main-vm/last-release.sh schema)"
           jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
           uv run --no-project python scripts/deploy_decide.py check-head \

@@ -93,8 +93,8 @@ resource "google_iam_workload_identity_pool_provider" "github_deploy" {
     "assertion.repository_owner_id == '${var.github_repository_owner_id}'",
     "assertion.ref == 'refs/heads/main'",
     "assertion.sub == '${var.github_oidc_subject_prefix}:environment:${var.github_deploy_environment}'",
-    # deploy.yml ships in the next layer of this stack (PR 527); until it merges no token
-    # matches, and nothing needs one while main_vm_enabled is off (PR 525 review).
+    # Only deploy.yml on main may act as the deployer; nothing needs a token while
+    # main_vm_enabled is off (PR 525 review).
     "assertion.workflow_ref == '${var.github_repository}/.github/workflows/deploy.yml@refs/heads/main'",
   ])
 
