@@ -211,6 +211,8 @@ async def open_submission(
         raise ReviewForbidden(
             f"task version {task_id} already has submission {existing.submission_id}"
         )
+    if task.state not in (ReviewState.DRAFT, ReviewState.VALIDATED):
+        raise IllegalTransition(task.state, ReviewState.SUBMITTED)
 
     try:
         eligibility = await evaluate_submission_eligibility(session, task_id, target)

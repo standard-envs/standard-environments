@@ -57,7 +57,7 @@ from ge_core.models.review import (
     SubmissionTarget,
     SubmissionTargetError,
 )
-from ge_core.models.task import GateOutcome, GateRung
+from ge_core.models.task import GateOutcome, GateRung, TaskProvenance
 from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -398,6 +398,36 @@ async def test_submission_requires_the_author_to_complete_an_ordinary_run(
 
     with pytest.raises(AuthoredRunRequired, match="run this authored task"):
         await open_submission(session, CONTRIBUTOR, task.task_id)
+
+
+async def test_accepted_task_cannot_be_submitted_again(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An imported benchmark task is accepted; submitting it must not reopen it."""
+    admin = Principal(user_id=users["admin"], role=Role.ADMIN)
+    task = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            admin,
+            write_bundle(tmp_path / "benchmark", name="bench/widget"),
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        )
+    ).task
+    assert task.state is ReviewState.ACCEPTED
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
+
+    with pytest.raises(IllegalTransition, match="'accepted' to 'submitted'"):
+        await open_submission(session, admin, task.task_id)
+
+    await session.refresh(task)
+    assert task.state is ReviewState.ACCEPTED
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Submission)) == 0
 
 
 async def test_a_contributor_cannot_submit_someone_elses_task(
