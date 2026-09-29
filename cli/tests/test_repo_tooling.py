@@ -219,7 +219,7 @@ def _review_receipt(
     *,
     verdict: str = "Ready to merge",
     findings: tuple[dict, ...] = (),
-    model: str = "claude-opus-5-5",
+    model: str = "claude-sonnet-5-5",
     subtype: str = "success",
     status: str = "complete",
 ) -> str:
@@ -1368,13 +1368,13 @@ BASE = "b" * 40
         "no-result",
         "max-turns",
         "failed-status",
-        "not-opus",
+        "other-model",
         "abbreviated-head",
         "other-base",
         "empty-branch",
     ],
 )
-def test_review_receipt_refuses_anything_but_a_complete_opus_review(
+def test_review_receipt_refuses_anything_but_a_complete_review_on_an_accepted_model(
     tmp_path: Path, receipt: str, reason: str
 ) -> None:
     path = tmp_path / "receipt.json"
@@ -1383,6 +1383,17 @@ def test_review_receipt_refuses_anything_but_a_complete_opus_review(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and reason in refused
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])
+def test_review_receipt_accepts_a_sonnet_or_opus_5_5_review(
+    tmp_path: Path, model: str
+) -> None:
+    """Git rule 6 runs the review on Sonnet 5.5; an Opus 5.5 receipt still counts."""
+    path = tmp_path / "receipt.json"
+    path.write_text(_review_receipt(HEAD, BASE, model=model))
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
 def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
@@ -1411,6 +1422,29 @@ def test_review_receipt_reads_the_sha_of_an_annotated_base(tmp_path: Path) -> No
 
     assert module.reviewed_head(accepted, BASE) == (HEAD, "")
     assert "is not the merge base" in module.reviewed_head(refused, BASE)[1]
+
+
+def test_review_receipt_reads_the_sha_after_a_ref_named_base(tmp_path: Path) -> None:
+    """The review also writes `origin/main (merge-base <sha>)`, seen on 2026-09-29."""
+    accepted, refused = tmp_path / "accepted.json", tmp_path / "refused.json"
+    accepted.write_text(_review_receipt(HEAD, f"origin/main (merge-base {BASE})"))
+    refused.write_text(_review_receipt(HEAD, f"origin/main (merge-base {'c' * 40})"))
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(accepted, BASE) == (HEAD, "")
+    assert "is not the merge base" in module.reviewed_head(refused, BASE)[1]
+
+
+def test_review_receipt_ignores_a_base_sha_outside_the_annotation(
+    tmp_path: Path,
+) -> None:
+    """#532 review: a wrong leading SHA naming the merge base elsewhere is refused."""
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(_review_receipt(HEAD, f"{'c' * 40} (compared with {BASE})"))
+
+    refusal = _load_review_receipt().reviewed_head(receipt, BASE)[1]
+
+    assert "is not the merge base" in refusal
 
 
 def test_review_receipt_expands_a_short_head_that_names_one_commit(

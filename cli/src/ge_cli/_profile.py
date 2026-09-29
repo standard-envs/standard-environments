@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
+from ge_core.harbor.task_instruction import has_required_instruction
 
 PROFILE_VERSION = "1"
 
@@ -217,11 +218,17 @@ def write_example_criteria(task_dir: Path) -> None:
     )
 
 
+# Step-scoped tests/ and solution/ of a multi-step task are not validated here yet;
+# only the instruction rule follows Harbor's declared steps.
 def check_structure(task_dir: Path) -> list[Finding]:
     """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
     findings = []
     for name in REQUIRED_FILES:
-        present = (task_dir / name).is_file()
+        present = (
+            has_required_instruction(task_dir)
+            if name == "instruction.md"
+            else (task_dir / name).is_file()
+        )
         findings.append(
             Finding(f"file {name}", present, "present" if present else "missing")
         )
@@ -260,8 +267,7 @@ def check_structure(task_dir: Path) -> list[Finding]:
 
 def check_canary(task_dir: Path) -> Finding:
     """Check the instruction carries a canary string and a GUID (SPEC 3.4.3)."""
-    path = task_dir / "instruction.md"
-    if not path.is_file():
+    if not has_required_instruction(task_dir):
         return Finding("canary GUID", False, "instruction.md missing")
 
     if instruction_has_canary(task_dir):

@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
 from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
+from ge_core.harbor.task_instruction import declared_instruction_paths
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
@@ -270,13 +271,36 @@ def build_task_scaffold(
     )
 
 
+_CANARY_FILE_BYTES = 2 * 1024 * 1024
+_CANARY_TOTAL_BYTES = 8 * 1024 * 1024
+
+
 def instruction_has_canary(root: Path) -> bool:
-    """Recognize the supported canary forms in ``instruction.md`` only."""
-    instruction = Path(root) / "instruction.md"
-    if not instruction.is_file():
-        return False
-    text = instruction.read_text(encoding="utf-8", errors="replace")
-    return bool(_HARBOR_CANARY.search(text) or _LEGACY_CANARY.search(text))
+    """Canary in any instruction Harbor runs; capped per file and in total."""
+    seen: set[tuple[int, int]] = set()
+    budget = _CANARY_TOTAL_BYTES
+    for path in declared_instruction_paths(Path(root)):
+        if path is None:
+            continue
+        info = path.stat()
+        if (info.st_dev, info.st_ino) in seen:
+            continue
+        seen.add((info.st_dev, info.st_ino))
+        if budget <= 0:
+            return False
+        limit = min(_CANARY_FILE_BYTES, budget)
+        with path.open("rb") as handle:
+            raw = handle.read(limit + 1)
+        budget -= min(len(raw), limit)
+        # Finding shown invalid: a file with no newline inside the cap has an
+        # unterminated first line that cannot be checked, so it counts as no
+        # canary; truncating at the cap instead would accept a cut line.
+        if len(raw) > limit:
+            raw = raw[: raw.rfind(b"\n") + 1]
+        text = raw.decode("utf-8", errors="replace")
+        if _HARBOR_CANARY.search(text) or _LEGACY_CANARY.search(text):
+            return True
+    return False
 
 
 def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:

@@ -14,7 +14,6 @@ from ge_api.db.tables import (
     CLI_TASK_RUN,
     CanonicalDatasetTask,
     CliJobImport,
-    Job,
     JobSubmission,
     Task,
     Trial,
@@ -367,6 +366,7 @@ async def dataset_leaderboard(
         .where(
             authoritative_trial(Trial),
             ~superseded_by_successful_retry,
+            completed_graded_run(),
             public_task_trial_clause(),
             JobSubmission.kind == HARBOR_RUN_KIND,
             Trial.evaluation_config.is_not(None),
@@ -396,8 +396,6 @@ async def dataset_leaderboard(
         )
         .select_from(numbered)
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(Job, Job.job_id == Trial.job_id)
         .join(
             attempt_counts,
             attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
@@ -409,9 +407,6 @@ async def dataset_leaderboard(
                 TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
                 TrialReward.status == RewardStatus.SCORED,
             ),
-        )
-        .where(
-            completed_graded_run(),
         )
         .cte("eligible_community_trials")
     )
@@ -439,20 +434,6 @@ async def dataset_leaderboard(
         )
         .cte("community_rounds")
     )
-    numbered_attempts = (
-        sa.select(
-            numbered.c.config_digest,
-            numbered.c.round_submitter,
-            numbered.c.task_id,
-            sa.func.max(numbered.c.round_number).label("max_round_number"),
-        )
-        .group_by(
-            numbered.c.config_digest,
-            numbered.c.round_submitter,
-            numbered.c.task_id,
-        )
-        .cte("community_task_attempt_ordinals")
-    )
     complete_rounds = (
         sa.select(rounds)
         .where(rounds.c.covered_tasks == task_count)
@@ -477,7 +458,6 @@ async def dataset_leaderboard(
         .lateral("community_round_page")
     )
     candidate_eligible = eligible.alias("candidate_eligible_trial")
-    candidate_attempts = numbered_attempts.alias("candidate_task_attempts")
     # CanonicalDatasetTask.environment_type records bundle topology, not the
     # evaluation_config environment. The runner chooses environment.type and
     # source_build for the lane, so comparing the fields would hide rounds that
@@ -501,22 +481,12 @@ async def dataset_leaderboard(
                 candidate_eligible.c.task_id == CanonicalDatasetTask.task_id,
             ),
         )
-        .outerjoin(
-            candidate_attempts,
-            sa.and_(
-                candidate_attempts.c.config_digest == rounds.c.config_digest,
-                candidate_attempts.c.round_submitter == rounds.c.round_submitter,
-                candidate_attempts.c.task_id == CanonicalDatasetTask.task_id,
-            ),
-        )
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
             candidate_eligible.c.task_id.is_(None),
             sa.or_(
                 ~public_task_clause(),
                 ~visible_to(principal),
-                sa.func.coalesce(candidate_attempts.c.max_round_number, 0)
-                >= rounds.c.round_number,
             ),
         )
         .correlate(rounds)

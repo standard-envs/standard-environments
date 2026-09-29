@@ -10,7 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-REVIEW_MODEL = "claude-opus-5-5"
+#: Git rule 6 reviews on Sonnet 5.5; an earlier Opus 5.5 receipt still counts.
+REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
+# The review writes "<sha> (merge-base ...)" or "<ref> (merge-base <sha>)".
+_REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -27,8 +30,9 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     final = results[-1]
     if final.get("subtype") != "success" or final.get("is_error") is not False:
         return None, "the review run failed"
-    if not any(str(m).startswith(REVIEW_MODEL) for m in final.get("modelUsage") or {}):
-        return None, f"the review did not run on {REVIEW_MODEL}"
+    used = [str(m) for m in final.get("modelUsage") or {}]
+    if not any(m.startswith(REVIEW_MODELS) for m in used):
+        return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
     try:
         report = json.loads(final.get("result") or "")
     except ValueError:
@@ -41,8 +45,9 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         return None, f"the review covers {head or 'no commit'}, not a full commit SHA"
     if head == base:
         return None, "the review reviews no change: its head is the merge base"
-    # The review may annotate its base after the SHA, as in "<sha> (merge-base ...)".
-    if not base or (str(scope.get("base") or "").split() or [""])[0] != base:
+    named = str(scope.get("base") or "")
+    ref_base = _REF_BASE.fullmatch(named)
+    if not base or base not in {(named.split() or [""])[0], ref_base and ref_base[1]}:
         return None, (
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )

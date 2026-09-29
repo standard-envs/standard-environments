@@ -1,18 +1,16 @@
 name: Migrate database
+# Deploy reads the commit from this title's last word: CI's, carried by Build's title.
+run-name: Migrate database ${{ github.event.workflow_run.display_title || github.sha }}
 
 on:
+  # A hand deploy from the Mac: the same decision as a merge's, and Deploy follows.
   workflow_dispatch:
-  # The release window migrates main when it added a migration, and Deploy follows,
-  # so prod's code and schema move together; dispatch stays for reruns.
+  # Every merge, once its images are built: migrate main if it added a migration, then
+  # Deploy follows, so prod's code and schema move together.
   workflow_run:
-    workflows: [Release window]
+    workflows: [Build images]
     types: [completed]
     branches: [main]
-
-# Shared with deploy.yml: no window migrates while a release is rolling out.
-concurrency:
-  group: production-release
-  cancel-in-progress: false
 
 permissions:
   actions: read
@@ -27,7 +25,20 @@ jobs:
     timeout-minutes: 5
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
+      commit: ${{ steps.commit.outputs.sha }}
     steps:
+      - name: Name the commit CI tested, from Build's title (a dispatch uses main)
+        id: commit
+        env:
+          EVENT: ${{ github.event_name }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          set -euo pipefail
+          # Each run's own head_sha is main's tip when it starts, which anyone may move.
+          sha="${GITHUB_SHA}"
+          [ "$EVENT" = workflow_dispatch ] || sha="${TITLE##* }"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Build run names no commit: $TITLE" >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -36,25 +47,19 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          # The commit this run migrates and Deploy then releases: Deploy reads this run's
-          # head_sha, which is this github.sha, so one commit holds even if main moved
-          # after the window opened. The decision spans everything since the last run
-          # whose migrate job succeeded.
-          TESTED_SHA: ${{ github.sha }}
+          # The decision spans everything since the last run whose migrate job succeeded.
+          TESTED_SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = workflow_dispatch ]; then
-            echo "migrate=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           applied=""
+          newest=""
           # Only the migrate job deploys to this environment, newest first, so
           # no-op runs cost no requests and the scan stays within the rate limit.
           for deployment in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
               --jq '.[] | "\(.id):\(.sha)"'); do
             state="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${deployment%%:*}/statuses?per_page=1" \
               --jq '.[0].state // empty')"
+            newest="${newest:-${state:-none}}"
             if [ "$state" = success ]; then
               applied="${deployment#*:}"
               break
@@ -62,6 +67,13 @@ jobs:
           done
           if [ -z "$applied" ]; then
             echo "No applied migration run on record; migrating."
+            echo "migrate=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # last-release.sh schema holds every release while the newest run is not a
+          # success, and only a successful run clears it, even with nothing pending.
+          if [ "$newest" != success ]; then
+            echo "The newest migration run ended ${newest}, so the database head is unknown; migrating."
             echo "migrate=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -79,11 +91,18 @@ jobs:
   migrate:
     needs: pending
     if: needs.pending.outputs.migrate == 'true'
+    # Its own queue (owner's call, #532): a shared one let a Deploy cancel a newer waiting
+    # Migrate. Deploy's check-head keeps old code off a newer schema; a migration landing
+    # mid-rollout fails that release's health check and the newer release behind it ships,
+    # a delay the owner accepted over a lock spanning both workflows.
+    concurrency:
+      group: production-migrate
+      cancel-in-progress: false
     environment: database-migration-dev
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      MIGRATION_SHA: ${{ github.sha }}
+      MIGRATION_SHA: ${{ needs.pending.outputs.commit }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_MIGRATOR_SERVICE_ACCOUNT: ${{ vars.GCP_MIGRATOR_SERVICE_ACCOUNT }}
       GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}

@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T00:50:38.832831+00:00",
+    "extracted_at": "2026-09-29T16:58:15.342865+00:00",
     "root_path": ".",
-    "node_count": 426,
-    "edge_count": 1023,
-    "density": 0.00565,
+    "node_count": 427,
+    "edge_count": 1025,
+    "density": 0.005635,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -337,7 +337,7 @@
     },
     {
       "id": "okf/adrs/adr-0011-main-vm-hosting.md",
-      "label": "ADR-0011: Production on One Main VM, Released Nightly Through a Bucket",
+      "label": "ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket",
       "concept_type": "adr",
       "file_type": "okf_concept",
       "domain": "adrs",
@@ -350,15 +350,15 @@
         "release",
         "security"
       ],
-      "description": "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; merges build images, and a nightly window migrates and releases them through a bucket the VM polls.",
+      "description": "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, migrates, and releases through a bucket the VM polls.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T00:50:00Z",
+      "timestamp": "2026-09-29T14:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fc2989ada99cf76b1f74907f6549c8a6ae5063bccb0a7b1e990da31c3045c919",
-        "word_count": 640,
+        "sha256": "a4a56ef2b62341f72889017e7d4ce2abb4353b2b4f8b60912332e9148f098ba8",
+        "word_count": 735,
         "verified_count": 1
       }
     },
@@ -639,13 +639,13 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-28T18:30:00Z",
+      "timestamp": "2026-09-29T14:37:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b5d44ee1f0507b6ded1f603c579dca018110313996d3e9edd71fd794c0a504dd",
-        "word_count": 1213,
+        "sha256": "f439029217b814e4083d603bfffcc3bbc71564f753d913667091b01122e52448",
+        "word_count": 1261,
         "verified_count": 1
       }
     },
@@ -720,13 +720,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-28T22:10:51Z",
+      "timestamp": "2026-09-29T13:29:20Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "39bdf3bd047e84cf06e836ff70093c53f255596499208e636d4d5650386eee18",
-        "word_count": 1363,
+        "sha256": "9d980f98e0473ba2dca6bafaf55332cfb8b84ea86315097788588f9e14437a91",
+        "word_count": 1382,
         "verified_count": 1
       }
     },
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-29T12:47:21Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "808e0fbec50c94cbf4780a50064ef4503613c7f0744b820e6ecbb5a448ba09de",
-        "word_count": 6718,
+        "sha256": "30d41aece5af136d92bceff26e25ea23449d1c23eb111ab35a9c18953960e8ac",
+        "word_count": 6723,
         "verified_count": 1
       }
     },
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-28T22:11:17Z",
+      "timestamp": "2026-09-29T13:22:28Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8caffe79b7626eb3b671d37074f73e1a483da5a8c67fede2578eebe1c170875c",
-        "word_count": 8778,
+        "sha256": "ecb048a475170850ce4baad202822aef003c85aea47e048c92e3f8ef9130498c",
+        "word_count": 8788,
         "verified_count": 1
       }
     },
@@ -1058,13 +1058,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-28T21:29:39Z",
+      "timestamp": "2026-09-29T12:47:21Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e04a04ee9844fba36e0a371fee9751ae882c83b3126213b4ce7f58c3c9a27212",
-        "word_count": 2370,
+        "sha256": "cbcd8c80ded422003e5b3f9dfa9e528d3d2c176c915113212739db1b730b63ef",
+        "word_count": 2608,
         "verified_count": 1
       }
     },
@@ -1472,15 +1472,15 @@
         "database",
         "migration"
       ],
-      "description": "Migrate the GE database in the release window (nightly or started by the owner) when main added a migration, or on an explicit owner dispatch; Deploy follows.",
+      "description": "Migrate the GE database after every merge that added a migration, or on an owner dispatch that makes the same decision; Deploy follows.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-29T00:50:00Z",
+      "timestamp": "2026-09-29T13:02:00Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2722958874573b43da92ed6010ca1a4f80dd33a91cf23fac92ff91368e269c87",
-        "word_count": 804,
+        "sha256": "d1dc85f7135663c129af71a2657a704fc23f16afcc0143e794bf3190d8f7c062",
+        "word_count": 914,
         "verified_count": 1
       }
     },
@@ -1584,13 +1584,13 @@
       ],
       "description": "Provision, rehearse, execute, verify, and roll back the offline transfer from the local GE PostgreSQL database to its dedicated Cloud SQL instance.",
       "resource": "infra/control-plane/scripts/migrate_ge_database.sh",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-29T14:37:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "61eaf7e4a9fbb8c75b0bc1a34efa88a36a02958338b22c759a572b08cef8b0a4",
-        "word_count": 2180,
+        "sha256": "eb766318c4c19c8680af5697301cf7e03a3cc110220e0cfd48ff349e1a9a8a04",
+        "word_count": 2197,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T00:50:00Z",
+      "timestamp": "2026-09-29T14:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5655c3a476745692ec04279874e830b1d6bf28fa0405778aefdf3c7cf7b2be58",
-        "word_count": 1990,
+        "sha256": "90814fdbc4d2807059fc9aa45d55c1c4a9a3ca7453857a56483702a942d701ee",
+        "word_count": 2441,
         "verified_count": 1
       }
     },
@@ -3138,25 +3138,6 @@
         ".github"
       ],
       "description": "Referenced target: .github/workflows/build-images.yml",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": ".github/workflows/release-window.yml",
-      "label": "Release Window",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": ".github",
-      "source_file": ".github/workflows/release-window.yml",
-      "status": "unverified",
-      "tags": [
-        ".github"
-      ],
-      "description": "Referenced target: .github/workflows/release-window.yml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5863,6 +5844,25 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py",
+      "label": "Openrouter Taxonomy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/src/ge_core/taxonomy_evidence.py",
       "label": "Taxonomy Evidence",
       "concept_type": "SourceCode",
@@ -5912,6 +5912,25 @@
         "codebase"
       ],
       "description": "Referenced target: services/orchestrator/src/ge_orchestrator/taxonomy_classification.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/controlled_taxonomy.py",
+      "label": "Controlled Taxonomy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/controlled_taxonomy.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/controlled_taxonomy.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11557,18 +11576,6 @@
     },
     {
       "source": "okf/adrs/adr-0011-main-vm-hosting.md",
-      "target": ".github/workflows/release-window.yml",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": ".github/workflows/release-window.yml"
-      }
-    },
-    {
-      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
       "target": ".github/workflows/migrate-database.yml",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11661,7 +11668,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0010",
-        "line_number": 46,
+        "line_number": 45,
         "raw_target": "adr-0010-invite-only-hosted-dev.md"
       }
     },
@@ -13782,7 +13789,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runbook",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -13796,7 +13803,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the main VM runbook",
-        "line_number": 164,
+        "line_number": 165,
         "raw_target": "../runbooks/main-vm.md"
       }
     },
@@ -14963,7 +14970,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 521,
+        "line_number": 522,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -14978,7 +14985,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 522,
+        "line_number": 523,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -14993,7 +15000,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15007,7 +15014,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15021,7 +15028,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 546,
+        "line_number": 547,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15035,7 +15042,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 645,
+        "line_number": 646,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15049,7 +15056,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 843,
+        "line_number": 844,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -16756,6 +16763,18 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "packages/ge-core/src/ge_core/taxonomy_evidence.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -16788,6 +16807,30 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/services/controlled_taxonomy.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/controlled_taxonomy.py"
       }
     },
     {
@@ -16932,7 +16975,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 165,
+        "line_number": 187,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -16946,7 +16989,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 325,
+        "line_number": 349,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }
@@ -19919,7 +19962,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 91,
+        "line_number": 92,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19933,7 +19976,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 175,
+        "line_number": 194,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -19947,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 225,
+        "line_number": 263,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
