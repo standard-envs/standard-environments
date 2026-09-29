@@ -102,8 +102,8 @@ variable "main_vm_scratch_disk_gb" {
   default = 50
 }
 
-# Where the 300-connection alert is emailed; none by default.
-variable "main_vm_alert_email" {
+# Where the main VM and database dump alerts are emailed; supplied at apply time.
+variable "alert_email" {
   type    = string
   default = null
 }
@@ -112,4 +112,15 @@ variable "github_deploy_environment" {
   description = "The GitHub environment whose Deploy workflow may set the main VM's release."
   type        = string
   default     = "production"
+}
+
+# The db-dump image by digest (build_hosted_image.py db-dump); no job until it is set.
+variable "db_dump_image" {
+  type    = string
+  default = null
+
+  validation {
+    condition     = var.db_dump_image == null || can(regex("@sha256:[0-9a-f]{64}$", var.db_dump_image))
+    error_message = "db_dump_image must be digest-pinned."
+  }
 }

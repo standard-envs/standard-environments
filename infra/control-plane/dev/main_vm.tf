@@ -173,21 +173,11 @@ resource "google_compute_instance" "main_vm" {
 }
 
 # Development sizing leaves room for about 300 sessions; warn before the cap.
-resource "google_monitoring_notification_channel" "main_vm_alerts" {
-  for_each     = var.main_vm_enabled && var.main_vm_alert_email != null ? toset([var.main_vm_alert_email]) : toset([])
-  display_name = "GE main VM alerts"
-  type         = "email"
-  labels = {
-    email_address = each.value
-  }
-  depends_on = [google_project_service.required]
-}
-
 resource "google_monitoring_alert_policy" "cloud_sql_connections" {
   for_each              = local.main_vm
   display_name          = "ge-dev-pg connections above 300"
   combiner              = "OR"
-  notification_channels = [for channel in google_monitoring_notification_channel.main_vm_alerts : channel.id]
+  notification_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
   conditions {
     display_name = "num_backends > 300"
     condition_threshold {
