@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T20:07:44.523336+00:00",
+    "extracted_at": "2026-09-29T19:24:15.324816+00:00",
     "root_path": ".",
     "node_count": 434,
     "edge_count": 1040,
@@ -611,8 +611,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8e50e2657de6636da4db16742c80e54b5b64c1ecaa53762dbc8a1a4df5302c18",
-        "word_count": 8870,
+        "sha256": "b9056ba9df283a7a3fcb9b154f1a47697f28d6f7a0f81bd5818c834a3da0dced",
+        "word_count": 8857,
         "verified_count": 1,
         "generated": {
           "by": "claude/benchmark-imports-accepted",
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-29T12:47:21Z",
+      "timestamp": "2026-09-29T19:24:14Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "30d41aece5af136d92bceff26e25ea23449d1c23eb111ab35a9c18953960e8ac",
-        "word_count": 6723,
+        "sha256": "066bdfaa680553d4335c8d6859b1ebb69e4bfea8ce4c83d434e5ac8cfd2f99f9",
+        "word_count": 6757,
         "verified_count": 1
       }
     },
