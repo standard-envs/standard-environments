@@ -156,7 +156,7 @@ describe("BenchmarksPage", () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
-      total: 1,
+      total: 1_001,
       limit: 20,
       offset: 0,
       taskCount: 480,
@@ -246,6 +246,7 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Completed round pages" })).not.toBeInTheDocument();
+    expect(screen.getByText("Showing the top 1 of 1,001 completed rounds inline.")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Incomplete round pages" })).toHaveTextContent(
       "1 of 2 incomplete rounds",
     );

@@ -273,7 +273,13 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       <section aria-label="Completed benchmark rounds" className="mb-6">
       <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
       {shown > 0 ? (
-        <div className="overflow-x-auto">
+        <div>
+          {shown < page.total ? (
+            <p className="mb-2 text-faint">
+              Showing the top {shown.toLocaleString()} of {page.total.toLocaleString()} completed rounds inline.
+            </p>
+          ) : null}
+          <div className="overflow-x-auto">
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
             <thead className="text-faint">
               <tr>
@@ -321,6 +327,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               })}
             </tbody>
           </table>
+          </div>
         </div>
       ) : (
         <p className="py-2 text-faint">No completed benchmark rounds yet.</p>

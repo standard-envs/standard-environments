@@ -662,6 +662,7 @@ export async function fetchDatasetLeaderboard(
 }
 
 class LeaderboardSnapshotChangedError extends Error {}
+export const MAX_INLINE_COMPLETED_ROUNDS = 1_000;
 
 /** Fetch every completed round while preserving one inline leaderboard table. */
 export async function fetchAllDatasetLeaderboard(
@@ -684,10 +685,14 @@ export async function fetchAllDatasetLeaderboard(
             });
       }
     }
-    if (!first || first.items.length >= first.total) return first;
+    if (!first) return first;
+    const targetTotal = Math.min(first.total, MAX_INLINE_COMPLETED_ROUNDS);
+    if (first.items.length >= targetTotal) {
+      return { ...first, items: first.items.slice(0, targetTotal) };
+    }
 
     const items = [...first.items];
-    while (items.length < first.total) {
+    while (items.length < targetTotal) {
       const page = await fetchDatasetLeaderboard(datasetId, signal, {
         ...query,
         offset: first.offset + items.length,
@@ -702,10 +707,10 @@ export async function fetchAllDatasetLeaderboard(
       }
       items.push(...page.items);
     }
-    if (items.length !== first.total) {
+    if (items.length < targetTotal) {
       throw new LeaderboardSnapshotChangedError();
     }
-    return { ...first, items };
+    return { ...first, items: items.slice(0, targetTotal) };
   };
 
   // Offset pages can move; accept only two consecutive matching full reads,
