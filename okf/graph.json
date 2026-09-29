@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T02:47:42.231485+00:00",
+    "extracted_at": "2026-09-29T10:15:00.685557+00:00",
     "root_path": ".",
     "node_count": 435,
     "edge_count": 1040,
@@ -639,13 +639,13 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-29T03:00:00Z",
+      "timestamp": "2026-09-29T10:14:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b8767edbf80d00479f83ae7878f7c5436267ff78d58d112c60778e34ec71fac9",
-        "word_count": 1369,
+        "sha256": "e3c776b177e28bd5e0d2689f58b6b5123593af7f23bd87cba7a653dfba36f8ed",
+        "word_count": 1393,
         "verified_count": 1
       }
     },
@@ -1723,13 +1723,13 @@
       ],
       "description": "Turn on, check, restore from, and copy to a Mac the nightly pg_dump of the ge database, which no rule ever deletes.",
       "resource": "infra/db-dumps/dump.sh",
-      "timestamp": "2026-09-29T02:47:00Z",
+      "timestamp": "2026-09-29T10:14:00Z",
       "stale_after": "2027-03-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3873c81ec2835e22dd63a2554dbc3f47a2e04c44b858bd52d58bedd515eb5bba",
-        "word_count": 883,
+        "sha256": "067855e08aa76cee87143ba052eed6353d73cd6b0c36065970051db81db6584e",
+        "word_count": 893,
         "verified_count": 1
       }
     },
@@ -20336,7 +20336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "cutover runbook",
-        "line_number": 95,
+        "line_number": 96,
         "raw_target": "cloud-sql-database-cutover.md",
         "reference_count": 2
       }

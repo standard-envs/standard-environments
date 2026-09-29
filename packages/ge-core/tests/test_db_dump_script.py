@@ -528,3 +528,10 @@ def test_in_the_job_it_connects_through_the_proxy_as_its_iam_user(
     assert done.returncode == 0, done.stderr
     assert calls.read_text().split()[2:] == ["--auto-iam-authn", INSTANCE]
     assert len(state.objects) == 2
+
+
+def test_the_alerts_watch_the_job_terraform_names() -> None:
+    """#533 review: the alert queries interpolate the job's name, not restate it."""
+    source = (REPO / "infra/control-plane/dev/db_dumps.tf").read_text()
+    assert 'job_name=\\"ge-dev-db-dump\\"' not in source
+    assert source.count('job_name=\\"${local.db_dump_job_name}\\"') == 2

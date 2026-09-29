@@ -103,6 +103,8 @@ variable "main_vm_scratch_disk_gb" {
 }
 
 # Where the main VM and database dump alerts are emailed; supplied at apply time.
+# No main_vm_alert_email alias (#533 review): it was never set in any tfvars, environment
+# or apply before this rename, so there is no delivery to keep.
 variable "alert_email" {
   type    = string
   default = null

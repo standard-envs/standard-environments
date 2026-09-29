@@ -10,6 +10,9 @@ ARG PGDG_ASC_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e
 ARG POSTGRESQL_CLIENT_VERSION=18.4-1.pgdg13+1
 ARG GE_SOURCE_COMMIT
 
+# curl and ca-certificates stay unpinned, as in images/control-plane (#533 review): Debian's
+# mirrors keep only each package's current version, so a pin breaks the next rebuild.
+# The image itself is pinned by digest in db_dump_image; the PGDG client is pinned.
 RUN set -eux; \
     apt-get update; \
     apt-get install --no-install-recommends -y ca-certificates curl; \

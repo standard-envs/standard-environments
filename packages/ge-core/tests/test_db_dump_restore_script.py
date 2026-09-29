@@ -62,3 +62,24 @@ def test_anything_but_a_ge_test_database_is_refused(
     assert done.returncode == 2
     assert "is not a ge_test_* database" in done.stderr
     assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        "postgresql://ge:ge@10.0.0.5:5432",
+        "postgresql://ge@db.example.com",
+        "postgresql://ge@/?host=/tmp/proxy/general-envs-poc-20260824:us-east1:ge-dev-pg",
+    ],
+)
+def test_only_a_local_server_is_restored_into(
+    tools: dict[str, str], tmp_path: Path, server: str
+) -> None:
+    """#533 review: an inherited server URL must not carry a dump onto a remote host."""
+    tools["GE_DB_DUMP_RESTORE_SERVER"] = server
+
+    done = _restore(tools, str(tmp_path / "night.dump"), "ge_test_drill")
+
+    assert done.returncode == 2
+    assert "not a local server" in done.stderr
+    assert not (tmp_path / "calls").exists()

@@ -2,9 +2,10 @@
 # rule deletes a dump, and the job that writes them can only create objects.
 
 locals {
-  db_dump_job     = var.db_dump_image != null ? toset(["ge-dev-db-dump"]) : toset([])
-  db_dump_sa      = "serviceAccount:${google_service_account.db_dump.email}"
-  db_dump_db_user = trimsuffix(google_service_account.db_dump.email, ".gserviceaccount.com")
+  db_dump_job_name = "ge-dev-db-dump"
+  db_dump_job      = var.db_dump_image != null ? toset([local.db_dump_job_name]) : toset([])
+  db_dump_sa       = "serviceAccount:${google_service_account.db_dump.email}"
+  db_dump_db_user  = trimsuffix(google_service_account.db_dump.email, ".gserviceaccount.com")
 }
 
 resource "google_storage_bucket" "db_dumps" {
@@ -153,8 +154,8 @@ resource "google_cloud_scheduler_job" "db_dump" {
 resource "google_monitoring_alert_policy" "db_dump" {
   for_each = {
     for kind, query in {
-      failed = "sum(increase(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"ge-dev-db-dump\",result=\"failed\"}[1h])) > 0"
-      stale  = "absent_over_time(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"ge-dev-db-dump\",result=\"succeeded\"}[26h])"
+      failed = "sum(increase(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"${local.db_dump_job_name}\",result=\"failed\"}[1h])) > 0"
+      stale  = "absent_over_time(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"${local.db_dump_job_name}\",result=\"succeeded\"}[26h])"
     } : kind => query if var.db_dump_image != null
   }
   display_name          = "ge-dev-db-dump ${each.key}"

@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - database
   - backup
-timestamp: "2026-09-29T02:47:00Z"
+timestamp: "2026-09-29T10:14:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/db_dumps.tf"
@@ -25,8 +25,8 @@ covers:
   - "scripts/build_hosted_image.py"
 verified:
   by: "claude/nightly-db-dumps"
-  at: "2026-09-29T02:47:00Z"
-  method: "Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
+  at: "2026-09-29T10:14:00Z"
+  method: "#533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
   status: pass
 stale_after: "2027-03-29"
 related:
@@ -91,7 +91,8 @@ The `ge-db-dump:` line says which check failed. When the dump nears 1 GB, raise 
    It builds on the control-plane image's base mirrored in Artifact Registry, with the PGDG
    `postgresql-client-18` pinned in the Dockerfile to the server's minor.
 2. With `alert_email` set as above, `mise run control-plane:tf:plan`, check it adds the bucket,
-   the two accounts, the SQL user and the IAM bindings, then apply.
+   the dump account, the SQL user and the IAM bindings, then apply. The scheduler's account
+   arrives with the job in step 4.
 3. Grant the dump user as the migrator: open the migrator connection as in section 2 of the
    [cutover runbook](cloud-sql-database-cutover.md) (`control-plane:db:prepare`, impersonate
    the migrator, `control-plane:db:proxy`), then in another terminal:
@@ -115,7 +116,7 @@ The `ge-db-dump:` line says which check failed. When the dump nears 1 GB, raise 
 ## Restore a dump
 
 Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
-`restore.sh` refuses any other name:
+`restore.sh` refuses any other name, and any server but this machine's:
 
 ```sh
 gcloud storage cp gs://"$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)"/ge/2026/10/<name>.dump /tmp/
