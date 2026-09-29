@@ -50,7 +50,7 @@ trap 'exit 143' TERM
 updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
 cat >"$updates_file"
-# A branch's first push carries its Opus review receipt (CLAUDE.md Git rule 6).
+# A branch's first push carries its review receipt (CLAUDE.md Git rule 6).
 zero_sha=0000000000000000000000000000000000000000
 while read -r _local_ref local_sha remote_ref remote_sha; do
   case $remote_ref in refs/heads/*) ;; *) continue ;; esac

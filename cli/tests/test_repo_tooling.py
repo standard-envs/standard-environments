@@ -1374,7 +1374,7 @@ BASE = "b" * 40
         "empty-branch",
     ],
 )
-def test_review_receipt_refuses_anything_but_a_complete_opus_review(
+def test_review_receipt_refuses_anything_but_a_complete_review_on_an_accepted_model(
     tmp_path: Path, receipt: str, reason: str
 ) -> None:
     path = tmp_path / "receipt.json"
