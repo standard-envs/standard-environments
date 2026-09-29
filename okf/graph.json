@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T21:25:56.442437+00:00",
+    "extracted_at": "2026-09-29T21:46:32.802699+00:00",
     "root_path": ".",
-    "node_count": 435,
-    "edge_count": 1041,
-    "density": 0.005514,
+    "node_count": 436,
+    "edge_count": 1042,
+    "density": 0.005494,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T21:25:00Z",
+      "timestamp": "2026-09-29T21:46:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4aa76399366ba111bf927a8dd9abf5f0131da55bedacce535fc6fa633c1487b2",
-        "word_count": 2522,
+        "sha256": "c9add66d1e5d0ad61ce31c7ed820315e4b48bb634431b24a5a7dae4944fb8510",
+        "word_count": 2589,
         "verified_count": 1
       }
     },
@@ -7991,6 +7991,25 @@
         ".github"
       ],
       "description": "Referenced target: .github/workflows/deploy-landing.yml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/prod_logs.py",
+      "label": "Prod Logs",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/prod_logs.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/prod_logs.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -19926,6 +19945,18 @@
     },
     {
       "source": "okf/runbooks/main-vm.md",
+      "target": "scripts/prod_logs.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/prod_logs.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
       "target": "images/control-plane/Dockerfile",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -20198,7 +20229,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 95,
+        "line_number": 96,
         "raw_target": "temporal-server.md"
       }
     },
@@ -20212,7 +20243,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 205,
+        "line_number": 206,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -20226,7 +20257,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 274,
+        "line_number": 275,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
