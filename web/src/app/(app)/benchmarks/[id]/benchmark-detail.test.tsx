@@ -1974,7 +1974,7 @@ describe("BenchmarkDetail for a visitor", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "mercor", "apex-agents"),
     );
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({
       total: 0, limit: 20, offset: 0, taskCount: 480,
       incompleteRoundTotal: 0, incompleteRoundOffset: 0,
       nearestIncompleteRound: null, items: [],

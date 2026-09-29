@@ -248,8 +248,14 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   if (page) {
     const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
     const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
+    const progress = page.nearestIncompleteRound;
+    const maxMissingOffset = progress && progress.missingTaskTotal > 0
+      ? Math.floor((progress.missingTaskTotal - 1) / progress.missingTaskLimit)
+        * progress.missingTaskLimit
+      : 0;
     if (offsetChanged) setIncompleteOffset(page.incompleteRoundOffset);
     if (offsetChanged || roundChanged) setMissingOffset(0);
+    else if (missingOffset > maxMissingOffset) setMissingOffset(maxMissingOffset);
     if (returnedRoundKey !== incompleteRoundKey) setIncompleteRoundKey(returnedRoundKey);
   }
   if (leaderboard.isPending) {

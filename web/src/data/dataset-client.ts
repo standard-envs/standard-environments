@@ -708,9 +708,8 @@ export async function fetchAllDatasetLeaderboard(
     return { ...first, items };
   };
 
-  // Offset pages are separate reads, so a completing/regraded round can move
-  // between requests. Accept a multi-page result only after two consecutive
-  // reads observe the same ordered public rows; otherwise restart the aggregation.
+  // Offset pages can move; accept only two consecutive matching full reads,
+  // and restart the aggregation when their ordered public rows differ.
   let previous: DatasetLeaderboardPage | undefined;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     let current: DatasetLeaderboardPage | undefined;
