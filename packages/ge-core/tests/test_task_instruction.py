@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.harbor.task_instruction import resolve_instruction_path
+from ge_core.harbor.task_instruction import (
+    has_required_instruction,
+    resolve_instruction_path,
+)
 from ge_core.taxonomy_evidence import (
     TaxonomyEvidenceError,
     taxonomy_evidence_from_bundle,
@@ -13,7 +16,8 @@ from ge_core.taxonomy_evidence import (
 
 def _task(root: Path, *, root_text: str | None, steps: dict[str, str]) -> Path:
     root.mkdir(parents=True)
-    (root / "task.toml").write_text('[task]\nname = "o/t"\n')
+    declared = "".join(f'[[steps]]\nname = "{name}"\n' for name in steps)
+    (root / "task.toml").write_text('[task]\nname = "o/t"\n' + declared)
     if root_text is not None:
         (root / "instruction.md").write_text(root_text)
     for name, text in steps.items():
@@ -49,3 +53,36 @@ def test_a_task_with_no_instruction_resolves_nothing(tmp_path: Path) -> None:
     assert resolve_instruction_path(task) is None
     with pytest.raises(TaxonomyEvidenceError):
         _evidence(task)
+
+
+def test_undeclared_step_files_are_not_a_tasks_instruction(tmp_path: Path) -> None:
+    task = _task(tmp_path / "t", root_text=None, steps={})
+    (task / "steps" / "old").mkdir(parents=True)
+    (task / "steps" / "old" / "instruction.md").write_text("stray")
+
+    assert resolve_instruction_path(task) is None
+    assert not has_required_instruction(task)
+
+
+def test_a_root_file_does_not_stand_in_for_a_missing_declared_step(
+    tmp_path: Path,
+) -> None:
+    task = _task(tmp_path / "t", root_text="leftover", steps={"a": "one", "b": "two"})
+    assert has_required_instruction(task)
+
+    (task / "steps" / "b" / "instruction.md").unlink()
+
+    assert not has_required_instruction(task)
+
+
+def test_a_symlinked_step_directory_is_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "instruction.md").write_text("secret")
+    task = _task(tmp_path / "t", root_text=None, steps={})
+    (task / "task.toml").write_text('[[steps]]\nname = "a"\n')
+    (task / "steps").mkdir()
+    (task / "steps" / "a").symlink_to(outside, target_is_directory=True)
+
+    assert resolve_instruction_path(task) is None
+    assert not has_required_instruction(task)

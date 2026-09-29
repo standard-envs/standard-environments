@@ -65,7 +65,7 @@ The root descriptor for the task. It specifies CPU and memory allocations, agent
 
 ### 2. `instruction.md`
 Contains the precise problem prompt presented to the agent. It may include scenario context, file locations, expected output formats, and constraints.
-A multi-step task has no root file; each `[[steps]]` entry in `task.toml` needs `steps/<name>/instruction.md` (bundle parsing and `ge validate` require them), the first sorted step stands in as the task's instruction, and the canary check reads the root file and every step file.
+A multi-step task has no root file; each `[[steps]]` entry in `task.toml` needs `steps/<name>/instruction.md` (bundle parsing and `ge validate` require them), the first sorted step stands in as the task's instruction, and the canary check reads the instructions Harbor runs (every declared step, else the root file; a step directory `task.toml` does not declare is ignored, and a symlinked `steps/` or step directory is never followed).
 
 ### 3. `environment/`
 Defines the world container where the agent operates. For two-VM setups, this container runs on Phase 1 (Agent VM) with agent tools and MCP servers.

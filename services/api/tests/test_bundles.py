@@ -347,6 +347,15 @@ def test_parse_bundle_rejects_a_declared_step_without_an_instruction(
     assert parse_bundle(root).schema_valid is False
 
 
+def test_parse_bundle_rejects_a_root_file_standing_in_for_a_declared_step(
+    tmp_path: Path,
+) -> None:
+    root = write_bundle(tmp_path / "leftover-root")
+    _declare_steps(root, "1")
+
+    assert parse_bundle(root).schema_valid is False
+
+
 def test_parse_bundle_rejects_step_files_that_task_toml_does_not_declare(
     tmp_path: Path,
 ) -> None:

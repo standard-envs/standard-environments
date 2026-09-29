@@ -2316,13 +2316,17 @@ def _make_multistep(
     receipt: dict[str, object],
     *,
     first_step_text: str | None = None,
+    declare: bool = True,
 ) -> DatasetPipelineDefinition:
     """Drop the root instruction.md; steps b/a prove 'first' is the sorted first."""
     task_root = catalog_root / "enterpriseops" / "tasks" / "incident-1"
     first = str(_harbor_task()["instruction"])
     (task_root / "instruction.md").unlink()
+    task_toml = _task_toml() + (
+        b'\n[[steps]]\nname = "a"\n\n[[steps]]\nname = "b"\n' if declare else b""
+    )
     files = {
-        "task.toml": _task_toml(),
+        "task.toml": task_toml,
         "tests/test.sh": b"#!/bin/sh\nexit 0\n",
         "steps/b/instruction.md": b"second step",
         "steps/a/instruction.md": (first_step_text or first).encode("utf-8"),
@@ -2331,6 +2335,7 @@ def _make_multistep(
         (task_root / path).mkdir(parents=True)
     for path in ("steps/b/instruction.md", "steps/a/instruction.md"):
         (task_root / path).write_bytes(files[path])
+    (task_root / "task.toml").write_bytes(task_toml)
     row = _conversion_index_row()
     row["task_tree_digest"] = _task_tree_digest(files)
     return _rewrite_conversion_index(catalog_root, definition, receipt, [row])
@@ -2354,6 +2359,20 @@ def test_full_validation_rejects_multistep_first_step_digest_mismatch(
     definition = _make_multistep(
         tmp_path, definition, receipt, first_step_text="Different first step"
     )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "instruction digest" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_rejects_step_files_task_toml_does_not_declare(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _make_multistep(tmp_path, definition, receipt, declare=False)
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 

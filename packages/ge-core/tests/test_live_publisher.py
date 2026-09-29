@@ -1659,6 +1659,7 @@ def test_a_multi_step_task_opens_on_its_first_step_instruction(
     trial, transcript = _raw_trial(tmp_path, agent="claude-code")
     task = _with_task(trial, "unused")
     (task / "instruction.md").unlink()
+    (task / "task.toml").write_text('[[steps]]\nname = "a"\n\n[[steps]]\nname = "b"\n')
     for name, text in (("b", "second step"), ("a", "first step")):
         (task / "steps" / name).mkdir(parents=True)
         (task / "steps" / name / "instruction.md").write_text(text)

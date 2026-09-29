@@ -37,6 +37,7 @@ from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     STEPS_DIR,
+    declared_step_names,
     ordered_step_names,
 )
 from ge_core.models.common import Digest
@@ -857,12 +858,16 @@ def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
 
 
 def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | None:
-    """Root instruction.md, else the first sorted step's (multi-step tasks)."""
+    """Root instruction.md, else the first sorted declared step's (multi-step)."""
     root_instruction = _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
     if root_instruction is not None:
         return root_instruction
-    listing = _directory_names(root_fd, task_root / STEPS_DIR)
-    for step in ordered_step_names(listing[0] if listing else ()):
+    task_toml = _read_regular(root_fd, task_root / "task.toml")
+    try:
+        declared = declared_step_names(tomllib.loads((task_toml or b"").decode()))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        declared = []
+    for step in ordered_step_names(declared):
         step_instruction = _read_regular(
             root_fd, task_root / STEPS_DIR / step / ROOT_INSTRUCTION
         )

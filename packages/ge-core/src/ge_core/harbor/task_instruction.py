@@ -1,7 +1,8 @@
-"""Where a Harbor task keeps its instruction: the root file, or per step."""
+"""Where a Harbor task keeps its instruction: the root file, or per declared step."""
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -19,37 +20,67 @@ def ordered_step_names(names: Iterable[str]) -> list[str]:
     return sorted(names)
 
 
-def step_instruction_paths(task_dir: Path) -> list[Path]:
-    """Every `steps/<name>/instruction.md` that is a file, first step first."""
-    steps = task_dir / STEPS_DIR
-    if not steps.is_dir():
+def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
+    """Names of the `[[steps]]` a task.toml declares; empty for a single-step task."""
+    steps = task_toml.get(STEPS_DIR)
+    if not isinstance(steps, list):
         return []
-    names = ordered_step_names(child.name for child in steps.iterdir())
-    paths = (steps / name / ROOT_INSTRUCTION for name in names)
-    return [path for path in paths if path.is_file()]
+    return [
+        s["name"]
+        for s in steps
+        if isinstance(s, Mapping) and isinstance(s.get("name"), str)
+    ]
+
+
+def read_task_toml(task_dir: Path) -> dict[str, Any]:
+    """The parsed task.toml, or {} when it is absent or unreadable."""
+    try:
+        return tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _step_instruction(task_dir: Path, name: str) -> Path | None:
+    """The step's instruction file, never through a symlinked steps/ or step dir."""
+    steps = task_dir / STEPS_DIR
+    step = steps / name
+    if steps.is_symlink() or step.is_symlink():
+        return None
+    path = step / ROOT_INSTRUCTION
+    return path if path.is_file() else None
+
+
+def declared_instruction_paths(
+    task_dir: Path, task_toml: Mapping[str, Any] | None = None
+) -> list[Path | None]:
+    """What Harbor reads: every declared step's instruction, else the root file.
+
+    A missing file is None so callers can tell which instruction is absent.
+    """
+    toml = read_task_toml(task_dir) if task_toml is None else task_toml
+    names = declared_step_names(toml)
+    if names:
+        return [_step_instruction(task_dir, name) for name in names]
+    root = task_dir / ROOT_INSTRUCTION
+    return [root if root.is_file() else None]
+
+
+def has_required_instruction(
+    task_dir: Path, task_toml: Mapping[str, Any] | None = None
+) -> bool:
+    return all(
+        path is not None for path in declared_instruction_paths(task_dir, task_toml)
+    )
 
 
 def resolve_instruction_path(task_dir: Path) -> Path | None:
-    """The root `instruction.md`, else the first step's; None when neither exists."""
+    """The root `instruction.md`, else the first declared step's, else None."""
     root = task_dir / ROOT_INSTRUCTION
     if root.is_file():
         return root
-    steps = step_instruction_paths(task_dir)
-    return steps[0] if steps else None
-
-
-def has_required_instruction(task_dir: Path, task_toml: Mapping[str, Any]) -> bool:
-    """Harbor's rule: a root file, or an instruction for every declared `[[steps]]`."""
-    if (task_dir / ROOT_INSTRUCTION).is_file():
-        return True
-    steps = task_toml.get(STEPS_DIR)
-    names = (
-        [s.get("name") for s in steps if isinstance(s, Mapping)]
-        if isinstance(steps, list)
-        else []
-    )
-    return bool(names) and all(
-        isinstance(name, str)
-        and (task_dir / STEPS_DIR / name / ROOT_INSTRUCTION).is_file()
-        for name in names
-    )
+    names = ordered_step_names(declared_step_names(read_task_toml(task_dir)))
+    for name in names:
+        path = _step_instruction(task_dir, name)
+        if path is not None:
+            return path
+    return None

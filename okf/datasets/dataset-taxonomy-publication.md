@@ -85,7 +85,7 @@ required primary assignments for domain and capability.
 New dataset publications classify a shared, bounded task record after curation
 and before publication. The record is the exact model-visible input and its
 canonical JSON bytes define the evidence digest. The instruction text is the root
-`instruction.md`, or for a multi-step task the first sorted `steps/*/instruction.md`.
+`instruction.md`, or for a multi-step task the first sorted declared step's `steps/<name>/instruction.md`.
 Evidence extraction tolerates
 non-UTF-8 prose by using a deterministic replacement character, and
 classification memory is bounded by the concurrency window. OpenRouter's Jev

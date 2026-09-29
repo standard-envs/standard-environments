@@ -252,3 +252,12 @@ def test_canary_missing_without_any_instruction_is_caught(task_dir):
 
     assert not finding.ok
     assert "instruction.md missing" in finding.detail
+
+
+def test_structure_rejects_a_root_instruction_standing_in_for_a_declared_step(
+    task_dir,
+):
+    toml = task_dir / "task.toml"
+    toml.write_text(toml.read_text() + '\n[[steps]]\nname = "turn1"\n')
+
+    assert not _by_name(_profile.check_structure(task_dir), "file instruction.md").ok
