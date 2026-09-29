@@ -14,7 +14,6 @@ from ge_api.db.tables import (
     CLI_TASK_RUN,
     CanonicalDatasetTask,
     CliJobImport,
-    Job,
     JobSubmission,
     Task,
     Trial,
@@ -367,6 +366,7 @@ async def dataset_leaderboard(
         .where(
             authoritative_trial(Trial),
             ~superseded_by_successful_retry,
+            completed_graded_run(),
             public_task_trial_clause(),
             JobSubmission.kind == HARBOR_RUN_KIND,
             Trial.evaluation_config.is_not(None),
@@ -397,7 +397,6 @@ async def dataset_leaderboard(
         .select_from(numbered)
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(Job, Job.job_id == Trial.job_id)
         .join(
             attempt_counts,
             attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
@@ -409,9 +408,6 @@ async def dataset_leaderboard(
                 TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
                 TrialReward.status == RewardStatus.SCORED,
             ),
-        )
-        .where(
-            completed_graded_run(),
         )
         .cte("eligible_community_trials")
     )
