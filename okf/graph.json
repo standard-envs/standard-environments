@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T16:44:46.292381+00:00",
+    "extracted_at": "2026-09-29T19:40:39.748379+00:00",
     "root_path": ".",
     "node_count": 434,
-    "edge_count": 1039,
-    "density": 0.005529,
+    "edge_count": 1040,
+    "density": 0.005534,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -377,17 +377,17 @@
       ],
       "description": "Maintained provenance and implementation-status index for benchmark-native agent policies.",
       "resource": null,
-      "timestamp": "2026-09-10T00:00:00Z",
+      "timestamp": "2026-09-29T19:13:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "d5feac6a7b661a7920878a112f34d59233ece697454f58dd3785fa1e34c44b3d",
-        "word_count": 309,
+        "sha256": "31b7b7d1f03e83ab9e1d325bed4efe4214684db100c3ed403c8e60146081bb44",
+        "word_count": 342,
         "verified_count": 0,
         "generated": {
           "by": "process:harbor-direct-catalog-reconstruction",
-          "at": "2026-09-10T00:00:00Z",
+          "at": "2026-09-29T19:13:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -408,17 +408,17 @@
       ],
       "description": "Real operator-run results, test reduction, and remaining GUI acceptance.",
       "resource": null,
-      "timestamp": "2026-09-15T23:06:25Z",
+      "timestamp": "2026-09-29T19:13:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "90e703d4ad46f2f1de4bb8e89f37683ceb7a3c4f3095c6c3dafc6dac9c0163a2",
-        "word_count": 877,
+        "sha256": "ea3ea7457f910401aa682ea58f1829774dbbec16f18dd232bfd6d1d3474fd4f5",
+        "word_count": 925,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
-          "at": "2026-09-15T23:06:25Z",
+          "at": "2026-09-29T19:13:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -611,8 +611,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6229f496a257d646ac4e14822a6a42ba84ba62f58569bfeb7609bbf6edb38e91",
-        "word_count": 8822,
+        "sha256": "b9056ba9df283a7a3fcb9b154f1a47697f28d6f7a0f81bd5818c834a3da0dced",
+        "word_count": 8857,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -1063,8 +1063,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cbcd8c80ded422003e5b3f9dfa9e528d3d2c176c915113212739db1b730b63ef",
-        "word_count": 2608,
+        "sha256": "10511f90072edc1786e75b389375932a7e3b1d21e0716cdc2a56a44b82546f4b",
+        "word_count": 2704,
         "verified_count": 1
       }
     },
@@ -1091,8 +1091,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6ceae1b957d7097bad1e8864ad6bb2c769acd605a377b3f1d6353af9b5758d04",
-        "word_count": 497,
+        "sha256": "5664ff014a2cd9466a7b9c27ff92ad8f8e84cfd16111576640b2051595cbee5f",
+        "word_count": 578,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T14:40:00Z",
+      "timestamp": "2026-09-29T19:05:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90814fdbc4d2807059fc9aa45d55c1c4a9a3ca7453857a56483702a942d701ee",
-        "word_count": 2441,
+        "sha256": "989d2e8247c94f38cd4eb49ec395f798cd9e1004f8b224be8dbe7f39d9703968",
+        "word_count": 2485,
         "verified_count": 1
       }
     },
@@ -11989,7 +11989,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor harness matrix",
-        "line_number": 82,
+        "line_number": 85,
         "raw_target": "../architectures/harbor-harness-matrix.md"
       }
     },
@@ -12003,7 +12003,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent-roster contract",
-        "line_number": 82,
+        "line_number": 85,
         "raw_target": "../schemas/agent-roster.md"
       }
     },
@@ -17076,6 +17076,18 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/settings.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/settings.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -17168,7 +17180,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 187,
+        "line_number": 199,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -17182,7 +17194,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 349,
+        "line_number": 361,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }
@@ -20169,7 +20181,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 194,
+        "line_number": 199,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -20183,7 +20195,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 263,
+        "line_number": 268,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
