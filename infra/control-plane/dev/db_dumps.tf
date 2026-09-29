@@ -149,9 +149,8 @@ resource "google_cloud_scheduler_job" "db_dump" {
   depends_on = [google_cloud_run_v2_job_iam_member.db_dump_schedule_runs]
 }
 
-# One alert when a night fails, one when no night has succeeded for 26 hours (which also
-# covers a scheduler that never fires): 2 hours without a success, held for 24, so a new
-# job's never-seen series also gets the full day before it counts as stale.
+# Alerts on a failed night, and on 26 hours without a success (2 hours absent, held 24), which
+# covers a scheduler that never fires and gives a new job's empty series a full day.
 resource "google_monitoring_alert_policy" "db_dump" {
   for_each = {
     for kind, query in {
