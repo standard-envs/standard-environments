@@ -20,6 +20,8 @@ fi
 # A worktree made by hand may lack .env; one written there is kept.
 [[ -e "${worktree}/.env" || -L "${worktree}/.env" ]] || ln -s "${checkout}/.env" "${worktree}/.env"
 (cd "${worktree}" && uv sync --frozen --quiet)
+# The Actions runner is a system service with no login session; lingering keeps the bus here.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 unit=ge-dataset-orchestrator
 systemctl --user restart "${unit}"
 # restart returns once the Type=simple process spawns; a startup crash shows only as

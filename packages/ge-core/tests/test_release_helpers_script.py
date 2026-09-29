@@ -201,6 +201,7 @@ echo "$(basename "$0") $* @ $PWD" >>"$FAKE_LOG"
 # restart while FAKE_CRASHLOOP is set, as systemd's Restart=on-failure would.
 FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 echo "systemctl $* @ $PWD" >>"$FAKE_LOG"
+echo "${XDG_RUNTIME_DIR:-unset}" >>"$FAKE_LOG.xdg"
 case " $* " in
   *" show "*)
     count=0
@@ -350,6 +351,27 @@ def test_newest_sha_is_the_latest_release_attempts_even_when_it_failed(
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == FAILED
+
+
+def test_a_runner_without_a_session_still_reaches_the_user_bus(
+    beast: dict[str, object],
+) -> None:
+    """The Actions runner is a system service: no XDG_RUNTIME_DIR, so `systemctl --user`
+    finds no bus unless release.sh points it at the lingering user's runtime dir."""
+    env = dict(beast["env"])  # type: ignore[call-overload]
+    env.pop("XDG_RUNTIME_DIR", None)
+    env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+    commits = beast["commits"]
+    done = subprocess.run(
+        ["bash", str(BEAST_RELEASE), commits[-1]],  # type: ignore[index]
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    seen = set(Path(f"{env['FAKE_LOG']}.xdg").read_text().split())
+    assert seen == {f"/run/user/{os.getuid()}"}
 
 
 def test_a_worktree_made_by_hand_gets_the_env_link(beast: dict[str, object]) -> None:
