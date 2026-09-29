@@ -76,7 +76,6 @@ async def test_a_fork_is_a_new_identity_pointing_at_its_parent(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
 
@@ -126,7 +125,6 @@ async def test_a_fork_of_a_public_task_is_private(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
 
@@ -154,7 +152,6 @@ async def test_a_fork_inherits_provenance_rather_than_defaulting(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
 
@@ -183,7 +180,6 @@ async def test_fork_of_accepted_benchmark_task_lands_draft(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
 
@@ -216,7 +212,6 @@ async def test_a_fork_gets_its_own_ungated_gate_row(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
 
@@ -243,7 +238,6 @@ async def test_forking_the_fork_chains_lineage(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
     second = await fork_task(
@@ -251,7 +245,6 @@ async def test_forking_the_fork_chains_lineage(
         bundle_storage,
         CONTRIBUTOR,
         first.task,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork-2",
     )
 
@@ -279,7 +272,6 @@ async def test_a_fork_cannot_reuse_the_parents_name(
             bundle_storage,
             CONTRIBUTOR,
             parent,
-            bundle_root=tmp_path / "bundles",
             name=parent.name,
         )
 
@@ -305,7 +297,6 @@ async def test_a_task_with_no_bytes_cannot_be_forked(
             bundle_storage,
             CONTRIBUTOR,
             parent,
-            bundle_root=tmp_path / "bundles",
             name="widget-fork",
         )
 
@@ -425,7 +416,6 @@ async def test_a_fork_identity_is_validated_on_both_halves(
             bundle_storage,
             CONTRIBUTOR,
             parent,
-            bundle_root=tmp_path / "bundles",
             name=name,
             org=org,
         )
@@ -463,7 +453,6 @@ async def test_a_fork_never_supersedes_a_task_that_already_holds_the_name(
             bundle_storage,
             CONTRIBUTOR,
             parent,
-            bundle_root=tmp_path / "bundles",
             name=incumbent.name,
             org=incumbent.org,
         )
@@ -533,7 +522,6 @@ async def test_forking_the_same_task_twice_is_refused_not_silently_reused(
         bundle_storage,
         CONTRIBUTOR,
         parent,
-        bundle_root=tmp_path / "bundles",
         name="widget-fork",
     )
     # Free the name so the occupied-name guard is not what refuses the retry --
@@ -550,6 +538,5 @@ async def test_forking_the_same_task_twice_is_refused_not_silently_reused(
             bundle_storage,
             CONTRIBUTOR,
             parent,
-            bundle_root=tmp_path / "bundles",
             name="widget-fork",
         )

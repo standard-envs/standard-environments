@@ -310,7 +310,7 @@ async def test_inventory_reads_every_stored_bundle_not_a_sample(
                     1,
                 )
             )
-        await ingest_bundle(session, bundle_storage, contributor, root)
+        await ingest_bundle(session, bundle_storage, contributor, root, layered=True)
     await session.flush()
     beats: list[str] = []
     refs = await di.dataset_image_references(
@@ -696,7 +696,7 @@ async def test_inventory_answers_from_the_task_index_without_opening_bundles(
                 1,
             )
         )
-        await ingest_bundle(session, bundle_storage, contributor, root)
+        await ingest_bundle(session, bundle_storage, contributor, root, layered=True)
     await session.flush()
     shutil.rmtree(tmp_path / "blobs")  # any bundle read would now fail
 

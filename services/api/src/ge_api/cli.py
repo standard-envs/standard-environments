@@ -73,6 +73,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import SandboxSelection
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+from ge_api.services.bundle_restore import restore_layered_bundles
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_evidence_policy import EvidencePolicy
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
@@ -554,6 +555,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="Concurrent metadata reads (default: 8).",
+    )
+
+    restore_layered = sub.add_parser(
+        "restore-layered",
+        help="Re-store legacy tarball task bundles as layer manifests.",
+    )
+    restore_layered.add_argument(
+        "--archive-digest",
+        action="append",
+        default=[],
+        help="Only this archive digest (repeatable); default scans every task.",
+    )
+    restore_layered.add_argument(
+        "--dry-run", action="store_true", help="List tarballs without changing rows."
     )
 
     outcome_backfill = sub.add_parser(
@@ -3489,7 +3504,6 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
         report = await backfill_task_runtime(
             session,
             build_object_storage(settings),
-            settings.bundle_root,
             limit=args.limit,
             dataset_id=args.dataset_id,
             concurrency=args.concurrency,
@@ -3501,6 +3515,23 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
         print(f"  failed: {failure}")
     if report.last_task_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_task_id}")
+    return 1 if report.failures else 0
+
+
+async def _run_restore_layered(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    async with session_scope() as session:
+        report = await restore_layered_bundles(
+            session,
+            build_object_storage(settings),
+            archive_digests=args.archive_digest,
+            dry_run=args.dry_run,
+        )
+    print(f"tarball bundles: {len(report.tarballs)}")
+    for old, new in report.restored.items():
+        print(f"  restored {old} -> {new}")
+    for failure in report.failures:
+        print(f"  failed: {failure}")
     return 1 if report.failures else 0
 
 
@@ -4058,7 +4089,6 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 settings=settings,
                 storage=build_object_storage(settings),
                 task=task,
-                bundle_root=settings.bundle_root,
                 session=session,
             )
             harness_versions = await freeze_launch_versions(
@@ -4151,7 +4181,6 @@ async def _run_fork(args: argparse.Namespace) -> int:
                 build_object_storage(settings),
                 principal,
                 parent,
-                bundle_root=settings.bundle_root,
                 name=args.name,
                 org=args.org,
             )
@@ -4615,6 +4644,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_cost_backfill(args)
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
+        if args.command == "restore-layered":
+            return await _run_restore_layered(args)
         if args.command == "attempt-outcome-backfill":
             return await _run_attempt_outcome_backfill(args)
         if args.command == "evaluation-config-backfill":

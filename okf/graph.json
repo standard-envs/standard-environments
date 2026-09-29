@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T21:46:32.802699+00:00",
+    "extracted_at": "2026-09-29T22:56:51.136396+00:00",
     "root_path": ".",
     "node_count": 436,
     "edge_count": 1042,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "54f1cc0ca25fea2117a92cfd3e59876f2a6099680cafa281893f83fc9aa705ec",
+        "sha256": "d0886d974b3c756d8b297904a893061db637b6a705359537222caf2e02ef5222",
         "word_count": 1184,
         "verified_count": 1
       }
@@ -521,13 +521,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-29T00:55:13Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3406ba23deb9b1a3c8a2d601225e67cb853a8d96b10edc0614d30aef26c7525e",
-        "word_count": 3090,
+        "sha256": "fcbdeec3773f1481627f6ec635c7bfd2df895e5631bdba8b37e48ca841a2fca1",
+        "word_count": 3116,
         "verified_count": 1
       }
     },
@@ -549,13 +549,13 @@
       ],
       "description": "Repository-wide Content-Addressed Storage (CAS) design using SHA-256 digests across Git, GCS, Postgres, and OCI registries.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcs_storage.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-29T22:56:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9af636cb27eee72e6707ed821d0ed1371bf69a77b6373a88129a9788166adf21",
-        "word_count": 712,
+        "sha256": "834e06c4a69477f2bb5d5e0f619697ad89424ad3fd8f7d8554ab63c486fd78e1",
+        "word_count": 876,
         "verified_count": 1
       }
     },
@@ -611,8 +611,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8e50e2657de6636da4db16742c80e54b5b64c1ecaa53762dbc8a1a4df5302c18",
-        "word_count": 8870,
+        "sha256": "d3fe3bf23cfdc1777df1fc2e7c4ce59cf878eb0d16285aea5056212a4bf7c111",
+        "word_count": 8951,
         "verified_count": 1,
         "generated": {
           "by": "claude/benchmark-imports-accepted",
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-29T13:22:28Z",
+      "timestamp": "2026-09-29T22:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1499f051eeb96be65a70bcdbaa32468cf94183bd69d0fafbfb526a58f34ed0d1",
-        "word_count": 8847,
+        "sha256": "796326875d9f771a2b74320d499b674081cf55f6378c050ecf5f4e9853baaa97",
+        "word_count": 9090,
         "verified_count": 1
       }
     },
@@ -948,13 +948,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c44e58b3b2024a91b62037fa7f248a409ede8e0121247e5b3cbbb1af87d7aadf",
-        "word_count": 3878,
+        "sha256": "2a59e0662c68be0cf79b0002e6b4d42c7c81ad279dd803cfeddb37ed0d16b63c",
+        "word_count": 3962,
         "verified_count": 1
       }
     },
@@ -1058,13 +1058,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-29T12:47:21Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "466cbd643f48b4a5ec3d8705fd375090cdb31657bd1b82d2c7b241ea079b1033",
-        "word_count": 2773,
+        "sha256": "48b83c3cad2d2472c8caf506632671c1380f58df77c3787e4b9fab4e6f4fb401",
+        "word_count": 2803,
         "verified_count": 1
       }
     },
@@ -1640,13 +1640,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-29T00:55:13Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6f29cd4cf2457dcc44b7afad6519a57a971cc3d7d0148be00deddf5bda199aa2",
-        "word_count": 2438,
+        "sha256": "01da02934c99a655eefc27f47b57725ae6c836d19d31d6ca2ddd120bffee43e2",
+        "word_count": 2508,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T21:46:00Z",
+      "timestamp": "2026-09-29T22:02:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9add66d1e5d0ad61ce31c7ed820315e4b48bb634431b24a5a7dae4944fb8510",
-        "word_count": 2589,
+        "sha256": "77e1e1976144e85887298f84546a0cf246de1312eb67ff0d361f59ed26842c62",
+        "word_count": 2653,
         "verified_count": 1
       }
     },
@@ -1833,13 +1833,13 @@
       ],
       "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-28T21:11:47Z",
+      "timestamp": "2026-09-29T22:56:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4f779e8e6af60e92ed6699e1cdc02bef7ceb0bd8cf9227871146e2e8239c1acb",
-        "word_count": 4640,
+        "sha256": "a8f6f25ecc07d2f76f7db723c2b49a57e727a000379af327a54dd14e3d8fee57",
+        "word_count": 4795,
         "verified_count": 1
       }
     },
@@ -12957,7 +12957,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 339,
+        "line_number": 345,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -15201,7 +15201,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 525,
+        "line_number": 550,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -15216,7 +15216,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 526,
+        "line_number": 551,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -15231,7 +15231,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 527,
+        "line_number": 552,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15245,7 +15245,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 527,
+        "line_number": 552,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15259,7 +15259,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 550,
+        "line_number": 575,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15273,7 +15273,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 649,
+        "line_number": 674,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15287,7 +15287,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 850,
+        "line_number": 875,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -16503,7 +16503,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 249,
+        "line_number": 260,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -16517,7 +16517,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 256,
+        "line_number": 267,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -16531,7 +16531,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 288,
+        "line_number": 299,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -17232,7 +17232,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 368,
+        "line_number": 375,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }
@@ -19861,7 +19861,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 214,
+        "line_number": 223,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -19875,7 +19875,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 238,
+        "line_number": 247,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -20958,7 +20958,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 214,
+        "line_number": 229,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -20972,7 +20972,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 402,
+        "line_number": 417,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -20986,7 +20986,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 465,
+        "line_number": 480,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

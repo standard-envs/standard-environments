@@ -23,7 +23,6 @@ async def test_source_admission_requires_configured_trusted_egress(
         settings=settings,
         storage=bundle_storage,
         session=session,
-        bundle_root=tmp_path / "materialized",
     )
     with pytest.raises(JobSubmissionRefused, match="configured trusted egress"):
         if group:
@@ -69,7 +68,6 @@ async def test_build_network_policy_fails_closed_at_every_admission_route(
         settings=configured() if provider == "awsbatch" else source_settings(),
         storage=bundle_storage,
         session=session,
-        bundle_root=tmp_path / "materialized",
     )
     with pytest.raises(JobSubmissionRefused, match="build_network"):
         if group:

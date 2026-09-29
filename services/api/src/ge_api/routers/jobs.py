@@ -282,7 +282,6 @@ async def create_job(
                 settings=services.settings,
                 storage=services.storage,
                 task=subject,
-                bundle_root=services.settings.bundle_root,
                 session=session,
                 image_publisher=image_publisher if principal.is_admin else None,
                 image_liveness=image_liveness,
