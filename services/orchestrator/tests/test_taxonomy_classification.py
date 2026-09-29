@@ -14,7 +14,10 @@ from temporalio.exceptions import ApplicationError
 
 import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
-from ge_core.adapters.openrouter_taxonomy import TAXONOMY_REQUEST_ATTEMPTS
+from ge_core.adapters.openrouter_taxonomy import (
+    TAXONOMY_REQUEST_ATTEMPTS,
+    InFlightLimiter,
+)
 from ge_core.task_taxonomy import (
     TAXONOMY_CONFIDENCE_BAR,
     AxisDecision,
@@ -1598,3 +1601,90 @@ async def test_a_run_over_fewer_tasks_keeps_the_rows_another_run_paid_for(
     await activities.classify(second)
 
     assert len(list((tmp_path / "taxonomy-cache").rglob(".cache-*.json"))) == 2
+
+
+class InFlightWaveClassifier:
+    """Rate-limits any call that overlaps another, and reports spent credit alone."""
+
+    def __init__(self) -> None:
+        self.active = 0
+
+    async def classify(self, request):
+        others = self.active
+        self.active += 1
+        await asyncio.sleep(0.01)
+        others += self.active - 1
+        self.active -= 1
+        if others:
+            return ClassifierResponse(error=ClassificationError.RATE_LIMIT)
+        return ClassifierResponse(
+            error=ClassificationError.PERMANENT, credits_exhausted=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_wave_of_in_flight_refusals_is_probed_alone_for_exhausted_credit(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            InFlightWaveClassifier(),
+            FakeClassifier(_accepted_response()),
+        )
+
+    assert caught.value.code == "taxonomy_provider_credits_exhausted"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_activities_share_one_in_flight_limiter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limiters: list[object] = []
+
+    def route(client, **kwargs):
+        limiters.append(kwargs["limiter"])
+        return FakeClassifier(_accepted_response())
+
+    monkeypatch.setattr(activities_module, "OpenRouterJevTaxonomyClassifier", route)
+    monkeypatch.setattr(
+        activities_module, "OpenRouterStructuredTaxonomyClassifier", route
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(
+            taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_openrouter_max_in_flight=4,
+            taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
+        )
+    )
+    _write_bundles(tmp_path)
+    for _ in range(2):
+        run = uuid4()
+        _envelope_for(tmp_path, str(run))
+
+    runs = sorted(p.name for p in tmp_path.iterdir() if p.name.count("-") == 4)
+
+    async def context(request):
+        return SimpleNamespace(
+            envelope_root=tmp_path / request.run_id,
+            taxonomy_cache_root=tmp_path / "taxonomy-cache",
+        )
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    for run_id in runs:
+        await activities.classify(
+            DatasetWorkflowInput(
+                run_id=run_id, definition_id=str(uuid4()), taxonomy_task_budget=2
+            )
+        )
+
+    assert len(limiters) == 4
+    assert len({id(limiter) for limiter in limiters}) == 1
+    assert isinstance(limiters[0], InFlightLimiter)

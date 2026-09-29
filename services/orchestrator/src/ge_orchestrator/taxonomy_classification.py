@@ -57,8 +57,9 @@ _Outcome = tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]
 CACHE_DIRNAME = ".taxonomy-cache"
 _OPERATOR_MESSAGES = {
     "taxonomy_provider_credits_exhausted": (
-        "the OpenRouter account has no credit left for classification; add credit "
-        "and re-run the publish, which reuses every task already classified"
+        "OpenRouter refused for lack of credit, or because another user of the key "
+        "holds its in-flight budget; add credit or wait, then re-run the publish, "
+        "which reuses every task already classified"
     ),
 }
 
@@ -246,6 +247,17 @@ async def _classify_batch(
         *(classify_one(digest, evidence) for digest, evidence in rows),
         return_exceptions=True,
     )
+    if len(rows) > 1 and all(
+        isinstance(o, TaxonomyClassificationRetryable)
+        and o.code == "taxonomy_provider_rate_limited"
+        for o in outcomes
+    ):
+        # A wave that all met the in-flight 402 never sees an idle account, so one
+        # task goes alone: only then can the provider's answer mean spent credit.
+        try:
+            outcomes[0] = await classify_one(*rows[0])
+        except (TaxonomyClassificationRefused, TaxonomyClassificationRetryable) as exc:
+            outcomes[0] = exc
     permanent = next(
         (
             outcome

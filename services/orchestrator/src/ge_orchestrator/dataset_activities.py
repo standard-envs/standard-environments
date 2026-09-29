@@ -432,6 +432,7 @@ class DatasetActivities:
             raise ValueError("both taxonomy classifiers must be provided together")
         self._taxonomy_primary = taxonomy_primary
         self._taxonomy_fallback = taxonomy_fallback
+        self._taxonomy_limiter: InFlightLimiter | None = None
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
         try:
@@ -858,9 +859,11 @@ class DatasetActivities:
                         ) from None
                     async with httpx.AsyncClient() as client:
                         secret = key.get_secret_value()
-                        limiter = InFlightLimiter(
-                            self._settings.taxonomy_openrouter_max_in_flight
-                        )
+                        if self._taxonomy_limiter is None:
+                            self._taxonomy_limiter = InFlightLimiter(
+                                self._settings.taxonomy_openrouter_max_in_flight
+                            )
+                        limiter = self._taxonomy_limiter
                         report = await build_report(
                             context.envelope_root,
                             manifest,
