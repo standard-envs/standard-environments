@@ -4,12 +4,14 @@ logs/prod-<service>-<date>.log, beside the files the dev tasks tee to."""
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -105,21 +107,41 @@ class Cursor:
     at: int
     #: Insert ids already written inside the overlap, with their receive times.
     seen: dict[str, int] = field(default_factory=dict)
+    #: Where the first run began; the overlap never reads before it.
+    start: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.start is None:
+            self.start = self.at
 
     @classmethod
     def load(cls, path: Path, floor: int) -> Cursor:
+        """The saved cursor however old it is; `floor` applies only without one."""
         try:
             state = json.loads(path.read_text())
-            saved = cls(int(state["at"]), {k: int(v) for k, v in state["seen"].items()})
+            seen = {k: int(v) for k, v in state["seen"].items()}
+            return cls(int(state["at"]), seen, int(state.get("start", state["at"])))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return cls(floor)
-        return saved if saved.at >= floor else cls(floor)
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.tmp")
-        temporary.write_text(json.dumps({"at": self.at, "seen": self.seen}))
+        state = {"at": self.at, "seen": self.seen, "start": self.start}
+        temporary.write_text(json.dumps(state))
         os.replace(temporary, path)
+
+
+@contextmanager
+def exclusive(state: Path) -> Iterator[None]:
+    """One stream per state file: a second would re-append what the first writes."""
+    state.parent.mkdir(parents=True, exist_ok=True)
+    with state.with_name(f"{state.name}.lock").open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"prod_logs: another stream holds {state.name}") from None
+        yield
 
 
 def poll(
@@ -132,8 +154,11 @@ def poll(
         return True
     # The overlap is re-read whole: it is bounded in time, and a page limit there
     # would count entries already written against the new ones.
-    entries = read_window(
-        run, project, instance, cursor.at - _nanos(OVERLAP), cursor.at, limit=None
+    overlap_from = max(cursor.at - _nanos(OVERLAP), cursor.start or cursor.at)
+    entries = (
+        read_window(run, project, instance, overlap_from, cursor.at, limit=None)
+        if overlap_from < cursor.at
+        else []
     )
     end = until
     while True:
@@ -212,7 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("project", nargs="?")
     parser.add_argument("instance", nargs="?")
     parser.add_argument(
-        "--since", default="10m", help="start at most this far back (30s/10m/2h/1d)"
+        "--since",
+        default="10m",
+        help="a first run starts this far back (30s/10m/2h/1d)",
     )
     parser.add_argument("--interval", type=float, default=5.0)
     parser.add_argument("--once", action="store_true")
@@ -226,22 +253,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.project or not args.instance:
         parser.error("project and instance are required unless --prune")
-    state = LOGS / f".prod-logs-{args.instance}.json"
-    cursor = Cursor.load(state, _since(args.since, time.time_ns()))
-    print(
-        f"streaming {args.instance} into {LOGS}/prod-<service>-<date>.log",
-        file=sys.stderr,
-    )
-    stream(
-        gcloud,
-        args.project,
-        args.instance,
-        cursor,
-        LOGS,
-        state=state,
-        interval=args.interval,
-        passes=1 if args.once else None,
-    )
+    state = LOGS / f".prod-logs-{args.project}-{args.instance}.json"
+    with exclusive(state):
+        cursor = Cursor.load(state, _since(args.since, time.time_ns()))
+        print(
+            f"streaming {args.instance} into {LOGS}/prod-<service>-<date>.log",
+            file=sys.stderr,
+        )
+        stream(
+            gcloud,
+            args.project,
+            args.instance,
+            cursor,
+            LOGS,
+            state=state,
+            interval=args.interval,
+            passes=1 if args.once else None,
+        )
     return 0
 
 

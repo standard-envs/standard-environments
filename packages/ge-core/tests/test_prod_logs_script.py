@@ -3,6 +3,7 @@ the main VM's gcplogs driver writes them (read back from Cloud Logging, 2026-09-
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -287,6 +288,72 @@ def test_a_backlog_drains_before_the_stream_sleeps(
     assert len(_lines(log)) == 6
     # No nap until the backlog was written; then one per caught-up pass.
     assert written_at_each_nap and set(written_at_each_nap) == {6}
+
+
+def test_a_long_outage_resumes_from_the_saved_cursor(tmp_path: Path) -> None:
+    """Codex: a saved cursor older than `--since` was dropped, skipping the gap."""
+    mod = _load()
+    state = tmp_path / ".prod-logs-p-vm.json"
+    mod.Cursor(mod.ns("2026-09-29T19:00:00Z")).save(state)
+    fake = FakeLogging(
+        mod, [_entry("gap", "api", "2026-09-29T19:10:00Z", "2026-09-29T19:10:01Z", "x")]
+    )
+
+    cursor = mod.Cursor.load(state, floor=mod.ns("2026-09-29T19:50:00Z"))
+    mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path)
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:10:00Z x"]
+
+
+def test_a_first_run_reads_nothing_before_its_since_floor(tmp_path: Path) -> None:
+    """Codex: the overlap read two minutes before a first run's floor."""
+    mod = _load()
+    fake = FakeLogging(
+        mod,
+        [
+            _entry("old", "api", "2026-09-29T19:58:59Z", "2026-09-29T19:59:00Z", "old"),
+            _entry("new", "api", "2026-09-29T19:59:30Z", "2026-09-29T19:59:31Z", "new"),
+        ],
+    )
+
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:59:10Z"))
+    mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path)
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:59:30Z new"]
+
+
+def test_each_project_keeps_its_own_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: one instance name in two projects shared a cursor and insert ids."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "gcloud", FakeLogging(mod, []))
+
+    for project in ("one", "two"):
+        assert mod.main([project, "vm", "--once"]) == 0
+
+    assert sorted(p.name for p in tmp_path.glob(".prod-logs-*.json")) == [
+        ".prod-logs-one-vm.json",
+        ".prod-logs-two-vm.json",
+    ]
+
+
+def test_a_second_stream_on_the_same_cursor_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: two streams loaded one cursor and appended the same entries twice."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    fake = FakeLogging(mod, [])
+    monkeypatch.setattr(mod, "gcloud", fake)
+    held = (tmp_path / ".prod-logs-p-vm.json.lock").open("w")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the first stream
+
+    with pytest.raises(SystemExit, match="another stream"):
+        mod.main(["p", "vm", "--once"])
+    assert fake.queries == []
+    held.close()
 
 
 def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
