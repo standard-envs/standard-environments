@@ -44,8 +44,13 @@ def read_task_toml(task_dir: Path) -> dict[str, Any]:
         return {}
 
 
+def _regular(path: Path) -> Path | None:
+    """The path when it is a regular file and not itself a symlink."""
+    return path if path.is_file() and not path.is_symlink() else None
+
+
 def _step_instruction(task_dir: Path, name: str) -> Path | None:
-    """The step's instruction file, never through a symlinked steps/ or step dir."""
+    """The step's instruction file, never through or as a symlink."""
     if not is_step_name(name):
         return None
     steps = task_dir / STEPS_DIR
@@ -53,7 +58,7 @@ def _step_instruction(task_dir: Path, name: str) -> Path | None:
     if steps.is_symlink() or step.is_symlink():
         return None
     path = step / ROOT_INSTRUCTION
-    return path if path.is_file() else None
+    return _regular(path)
 
 
 def declared_instruction_paths(
@@ -68,7 +73,7 @@ def declared_instruction_paths(
     if names:
         return [_step_instruction(task_dir, name) for name in names]
     root = task_dir / ROOT_INSTRUCTION
-    return [root if root.is_file() else None]
+    return [_regular(root)]
 
 
 def has_required_instruction(
@@ -88,4 +93,4 @@ def resolve_instruction_path(task_dir: Path) -> Path | None:
     if names:
         return _step_instruction(task_dir, names[0])
     root = task_dir / ROOT_INSTRUCTION
-    return root if root.is_file() else None
+    return _regular(root)

@@ -126,3 +126,17 @@ def test_a_nameless_declared_step_fails_the_instruction_check(tmp_path: Path) ->
     toml.write_text(toml.read_text() + "\n[[steps]]\ntimeout_sec = 5\n")
 
     assert not has_required_instruction(task)
+
+
+def test_a_symlinked_instruction_file_is_not_followed(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.md"
+    secret.write_text("secret")
+    multi = _task(tmp_path / "m", root_text=None, steps={"a": "x"})
+    (multi / "steps" / "a" / "instruction.md").unlink()
+    (multi / "steps" / "a" / "instruction.md").symlink_to(secret)
+    single = _task(tmp_path / "s", root_text=None, steps={})
+    (single / "instruction.md").symlink_to(secret)
+
+    for task in (multi, single):
+        assert resolve_instruction_path(task) is None
+        assert not has_required_instruction(task)
