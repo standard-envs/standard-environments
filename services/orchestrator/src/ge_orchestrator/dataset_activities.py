@@ -892,10 +892,6 @@ class DatasetActivities:
                     tally.fresh,
                     tally.reused,
                 )
-                await asyncio.to_thread(
-                    cache_dir,
-                    {task.evidence_digest for task in report.tasks},
-                )
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except FileExistsError:

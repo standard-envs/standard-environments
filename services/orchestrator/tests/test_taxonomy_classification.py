@@ -1400,11 +1400,14 @@ def _activity_with_cache(
     )
 
 
-def _envelope_for(tmp_path: Path, run_id: str) -> None:
+def _envelope_for(tmp_path: Path, run_id: str, only_first: bool = False) -> None:
     envelope = tmp_path / run_id
     envelope.mkdir()
     (envelope / "tasks").symlink_to(tmp_path / "tasks")
-    (envelope / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    manifest = _manifest()
+    if only_first:
+        manifest["tasks"] = manifest["tasks"][:1]  # type: ignore[index]
+    (envelope / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
 
 
 @pytest.mark.asyncio
