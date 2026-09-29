@@ -6,7 +6,7 @@ ARG CLOUD_SQL_PROXY_VERSION=2.25.0
 ARG CLOUD_SQL_PROXY_SHA256=091a9a12eddab6c028b6c563a4f2dacd067e8f7689c25a3fb4afce397e1f0c60
 # The PGDG signing key (fingerprint B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8) by hash;
 # the client matches ge-dev-pg's POSTGRES_18_4, since pg_dump must share its major.
-ARG PGDG_KEY_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
+ARG PGDG_ASC_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
 ARG POSTGRESQL_CLIENT_VERSION=18.4-1.pgdg13+1
 ARG GE_SOURCE_COMMIT
 
@@ -15,7 +15,7 @@ RUN set -eux; \
     apt-get install --no-install-recommends -y ca-certificates curl; \
     curl -fsSL --proto '=https' -o /usr/share/keyrings/pgdg.asc \
       https://www.postgresql.org/media/keys/ACCC4CF8.asc; \
-    echo "${PGDG_KEY_SHA256}  /usr/share/keyrings/pgdg.asc" | sha256sum -c -; \
+    echo "${PGDG_ASC_SHA256}  /usr/share/keyrings/pgdg.asc" | sha256sum -c -; \
     echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
       > /etc/apt/sources.list.d/pgdg.list; \
     apt-get update; \
