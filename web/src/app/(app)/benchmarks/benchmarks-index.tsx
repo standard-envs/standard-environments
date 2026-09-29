@@ -239,17 +239,24 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     incompleteOffset,
     missingLimit: missingPageSize,
     missingOffset,
-  });
+  }, true);
+  const page = leaderboard.data;
+  if (page && !page.nearestIncompleteRound) {
+    const nextOffset = Math.max(0, page.incompleteRoundTotal - 1);
+    if (nextOffset !== incompleteOffset) {
+      setIncompleteOffset(nextOffset);
+      setMissingOffset(0);
+    }
+  }
   if (leaderboard.isPending) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
   }
   if (leaderboard.error) {
     return <p role="alert" className="mb-4 py-3 text-err">{leaderboard.error.message}</p>;
   }
-  if (!leaderboard.data) {
+  if (!page) {
     return <p className="mb-4 py-3 text-faint">Leaderboard unavailable.</p>;
   }
-  const page = leaderboard.data;
   const shown = page.items.length;
   return (
     <>
@@ -275,7 +282,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                   .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
                   .join(", ") || "default";
                 return (
-                  <tr key={`${row.configuration.digest}-${row.roundNumber}`} className="border-t border-border-soft" title={row.configuration.digest}>
+                  <tr key={row.rowId} className="border-t border-border-soft" title={row.configuration.digest}>
                     <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
                     <td className="px-2 py-2">
                       {row.configuration.modelProvider}/{row.configuration.modelName}

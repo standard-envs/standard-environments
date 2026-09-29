@@ -1331,6 +1331,49 @@ async def test_leaderboard_failures_do_not_shift_another_submitters_round(
     assert "submitted_by" not in page["items"][0]
 
 
+async def test_leaderboard_rows_have_stable_submitter_scoped_ids(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    for submitted_by, seed in ((READER, "reader"), (STRANGER, "stranger")):
+        for index, task in enumerate(tasks):
+            job = await _run(
+                session,
+                task,
+                status=RunStatus.SUCCEEDED,
+                submitted_by=submitted_by,
+            )
+            await _score(
+                session,
+                job,
+                task,
+                seed=f"{seed}-round-{index}",
+                config_version="1.0.0",
+                finished_at=finished_at,
+            )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    rows = response.json()["items"]
+    assert len(rows) == 2
+    assert {row["round_number"] for row in rows} == {1}
+    assert len({row["row_id"] for row in rows}) == 2
+    assert all("submitted_by" not in row for row in rows)
+
+
 async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(
     client, session, two_publications
 ) -> None:

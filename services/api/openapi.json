@@ -3742,6 +3742,11 @@
             "title": "Round Number",
             "type": "integer"
           },
+          "row_id": {
+            "minLength": 1,
+            "title": "Row Id",
+            "type": "string"
+          },
           "runtime_covered_tasks": {
             "minimum": 0.0,
             "title": "Runtime Covered Tasks",
@@ -3769,6 +3774,7 @@
           }
         },
         "required": [
+          "row_id",
           "configuration",
           "round_number",
           "score",

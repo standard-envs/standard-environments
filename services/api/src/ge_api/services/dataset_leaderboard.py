@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -618,6 +619,12 @@ async def dataset_leaderboard(
         configuration = _public_configuration(row["config"])
         rows.append(
             DatasetLeaderboardRow(
+                row_id=hashlib.sha256(
+                    (
+                        f"{dataset_id}\0{row['config_digest']}\0"
+                        f"{row['round_submitter']}\0{row['round_number']}"
+                    ).encode()
+                ).hexdigest(),
                 configuration=configuration,
                 round_number=row["round_number"],
                 score=float(row["score"]),

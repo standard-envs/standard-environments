@@ -539,9 +539,11 @@ report them and carry explicit coverage counts, so missing optional telemetry do
 not erase a valid score or masquerade as complete metadata. Submitter identity,
 credentials, funding route, and worker lane are absent from ranked rows. The
 benchmark library opens this table inline from each card and labels partial
-cost/runtime coverage. Completed rounds share one inline table without pagination;
-previous and next controls select the caller's incomplete rounds and reset the
-independent missing-task page.
+cost/runtime coverage. The client walks every bounded completed-round page into
+one inline table without pagination, using a stable opaque submitter-scoped row
+identifier. Previous and next controls select the caller's incomplete rounds,
+reset the independent missing-task page, and clamp a stale selection after its
+round completes.
 
 The leaderboard executes its ranked page, exact total, personal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is

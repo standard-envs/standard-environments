@@ -2615,6 +2615,7 @@ class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfiguratio
 class DatasetLeaderboardRow(BaseModel):
     """One complete community-assembled benchmark round."""
 
+    row_id: str = Field(min_length=1)
     configuration: DatasetLeaderboardConfigurationRead
     round_number: int = Field(ge=1)
     score: float

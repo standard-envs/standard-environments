@@ -315,14 +315,16 @@ option, and judge selectors; it does not expose credential or funding-route
 fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
-The benchmark card requests the endpoint's bounded maximum and renders completed
-rounds together in one inline table without completed-round navigation. Its
+The benchmark card walks every bounded response page and renders all completed
+rounds together in one inline table without completed-round navigation. Each row
+has a stable opaque identifier scoped to its submitter, configuration, and round
+without exposing the submitter. Its
 personal incomplete-round section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor
 can launch only the work needed to complete that configuration. An open panel
-refreshes when its browser window regains focus so completed work is not left in
-the missing list.
+refreshes when its browser window regains focus, and clamps a selection whose
+round completed between refreshes so remaining incomplete rounds stay reachable.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups

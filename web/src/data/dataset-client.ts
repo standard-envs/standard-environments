@@ -178,6 +178,7 @@ export interface DatasetDetail extends DatasetSummary {
 }
 
 export interface DatasetLeaderboardRow {
+  readonly rowId: string;
   readonly configuration: EvaluationConfiguration;
   readonly roundNumber: number;
   readonly score: number;
@@ -293,6 +294,7 @@ const datasetLeaderboardProgressConfigurationWireSchema =
 
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
+    row_id: z.string().min(1).optional(),
     configuration: evaluationConfigurationWireSchema,
     round_number: z.number().int().positive(),
     score: z.number(),
@@ -645,7 +647,11 @@ export async function fetchDatasetLeaderboard(
         name: task.name,
       })),
     } : null,
-    items: page.items.map((row) => ({
+    items: page.items.map((row, index) => ({
+      // During a rolling deploy an older API can omit row_id. The fallback is
+      // unique across its ordered pages; new APIs provide the stable ID.
+      rowId: row.row_id
+        ?? `${row.configuration.digest}:${row.round_number}:${page.offset + index}`,
       configuration: evaluationConfigurationFromWire(row.configuration),
       roundNumber: row.round_number,
       score: row.score,
@@ -659,6 +665,41 @@ export async function fetchDatasetLeaderboard(
       importedTaskCount: row.imported_task_count,
     })),
   };
+}
+
+/** Fetch every completed round while preserving one inline leaderboard table. */
+export async function fetchAllDatasetLeaderboard(
+  datasetId: string,
+  signal?: AbortSignal,
+  query: DatasetLeaderboardQuery = {},
+): Promise<DatasetLeaderboardPage | undefined> {
+  let first = await fetchDatasetLeaderboard(datasetId, signal, query);
+  const requestedIncompleteOffset = query.incompleteOffset ?? 0;
+  if (first && !first.nearestIncompleteRound && requestedIncompleteOffset > 0) {
+    const nextIncompleteOffset = Math.max(0, first.incompleteRoundTotal - 1);
+    if (nextIncompleteOffset !== requestedIncompleteOffset) {
+      first = first.incompleteRoundTotal === 0
+        ? { ...first, incompleteRoundOffset: 0 }
+        : await fetchDatasetLeaderboard(datasetId, signal, {
+            ...query,
+            incompleteOffset: nextIncompleteOffset,
+          });
+    }
+  }
+  if (!first || first.items.length >= first.total) return first;
+
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const page = await fetchDatasetLeaderboard(datasetId, signal, {
+      ...query,
+      offset: first.offset + items.length,
+    });
+    if (!page || page.items.length === 0) {
+      throw new Error("Leaderboard pagination stopped before every completed round loaded.");
+    }
+    items.push(...page.items);
+  }
+  return { ...first, items };
 }
 
 /* ── the corpus task list ─────────────────────────────────────────────── */
