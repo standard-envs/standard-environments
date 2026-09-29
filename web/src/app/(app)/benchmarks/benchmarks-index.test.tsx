@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -223,7 +223,12 @@ describe("BenchmarksPage", () => {
         importedTaskCount: 0,
       }],
     };
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(leaderboardPage);
+    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(
+      async (_datasetId, _signal, query) => ({
+        ...leaderboardPage,
+        incompleteRoundOffset: query?.incompleteOffset ?? 0,
+      }),
+    );
     const activity = vi.spyOn(runsApi, "fetchRuns");
 
     renderPage();
@@ -313,8 +318,8 @@ describe("BenchmarksPage", () => {
       })
       .mockResolvedValueOnce({
         total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
-        incompleteRoundTotal: 1, incompleteRoundOffset: 1,
-        nearestIncompleteRound: null,
+        incompleteRoundTotal: 1, incompleteRoundOffset: 0,
+        nearestIncompleteRound: progress,
       })
       .mockResolvedValue({
         total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
@@ -328,11 +333,13 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findByRole("region", { name: "Your incomplete benchmark round" }))
       .toHaveTextContent("1 of 1 incomplete rounds");
-    expect(leaderboard).toHaveBeenLastCalledWith(
-      APEX_AGENTS.id,
-      expect.any(AbortSignal),
-      expect.objectContaining({ incompleteOffset: 0, missingOffset: 0 }),
-    );
+    await waitFor(() => {
+      expect(leaderboard).toHaveBeenLastCalledWith(
+        APEX_AGENTS.id,
+        expect.any(AbortSignal),
+        expect.objectContaining({ incompleteOffset: 0, missingOffset: 0 }),
+      );
+    });
   });
 
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {

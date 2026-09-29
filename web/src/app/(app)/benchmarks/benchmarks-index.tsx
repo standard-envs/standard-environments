@@ -241,12 +241,9 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     missingOffset,
   }, true);
   const page = leaderboard.data;
-  if (page && !page.nearestIncompleteRound) {
-    const nextOffset = Math.max(0, page.incompleteRoundTotal - 1);
-    if (nextOffset !== incompleteOffset) {
-      setIncompleteOffset(nextOffset);
-      setMissingOffset(0);
-    }
+  if (page && page.incompleteRoundOffset !== incompleteOffset) {
+    setIncompleteOffset(page.incompleteRoundOffset);
+    setMissingOffset(0);
   }
   if (leaderboard.isPending) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
