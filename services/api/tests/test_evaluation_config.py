@@ -6,7 +6,6 @@ import pytest
 from ge_api.db.tables import Trial
 from ge_api.services.evaluation_config import (
     evaluation_config,
-    judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
     public_reasoning_effort,
     retained_reasoning_effort,
@@ -544,6 +543,58 @@ def test_runner_owned_oauth_paths_are_admitted_only_for_the_matching_route(
     )
 
 
+def test_masked_runner_oauth_path_requires_matching_bound_credential() -> None:
+    trial = {
+        "agent_info": {
+            "name": "antigravity-cli",
+            "version": "1.1.28",
+            "model_info": {
+                "provider": "antigravity",
+                "name": "gemini-3.8-flash-high",
+            },
+        },
+        "config": {
+            "agent": {
+                "name": "antigravity-cli",
+                "model_name": "antigravity/gemini-3.8-flash-high",
+                "env": {"AGY_AUTH_JSON_PATH": "/wor****son"},
+                "kwargs": {},
+            }
+        },
+    }
+
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH) is None
+    )
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_OAUTH,
+            agent_credential_provider=CredentialProvider.OPENAI,
+        )
+        is None
+    )
+    trial["config"]["agent"]["env"]["AGY_AUTH_JSON_PATH"] = "/tmp/not-runner-owned.json"
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_OAUTH,
+            agent_credential_provider=CredentialProvider.ANTIGRAVITY,
+        )
+        is None
+    )
+    trial["config"]["agent"]["env"]["AGY_AUTH_JSON_PATH"] = "/wor****son"
+    projected = evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_OAUTH,
+        agent_credential_provider=CredentialProvider.ANTIGRAVITY,
+    )
+
+    assert projected is not None
+    assert projected[0]["model_name"] == "gemini-3.8-flash-high"
+    assert "AGY_AUTH_JSON_PATH" not in str(projected[0])
+
+
 def test_unknown_agent_controls_and_non_placeholder_env_are_unresolved() -> None:
     unknown = retained_config_payload()
     unknown["config"]["agent"]["execution_mode"] = "custom"
@@ -819,28 +870,8 @@ def test_unknown_funding_source_leaves_configuration_unresolved() -> None:
     assert evaluation_config(payload()) is None
 
 
-def test_judge_credential_exposure_leaves_configuration_unresolved() -> None:
+def test_explicit_judge_credential_exposure_leaves_configuration_unresolved() -> None:
     assert resolved_config(payload(), judge_credential_exposed=True) is None
-    assert judge_credential_exposed_to_agent(
-        "gcpbatch",
-        {"agents": [{"name": "codex"}]},
-        has_distinct_judge_credential=True,
-    )
-    assert not judge_credential_exposed_to_agent(
-        "gcpbatch",
-        {"agents": [{"name": "codex"}]},
-        has_distinct_judge_credential=False,
-    )
-    assert not judge_credential_exposed_to_agent(
-        "gcpbatch",
-        {"source_jobs": [{"action": "regrade"}]},
-        has_distinct_judge_credential=True,
-    )
-    assert not judge_credential_exposed_to_agent(
-        "awsbatch",
-        {"agents": [{"name": "codex"}]},
-        has_distinct_judge_credential=True,
-    )
 
 
 def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:

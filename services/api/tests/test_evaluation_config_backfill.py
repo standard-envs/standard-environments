@@ -248,7 +248,7 @@ async def test_backfill_excludes_shared_key_judge_only_for_agent_phase(
     assert grader_trial.evaluation_config is not None
 
 
-async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
+async def test_backfill_accepts_role_isolated_gcp_agent_and_judge_credentials(
     session, users
 ) -> None:
     job_id = uuid4()
@@ -273,10 +273,109 @@ async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
 
     report = await backfill_evaluation_configs(session)
 
-    assert report.unresolved_trial_ids == [trial.trial_id]
-    assert report.projected == 0
-    assert trial.evaluation_config is None
-    assert trial.evaluation_config_digest is None
+    assert report.projected_trial_ids == [trial.trial_id]
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config_digest is not None
+
+
+async def test_backfill_accepts_masked_runner_owned_antigravity_oauth_path(
+    session, users
+) -> None:
+    job_id = uuid4()
+    agent_credential = UserCredential(
+        user_id="dev-admin",
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"agent-{job_id}",
+        secret_ref=f"test:agent-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="test agent credential",
+    )
+    judge_credential = UserCredential(
+        user_id="dev-admin",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"judge-{job_id}",
+        secret_ref=f"test:judge-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="test judge credential",
+    )
+    session.add_all([agent_credential, judge_credential])
+    await session.flush()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add_all(
+        [
+            JobCredential(
+                job_id=job_id,
+                role=CredentialRole.AGENT,
+                credential_id=agent_credential.credential_id,
+            ),
+            JobCredential(
+                job_id=job_id,
+                role=CredentialRole.JUDGE,
+                credential_id=judge_credential.credential_id,
+            ),
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+            JobEnv(
+                job_id=job_id,
+                name="REWARDKIT_MODEL",
+                value="claude-haiku-4-5-20251001",
+            ),
+            Job(job_id=job_id, n_total_trials=1),
+        ]
+    )
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name="historical-antigravity",
+        task_name="apex-agents/world001",
+        agent_name="antigravity-cli",
+        model_name="gemini-3.8-flash-high",
+        model_provider="antigravity",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+        harbor_payload={
+            "agent_info": {
+                "name": "antigravity-cli",
+                "version": "1.1.28",
+                "model_info": {
+                    "provider": "antigravity",
+                    "name": "gemini-3.8-flash-high",
+                },
+            },
+            "config": {
+                "agent": {
+                    "name": "antigravity-cli",
+                    "model_name": "antigravity/gemini-3.8-flash-high",
+                    "env": {"AGY_AUTH_JSON_PATH": "/wor****son"},
+                    "kwargs": {},
+                }
+            },
+        },
+    )
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial.trial_id]
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
+    assert trial.evaluation_config["judge"]["model"] == ("claude-haiku-4-5-20251001")
 
 
 async def test_backfill_accepts_gcp_agent_phase_with_shared_agent_judge_credential(
