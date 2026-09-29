@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T00:00:10.729722+00:00",
+    "extracted_at": "2026-09-29T00:01:15.720344+00:00",
     "root_path": ".",
     "node_count": 426,
     "edge_count": 1023,
@@ -862,8 +862,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "682f1eb512b962df26a3fc24c609b4c33f63995b6472de9f5b759867fb7e3c84",
-        "word_count": 7592,
+        "sha256": "e82d87123fecf9df284c8a562750b40bac8879e422e7a55403c114027d4bcf03",
+        "word_count": 7676,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -15387,7 +15387,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 519,
+        "line_number": 520,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -15401,7 +15401,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 520,
+        "line_number": 521,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -15415,7 +15415,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 521,
+        "line_number": 522,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -15429,7 +15429,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 522,
+        "line_number": 523,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -15443,7 +15443,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -15457,7 +15457,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 524,
+        "line_number": 525,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -15471,7 +15471,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 525,
+        "line_number": 526,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -15485,7 +15485,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 526,
+        "line_number": 527,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -15499,7 +15499,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 527,
+        "line_number": 528,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -15513,7 +15513,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 528,
+        "line_number": 529,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -15527,7 +15527,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 529,
+        "line_number": 530,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
@@ -15541,7 +15541,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 533,
+        "line_number": 534,
         "raw_target": "harness-release-catalog.md"
       }
     },
