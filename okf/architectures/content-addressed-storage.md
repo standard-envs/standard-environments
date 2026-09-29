@@ -10,16 +10,16 @@ tags:
   - gcs
   - typed-references
   - immutability
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-29T20:33:53Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
   - ".notes/planning/gcs.md"
   - ".notes/tickets/PROGRESS.md"
 verified:
-  by: "claude/main-vm-1-app"
-  at: "2026-09-28T15:10:00Z"
-  method: "PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
+  by: "claude/no-local-task-data"
+  at: "2026-09-29T20:33:53Z"
+  method: "No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -124,6 +124,23 @@ unselected blob before materialising, on the local and GCS adapters
 (`test_materialise_select_fetches_only_the_chosen_entries`). The API uses it to
 serve one trial of a batch run without pulling the run's multi-gigabyte output
 archive (dataset-loading-pipeline.md).
+
+## Reading a bundle without materialising it (2026-09-29)
+
+`ge_core.bundle` reads a stored task file by file through its layer manifest:
+`bundle_entries` (refusing a `put_dir` tarball as `LegacyTarballBundle`),
+`read_bundle_files` for bytes, and `open_bundle` for a private temporary tree of
+the matching files (each checked against its digest, `CorruptBundleObject`
+otherwise) and every directory. A skeleton view adds empty placeholders for the
+rest so existence checks and the Harbor digest walk still see the whole shape;
+`harbor_content_digest_from_entries` takes each file's digest from the manifest.
+The file sets are registry tuples: `ADMISSION_FILES`, `TAXONOMY_FILES`,
+`DIGEST_FILES` and `PARSE_FILES`. `derive_bundle` writes a new manifest from a
+parent's entries plus changed files, so a fork stores one `task.toml` and a
+manifest. Ingest stores layered by default. The 2026-09-29 survey found 113,843
+manifest and 3 tarball task archives in the dev database;
+`ge-ingest restore-layered` re-stores tarballs as manifests after re-checking the
+Harbor digest and repoints their rows.
 
 ## Immutability and Copy-on-Write Invariants
 
