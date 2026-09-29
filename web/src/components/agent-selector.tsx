@@ -198,6 +198,8 @@ function harnessReason(
       ? undefined
       : "already selected";
   }
+  // A deferred row has no model lists yet; the checks below run on pick.
+  if (agent.modelsDeferred) return undefined;
   const credentialId = targets[0]?.credentialId;
   // Same rule as runTargetRefusal: only a proven ordered route can join.
   const routed = agentUsesOrderedRoute;
@@ -685,6 +687,7 @@ export function AgentSelector({
   onStudioLoadSettled,
   onStudioLoadActive,
   pickHarnessVersions = false,
+  onLoadAgentModels,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
@@ -722,11 +725,16 @@ export function AgentSelector({
   onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
+  /** Reads a picked agent in full (`usePickerRoster`); a deferred row is added
+   *  from the row this resolves with. */
+  onLoadAgentModels?: (name: string) => Promise<AgentRosterEntry>;
 }) {
   // Route and model controls rebuild targets; each card keeps its version pick.
   const onTargetsChange = (next: readonly RunTargetSelection[]) =>
     emitTargets(carryHarnessVersions(targets, next));
   const [pendingHarness, setPendingHarness] = useState("");
+  const [loadingHarness, setLoadingHarness] = useState<string | null>(null);
+  const [pickRefusal, setPickRefusal] = useState<string | null>(null);
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
@@ -846,10 +854,61 @@ export function AgentSelector({
     [agents, peers, credentials, pickHarnessVersions],
   );
 
-  function addHarness(name: string) {
-    const agent = agents.find((candidate) => candidate.name === name);
-    if (!agent || harnessReason(agent, peers, agents, credentials, pickHarnessVersions)) {
+  // What a pick resolves against once its models arrive: the latest render's.
+  const latest = useRef({ agents, peers, targets });
+  useEffect(() => {
+    latest.current = { agents, peers, targets };
+  });
+  // A newer pick supersedes one still waiting for its models.
+  const pickSeq = useRef(0);
+
+  async function pickHarness(name: string) {
+    setPickRefusal(null);
+    const seq = ++pickSeq.current;
+    const current = agents.find((candidate) => candidate.name === name);
+    if (!onLoadAgentModels || (current && !current.modelsDeferred)) {
+      addHarness(name, { agents, peers, targets });
+      // Every pick re-reads the agent's models, so a kept row never ages.
+      void onLoadAgentModels?.(name).catch(() => undefined);
+      return;
+    }
+    setPendingHarness(name);
+    setLoadingHarness(name);
+    try {
+      const row = await onLoadAgentModels(name);
+      if (seq !== pickSeq.current) return;
+      const view = latest.current;
+      addHarness(name, {
+        ...view,
+        agents: view.agents.map((agent) => (agent.name === name ? row : agent)),
+      });
+    } catch (error) {
+      if (seq !== pickSeq.current) return;
       setPendingHarness("");
+      setPickRefusal(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLoadingHarness((loading) => (loading === name ? null : loading));
+    }
+  }
+
+  function addHarness(
+    name: string,
+    view: {
+      agents: readonly AgentRosterEntry[];
+      peers: readonly RunTargetSelection[];
+      targets: readonly RunTargetSelection[];
+    },
+  ) {
+    const { agents, peers } = view;
+    const onTargetsChange = (next: readonly RunTargetSelection[]) =>
+      emitTargets(carryHarnessVersions(view.targets, next));
+    const agent = agents.find((candidate) => candidate.name === name);
+    const reason =
+      agent && harnessReason(agent, peers, agents, credentials, pickHarnessVersions);
+    if (!agent || reason) {
+      setPendingHarness("");
+      // Only a deferred pick reaches here with a reason: its option was enabled.
+      if (reason) setPickRefusal(`${name}: ${reason}`);
       return;
     }
     const sibling = peers.find((target) => target.harness === name);
@@ -922,14 +981,16 @@ export function AgentSelector({
             className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
             value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
             onChange={(event) => {
-              if (event.target.value) addHarness(event.target.value);
+              if (event.target.value) void pickHarness(event.target.value);
             }}
             disabled={isLoading || agents.length === 0}
           >
             <option value="">
               {isLoading
                 ? "loading harnesses…"
-                : targets.length > 0 && !atCap
+                : loadingHarness
+                  ? `loading ${loadingHarness} models…`
+                  : targets.length > 0 && !atCap
                   ? "add another harness…"
                   : "add harness…"}
             </option>
@@ -945,6 +1006,16 @@ export function AgentSelector({
               </option>
             ))}
           </select>
+          {loadingHarness ? (
+            <p role="status" className="font-mono text-[10.5px] text-faint">
+              loading {loadingHarness} models…
+            </p>
+          ) : null}
+          {pickRefusal ? (
+            <p role="alert" className="font-mono text-[10.5px] text-warn">
+              {pickRefusal}
+            </p>
+          ) : null}
         </div>
       )}
       {!atCap && addable.length > 0 ? (

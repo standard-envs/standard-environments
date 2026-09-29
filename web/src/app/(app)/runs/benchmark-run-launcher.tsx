@@ -20,7 +20,7 @@ import {
   siblingRunGroups,
 } from "@/lib/harness-versions";
 import { ApiRequestError, type CredentialModelListing } from "@/data/client";
-import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
+import { useCorpusTasks, usePickerRoster, useVault } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,
@@ -144,7 +144,6 @@ function BenchmarkRunLauncherIntent({
     },
     !controlled,
   );
-  const agents = useAgentRoster(devUserId);
   const judge = useJudgeSetup(devUserId);
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
   // reads the endpoint list the studio load form and launch gate both need.
@@ -154,6 +153,11 @@ function BenchmarkRunLauncherIntent({
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+  const targetNames = useMemo(
+    () => rawTargets.map((target) => target.harness),
+    [rawTargets],
+  );
+  const agents = usePickerRoster(devUserId, targetNames);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
@@ -650,7 +654,7 @@ function BenchmarkRunLauncherIntent({
           agents={roster}
           targets={targets}
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
-          isLoading={agents.isPending || agents.isError || isSubmitting}
+          isLoading={agents.isPending || isSubmitting}
           devUserId={devUserId}
           credentials={credentialSnapshot}
           endpoints={endpoints}
@@ -661,6 +665,7 @@ function BenchmarkRunLauncherIntent({
           onStudioLoadActive={onStudioLoadActive}
           onCredentialListingsChange={setCredentialListings}
           pickHarnessVersions
+          onLoadAgentModels={agents.loadAgentModels}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

@@ -29,6 +29,7 @@ import {
   MAX_CALL_ROWS,
   MAX_TRANSCRIPT_ROWS,
   useLiveTranscript,
+  usePickerRoster,
   usePlatformRun,
   useTaskList,
   useVault,
@@ -3656,5 +3657,66 @@ describe("boundedStepText", () => {
     const rendered = transcript.steps[0]?.detail ?? "";
     expect(rendered.length).toBeLessThan(MAX_STEP_CHARS + 200);
     expect(rendered).toContain("more characters not shown");
+  });
+});
+
+describe("usePickerRoster", () => {
+  const row = (name: string, choices: string[] = []) => ({
+    name,
+    state: "available" as const,
+    credentialKinds: [],
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: [],
+      credentialChannel: "undetermined",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: { state: "credential_derived" as const, choices },
+  });
+
+  it("puts a picked agent's full row over its deferred one and reads it fresh on every pick", async () => {
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        { ...row("codex"), modelsDeferred: true },
+        { ...row("aider"), modelsDeferred: true },
+      ],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    } as unknown as Page<never>);
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockResolvedValue(row("codex", ["openai/gpt-5.6-sol"]) as never);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", []), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.data).toHaveLength(2));
+    expect(models).not.toHaveBeenCalled();
+
+    let loaded: unknown;
+    await act(async () => {
+      loaded = await mounted.result.current.loadAgentModels("codex");
+    });
+
+    expect(loaded).toMatchObject({ name: "codex" });
+    await waitFor(() =>
+      expect(mounted.result.current.data?.[0]).toMatchObject({
+        name: "codex",
+        modelCatalog: { choices: ["openai/gpt-5.6-sol"] },
+      }),
+    );
+    expect(mounted.result.current.data?.[0]).not.toHaveProperty("modelsDeferred");
+    expect(mounted.result.current.data?.[1]).toMatchObject({
+      name: "aider",
+      modelsDeferred: true,
+    });
+    expect(models.mock.calls.map(([name]) => name)).not.toContain("aider");
+
+    const before = models.mock.calls.length;
+    await act(async () => {
+      await mounted.result.current.loadAgentModels("codex");
+    });
+    expect(models.mock.calls.length).toBeGreaterThan(before);
   });
 });

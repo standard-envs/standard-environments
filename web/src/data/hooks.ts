@@ -8,10 +8,16 @@
  * contract is named". Modules see neither.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
+  AgentRosterEntry,
   CredentialDraft,
   CredentialPatch,
   EndpointDraft,
@@ -88,6 +94,9 @@ export const queryKeys = {
       ? (["judge-catalog", devUserId, credentialId] as const)
       : (["judge-catalog", devUserId] as const),
   agents: (devUserId: string) => ["agents", devUserId] as const,
+  // Under `agents`, so invalidating the roster refetches every picked agent too.
+  agentModels: (devUserId: string, name: string) =>
+    ["agents", devUserId, "models", name] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
     ["launch-task", taskId, devUserId] as const,
@@ -600,12 +609,66 @@ export function useTaskRuns(
 export function useAgentRoster(devUserId: string) {
   return useQuery({
     queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
-    // The roster is the launcher's heaviest fetch; a minute of reuse matches
-    // the judge catalog below instead of refetching on every mount and focus.
+    // Verdicts only: model lists load per agent once it is picked.
+    queryFn: ({ signal }) => api.fetchAgentRoster(signal, { deferModels: true }),
     staleTime: 60_000,
     select: (page) => page.items,
   });
+}
+
+function loadedAgentRows(
+  results: readonly { data?: AgentRosterEntry }[],
+): ReadonlyMap<string, AgentRosterEntry> {
+  return new Map(
+    results.flatMap((result) => (result.data ? [[result.data.name, result.data]] : [])),
+  );
+}
+
+/** The picker's roster: the deferred list, with each picked or requested agent's
+ *  full row in its place. Model lists are read fresh on every pick. */
+export function usePickerRoster(devUserId: string, pickedNames: readonly string[]) {
+  const list = useAgentRoster(devUserId);
+  const [requested, setRequested] = useState<readonly string[]>([]);
+  const names = useMemo(
+    () => Array.from(new Set([...pickedNames, ...requested])).sort(),
+    [pickedNames, requested],
+  );
+  // A stable `combine` keeps this map's identity until a picked row changes.
+  const loaded = useQueries({
+    queries: names.map((name) => ({
+      queryKey: queryKeys.agentModels(devUserId, name),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.fetchAgentModels(name, signal),
+      staleTime: 0,
+    })),
+    combine: loadedAgentRows,
+  });
+  const data = useMemo(
+    () => list.data?.map((agent) => loaded.get(agent.name) ?? agent),
+    [list.data, loaded],
+  );
+  const queryClient = useQueryClient();
+  const loadAgentModels = useCallback(
+    (name: string) => {
+      setRequested((prev) => (prev.includes(name) ? prev : [...prev, name]));
+      // Always a fresh read (staleTime 0); an in-flight one is shared.
+      return queryClient.fetchQuery({
+        queryKey: queryKeys.agentModels(devUserId, name),
+        queryFn: ({ signal }) => api.fetchAgentModels(name, signal),
+        staleTime: 0,
+      });
+    },
+    [devUserId, queryClient],
+  );
+  return {
+    data,
+    error: list.error,
+    isError: list.isError,
+    isFetching: list.isFetching,
+    isPending: list.isPending,
+    refetch: list.refetch,
+    loadAgentModels,
+  };
 }
 
 /** Judge model catalogs — codex, agy and claude all enumerated live from the
@@ -2049,7 +2112,7 @@ export function useVault(
    *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
   const roster = useQuery({
     queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
+    queryFn: ({ signal }) => api.fetchAgentRoster(signal, { deferModels: true }),
     select: (page) => page.items,
     enabled: loadAgentRoster,
   });

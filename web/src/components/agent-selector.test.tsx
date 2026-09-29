@@ -4199,3 +4199,132 @@ describe("harness versions", () => {
     ).toBeDisabled();
   });
 });
+
+describe("AgentSelector with a deferred roster", () => {
+  function deferred(agent: AgentRosterEntry): AgentRosterEntry {
+    return {
+      ...agent,
+      modelsDeferred: true,
+      modelCatalog: { state: agent.modelCatalog.state, choices: [] },
+    };
+  }
+
+  function renderLazy(
+    agents: readonly AgentRosterEntry[],
+    onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>,
+  ) {
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={agents}
+        targets={[]}
+        onTargetsChange={onTargetsChange}
+        onLoadAgentModels={onLoadAgentModels}
+      />,
+    );
+    return onTargetsChange;
+  }
+
+  it("adds a picked harness only once its full row arrives, with that row's default model", async () => {
+    let resolve!: (agent: AgentRosterEntry) => void;
+    const onLoadAgentModels = vi.fn(
+      () => new Promise<AgentRosterEntry>((settle) => (resolve = settle)),
+    );
+    const onTargetsChange = renderLazy(
+      [deferred(openRouterAgent("aider"))],
+      onLoadAgentModels,
+    );
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+
+    expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+    expect(screen.getByRole("status")).toHaveTextContent("loading aider models…");
+    expect(onTargetsChange).not.toHaveBeenCalled();
+
+    await act(async () => resolve(openRouterAgent("aider")));
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    expect(onTargetsChange.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({ harness: "aider", providerModelId: "vendor/free" }),
+    ]);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says why a pick failed instead of adding a harness with no models", async () => {
+    const onTargetsChange = renderLazy(
+      [deferred(openRouterAgent("aider"))],
+      vi.fn(() => Promise.reject(new Error("roster unavailable"))),
+    );
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "aider: roster unavailable",
+    );
+    expect(onTargetsChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps only the latest pick when an earlier one resolves after it", async () => {
+    const pending = new Map<string, (agent: AgentRosterEntry) => void>();
+    const onTargetsChange = renderLazy(
+      [deferred(openRouterAgent("aider")), deferred(openRouterAgent("trae-agent"))],
+      vi.fn(
+        (name: string) =>
+          new Promise<AgentRosterEntry>((settle) => pending.set(name, settle)),
+      ),
+    );
+    const user = userEvent.setup();
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "trae-agent");
+    await act(async () => pending.get("trae-agent")!(openRouterAgent("trae-agent")));
+    await act(async () => pending.get("aider")!(openRouterAgent("aider")));
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    expect(onTargetsChange.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({ harness: "trae-agent" }),
+    ]);
+  });
+
+  it("offers a deferred harness, then shows the refusal its full row carries", async () => {
+    const onTargetsChange = renderLazy(
+      [deferred(openRouterAgent("aider"))],
+      vi.fn(() =>
+        Promise.resolve(
+          openRouterAgent("aider", [
+            model("vendor/gone", { available: false, reason: "provider_unavailable" }),
+          ]),
+        ),
+      ),
+    );
+    expect(enabledHarnessOptions()).toEqual(["aider"]);
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^aider: /);
+    expect(onTargetsChange).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a harness whose full row is already loaded, and adds it at once", async () => {
+    const onLoadAgentModels = vi.fn(() => Promise.resolve(openRouterAgent("aider")));
+    const onTargetsChange = renderLazy([openRouterAgent("aider")], onLoadAgentModels);
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+  });
+});
