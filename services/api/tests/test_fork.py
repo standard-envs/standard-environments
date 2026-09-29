@@ -494,9 +494,9 @@ async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
             del source, expected_digest, content_type
             raise AssertionError("put_file is not expected in this test")
 
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            await bundle_storage.materialise_dir(digest, target)
-            (target / "instruction.md").write_text("corrupted after storage\n")
+        async def get_bytes(self, digest: str) -> bytes:
+            data = await bundle_storage.get_bytes(digest)
+            return data if data.startswith(b"{") else b"corrupted after storage\n"
 
     api_app.dependency_overrides[get_object_storage] = _CorruptingStorage
     try:
@@ -566,7 +566,6 @@ async def test_fork_lineage_is_database_bound_to_one_real_parent_subject(
         bundle_storage,
         Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR),
         parent,
-        bundle_root=tmp_path / "direct-fork-bundles",
         name="direct-bound",
     )
     for replacement in (alternate_parent.digest, None):

@@ -704,3 +704,23 @@ def test_native_context_dir_does_not_change_prebuilt_policy(tmp_path):
         yaml.safe_dump({"services": {"side": {"build": "${CONTEXT_DIR}/../outside"}}})
     )
     assert inspect_image_sources(root) is None
+
+
+def test_declared_build_files_names_each_role_dockerfile_inside_its_role() -> None:
+    from ge_core.harbor.image_sources import declared_build_files
+
+    compose = {
+        "environment": (
+            "services:\n"
+            "  main: {build: {context: build, dockerfile: agent.Dockerfile}}\n"
+            "  side: {build: '${CONTEXT_DIR}/side'}\n"
+            "  escape: {build: {context: ../../outside}}\n"
+        ),
+        "tests": "services: [\n",
+    }
+    assert declared_build_files(compose) == {
+        "environment/Dockerfile",
+        "environment/build/agent.Dockerfile",
+        "environment/side/Dockerfile",
+        "tests/Dockerfile",
+    }

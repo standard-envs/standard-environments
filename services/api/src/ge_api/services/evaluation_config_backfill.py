@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -73,12 +74,14 @@ async def backfill_evaluation_configs(
     quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     gateway_models_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
-    execution_by_job: dict[UUID, tuple[str, dict[str, object]]] = {}
+    execution_by_job: dict[UUID, tuple[str, datetime, dict[str, object]]] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
     judge_providers_by_job: dict[UUID, CredentialProvider] = {}
+    agent_providers_by_job: dict[UUID, CredentialProvider] = {}
     agent_credential_ids_by_job: dict[UUID, UUID] = {}
     judge_credential_ids_by_job: dict[UUID, UUID] = {}
+    source_job_ids: set[UUID] = set()
     if job_ids:
         job_query = (
             sa.select(
@@ -86,6 +89,7 @@ async def backfill_evaluation_configs(
                 JobSubmission.retry_of_trial_id,
                 JobSubmission.source_agent_job_id,
                 JobSubmission.environment,
+                JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
             )
             .where(JobSubmission.job_id.in_(job_ids))
@@ -102,11 +106,19 @@ async def backfill_evaluation_configs(
                 source_agent_job_id,
                 _,
                 _,
+                _,
             ) in job_rows
         }
         execution_by_job = {
-            row_job_id: (environment, harbor_job_config)
-            for row_job_id, _, _, environment, harbor_job_config in job_rows
+            row_job_id: (environment, submitted_at, harbor_job_config)
+            for (
+                row_job_id,
+                _,
+                _,
+                environment,
+                submitted_at,
+                harbor_job_config,
+            ) in job_rows
         }
         source_job_ids = {
             source_agent_job_id
@@ -172,12 +184,13 @@ async def backfill_evaluation_configs(
                 UserCredential.credential_id == JobCredential.credential_id,
             )
             .where(
-                JobCredential.job_id.in_(job_ids),
+                JobCredential.job_id.in_(job_ids | source_job_ids),
                 JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE)),
             )
         )
         for source_job_id, role, credential_id, kind, provider in judge_rows:
             if role == CredentialRole.AGENT:
+                agent_providers_by_job[source_job_id] = provider
                 agent_credential_ids_by_job[source_job_id] = credential_id
             else:
                 judge_credential_ids_by_job[source_job_id] = credential_id
@@ -189,6 +202,7 @@ async def backfill_evaluation_configs(
     raced: list[UUID] = []
     for trial in trials:
         payload = trial.harbor_payload or {}
+        source_agent_job_id: UUID | None = None
         model_quantization, judge_model_quantization = (
             quantizations_by_job.get(trial.job_id, (None, None))
             if trial.job_id is not None
@@ -206,6 +220,12 @@ async def backfill_evaluation_configs(
                     unresolved.append(trial.trial_id)
                     continue
                 model_quantization = source_quantizations_by_job[source_agent_job_id]
+        agent_credential_job_id = trial.job_id
+        if (
+            agent_credential_job_id not in agent_providers_by_job
+            and source_agent_job_id is not None
+        ):
+            agent_credential_job_id = source_agent_job_id
         try:
             judge_credential_source = (
                 judge_sources_by_job.get(trial.job_id)
@@ -230,6 +250,11 @@ async def backfill_evaluation_configs(
                     if trial.job_id is not None
                     else None
                 ),
+                agent_credential_provider=(
+                    agent_providers_by_job.get(agent_credential_job_id)
+                    if agent_credential_job_id is not None
+                    else None
+                ),
                 uses_gateway_route=(
                     trial.job_id in quantizations_by_job
                     if trial.job_id is not None
@@ -239,18 +264,20 @@ async def backfill_evaluation_configs(
                     judge_credential_exposed_to_agent(
                         execution[0],
                         execution[1],
+                        execution[2],
                         has_distinct_judge_credential=(
                             trial.job_id in judge_credential_ids_by_job
+                            and agent_credential_job_id is not None
                             and judge_credential_ids_by_job[trial.job_id]
-                            != agent_credential_ids_by_job.get(trial.job_id)
+                            != agent_credential_ids_by_job.get(agent_credential_job_id)
                         ),
                     )
                     if execution is not None
-                    else judge_credential_source is not None
+                    else False
                 ),
                 judge_model_exposed=(
                     judge_model_exposed_to_agent(
-                        execution[1] if execution is not None else {},
+                        execution[2] if execution is not None else {},
                         model=gateway_models_by_job[trial.job_id][0],
                         judge_model=gateway_models_by_job[trial.job_id][1],
                     )

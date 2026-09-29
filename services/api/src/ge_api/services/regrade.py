@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import tomllib
-from pathlib import Path
 
 from ge_api.db.tables.tasks import Task
-from ge_core.bundle import materialise_bundle
+from ge_core.bundle import read_bundle_files
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -39,17 +38,16 @@ def task_regrade_reasons(task_toml: str) -> list[str]:
 
 
 async def stored_task_regrade_reasons(
-    task: Task, *, storage: ObjectStorage, bundle_root: Path
+    task: Task, *, storage: ObjectStorage
 ) -> list[str]:
-    """Read the immutable task bundle and apply the shared regrade policy."""
+    """Read the immutable task's task.toml and apply the shared regrade policy."""
     if task.archive_digest is None:
         return ["task has no stored bundle"]
     try:
-        root = await materialise_bundle(storage, task.archive_digest, bundle_root)
-        task_toml = root / "task.toml"
-        if not task_toml.is_file():
+        files = await read_bundle_files(storage, task.archive_digest, ["task.toml"])
+        if "task.toml" not in files:
             return ["task bundle has no task.toml"]
-        return task_regrade_reasons(task_toml.read_text())
+        return task_regrade_reasons(files["task.toml"].decode("utf-8"))
     except Exception as exc:
         raise RegradeEligibilityUnavailable(
             "stored task regrade eligibility is unavailable"

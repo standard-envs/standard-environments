@@ -409,6 +409,39 @@ async def test_backfill_dry_run_and_apply_make_the_same_decisions(
     assert repeated.changed == 0
 
 
+async def test_controlled_backfill_reads_only_the_evidence_files(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    from ge_api.testing import WholeBundleGuard
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/evidence-{uuid4().hex}",
+    )
+    entries = decode_layer_manifest(await bundle_storage.get_bytes(task.archive_digest))
+    evidence = {"task.toml", "instruction.md", "README.md"}
+    allowed = {task.archive_digest} | {e.digest for e in entries if e.path in evidence}
+    guard = WholeBundleGuard(bundle_storage)
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=guard,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=10,
+    )
+
+    assert report.classified == 1
+    assert guard.reads and set(guard.reads) <= allowed
+    assert not (tmp_path / "cache").exists()
+
+
 async def test_controlled_backfill_dry_run_apply_and_resume(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -1377,12 +1410,15 @@ async def test_controlled_backfill_materializes_evidence_concurrently(
             self.calls = 0
             self.both_started = asyncio.Event()
 
-        async def materialise_dir(self, digest, target):
+        async def get_prefix(self, digest, max_bytes):
             self.calls += 1
             if self.calls == 2:
                 self.both_started.set()
             await self.both_started.wait()
-            await bundle_storage.materialise_dir(digest, target)
+            return await bundle_storage.get_prefix(digest, max_bytes)
+
+        async def get_bytes(self, digest):
+            return await bundle_storage.get_bytes(digest)
 
     storage = ConcurrentStorage()
     report = await asyncio.wait_for(
@@ -1756,8 +1792,8 @@ async def test_controlled_backfill_propagates_transient_storage_failures(
     )
 
     class TransientStorage:
-        async def materialise_dir(self, digest, target):
-            del digest, target
+        async def get_prefix(self, digest, max_bytes):
+            del digest, max_bytes
             raise storage_error
 
     with pytest.raises(
