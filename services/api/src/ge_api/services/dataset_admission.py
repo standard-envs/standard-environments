@@ -851,6 +851,21 @@ def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
     return value if value is not None and unchanged else None
 
 
+def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | None:
+    """Root instruction.md, else the first sorted step's (multi-step tasks)."""
+    root_instruction = _read_regular(root_fd, task_root / "instruction.md")
+    if root_instruction is not None:
+        return root_instruction
+    listing = _directory_names(root_fd, task_root / "steps")
+    for step in sorted(listing[0] if listing else ()):
+        step_instruction = _read_regular(
+            root_fd, task_root / "steps" / step / "instruction.md"
+        )
+        if step_instruction is not None:
+            return step_instruction
+    return None
+
+
 def _read_regular_limited(
     root_fd: int, logical: PurePosixPath, max_bytes: int
 ) -> bytes | None:
@@ -2356,7 +2371,7 @@ def _validate_output_inventory(
         if task_directory is None:
             continue
         task_root = context.definition.tasks_path / task_directory
-        instruction_file = _read_regular(context.root_fd, task_root / "instruction.md")
+        instruction_file = _read_task_instruction(context.root_fd, task_root)
         if (
             instruction_file is None
             or _digest_bytes(instruction_file) != conversion_row.instruction_digest
