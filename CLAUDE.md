@@ -50,9 +50,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
 4. Every opened non-draft PR enters `/compound-engineering:ce-babysit-pr`.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
-6. Before a branch's first push, a headless Claude Code session reviews it once with `/compound-engineering:ce-code-review` on Opus 5.5, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses a first push that contains no reviewed commit, and a Codex session produces its receipt with the same command:
+6. Before a branch's first push, a headless Claude Code session reviews it once with `/compound-engineering:ce-code-review` on Sonnet 5.5, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses a first push that contains no reviewed commit, and a Codex session produces its receipt with the same command:
    ```
-   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-opus-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
+   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
    The report is the `result` field of the last event whose `type` is `result`; a dirty tree gets no receipt.
 7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
