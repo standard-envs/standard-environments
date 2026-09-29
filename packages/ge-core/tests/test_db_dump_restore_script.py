@@ -1,4 +1,4 @@
-"""infra/db-dumps/restore.sh: a dump is restored only into a new local ge_test_* database."""
+"""restore.sh: a dump restores only into a new local ge_test_* database."""
 
 from __future__ import annotations
 
