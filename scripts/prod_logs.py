@@ -28,6 +28,9 @@ LAG = timedelta(seconds=10)
 OVERLAP = timedelta(minutes=2)
 #: The most one read covers; reads carry no page limit, so each window is complete.
 STEP = timedelta(minutes=5)
+#: The Logging retention; an explicit event-time floor keeps gcloud's default
+#: one-day --freshness from applying to a receive-time filter.
+RETENTION = timedelta(days=30)
 
 Gcloud = Callable[[list[str]], str]
 
@@ -69,7 +72,8 @@ def read_window(
         f'logName="projects/{project}/logs/{LOG_NAME}" '
         f'AND jsonPayload.instance.name="{instance}" '
         + (f'AND resource.labels.zone="{zone}" ' if zone else "")
-        + f'AND receiveTimestamp>"{rfc3339(after)}" '
+        + f'AND timestamp>="{rfc3339(after - _nanos(RETENTION))}" '
+        f'AND receiveTimestamp>"{rfc3339(after)}" '
         f'AND receiveTimestamp<="{rfc3339(until)}"'
     )
     out = run(
@@ -88,6 +92,10 @@ def service_of(entry: dict[str, object]) -> str:
     return "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in name) or "vm"
 
 
+def log_path(entry: dict[str, object], logs: Path) -> Path:
+    return logs / f"prod-{service_of(entry)}-{str(entry.get('timestamp', ''))[:10]}.log"
+
+
 def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
     logs.mkdir(parents=True, exist_ok=True)
     handles: dict[Path, list[str]] = {}
@@ -95,8 +103,9 @@ def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
         stamp = str(entry.get("timestamp", ""))
         payload = entry.get("jsonPayload") or {}
         message = payload.get("message", "") if isinstance(payload, dict) else ""
-        path = logs / f"prod-{service_of(entry)}-{stamp[:10]}.log"
-        handles.setdefault(path, []).append(f"{stamp} {str(message).rstrip()}\n")
+        handles.setdefault(log_path(entry, logs), []).append(
+            f"{stamp} {str(message).rstrip()}\n"
+        )
     for path, lines in handles.items():
         with path.open("a", encoding="utf-8") as handle:
             handle.writelines(lines)
@@ -111,6 +120,9 @@ class Cursor:
     seen: dict[str, int] = field(default_factory=dict)
     #: Where the first run began; the overlap never reads before it.
     start: int | None = None
+    #: Log sizes before a batch's append, kept until its cursor is saved; a load
+    #: that finds them truncates back, so a killed append is re-read, never doubled.
+    pending: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.start is None:
@@ -125,16 +137,26 @@ class Cursor:
         try:
             state = json.loads(path.read_text())
             seen = {k: int(v) for k, v in state["seen"].items()}
-            return cls(int(state["at"]), seen, int(state.get("start", state["at"])))
+            cursor = cls(int(state["at"]), seen, int(state.get("start", state["at"])))
+            pending = {k: int(v) for k, v in state.get("pending", {}).items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise SystemExit(
                 f"prod_logs: {path} is unreadable ({exc}); delete it to start again"
             ) from None
+        for name, size in pending.items():
+            log = path.parent / name
+            if log.exists() and log.stat().st_size > size:
+                os.truncate(log, size)
+        if pending:
+            cursor.save(path)
+        return cursor
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.tmp")
         state = {"at": self.at, "seen": self.seen, "start": self.start}
+        if self.pending:
+            state["pending"] = self.pending
         temporary.write_text(json.dumps(state))
         os.replace(temporary, path)
 
@@ -188,6 +210,13 @@ def poll(
     entries = read_window(run, project, instance, after, end, zone)
     fresh = [e for e in entries if str(e.get("insertId")) not in cursor.seen]
     with deferred_stop():
+        if state is not None and fresh:
+            targets = {log_path(entry, logs) for entry in fresh}
+            cursor.pending = {
+                p.name: p.stat().st_size if p.exists() else 0 for p in targets
+            }
+            cursor.save(state)
+            cursor.pending = {}
         append(fresh, logs)
         for entry in fresh:
             cursor.seen[str(entry.get("insertId"))] = ns(str(entry["receiveTimestamp"]))
@@ -250,9 +279,12 @@ def prune(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
     return removed
 
 
-def _since(value: str, now_ns: int) -> int:
+def _since(value: str) -> timedelta:
     units = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
-    return now_ns - _nanos(timedelta(**{units[value[-1]]: int(value[:-1])}))
+    try:
+        return timedelta(**{units[value[-1]]: int(value[:-1])})
+    except (KeyError, IndexError, ValueError):
+        raise argparse.ArgumentTypeError(f"{value!r}: use 30s, 10m, 2h or 1d") from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -262,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--zone", help="the VM's zone, which the query also filters on")
     parser.add_argument(
         "--since",
+        type=_since,
         default="10m",
         help="a first run starts this far back (30s/10m/2h/1d)",
     )
@@ -280,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     where = "-".join(filter(None, (args.project, args.zone, args.instance)))
     state = LOGS / f".prod-logs-{where}.json"
     with exclusive(state):
-        cursor = Cursor.load(state, _since(args.since, time.time_ns()))
+        cursor = Cursor.load(state, time.time_ns() - _nanos(args.since))
         print(
             f"streaming {args.instance} into {LOGS}/prod-<service>-<date>.log",
             file=sys.stderr,

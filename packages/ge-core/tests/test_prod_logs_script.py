@@ -452,6 +452,75 @@ def test_once_writes_the_whole_requested_backlog(
     assert naps == []
 
 
+def test_the_query_sets_an_event_time_floor_so_gcloud_adds_no_freshness(
+    tmp_path: Path,
+) -> None:
+    """Codex: with no `timestamp` bound gcloud applies --freshness=1d, dropping a
+    backlog older than a day; the floor sits one retention before the window."""
+    mod = _load()
+    fake = FakeLogging(mod, [])
+    mod.poll(fake, "p", "vm", mod.Cursor(mod.ns("2026-09-29T19:00:00Z")),
+             mod.ns("2026-09-29T19:01:00Z"), tmp_path)  # fmt: skip
+
+    assert 'timestamp>="2026-08-30T19:00:00.000000000Z"' in fake.queries[0]
+
+
+def test_a_bad_since_is_a_usage_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CodeRabbit: `2w`, `2` or an empty value raised a traceback, not a usage error."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+
+    for bad in ("2w", "2", ""):
+        with pytest.raises(SystemExit) as exited:
+            mod.main(["p", "vm", "--since", bad, "--once"])
+        assert exited.value.code == 2
+    assert "use 30s, 10m, 2h or 1d" in capsys.readouterr().err
+
+
+def test_a_crash_inside_the_append_is_undone_on_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: SIGKILL or an I/O error mid-append left lines the stale cursor re-reads;
+    the saved pre-append sizes truncate them back before the batch is read again."""
+    mod = _load()
+    fake = FakeLogging(
+        mod,
+        [
+            _entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "x"),
+            _entry("b", "api", "2026-09-29T19:59:02Z", "2026-09-29T19:59:03Z", "y"),
+        ],
+    )
+    state = tmp_path / ".prod-logs-p-vm.json"
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_text("2026-09-29T19:40:00Z earlier\n")
+    write = mod.append
+
+    def half_then_crash(entries, logs):
+        write(entries[:1], logs)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(mod, "append", half_then_crash)
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    with pytest.raises(OSError):
+        mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON),
+                 tmp_path, state)  # fmt: skip
+    monkeypatch.setattr(mod, "append", write)
+
+    cursor = mod.Cursor.load(state, floor)
+    while not mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path, state):
+        pass
+
+    assert _lines(log) == [
+        "2026-09-29T19:40:00Z earlier",
+        "2026-09-29T19:59:00Z x",
+        "2026-09-29T19:59:02Z y",
+    ]
+
+
 def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
     tmp_path: Path,
 ) -> None:
