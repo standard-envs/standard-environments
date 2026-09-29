@@ -4181,7 +4181,6 @@ async def _run_fork(args: argparse.Namespace) -> int:
                 build_object_storage(settings),
                 principal,
                 parent,
-                bundle_root=settings.bundle_root,
                 name=args.name,
                 org=args.org,
             )

@@ -367,6 +367,141 @@ async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(
     assert runtime.image_references == ("apex-agents-env:0.2.0", "python:3.12-slim")
 
 
+class WriteRecorder(WholeBundleGuard):
+    """Records every object written; a whole-tree upload fails the test."""
+
+    def __init__(self, inner) -> None:
+        super().__init__(inner)
+        self.writes: list[str] = []
+
+    async def put_bytes(self, data, *, content_type=None):
+        stored = await self._inner.put_bytes(data, content_type=content_type)
+        self.writes.append(stored.digest)
+        return stored
+
+    async def put_dir_layered(self, source):
+        raise AssertionError(f"whole-tree upload of {source}")
+
+
+def _changed(parent, child) -> set[str]:
+    before = {entry.path: entry.digest for entry in parent}
+    return {entry.path for entry in child if before.get(entry.path) != entry.digest}
+
+
+async def test_a_fork_stores_one_file_and_a_manifest(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    from ge_api.services.bundles import harbor_content_digest, ingest_bundle
+    from ge_api.services.forks import fork_task, rewrite_task_name
+    from ge_core.ports.identity import Principal, Role
+
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    root = _apex_root(tmp_path / "parent", "apex-agents/parent")
+    parent = (
+        await ingest_bundle(session, bundle_storage, contributor, root, layered=True)
+    ).task
+    recorder = WriteRecorder(bundle_storage)
+
+    result = await fork_task(session, recorder, contributor, parent, name="forked")
+
+    parent_entries = decode_layer_manifest(
+        await bundle_storage.get_bytes(parent.archive_digest)
+    )
+    fork_entries = decode_layer_manifest(
+        await bundle_storage.get_bytes(result.archive_digest)
+    )
+    assert _changed(parent_entries, fork_entries) == {"task.toml"}
+    assert len(recorder.writes) == 2 and recorder.writes[-1] == result.archive_digest
+    assert (
+        await _world_digest(bundle_storage, parent.archive_digest) not in recorder.reads
+    )
+    rewrite_task_name(root / "task.toml", "apex-agents/forked")
+    assert result.digest == harbor_content_digest(root)
+
+
+async def test_draft_seed_edit_revert_fork_and_gate_copy_no_bundle(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    from ge_api.services import authoring
+    from ge_api.services.bundles import harbor_content_digest, ingest_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    owner = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    root = _apex_root(tmp_path / "base", "apex-agents/base")
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    world = await _world_digest(bundle_storage, task.archive_digest)
+    guard = WriteRecorder(bundle_storage)
+
+    draft = await authoring.create_or_resume_draft(session, guard, owner, task.task_id)
+    assert draft.manifest_digest == task.archive_digest
+    edited = await authoring.write_draft_file(
+        session,
+        guard,
+        owner,
+        draft.draft_id,
+        "instruction.md",
+        "Edited instruction.\n",
+        expected_revision=draft.current_revision_id,
+    )
+    (root / "instruction.md").write_text("Edited instruction.\n")
+    assert edited.harbor_digest == harbor_content_digest(root)
+    await authoring.seed_draft_gate_projection(
+        session, guard, owner, draft.draft_id, edited.current_revision_id
+    )
+    reverted = await authoring.revert_draft(
+        session,
+        guard,
+        owner,
+        draft.draft_id,
+        draft.current_revision_id,
+        expected_revision=edited.current_revision_id,
+    )
+    assert reverted.harbor_digest == task.digest
+    fork = await authoring.create_or_resume_fork_draft(
+        session, guard, owner, task.task_id, name="base-fork"
+    )
+
+    assert fork.created
+    assert world not in guard.reads
+
+
+@pytest.mark.parametrize("shape", ["plain", "apex", "source", "steps"])
+async def test_a_parse_view_parses_like_the_whole_tree(tmp_path, shape) -> None:
+    """`PARSE_FILES` drift guard: the skeleton view must parse as the tree does."""
+    from ge_api.services.bundles import (
+        harbor_content_digest,
+        harbor_content_digest_from_entries,
+        parse_bundle,
+    )
+    from ge_core.bundle import parse_view
+
+    if shape == "source":
+        root = _source_root(tmp_path / "t")
+    elif shape == "apex":
+        root = _apex_root(tmp_path / "t", "apex-agents/t")
+    else:
+        root = write_bundle(tmp_path / "t", name="plain/t")
+        (root / ".gitignore").write_text("*.log\n")
+        (root / "tests/run.log").write_text("ignored by the digest\n")
+        (root / "README.md").write_text("Read me.\n")
+    if shape == "steps":
+        toml = root / "task.toml"
+        toml.write_text(toml.read_text() + '\n[[steps]]\nname = "one"\n')
+        (root / "steps/one").mkdir(parents=True)
+        (root / "steps/one/instruction.md").write_text(
+            (root / "instruction.md").read_text()
+        )
+    storage = LocalFileStorage(tmp_path / "cas")
+    guard = WholeBundleGuard(storage)
+
+    async with parse_view(guard, await _stored(storage, root)) as opened:
+        assert parse_bundle(opened.root) == parse_bundle(root)
+        derived = harbor_content_digest_from_entries(opened.root, opened.entries)
+        assert derived == harbor_content_digest(root)
+
+
 async def test_a_compose_dockerfile_name_is_never_a_glob(tmp_path) -> None:
     from ge_core.bundle import admission_view
 

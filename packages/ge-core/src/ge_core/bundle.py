@@ -13,14 +13,21 @@ import re
 import shutil
 import tempfile
 import tomllib
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
-from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, digest_bytes
-from ge_core.ports.storage import ObjectStorage
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+)
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +53,17 @@ TAXONOMY_FILES: tuple[str, ...] = (
     "instruction.md",
     "README.md",
     "steps/*/instruction.md",
+)
+#: What the Harbor digest reads beyond each file's own digest (its ignore rules).
+DIGEST_FILES: tuple[str, ...] = (".gitignore",)
+#: What `parse_bundle` reads; every other file of a skeleton view is an empty
+#: placeholder that only answers "does it exist".
+PARSE_FILES: tuple[str, ...] = (
+    *ADMISSION_FILES,
+    *DIGEST_FILES,
+    "instruction.md",
+    "steps/*/instruction.md",
+    "README*",
 )
 
 
@@ -171,6 +189,19 @@ def admission_view(
     )
 
 
+def parse_view(
+    storage: ObjectStorage, archive_digest: str
+) -> AbstractAsyncContextManager[OpenedBundle]:
+    """`PARSE_FILES` (with source Dockerfiles) over a skeleton of the rest."""
+    return open_bundle(
+        storage,
+        archive_digest,
+        PARSE_FILES,
+        expand=source_build_files,
+        skeleton=True,
+    )
+
+
 def source_build_files(files: dict[str, bytes]) -> set[str]:
     """The Dockerfiles an `on_demand` task's compose names, from read files."""
     try:
@@ -185,6 +216,38 @@ def source_build_files(files: dict[str, bytes]) -> set[str]:
             for path, data in files.items()
             if path in COMPOSE_FILES
         }
+    )
+
+
+async def derive_bundle(
+    storage: ObjectStorage,
+    entries: Iterable[LayerEntry],
+    changes: Mapping[str, bytes],
+) -> tuple[StoredObject, tuple[LayerEntry, ...]]:
+    """A new layer manifest: *entries* with *changes* stored and swapped in, so
+    no unchanged file is read or uploaded again."""
+    derived = {entry.path: entry for entry in entries}
+    for path, data in changes.items():
+        previous = derived.get(path)
+        if previous is not None and previous.directory:
+            raise ValueError(f"{path} is a directory in the parent bundle")
+        stored = await storage.put_bytes(data)
+        mode = previous.mode if previous is not None else REGULAR_MODE
+        derived[path] = LayerEntry(path, stored.digest, len(data), mode=mode)
+        for parent in list(PurePosixPath(path).parents)[:-1]:
+            derived.setdefault(
+                parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
+            )
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(list(derived.values())), content_type=CONTENT_TYPE
+    )
+    return (
+        StoredObject(
+            digest=manifest.digest,
+            size_bytes=sum(len(data) for data in changes.values()),
+            content_type=CONTENT_TYPE,
+        ),
+        tuple(sorted(derived.values(), key=lambda entry: entry.path)),
     )
 
 
