@@ -67,8 +67,8 @@ consume database sessions. Before adding replicas, measure live connection
 high-water marks and keep headroom for Alembic and operator sessions. Managed
 transaction pooling is not placed in front of the dedicated `LISTEN` session.
 
-Development is zonal with daily backups and seven-day PITR (plus the nightly dumps
-below, which outlive the instance); the reviewed plan
+Development is zonal with daily backups and seven-day PITR (plus the
+[nightly dumps](../runbooks/nightly-database-dumps.md), which outlive the instance); the reviewed plan
 was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill remains
 pending. Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.

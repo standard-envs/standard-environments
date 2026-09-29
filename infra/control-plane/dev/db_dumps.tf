@@ -150,12 +150,13 @@ resource "google_cloud_scheduler_job" "db_dump" {
 }
 
 # One alert when a night fails, one when no night has succeeded for 26 hours (which also
-# covers a scheduler that never fires); the hour's grace lets a fresh job report first.
+# covers a scheduler that never fires): 2 hours without a success, held for 24, so a new
+# job's never-seen series also gets the full day before it counts as stale.
 resource "google_monitoring_alert_policy" "db_dump" {
   for_each = {
     for kind, query in {
       failed = "sum(increase(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"${local.db_dump_job_name}\",result=\"failed\"}[1h])) > 0"
-      stale  = "absent_over_time(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"${local.db_dump_job_name}\",result=\"succeeded\"}[26h])"
+      stale  = "absent_over_time(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"${local.db_dump_job_name}\",result=\"succeeded\"}[2h])"
     } : kind => query if var.db_dump_image != null
   }
   display_name          = "ge-dev-db-dump ${each.key}"
@@ -165,7 +166,7 @@ resource "google_monitoring_alert_policy" "db_dump" {
     display_name = "ge-dev-db-dump ${each.key}"
     condition_prometheus_query_language {
       query    = each.value
-      duration = each.key == "stale" ? "3600s" : "0s"
+      duration = each.key == "stale" ? "86400s" : "0s"
     }
   }
   depends_on = [google_project_service.required]

@@ -174,9 +174,19 @@ run "the_job_runs_nightly_as_the_dump_account_and_alerts" {
         for policy in google_monitoring_alert_policy.db_dump :
         length(policy.notification_channels) == 1
       ])
-      && strcontains(google_monitoring_alert_policy.db_dump["stale"].conditions[0].condition_prometheus_query_language[0].query, "[26h]")
+      && strcontains(google_monitoring_alert_policy.db_dump["stale"].conditions[0].condition_prometheus_query_language[0].query, "[2h]")
     )
     error_message = "A failed night and 26 hours without a success both email the one alert channel."
+  }
+
+  # A never-seen series is absent from the start, so the hold, not the lookback,
+  # must carry the missed-run window: a new job gets 24 hours before a stale alert.
+  assert {
+    condition = (
+      google_monitoring_alert_policy.db_dump["stale"].conditions[0].condition_prometheus_query_language[0].duration == "86400s"
+      && strcontains(google_monitoring_alert_policy.db_dump["stale"].conditions[0].condition_prometheus_query_language[0].query, "[2h]")
+    )
+    error_message = "The stale alert holds 24 hours over a 2-hour lookback, so a fresh job is not stale after one hour."
   }
 }
 

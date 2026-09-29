@@ -412,6 +412,35 @@ def test_a_night_uploads_a_restorable_dump_and_its_manifest(
     assert _table_count(cluster, restored) == _table_count(cluster, database)
 
 
+def test_the_head_is_the_one_inside_the_dump(
+    cluster: Cluster, gcs: tuple[Gcs, str], tmp_path: Path
+) -> None:
+    """A migration that commits between the head query and pg_dump's snapshot."""
+    state, api = gcs
+    database = cluster.database("dump_race")
+    cluster.grant(database)
+    real = shutil.which("pg_dump")
+    shim = tmp_path / "bin" / "pg_dump"
+    shim.parent.mkdir()
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        '[[ " $* " == *" --file="* ]] && '
+        f'psql -XAtq -h "$PGHOST" -p "$PGPORT" -U postgres -d "$PGDATABASE" '
+        "-c \"update alembic_version set version_num = 'zz_race_head'\"\n"
+        f'exec {real} "$@"\n'
+    )
+    shim.chmod(0o755)
+    env = _env(cluster, database, api)
+    env["PATH"] = f"{shim.parent}:{env['PATH']}"
+
+    done = _run(env)
+
+    assert done.returncode == 0, done.stderr
+    dump_name, manifest_name = sorted(state.objects)
+    assert dump_name.endswith("-zz_race_head.dump")
+    assert json.loads(state.objects[manifest_name])["alembic_head"] == "zz_race_head"
+
+
 def test_a_dump_under_the_table_floor_uploads_nothing(
     cluster: Cluster, gcs: tuple[Gcs, str]
 ) -> None:

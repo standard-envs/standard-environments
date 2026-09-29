@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T14:40:55.471669+00:00",
+    "extracted_at": "2026-09-29T16:44:46.292381+00:00",
     "root_path": ".",
-    "node_count": 427,
-    "edge_count": 1025,
-    "density": 0.005635,
+    "node_count": 434,
+    "edge_count": 1039,
+    "density": 0.005529,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -644,8 +644,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f439029217b814e4083d603bfffcc3bbc71564f753d913667091b01122e52448",
-        "word_count": 1261,
+        "sha256": "870a220e9cf38026eb6db7942a41c4bf2663bf53cd10f3fc2a17febeb6a52807",
+        "word_count": 1269,
         "verified_count": 1
       }
     },
@@ -1728,8 +1728,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "067855e08aa76cee87143ba052eed6353d73cd6b0c36065970051db81db6584e",
-        "word_count": 893,
+        "sha256": "5c535dcaab55279e8b2dd4d2e45cfbdf83680104b9bc71d0e1422426dabbb084",
+        "word_count": 928,
         "verified_count": 1
       }
     },
@@ -13960,6 +13960,20 @@
     },
     {
       "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/nightly-database-dumps.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "nightly dumps",
+        "line_number": 70,
+        "raw_target": "../runbooks/nightly-database-dumps.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
       "target": "okf/runbooks/temporal-server.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -13968,7 +13982,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runbook",
-        "line_number": 146,
+        "line_number": 149,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -13982,22 +13996,8 @@
       "weight": 0.6,
       "metadata": {
         "text": "the main VM runbook",
-        "line_number": 165,
+        "line_number": 168,
         "raw_target": "../runbooks/main-vm.md"
-      }
-    },
-    {
-      "source": "okf/architectures/gcp-control-plane.md",
-      "target": "okf/runbooks/nightly-database-dumps.md",
-      "relation": "references",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.8,
-      "provenance": "body:markdown_link",
-      "weight": 0.6,
-      "metadata": {
-        "text": "the dumps runbook",
-        "line_number": 171,
-        "raw_target": "../runbooks/nightly-database-dumps.md"
       }
     },
     {
@@ -20305,7 +20305,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "cutover runbook",
-        "line_number": 96,
+        "line_number": 98,
         "raw_target": "cloud-sql-database-cutover.md",
         "reference_count": 2
       }

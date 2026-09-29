@@ -56,13 +56,14 @@ client_major="${BASH_REMATCH[1]}"
 if ((client_major != server_num / 10000)); then
   fail "pg_dump ${client_major} does not match server ${server_num}"
 fi
-head="$(psql -XAtc 'select version_num from alembic_version')"
-[[ "${head}" =~ ^[A-Za-z0-9_]+$ ]] || fail "unexpected Alembic head: ${head}"
-
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-object="ge/${stamp:0:4}/${stamp:4:2}/ge-${stamp}-${head}"
 dump="${work}/dump"
 pg_dump --format=custom --no-owner --no-acl --file="${dump}"
+# The head comes from the dump's own snapshot, so a migration mid-night cannot mislabel it.
+head="$(pg_restore --data-only --table=alembic_version --file=- "${dump}" |
+  awk '/^COPY /{copy=1; next} copy && !seen && $0 != "\\." {print; seen=1}')"
+[[ "${head}" =~ ^[A-Za-z0-9_]+$ ]] || fail "unexpected Alembic head: ${head}"
+object="ge/${stamp:0:4}/${stamp:4:2}/ge-${stamp}-${head}"
 
 bytes="$(wc -c <"${dump}" | tr -d ' ')"
 ((bytes >= min_bytes)) || fail "dump is ${bytes} bytes, under the ${min_bytes}-byte floor"
