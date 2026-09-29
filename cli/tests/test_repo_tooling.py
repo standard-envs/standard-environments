@@ -1413,6 +1413,29 @@ def test_review_receipt_reads_the_sha_of_an_annotated_base(tmp_path: Path) -> No
     assert "is not the merge base" in module.reviewed_head(refused, BASE)[1]
 
 
+def test_review_receipt_reads_the_sha_after_a_ref_named_base(tmp_path: Path) -> None:
+    """The review also writes `origin/main (merge-base <sha>)`, seen on 2026-09-29."""
+    accepted, refused = tmp_path / "accepted.json", tmp_path / "refused.json"
+    accepted.write_text(_review_receipt(HEAD, f"origin/main (merge-base {BASE})"))
+    refused.write_text(_review_receipt(HEAD, f"origin/main (merge-base {'c' * 40})"))
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(accepted, BASE) == (HEAD, "")
+    assert "is not the merge base" in module.reviewed_head(refused, BASE)[1]
+
+
+def test_review_receipt_ignores_a_base_sha_outside_the_annotation(
+    tmp_path: Path,
+) -> None:
+    """#532 review: a wrong leading SHA naming the merge base elsewhere is refused."""
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(_review_receipt(HEAD, f"{'c' * 40} (compared with {BASE})"))
+
+    refusal = _load_review_receipt().reviewed_head(receipt, BASE)[1]
+
+    assert "is not the merge base" in refusal
+
+
 def test_review_receipt_expands_a_short_head_that_names_one_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

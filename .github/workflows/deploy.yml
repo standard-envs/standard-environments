@@ -1,7 +1,8 @@
 name: Deploy
 
 on:
-  # The release window's migration run finished (or found none due): release main (KTD9).
+  # Migrate database finished for a merge or a dispatch, whether or not it migrated:
+  # release the commit it decided on (KTD9).
   workflow_run:
     workflows: [Migrate database]
     types: [completed]
@@ -13,11 +14,6 @@ on:
         description: "Commit of an earlier production release"
         required: true
 
-# Shared with migrate-database.yml: no window migrates while a release is rolling out.
-concurrency:
-  group: production-release
-  cancel-in-progress: false
-
 permissions:
   actions: read
   contents: read
@@ -28,7 +24,7 @@ jobs:
   pending:
     # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
     # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a window's Migrate, admitted before a later pause, deploys through it.
+    # a merge's Migrate, admitted before a later pause, deploys through it.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
@@ -49,7 +45,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
+          TITLE: ${{ github.event.workflow_run.display_title }}
           MIGRATE_RUN: ${{ github.event.workflow_run.id }}
           RELEASE: ${{ inputs.release }}
         run: |
@@ -61,9 +58,11 @@ jobs:
             echo "deploy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          HEAD_SHA="${TITLE##* }"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          # A window's migration was decided before any later pause, and may have
-          # committed; a window paused before deciding skipped `pending`.
+          # A merge's migration was decided before any later pause, and may have
+          # committed; a Migrate paused before deciding skipped `pending`.
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MIGRATE_RUN}/jobs" > "$RUNNER_TEMP/jobs.json"
           admitted="$(uv run --no-project python scripts/deploy_decide.py admitted --jobs "$RUNNER_TEMP/jobs.json")"
           if [ "$admitted" != admitted=true ]; then
@@ -112,6 +111,10 @@ jobs:
 
   apply:
     needs: [pending, build]
+    # One release at a time; a newer one replacing a waiting one ships a later main.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
     if: >-
       always() && needs.pending.outputs.deploy == 'true'
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
@@ -139,9 +142,29 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
+      # This queue does not keep merge order, so an older merge arriving after a newer
+      # release is skipped, and while paused so is a code-only one (it could undo a rollback).
+      - name: Skip a merge a newer release already carries
+        if: github.event_name == 'workflow_run'
+        env:
+          PAUSED: ${{ vars.DEPLOY_PAUSED }}
+        run: |
+          set -euo pipefail
+          last="$(infra/main-vm/last-release.sh sha)"
+          # The newest attempt too: a failed newer release may already have moved the VM.
+          attempted="$(infra/main-vm/last-release.sh newest-sha)"
+          args=(--commit "$COMMIT" --last "$last" --last "$attempted")
+          if [ "$PAUSED" = true ] && [ -n "$last" ]; then
+            released="$(infra/main-vm/last-release.sh payload | jq -r .alembic_head)"
+            args+=(--paused --built-head "$(jq -r .alembic_head <<< "$BUILT")" --released-head "$released")
+          fi
+          uv run --no-project python scripts/deploy_decide.py superseded "${args[@]}" >> "$GITHUB_ENV"
+
       - name: Resolve the release (a fresh build, or a rollback's recorded digests)
+        if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           if [ -n "$BUILT" ]; then
@@ -150,13 +173,14 @@ jobs:
             infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
           fi
           # The database's head, not the last release's: a migration can land while the
-          # release after it fails, or a later window's before this one's release starts.
+          # release after it fails, or a later merge's before this one's release starts.
           head="$(infra/main-vm/last-release.sh schema)"
           jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
           uv run --no-project python scripts/deploy_decide.py check-head \
             --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
 
       - name: Open the Deployment
+        if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           jq -n --arg ref "$COMMIT" --slurpfile payload "$RUNNER_TEMP/payload.json" \
@@ -167,14 +191,17 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: env.SUPERSEDED != 'true'
         with:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
       - name: Release to the main VM and wait for its report
+        if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
       - name: Move beast's dataset worker to the release
+        if: env.SUPERSEDED != 'true'
         run: infra/beast/release.sh "$(jq -r .commit "$RUNNER_TEMP/payload.json")"
 
       - name: Record the outcome

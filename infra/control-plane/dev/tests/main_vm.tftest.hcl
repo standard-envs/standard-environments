@@ -17,12 +17,17 @@ override_resource {
   }
 }
 
-run "main_vm_is_off_by_default" {
+run "main_vm_exists_only_while_its_switch_is_on" {
   command = plan
+
+  # dev.auto.tfvars turns it on since the cutover (2026-09-29); the switch still decides.
+  variables {
+    main_vm_enabled = false
+  }
 
   assert {
     condition     = length(google_compute_instance.main_vm) == 0 && length(google_service_account.deployer) == 0
-    error_message = "A plan of this root must not create the main VM or its deployer until main_vm_enabled is set."
+    error_message = "With main_vm_enabled off, a plan must not create the main VM or its deployer."
   }
 }
 
@@ -31,6 +36,11 @@ run "main_vm_security_contract" {
 
   variables {
     main_vm_enabled = true
+  }
+
+  assert {
+    condition     = google_project_iam_member.main_vm_quota["ge-dev-main"].role == "roles/serviceusage.serviceUsageConsumer" && google_project_iam_member.main_vm_quota["ge-dev-main"].member == "serviceAccount:${module.ge_database.runtime_service_account}"
+    error_message = "The storage adapter bills calls to the project (quota_project_id), which needs serviceusage.services.use (cutover 2026-09-29)."
   }
 
   assert {

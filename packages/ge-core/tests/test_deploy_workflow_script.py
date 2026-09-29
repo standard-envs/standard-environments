@@ -5,9 +5,11 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -165,31 +167,46 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
     assert run["workflows"] == ["Migrate database"]
     assert run["branches"] == ["main"]
     assert workflow["on"]["workflow_dispatch"]["inputs"]["release"]["required"] is True
-    assert workflow["concurrency"] == {
-        "group": "production-release",
+    assert workflow["jobs"]["apply"]["concurrency"] == {
+        "group": "production-deploy",
         "cancel-in-progress": False,
     }
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
 
 
-def test_the_release_window_opens_nightly_or_by_hand_on_beast() -> None:
-    window = _workflow(WORKFLOWS / "release-window.yml")
-
-    assert window["name"] == "Release window"
-    assert window["on"]["schedule"] == [{"cron": "0 7 * * *"}]
-    assert "workflow_dispatch" in window["on"]
-    (job,) = window["jobs"].values()
-    assert job["runs-on"] == ["self-hosted", "beast"]
-    assert "github.actor_id == '130847618'" in job["if"]
-    assert "vars.DEPLOY_PAUSED != 'true'" in job["if"]
+CHAIN = ("ci.yml", "build-images.yml", "migrate-database.yml", "deploy.yml")
 
 
-def test_migrations_follow_the_release_window_not_a_merge() -> None:
-    """Code and schema move together: a merge no longer migrates, the window does."""
+def test_releases_have_no_window_or_schedule() -> None:
+    """Principal, 2026-09-29: every merge deploys, so the nightly window is gone."""
+    assert not (WORKFLOWS / "release-window.yml").exists()
+    for name in CHAIN:
+        triggers = _workflow(WORKFLOWS / name)["on"]
+        assert "schedule" not in triggers, name
+        assert "Release window" not in triggers.get("workflow_run", {}).get(
+            "workflows", []
+        ), name
+
+
+def test_every_merge_chains_ci_build_migrate_deploy() -> None:
+    """Each hop names the previous workflow's `name:`, so a rename cannot silently
+    cut a merge off from production."""
+    for upstream, downstream in pairwise(CHAIN):
+        run = _workflow(WORKFLOWS / downstream)["on"]["workflow_run"]
+        assert run == {
+            "workflows": [_workflow(WORKFLOWS / upstream)["name"]],
+            "types": ["completed"],
+            "branches": ["main"],
+        }, downstream
+
+
+def test_every_merge_migrates_after_its_images_build() -> None:
+    """Code and schema move together: Migrate follows Build images, then Deploy
+    follows Migrate, unless releases are paused."""
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
 
     run = migrate["on"]["workflow_run"]
-    assert run["workflows"] == ["Release window"]
+    assert run["workflows"] == ["Build images"]
     assert run["branches"] == ["main"]
     assert "vars.DEPLOY_PAUSED != 'true'" in migrate["jobs"]["pending"]["if"]
 
@@ -244,22 +261,160 @@ def test_only_deploy_ymls_own_deployment_is_a_release() -> None:
 
 
 def test_a_rollback_runs_while_releases_are_paused() -> None:
-    """Review of layer 3: pause first so the next window cannot re-release the head
+    """Review of layer 3: pause first so the next merge cannot re-release the head
     a rollback undid, then roll back."""
     condition = _workflow()["jobs"]["pending"]["if"]
-    dispatch, _, window = condition.partition(
+    dispatch, _, chained = condition.partition(
         "github.event_name == 'workflow_dispatch' ||"
     )
-    assert window, "a rollback dispatch is its own branch of the condition"
+    assert chained, "a rollback dispatch is its own branch of the condition"
     assert "DEPLOY_PAUSED" not in dispatch
 
 
-def test_migrate_decides_on_the_commit_it_migrates_and_deploy_releases() -> None:
+def test_a_merge_migrates_and_deploys_the_commit_ci_built() -> None:
+    """#532 review: each run's own head_sha is main's tip when it starts; the commit CI
+    tested rides Build's and Migrate's run names down to Deploy."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
+    assert build["run-name"] == "Build images ${{ github.event.workflow_run.head_sha }}"
+    assert migrate["run-name"] == (
+        "Migrate database ${{ github.event.workflow_run.display_title || github.sha }}"
+    )
     (check,) = [
         s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
-    assert check["env"]["TESTED_SHA"] == "${{ github.sha }}"
+    assert check["env"]["TESTED_SHA"] == "${{ steps.commit.outputs.sha }}"
+    assert migrate["jobs"]["pending"]["outputs"]["commit"] == (
+        "${{ steps.commit.outputs.sha }}"
+    )
+    assert migrate["jobs"]["migrate"]["env"]["MIGRATION_SHA"] == (
+        "${{ needs.pending.outputs.commit }}"
+    )
+    assert (
+        "workflow_run.head_sha" not in (WORKFLOWS / "migrate-database.yml").read_text()
+    )
+    assert "workflow_run.head_sha" not in WORKFLOW.read_text()
+
+
+def _name_commit(tmp_path: Path, event: str, title: str) -> subprocess.CompletedProcess:
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOWS / "migrate-database.yml")["jobs"]["pending"][
+            "steps"
+        ]
+        if s.get("id") == "commit"
+    ]
+    output = tmp_path / "output"
+    output.write_text("")
+    return subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **dict(os.environ),
+            "EVENT": event,
+            "TITLE": title,
+            "GITHUB_SHA": "b" * 40,
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_migrate_takes_the_commit_from_builds_title(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_run", f"Build images {'a' * 40}")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == f"sha={'a' * 40}\n"
+
+
+def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_dispatch", "")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
+
+
+def test_a_build_title_without_a_commit_is_refused(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_run", "Build images")
+    assert done.returncode == 1
+    assert "names no commit" in done.stderr
+
+
+def test_an_older_merge_never_rolls_back_a_newer_release(repo: Path) -> None:
+    """#532 review: apply queues by job, not merge order; a stale merge is skipped."""
+    mod = _load()
+    older = _commit(repo, "services/a.py")
+    newer = _commit(repo, "services/b.py")
+
+    assert mod.superseded(older, newer, cwd=repo) is True
+    assert mod.superseded(newer, older, cwd=repo) is False
+    assert mod.superseded(newer, newer, cwd=repo) is False
+    assert mod.superseded(newer, "", cwd=repo) is False
+
+
+def test_a_paused_late_code_only_release_never_undoes_a_rollback(repo: Path) -> None:
+    """#532 review: a chain admitted before the pause must not re-release over a
+    rollback; only one that carries its migration still ships with it."""
+    mod = _load()
+    rolled_back_to = _commit(repo, "services/a.py")
+    late = _commit(repo, "services/b.py")
+
+    assert mod.superseded(late, rolled_back_to, cwd=repo) is False
+    assert (
+        mod.superseded(
+            late, rolled_back_to, cwd=repo, paused=True, built="h1", released="h1"
+        )
+        is True
+    )
+    assert (
+        mod.superseded(
+            late, rolled_back_to, cwd=repo, paused=True, built="h2", released="h1"
+        )
+        is False
+    )
+
+
+def test_the_skip_reads_the_pause_and_both_heads_while_paused() -> None:
+    (skip,) = [
+        s
+        for s in _workflow()["jobs"]["apply"]["steps"]
+        if s.get("name") == "Skip a merge a newer release already carries"
+    ]
+    assert skip["env"]["PAUSED"] == "${{ vars.DEPLOY_PAUSED }}"
+    assert "--paused --built-head" in skip["run"]
+    assert "last-release.sh payload" in skip["run"]
+
+
+def test_a_failed_newer_release_still_supersedes_an_older_merge(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#532 review: the newest attempt counts too, since a failed release may have
+    updated the VM before failing on beast."""
+    mod = _load()
+    succeeded = _commit(repo, "services/a.py")
+    older = _commit(repo, "services/b.py")
+    failed = _commit(repo, "services/c.py")
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+
+    args = ["superseded", "--commit", older, "--last", succeeded, "--last", failed]
+    status = mod.main(args)
+
+    assert status == 0
+    assert capsys.readouterr().out.strip() == "SUPERSEDED=true"
+
+
+def test_apply_checks_merge_order_before_releasing() -> None:
+    steps = _workflow()["jobs"]["apply"]["steps"]
+    (checkout,) = [s for s in steps if "actions/checkout" in s.get("uses", "")]
+    assert checkout["with"]["fetch-depth"] == 0
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    order = names.index("Skip a merge a newer release already carries")
+    skip = steps[order]
+    assert skip["if"] == "github.event_name == 'workflow_run'"
+    assert "deploy_decide.py superseded" in skip["run"]
+    assert "last-release.sh newest-sha" in skip["run"]
+    for later in steps[order + 1 :]:
+        if later.get("name") == "Record the outcome":
+            continue
+        assert "env.SUPERSEDED != 'true'" in later.get("if", ""), later
 
 
 def test_a_rollback_is_judged_against_the_database_head() -> None:
@@ -323,20 +478,22 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
     assert uncovered == []
 
 
-def test_migrations_and_deploys_share_one_queue() -> None:
-    """PR 527 review: a second window must not migrate while a release built for the
-    previous head is still rolling out."""
-    migrate = _workflow(WORKFLOWS / "migrate-database.yml")["concurrency"]
-    deploy = _workflow()["concurrency"]
-    assert (
-        migrate
-        == deploy
-        == {"group": "production-release", "cancel-in-progress": False}
-    )
+def test_a_deploy_never_cancels_a_waiting_migration() -> None:
+    """#532 review: a group keeps one waiting run, so a Deploy sharing Migrate's queue
+    cancelled the newer merge's Migrate. Each kind queues alone, on its acting job."""
+    migrate = _workflow(WORKFLOWS / "migrate-database.yml")
+    deploy = _workflow()
+    assert "concurrency" not in migrate and "concurrency" not in deploy
+    migrating = migrate["jobs"]["migrate"]["concurrency"]
+    releasing = deploy["jobs"]["apply"]["concurrency"]
+    assert migrating == {"group": "production-migrate", "cancel-in-progress": False}
+    assert releasing == {"group": "production-deploy", "cancel-in-progress": False}
+    assert "concurrency" not in migrate["jobs"]["pending"]
+    assert "concurrency" not in deploy["jobs"]["pending"]
 
 
 # `actions/runs/<id>/jobs` for Migrate runs, as read on 2026-09-28 (run 36500855710
-# decided no migration was due; a window paused before deciding skips `pending`).
+# decided no migration was due; a Migrate paused before deciding skips `pending`).
 NOTHING_DUE = {
     "total_count": 2,
     "jobs": [
@@ -353,7 +510,7 @@ PAUSED = {
 }
 
 
-def test_a_window_admitted_by_migrate_deploys_even_if_paused_since() -> None:
+def test_a_merge_admitted_by_migrate_deploys_even_if_paused_since() -> None:
     """PR 527 review: once Migrate's `pending` decided, its migration may have
     committed, so Deploy follows that decision rather than a later pause."""
     mod = _load()
@@ -367,11 +524,11 @@ def test_a_window_admitted_by_migrate_deploys_even_if_paused_since() -> None:
     assert "deploy_decide.py admitted" in check["run"]
 
 
-def test_after_a_failed_release_the_next_window_releases_again(
+def test_after_a_failed_release_the_next_merge_releases_again(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """PR 527 review: a rollback can leave the VM changed and the Deployment failed;
-    the next window must not read "nothing changed" against the older success."""
+    the next merge must not read "nothing changed" against the older success."""
     mod = _load()
     head = _git(ROOT, "rev-parse", "HEAD")
 
@@ -386,7 +543,7 @@ def test_after_a_failed_release_the_next_window_releases_again(
 
 
 def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
-    """PR 527 review: a later window's Migrate can take the shared queue before this
+    """PR 527 review: a later merge's Migrate can take the shared queue before this
     run's Deploy starts, so a fresh build is checked like a rollback."""
     (resolve,) = [
         step
