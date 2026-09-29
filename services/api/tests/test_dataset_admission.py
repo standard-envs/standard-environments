@@ -2382,6 +2382,24 @@ def test_full_validation_rejects_step_files_task_toml_does_not_declare(
     )
 
 
+def test_full_validation_rejects_a_missing_first_declared_step_instruction(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _make_multistep(tmp_path, definition, receipt)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    first = (task_root / "steps" / "a" / "instruction.md").read_bytes()
+    (task_root / "steps" / "a" / "instruction.md").unlink()
+    (task_root / "steps" / "b" / "instruction.md").write_bytes(first)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "instruction digest" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
 def test_full_validation_rejects_task_without_any_instruction(
     tmp_path: Path,
 ) -> None:

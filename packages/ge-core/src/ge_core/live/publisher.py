@@ -879,6 +879,8 @@ def _read_unfollowed(path: Path, limit: int) -> bytes | None:
 def _task_instruction(task_dir: Path) -> str | None:
     """446: the request Harbor gives the agent, the text the final document opens
     on; *task_dir* comes from the watcher's validated trial `config.json`."""
+    # Multi-step trials keep agent logs under trial/steps/<name>/agent, which the
+    # tailer does not read yet, so this opens only single-step-shaped streams.
     path = resolve_instruction_path(task_dir) or task_dir / ROOT_INSTRUCTION
     text = _read_unfollowed(path, _MAX_INSTRUCTION_BYTES)
     if not text:

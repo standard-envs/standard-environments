@@ -1130,3 +1130,22 @@ weight = 2.0
     # The bundle's real top-level criteria survive; nothing under .lib leaks.
     paths = [c["path"] for c in payload["criteria"]["criteria"]]
     assert paths == ["tests/quality/rubric.toml"], paths
+
+
+def test_a_rootless_multi_step_bundle_projects_its_first_declared_step(
+    tmp_path: Path,
+) -> None:
+    from ge_api.services.bundles import harbor_content_digest
+
+    root = write_bundle(tmp_path / "multi-step")
+    (root / "instruction.md").unlink()
+    toml = root / "task.toml"
+    toml.write_text(toml.read_text() + '\n[[steps]]\nname = "a"\n')
+    (root / "steps" / "a").mkdir(parents=True)
+    (root / "steps" / "a" / "instruction.md").write_text("Step a.\n")
+
+    instruction, _, _ = task_workspace_service._project_workspace(
+        root, harbor_content_digest(root)
+    )
+
+    assert instruction == "Step a.\n"

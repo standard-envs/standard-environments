@@ -32,6 +32,11 @@ def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def is_step_name(name: str) -> bool:
+    """A single path component: nothing that could leave the steps directory."""
+    return name not in {"", ".", ".."} and Path(name).parts == (name,)
+
+
 def read_task_toml(task_dir: Path) -> dict[str, Any]:
     """The parsed task.toml, or {} when it is absent or unreadable."""
     try:
@@ -42,7 +47,7 @@ def read_task_toml(task_dir: Path) -> dict[str, Any]:
 
 def _step_instruction(task_dir: Path, name: str) -> Path | None:
     """The step's instruction file, never through a symlinked steps/ or step dir."""
-    if name in {"", ".", ".."} or Path(name).parts != (name,):
+    if not is_step_name(name):
         return None
     steps = task_dir / STEPS_DIR
     step = steps / name
@@ -76,13 +81,12 @@ def has_required_instruction(
 
 
 def resolve_instruction_path(task_dir: Path) -> Path | None:
-    """The root `instruction.md`, else the first declared step's, else None."""
-    root = task_dir / ROOT_INSTRUCTION
-    if root.is_file():
-        return root
+    """The first declared step's instruction, else the root file; None if absent.
+
+    Harbor ignores a root instruction.md once steps are declared.
+    """
     names = ordered_step_names(declared_step_names(read_task_toml(task_dir)))
-    for name in names:
-        path = _step_instruction(task_dir, name)
-        if path is not None:
-            return path
-    return None
+    if names:
+        return _step_instruction(task_dir, names[0])
+    root = task_dir / ROOT_INSTRUCTION
+    return root if root.is_file() else None

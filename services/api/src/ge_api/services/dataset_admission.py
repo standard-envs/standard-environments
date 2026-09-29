@@ -38,6 +38,7 @@ from ge_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     STEPS_DIR,
     declared_step_names,
+    is_step_name,
     ordered_step_names,
 )
 from ge_core.models.common import Digest
@@ -867,13 +868,10 @@ def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | No
         declared = declared_step_names(tomllib.loads((task_toml or b"").decode()))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         declared = []
-    for step in ordered_step_names(declared):
-        step_instruction = _read_regular(
-            root_fd, task_root / STEPS_DIR / step / ROOT_INSTRUCTION
-        )
-        if step_instruction is not None:
-            return step_instruction
-    return None
+    first = ordered_step_names(declared)[:1]
+    if not first or not is_step_name(first[0]):
+        return None
+    return _read_regular(root_fd, task_root / STEPS_DIR / first[0] / ROOT_INSTRUCTION)
 
 
 def _read_regular_limited(

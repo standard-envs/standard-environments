@@ -33,7 +33,7 @@ def _evidence(bundle: Path) -> str:
 
 
 def test_single_step_task_resolves_its_root_instruction(tmp_path: Path) -> None:
-    task = _task(tmp_path / "t", root_text="root", steps={"a": "step"})
+    task = _task(tmp_path / "t", root_text="root", steps={})
 
     assert resolve_instruction_path(task) == task / "instruction.md"
     assert _evidence(task) == "root"
@@ -100,5 +100,21 @@ def test_a_step_name_that_leaves_the_steps_directory_is_refused(
     name = str(tmp_path / "abs") if name == "ABS" else name
     (task / "task.toml").write_text(f'[[steps]]\nname = "{name}"\n')
 
-    assert resolve_instruction_path(task) == task / "instruction.md"
+    assert resolve_instruction_path(task) is None
     assert not has_required_instruction(task)
+
+
+def test_a_stale_root_file_is_ignored_once_steps_are_declared(tmp_path: Path) -> None:
+    task = _task(tmp_path / "t", root_text="stale", steps={"b": "two", "a": "one"})
+
+    assert resolve_instruction_path(task) == task / "steps" / "a" / "instruction.md"
+    assert _evidence(task) == "one"
+
+
+def test_a_missing_first_declared_step_does_not_fall_through_to_the_next(
+    tmp_path: Path,
+) -> None:
+    task = _task(tmp_path / "t", root_text=None, steps={"a": "one", "b": "two"})
+    (task / "steps" / "a" / "instruction.md").unlink()
+
+    assert resolve_instruction_path(task) is None
