@@ -190,7 +190,7 @@ class TaskProvenance(StrEnum):
 
     @property
     def imported_state(self) -> ReviewState:
-        """The review state an import writes: an admin import is the review."""
+        """The review state an import writes; the admin import replaces task review."""
         return _IMPORTED_STATE[self]
 
 

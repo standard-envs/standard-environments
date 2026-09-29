@@ -69,8 +69,8 @@ async def ingest_source_task(session, storage, root, approved=APPROVED):
 async def test_imported_benchmark_source_task_passes_gcp_source_gate(
     session, users, bundle_storage, tmp_path, monkeypatch
 ):
-    """The live shape: an admin import of a docker.io-approved source bundle,
-    never reviewed per task, is admitted to a GCP source build."""
+    """An admin import of a docker.io-approved source bundle, as live data has it,
+    is admitted to a GCP source build without per-task review."""
     from ge_api.services.bundles import harbor_content_digest
     from ge_api.services.ingest import ingest_dataset
 

@@ -164,7 +164,7 @@ async def test_a_fork_inherits_provenance_rather_than_defaulting(
 async def test_fork_of_accepted_benchmark_task_lands_draft(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """A fork is a user's copy, not an import: it is never accepted unreviewed."""
+    """A fork is a user's copy, so it lands draft even when its parent is accepted."""
     parent = (
         await ingest_bundle(
             session,
