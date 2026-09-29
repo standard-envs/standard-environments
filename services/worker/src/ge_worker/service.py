@@ -558,6 +558,7 @@ class JobService:
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
         self._bundle_sweep_after = 0.0
+        self._bundle_sweep_later: asyncio.Task[None] | None = None
         #: 422: built lazily, one client for every held job's poll.
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
@@ -1965,6 +1966,10 @@ class JobService:
         names is never evicted, and a filesystem error never blocks a launch."""
         now = time.monotonic()
         if now < self._bundle_sweep_after:
+            if self._bundle_sweep_later is None or self._bundle_sweep_later.done():
+                self._bundle_sweep_later = asyncio.create_task(
+                    self._sweep_bundle_cache_later(self._bundle_sweep_after - now)
+                )
             return
         self._bundle_sweep_after = now + _BUNDLE_SWEEP_SECONDS
         paths = await session.scalars(
@@ -1993,6 +1998,16 @@ class JobService:
             return
         if evicted:
             logger.info("bundle cache evicted %d bundles", len(evicted))
+
+    async def _sweep_bundle_cache_later(self, delay: float) -> None:
+        """A throttled sweep still runs once the interval passes, so what a burst
+        left behind is evicted on an idle worker too."""
+        await asyncio.sleep(delay)
+        try:
+            async with self._sessionmaker() as session:
+                await self._bound_bundle_cache(session)
+        except Exception:  # noqa: BLE001 -- the next launch or finish sweeps again
+            logger.warning("deferred bundle cache sweep failed", exc_info=True)
 
     async def _prepare_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
@@ -3045,6 +3060,8 @@ class JobService:
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
         await self._discard_run_output(session, job)
+        if job.environment not in REMOTE_PHASE_LANES:
+            await self._bound_bundle_cache(session)  # its bundle may now be evicted
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
@@ -4526,6 +4543,8 @@ class JobService:
                 with contextlib.suppress(asyncio.CancelledError):
                     await load.task
         self._studio_load_jobs.clear()
+        if self._bundle_sweep_later is not None:
+            self._bundle_sweep_later.cancel()
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

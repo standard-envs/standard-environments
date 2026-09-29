@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T22:50:43.446413+00:00",
+    "extracted_at": "2026-09-29T22:56:51.136396+00:00",
     "root_path": ".",
     "node_count": 436,
     "edge_count": 1042,
@@ -549,13 +549,13 @@
       ],
       "description": "Repository-wide Content-Addressed Storage (CAS) design using SHA-256 digests across Git, GCS, Postgres, and OCI registries.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcs_storage.py",
-      "timestamp": "2026-09-29T20:33:53Z",
+      "timestamp": "2026-09-29T22:56:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6c06cad0201391cf079fe1725d2aeaf709527fcd9c6e989cd19cedb0bd0c07b6",
-        "word_count": 860,
+        "sha256": "834e06c4a69477f2bb5d5e0f619697ad89424ad3fd8f7d8554ab63c486fd78e1",
+        "word_count": 876,
         "verified_count": 1
       }
     },
@@ -1833,13 +1833,13 @@
       ],
       "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-29T22:35:00Z",
+      "timestamp": "2026-09-29T22:56:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e29f33d75c659baccad928fda6e42163b886ece95e4d59a1682102c23ccfd635",
-        "word_count": 4737,
+        "sha256": "a8f6f25ecc07d2f76f7db723c2b49a57e727a000379af327a54dd14e3d8fee57",
+        "word_count": 4795,
         "verified_count": 1
       }
     },
@@ -20958,7 +20958,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 225,
+        "line_number": 229,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -20972,7 +20972,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 413,
+        "line_number": 417,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -20986,7 +20986,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 476,
+        "line_number": 480,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

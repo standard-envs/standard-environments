@@ -433,6 +433,48 @@ async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(
     assert runtime.image_references == ("apex-agents-env:0.2.0", "python:3.12-slim")
 
 
+async def test_one_unreadable_tarball_stops_no_other_restore(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Review: an extract failure raised out of the loop, so later archives were not
+    restored and the report was lost."""
+    from ge_api.services.bundle_restore import restore_layered_bundles
+    from ge_api.services.bundles import ingest_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    tasks = [
+        (
+            await ingest_bundle(
+                session,
+                bundle_storage,
+                contributor,
+                _apex_root(tmp_path / name, f"benchmark-conversion-agent-eval/{name}"),
+                layered=False,
+            )
+        ).task
+        for name in ("a", "b")
+    ]
+    broken, fine = sorted(tasks, key=lambda task: task.archive_digest)
+    broken_digest, fine_digest = broken.archive_digest, fine.archive_digest
+
+    class Flaky(WholeBundleGuard):
+        async def extract_dir(self, digest, target):
+            if digest == broken_digest:
+                raise OSError("object read failed")
+            return await self._inner.extract_dir(digest, target)
+
+        async def put_dir_layered(self, source):
+            return await self._inner.put_dir_layered(source)
+
+    report = await restore_layered_bundles(session, Flaky(bundle_storage))
+
+    assert report.failures == [f"{broken_digest}: OSError: object read failed"]
+    assert list(report.restored) == [fine_digest]
+    assert broken.archive_digest == broken_digest
+    assert fine.archive_digest == report.restored[fine_digest]
+
+
 class WriteRecorder(WholeBundleGuard):
     """Records every object written; a whole-tree upload fails the test."""
 

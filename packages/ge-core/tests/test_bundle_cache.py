@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from ge_core.bundle import bundle_path, evict_bundles
@@ -58,3 +59,48 @@ async def test_a_cache_hit_counts_as_a_use(tmp_path: Path) -> None:
 
     assert await materialise_bundle(storage, digest, tmp_path / "bundles") == target
     assert target.stat().st_mtime_ns > 1_000
+
+
+def test_a_bundle_reused_after_the_scan_is_put_back_not_deleted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Review: the sweep deleted by a stale scan, so a launch that hit the cache
+    during the sweep lost its bundle."""
+    reused = _bundle(tmp_path, "a", 400, used=1_000)
+    real = Path.rename
+
+    def launch_hits_it_first(self: Path, target: Path) -> Path:
+        if self == bundle_path(tmp_path, reused):
+            os.utime(self)  # what materialise_bundle does on a hit
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", launch_hits_it_first)
+
+    assert evict_bundles(tmp_path, protected=set(), max_bytes=0, max_files=0) == []
+    assert (bundle_path(tmp_path, reused) / "environment" / "world.bin").is_file()
+    assert [p.name for p in tmp_path.iterdir()] == [bundle_path(tmp_path, reused).name]
+
+
+async def test_a_hit_evicted_between_check_and_touch_is_rebuilt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import materialise_bundle
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "task.toml").write_text('[task]\nname = "a/b"\n')
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(source)).digest
+    target = await materialise_bundle(storage, digest, tmp_path / "bundles")
+    real = os.utime
+
+    def evicted_first(path, *args, **kwargs):
+        monkeypatch.setattr("ge_core.bundle.os.utime", real)
+        shutil.rmtree(path)
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr("ge_core.bundle.os.utime", evicted_first)
+
+    assert await materialise_bundle(storage, digest, tmp_path / "bundles") == target
+    assert (target / "task.toml").is_file()

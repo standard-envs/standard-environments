@@ -44,19 +44,33 @@ async def restore_layered_bundles(
             return await storage.get_prefix(digest, 1) != b"{"
 
     digests = sorted({task.archive_digest for task in tasks if task.archive_digest})
-    flags = await asyncio.gather(*(is_tarball(digest) for digest in digests))
+    flags = await asyncio.gather(
+        *(is_tarball(digest) for digest in digests), return_exceptions=True
+    )
     report = RestoreReport(
-        tarballs=[d for d, flag in zip(digests, flags, strict=True) if flag]
+        tarballs=[d for d, flag in zip(digests, flags, strict=True) if flag is True],
+        failures=[
+            f"{d}: {type(flag).__name__}: {flag}"
+            for d, flag in zip(digests, flags, strict=True)
+            if isinstance(flag, BaseException)
+        ],
     )
     for digest in [] if dry_run else report.tarballs:
         rows = [task for task in tasks if task.archive_digest == digest]
         with tempfile.TemporaryDirectory(prefix="ge-restore-") as temporary:
             root = Path(temporary) / "bundle"
-            await storage.extract_dir(digest, root)
-            if any(harbor_content_digest(root) != task.digest for task in rows):
+            try:
+                await storage.extract_dir(digest, root)
+                matches = all(harbor_content_digest(root) == t.digest for t in rows)
+                layered = (
+                    (await storage.put_dir_layered(root)).digest if matches else ""
+                )
+            except Exception as exc:  # noqa: BLE001 -- one bad archive stops no other
+                report.failures.append(f"{digest}: {type(exc).__name__}: {exc}")
+                continue
+            if not matches:
                 report.failures.append(f"{digest}: content does not match its task")
                 continue
-            layered = (await storage.put_dir_layered(root)).digest
         for task in rows:
             task.archive_digest = layered
         report.restored[digest] = layered

@@ -410,6 +410,65 @@ async def test_a_burst_of_local_launches_sweeps_the_bundle_cache_once(
     assert len(sweeps) == 2
 
 
+async def test_a_throttled_sweep_still_runs_once_the_interval_passes(
+    session, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: a sweep skipped inside the interval never ran if no launch followed,
+    so an idle worker kept a burst's bundles past the cap."""
+    sweeps: list[object] = []
+    monkeypatch.setattr(
+        "ge_worker.service.evict_bundles", lambda *a, **k: sweeps.append(a) or []
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._bundle_sweep_after = time.monotonic() + 0.05
+
+    await service._bound_bundle_cache(session)
+    await service._bound_bundle_cache(session)
+    assert sweeps == []
+
+    await asyncio.wait_for(service._bundle_sweep_later, timeout=5)
+    assert len(sweeps) == 1
+
+
+async def test_a_finished_local_job_sweeps_the_bundle_cache(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: only a launch swept, so a bundle a finished job released stayed until
+    the next launch."""
+    service = make_service(
+        session,
+        FakeRunner(job_result([rung_trial("nop", 0.0)])),
+        data_dir=tmp_path / "data",
+        storage=bundle_storage,
+    )
+    real = service._bound_bundle_cache
+    statuses: list[set[RunStatus]] = []
+
+    async def spy(active_session) -> None:
+        rows = await active_session.scalars(sa.select(JobSubmission.status))
+        statuses.append(set(rows))
+        await real(active_session)
+
+    monkeypatch.setattr(service, "_bound_bundle_cache", spy)
+    await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "data" / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await drive(service)
+
+    assert statuses[-1] == {RunStatus.SUCCEEDED}
+    await service.close()
+
+
 async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

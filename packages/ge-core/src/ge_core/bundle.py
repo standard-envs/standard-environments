@@ -7,6 +7,7 @@ its VM through exactly this function (ticket 121).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -306,9 +307,10 @@ async def materialise_bundle(
     digest promises is complete.
     """
     target = bundle_path(bundle_root, archive_digest)
-    if target.is_dir() and any(target.iterdir()):
-        os.utime(target)  # a hit is a use: `evict_bundles` goes oldest first
-        return target
+    with contextlib.suppress(FileNotFoundError):  # evicted mid-check: rebuild it
+        if target.is_dir() and any(target.iterdir()):
+            os.utime(target)  # a hit is a use: `evict_bundles` goes oldest first
+            return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".materialising-"))
@@ -342,6 +344,9 @@ async def _materialise_into(
     await storage.extract_dir(archive_digest, target)
 
 
+_EVICTING = ".evicting-"
+
+
 def evict_bundles(
     bundle_root: Path, *, protected: set[str], max_bytes: int, max_files: int
 ) -> list[str]:
@@ -349,6 +354,9 @@ def evict_bundles(
     caps; a digest in *protected* (an active job's) is never removed."""
     usage: list[tuple[int, Path, str, int, int]] = []
     for candidate in Path(bundle_root).iterdir() if Path(bundle_root).is_dir() else ():
+        if candidate.name.startswith(_EVICTING):
+            _rmtree(candidate)  # a sweep that crashed mid-delete
+            continue
         digest = digest_from_bundle_path(candidate)
         if digest is None or candidate.is_symlink() or not candidate.is_dir():
             continue
@@ -365,7 +373,17 @@ def evict_bundles(
             break
         if digest in protected:
             continue
-        _rmtree(candidate)
+        # Moved aside first: a launch that reused it after the scan touched it.
+        evicting = candidate.with_name(f"{_EVICTING}{candidate.name}")
+        try:
+            candidate.rename(evicting)
+        except OSError:
+            continue
+        if evicting.stat().st_mtime_ns != _used:
+            with contextlib.suppress(OSError):
+                evicting.rename(candidate)
+                continue
+        _rmtree(evicting)
         total_bytes, total_files = total_bytes - size, total_files - count
         evicted.append(digest)
     return evicted
