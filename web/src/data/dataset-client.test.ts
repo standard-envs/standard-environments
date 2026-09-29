@@ -704,6 +704,33 @@ describe("fetchDatasetLeaderboard", () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
+  it("resets missing-task pagination when a completed round clamps the selection", async () => {
+    const page = (incompleteOffset: number) => json({
+      items: [],
+      total: 0,
+      limit: 500,
+      offset: 0,
+      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      task_count: 240,
+      incomplete_round_total: 1,
+      incomplete_round_offset: incompleteOffset,
+      nearest_incomplete_round: null,
+    });
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(page(1))
+      .mockResolvedValueOnce(page(0));
+    vi.stubGlobal("fetch", fetch);
+
+    await fetchAllDatasetLeaderboard(
+      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      undefined,
+      { incompleteOffset: 1, missingLimit: 20, missingOffset: 40 },
+    );
+
+    expect(fetch.mock.calls[1]?.[0]).toContain("incomplete_offset=0");
+    expect(fetch.mock.calls[1]?.[0]).toContain("missing_offset=0");
+  });
+
   it("restarts multi-page aggregation when completed-round ordering changes", async () => {
     const row = (rowId: string, roundNumber: number) => ({
       row_id: rowId,

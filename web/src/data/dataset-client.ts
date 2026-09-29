@@ -686,6 +686,7 @@ export async function fetchAllDatasetLeaderboard(
           : await fetchDatasetLeaderboard(datasetId, signal, {
               ...query,
               incompleteOffset: nextIncompleteOffset,
+              missingOffset: 0,
             });
       }
     }
