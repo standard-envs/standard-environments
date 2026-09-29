@@ -1653,6 +1653,28 @@ def test_a_stream_opens_on_the_task_instruction_for_a_harness_that_never_echoes_
     assert [s["source"] for s in steps].count("agent") == 24
 
 
+def test_a_multi_step_task_opens_on_its_first_step_instruction(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "unused")
+    (task / "instruction.md").unlink()
+    for name, text in (("b", "second step"), ("a", "first step")):
+        (task / "steps" / name).mkdir(parents=True)
+        (task / "steps" / name / "instruction.md").write_text(text)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+
+    LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    first = read_steps(trial)[0]
+    assert first["source"] == "user"
+    assert first["message"].startswith("first step")
+    assert "multi-step task" in first["message"]
+    assert "second step" not in first["message"]
+
+
 def test_the_task_instruction_is_published_once_across_polls_and_a_restart(
     tmp_path: Path,
 ) -> None:
