@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -18,9 +20,10 @@ LOG_NAME = "gcplogs-docker-driver"
 #: Compose's service label, which infra/main-vm/compose.yaml asks gcplogs to carry.
 SERVICE_LABEL = "com.docker.compose.service"
 PAGE = 1000
-#: How far behind now a window closes: an entry becomes readable a few seconds after
-#: Cloud Logging receives it, and a closed window is never read again.
+#: A window closes this far behind now, and each read re-reads this much before its
+#: cursor, deduplicated by insert id, for entries that become readable late.
 LAG = timedelta(seconds=10)
+OVERLAP = timedelta(minutes=2)
 
 Gcloud = Callable[[list[str]], str]
 
@@ -29,6 +32,10 @@ def gcloud(args: list[str]) -> str:
     return subprocess.run(
         ["gcloud", *args], check=True, capture_output=True, text=True
     ).stdout
+
+
+def _nanos(delta: timedelta) -> int:
+    return int(delta.total_seconds() * 10**9)
 
 
 def ns(stamp: str) -> int:
@@ -45,7 +52,12 @@ def rfc3339(nanos: int) -> str:
 
 
 def read_window(
-    run: Gcloud, project: str, instance: str, after: int, until: int
+    run: Gcloud,
+    project: str,
+    instance: str,
+    after: int,
+    until: int,
+    limit: int | None = PAGE,
 ) -> list[dict[str, object]]:
     """Entries received in (after, until]: receive time, since a late entry keeps
     its own earlier timestamp and a timestamp cursor would skip it."""
@@ -55,9 +67,10 @@ def read_window(
         f'AND receiveTimestamp>"{rfc3339(after)}" '
         f'AND receiveTimestamp<="{rfc3339(until)}"'
     )
+    capped = [] if limit is None else [f"--limit={limit}"]
     out = run(
         ["logging", "read", query, f"--project={project}", "--order=asc",
-         f"--limit={PAGE}", "--format=json"]
+         *capped, "--format=json"]
     )  # fmt: skip
     entries = json.loads(out or "[]")
     return sorted(entries, key=lambda entry: ns(str(entry["receiveTimestamp"])))
@@ -85,40 +98,91 @@ def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
             handle.writelines(lines)
 
 
+@dataclass
+class Cursor:
+    """Where the stream stands, kept beside the logs so a restart resumes there."""
+
+    at: int
+    #: Insert ids already written inside the overlap, with their receive times.
+    seen: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, path: Path, floor: int) -> Cursor:
+        try:
+            state = json.loads(path.read_text())
+            saved = cls(int(state["at"]), {k: int(v) for k, v in state["seen"].items()})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return cls(floor)
+        return saved if saved.at >= floor else cls(floor)
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.tmp")
+        temporary.write_text(json.dumps({"at": self.at, "seen": self.seen}))
+        os.replace(temporary, path)
+
+
 def poll(
-    run: Gcloud, project: str, instance: str, cursor: int, now: int, logs: Path
-) -> int:
-    """Writes one closed window and returns its end, halving it while a page comes
-    back full: `--order` sorts by timestamp, so a full page may skip receive times."""
-    until = now - int(LAG.total_seconds() * 10**9)
-    while until > cursor:
-        entries = read_window(run, project, instance, cursor, until)
-        if len(entries) < PAGE or until - cursor <= 1:
-            append(entries, logs)
-            return until
-        until = cursor + (until - cursor) // 2
-    return cursor
+    run: Gcloud, project: str, instance: str, cursor: Cursor, now: int, logs: Path
+) -> bool:
+    """Writes one window and reports whether it reached now; a full page halves the
+    window, since `--order` sorts by timestamp and could skip receive times."""
+    until = now - _nanos(LAG)
+    if until <= cursor.at:
+        return True
+    # The overlap is re-read whole: it is bounded in time, and a page limit there
+    # would count entries already written against the new ones.
+    entries = read_window(
+        run, project, instance, cursor.at - _nanos(OVERLAP), cursor.at, limit=None
+    )
+    end = until
+    while True:
+        ahead = read_window(run, project, instance, cursor.at, end)
+        if len(ahead) >= PAGE and end - cursor.at <= 1:
+            # One receive instant holds a full page: read all of it.
+            ahead = read_window(run, project, instance, cursor.at, end, limit=None)
+        elif len(ahead) >= PAGE:
+            end = cursor.at + (end - cursor.at) // 2
+            continue
+        break
+    fresh = [e for e in entries + ahead if str(e.get("insertId")) not in cursor.seen]
+    append(fresh, logs)
+    for entry in fresh:
+        cursor.seen[str(entry.get("insertId"))] = ns(str(entry["receiveTimestamp"]))
+    cursor.at = end
+    horizon = end - _nanos(OVERLAP)
+    cursor.seen = {k: v for k, v in cursor.seen.items() if v > horizon}
+    return end == until
 
 
 def stream(
     run: Gcloud,
     project: str,
     instance: str,
-    cursor: int,
+    cursor: Cursor,
     logs: Path,
     *,
+    state: Path | None = None,
     interval: float,
     passes: int | None = None,
     sleep: Callable[[float], None] = time.sleep,
-) -> int:
-    """Polls until `passes` run out; a failed read keeps the cursor for the next."""
+    clock: Callable[[], int] = time.time_ns,
+) -> Cursor:
+    """Polls until `passes` run out, draining a backlog without sleeping; a failed
+    read keeps the cursor and prints gcloud's own error."""
     while passes is None or passes > 0:
+        caught_up = True
         try:
-            cursor = poll(run, project, instance, cursor, time.time_ns(), logs)
-        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
-            print(f"prod_logs: read failed, retrying: {exc}", file=sys.stderr)
+            caught_up = poll(run, project, instance, cursor, clock(), logs)
+            if state is not None:
+                cursor.save(state)
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip() or str(exc)
+            print(f"prod_logs: read failed, retrying: {detail}", file=sys.stderr)
+        except json.JSONDecodeError as exc:
+            print(f"prod_logs: unreadable reply, retrying: {exc}", file=sys.stderr)
         passes = None if passes is None else passes - 1
-        if passes != 0:
+        if passes != 0 and caught_up:
             sleep(interval)
     return cursor
 
@@ -140,8 +204,7 @@ def prune(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
 
 def _since(value: str, now_ns: int) -> int:
     units = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
-    delta = timedelta(**{units[value[-1]]: int(value[:-1])})
-    return now_ns - int(delta.total_seconds() * 10**9)
+    return now_ns - _nanos(timedelta(**{units[value[-1]]: int(value[:-1])}))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -149,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("project", nargs="?")
     parser.add_argument("instance", nargs="?")
     parser.add_argument(
-        "--since", default="10m", help="start this far back (30s/10m/2h/1d)"
+        "--since", default="10m", help="start at most this far back (30s/10m/2h/1d)"
     )
     parser.add_argument("--interval", type=float, default=5.0)
     parser.add_argument("--once", action="store_true")
@@ -163,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.project or not args.instance:
         parser.error("project and instance are required unless --prune")
+    state = LOGS / f".prod-logs-{args.instance}.json"
+    cursor = Cursor.load(state, _since(args.since, time.time_ns()))
     print(
         f"streaming {args.instance} into {LOGS}/prod-<service>-<date>.log",
         file=sys.stderr,
@@ -171,8 +236,9 @@ def main(argv: list[str] | None = None) -> int:
         gcloud,
         args.project,
         args.instance,
-        _since(args.since, time.time_ns()),
+        cursor,
         LOGS,
+        state=state,
         interval=args.interval,
         passes=1 if args.once else None,
     )

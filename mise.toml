@@ -193,8 +193,10 @@ description = "Stream the main VM's container logs from Cloud Logging into logs/
 shell = "bash -c"
 run = '''
 set -euo pipefail
-project="${GE_GCP_PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
-instance="$(terraform -chdir=infra/control-plane/dev output -raw main_vm_instance)"
+tf=infra/control-plane/dev
+# Both from the same Terraform root, so the ambient gcloud project never decides.
+project="${GE_GCP_PROJECT:-$(echo var.project_id | terraform -chdir="$tf" console | tr -d '"')}"
+instance="$(terraform -chdir="$tf" output -raw main_vm_instance)"
 uv run python scripts/prod_logs.py "$project" "$instance" --since "${GE_LOGS_SINCE:-10m}"
 '''
 

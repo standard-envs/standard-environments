@@ -58,7 +58,8 @@ class FakeLogging:
         self.queries.append(query)
         after = self.mod.ns(query.split('receiveTimestamp>"')[1].split('"')[0])
         until = self.mod.ns(query.split('receiveTimestamp<="')[1].split('"')[0])
-        limit = int(next(a for a in args if a.startswith("--limit="))[8:])
+        limits = [int(a[8:]) for a in args if a.startswith("--limit=")]
+        limit = limits[0] if limits else None  # gcloud: unset means unlimited
         hits = [
             e
             for e in self.entries
@@ -88,9 +89,8 @@ def test_each_service_gets_its_own_dated_file_like_the_dev_logs(tmp_path: Path) 
         ],
     )  # fmt: skip
 
-    cursor = mod.poll(
-        fake, "p", "ge-dev-main", mod.ns("2026-09-29T19:00:00Z"), mod.ns(NOON), tmp_path
-    )
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:00:00Z"))
+    assert mod.poll(fake, "p", "ge-dev-main", cursor, mod.ns(NOON), tmp_path)
 
     api = (tmp_path / "prod-api-2026-09-29.log").read_text()
     assert api == (
@@ -100,7 +100,7 @@ def test_each_service_gets_its_own_dated_file_like_the_dev_logs(tmp_path: Path) 
     assert _lines(tmp_path / "prod-worker-2026-09-29.log") == [
         "2026-09-29T19:59:40.9Z claimed job 1"
     ]
-    assert cursor == mod.ns("2026-09-29T19:59:50Z")  # now minus the lag
+    assert cursor.at == mod.ns("2026-09-29T19:59:50Z")  # now minus the lag
     assert 'jsonPayload.instance.name="ge-dev-main"' in fake.queries[0]
 
 
@@ -112,8 +112,8 @@ def test_a_late_entry_with_an_earlier_timestamp_is_still_written(
         mod,
         [_entry("a", "api", "2026-09-29T19:00:10Z", "2026-09-29T19:00:11Z", "first")],
     )
-    start = mod.ns("2026-09-29T19:00:00Z")
-    cursor = mod.poll(fake, "p", "vm", start, mod.ns("2026-09-29T19:00:25Z"), tmp_path)
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:00:00Z"))
+    mod.poll(fake, "p", "vm", cursor, mod.ns("2026-09-29T19:00:25Z"), tmp_path)
     # Stamped before `first` but received after it: a timestamp cursor loses this one.
     fake.entries.append(
         _entry("b", "api", "2026-09-29T19:00:05Z", "2026-09-29T19:00:20Z", "late")
@@ -142,9 +142,9 @@ def test_a_full_page_never_skips_an_entry_received_earlier(
             _entry("c", "api", "2026-09-29T19:00:03Z", "2026-09-29T19:00:04Z", "c"),
         ],
     )
-    cursor = mod.ns("2026-09-29T19:00:00Z")
-    while cursor < mod.ns("2026-09-29T19:00:50Z"):
-        cursor = mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path)
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:00:00Z"))
+    while not mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path):
+        pass
 
     assert sorted(_lines(tmp_path / "prod-api-2026-09-29.log")) == [
         "2026-09-29T19:00:01Z a",
@@ -167,8 +167,9 @@ def test_trimmed_fractions_order_as_instants(tmp_path: Path) -> None:
             _entry("b", "api", "2026-09-29T19:34:54Z", "2026-09-29T19:34:55.6Z", "1"),
         ],
     )
-    mod.poll(fake, "p", "vm", mod.ns("2026-09-29T19:34:00Z"), mod.ns(NOON), tmp_path)
-    mod.poll(fake, "p", "vm", mod.ns("2026-09-29T19:35:00Z"), mod.ns(NOON), tmp_path)
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:34:00Z"))
+    mod.poll(fake, "p", "vm", cursor, mod.ns("2026-09-29T19:35:05Z"), tmp_path)
+    mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path)
 
     assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
         "2026-09-29T19:34:54Z 1",
@@ -176,8 +177,11 @@ def test_trimmed_fractions_order_as_instants(tmp_path: Path) -> None:
     ]
 
 
-def test_a_failed_read_is_retried_from_the_same_cursor(tmp_path: Path) -> None:
-    """Review P2: a gcloud blip (token refresh, network) must not end the stream."""
+def test_a_failed_read_is_retried_and_says_why(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review P2: a gcloud blip must not end the stream; Codex: and gcloud's own
+    stderr names the cause, which `str(CalledProcessError)` leaves out."""
     mod = _load()
     fake = FakeLogging(
         mod,
@@ -187,12 +191,102 @@ def test_a_failed_read_is_retried_from_the_same_cursor(tmp_path: Path) -> None:
     naps: list[float] = []
 
     mod.stream(
-        fake, "p", "vm", mod.ns("2026-09-29T19:00:00Z"), tmp_path,
-        interval=5.0, passes=2, sleep=naps.append,
+        fake, "p", "vm", mod.Cursor(mod.ns("2026-09-29T19:00:00Z")), tmp_path,
+        interval=5.0, passes=2, sleep=naps.append, clock=lambda: mod.ns(NOON),
     )  # fmt: skip
 
     assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:00:01Z kept"]
     assert naps == [5.0]
+    assert "token expired" in capsys.readouterr().err
+
+
+def test_a_restart_resumes_without_writing_entries_twice(tmp_path: Path) -> None:
+    """Codex: a restart re-read the last `--since` and appended it again."""
+    mod = _load()
+    fake = FakeLogging(
+        mod,
+        [_entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "once")],
+    )
+    state = tmp_path / ".prod-logs-vm.json"
+    floor = mod.ns("2026-09-29T19:50:00Z")
+    for _ in range(2):  # the stream stopped and started again
+        cursor = mod.Cursor.load(state, floor)
+        mod.stream(
+            fake, "p", "vm", cursor, tmp_path, state=state,
+            interval=5.0, passes=1, clock=lambda: mod.ns(NOON),
+        )  # fmt: skip
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:59:00Z once"]
+
+
+def test_an_entry_readable_after_its_window_closed_is_still_written(
+    tmp_path: Path,
+) -> None:
+    """Codex: an entry queryable more than the lag after its receive time used to
+    fall behind the cursor; the overlap re-reads it."""
+    mod = _load()
+    fake = FakeLogging(mod, [])
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:00:00Z"))
+    mod.poll(fake, "p", "vm", cursor, mod.ns("2026-09-29T19:01:00Z"), tmp_path)
+    # Received at 19:00:40, inside the closed window, but readable only now.
+    fake.entries.append(
+        _entry("late", "api", "2026-09-29T19:00:39Z", "2026-09-29T19:00:40Z", "slow")
+    )
+
+    mod.poll(fake, "p", "vm", cursor, mod.ns("2026-09-29T19:01:30Z"), tmp_path)
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:00:39Z slow"]
+
+
+def test_a_full_page_sharing_one_receive_time_is_read_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: halving cannot split one instant; its extra entries were dropped."""
+    mod = _load()
+    monkeypatch.setattr(mod, "PAGE", 2)
+    same = "2026-09-29T19:00:05Z"
+    fake = FakeLogging(
+        mod, [_entry(k, "api", f"2026-09-29T19:00:0{i}Z", same, k) for i, k in
+              enumerate("abc", 1)],
+    )  # fmt: skip
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:00:00Z"))
+    while not mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path):
+        pass
+
+    assert [line[-1] for line in _lines(tmp_path / "prod-api-2026-09-29.log")] == [
+        "a",
+        "b",
+        "c",
+    ]
+
+
+def test_a_backlog_drains_before_the_stream_sleeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex: sleeping after every narrowed window capped catch-up throughput."""
+    mod = _load()
+    monkeypatch.setattr(mod, "PAGE", 2)
+    fake = FakeLogging(
+        mod,
+        [
+            _entry(str(i), "api", f"2026-09-29T19:00:{i:02d}Z",
+                   f"2026-09-29T19:00:{i:02d}.5Z", str(i))
+            for i in range(1, 7)
+        ],
+    )  # fmt: skip
+    written_at_each_nap: list[int] = []
+    log = tmp_path / "prod-api-2026-09-29.log"
+
+    mod.stream(
+        fake, "p", "vm", mod.Cursor(mod.ns("2026-09-29T19:00:00Z")), tmp_path,
+        interval=5.0, passes=12,
+        sleep=lambda _: written_at_each_nap.append(len(_lines(log))),
+        clock=lambda: mod.ns("2026-09-29T19:01:00Z"),
+    )  # fmt: skip
+
+    assert len(_lines(log)) == 6
+    # No nap until the backlog was written; then one per caught-up pass.
+    assert written_at_each_nap and set(written_at_each_nap) == {6}
 
 
 def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
