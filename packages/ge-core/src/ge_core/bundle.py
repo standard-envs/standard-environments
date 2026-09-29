@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -306,6 +307,7 @@ async def materialise_bundle(
     """
     target = bundle_path(bundle_root, archive_digest)
     if target.is_dir() and any(target.iterdir()):
+        os.utime(target)  # a hit is a use: `evict_bundles` goes oldest first
         return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -338,6 +340,35 @@ async def _materialise_into(
             # and the JSON parse is how that announces itself.
             logger.debug("%s is not a layer manifest; extracting", archive_digest)
     await storage.extract_dir(archive_digest, target)
+
+
+def evict_bundles(
+    bundle_root: Path, *, protected: set[str], max_bytes: int, max_files: int
+) -> list[str]:
+    """Remove least recently used bundle directories until the cache fits both
+    caps; a digest in *protected* (an active job's) is never removed."""
+    usage: list[tuple[int, Path, str, int, int]] = []
+    for candidate in Path(bundle_root).iterdir() if Path(bundle_root).is_dir() else ():
+        digest = digest_from_bundle_path(candidate)
+        if digest is None or candidate.is_symlink() or not candidate.is_dir():
+            continue
+        files = [item for item in candidate.rglob("*") if item.is_file()]
+        size = sum(item.stat().st_size for item in files)
+        usage.append(
+            (candidate.stat().st_mtime_ns, candidate, digest, size, len(files))
+        )
+    total_bytes = sum(entry[3] for entry in usage)
+    total_files = sum(entry[4] for entry in usage)
+    evicted: list[str] = []
+    for _used, candidate, digest, size, count in sorted(usage):
+        if total_bytes <= max_bytes and total_files <= max_files:
+            break
+        if digest in protected:
+            continue
+        _rmtree(candidate)
+        total_bytes, total_files = total_bytes - size, total_files - count
+        evicted.append(digest)
+    return evicted
 
 
 def _rmtree(path: Path) -> None:

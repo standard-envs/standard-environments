@@ -135,7 +135,7 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.bundle import admission_view, digest_from_bundle_path
+from ge_core.bundle import admission_view, digest_from_bundle_path, evict_bundles
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -1453,6 +1453,9 @@ class JobService:
             )
             return job
 
+        if job.environment not in REMOTE_PHASE_LANES:
+            await self._bound_bundle_cache(session)
+
         # Cancellation may have arrived during bundle materialisation. This
         # second read prevents a launch whenever intent is already durable.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
@@ -1953,6 +1956,36 @@ class JobService:
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
         return None
+
+    async def _bound_bundle_cache(self, session: AsyncSession) -> None:
+        """Keep the local bundle cache under its cap; a bundle an unfinished job
+        names is never evicted, and a filesystem error never blocks a launch."""
+        paths = await session.scalars(
+            sa.select(JobSubmission.harbor_job_config["tasks"]).where(
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
+            )
+        )
+        protected = {
+            digest
+            for tasks in paths
+            for entry in tasks or []
+            if isinstance(entry, dict)
+            and (digest := digest_from_bundle_path(str(entry.get("path") or "")))
+        }
+        api_settings = get_api_settings()
+        try:
+            evicted = await asyncio.to_thread(
+                evict_bundles,
+                self._services.settings.bundle_root,
+                protected=protected,
+                max_bytes=api_settings.bundle_cache_max_bytes,
+                max_files=api_settings.bundle_cache_max_files,
+            )
+        except OSError as exc:
+            logger.warning("bundle cache sweep failed: %s", type(exc).__name__)
+            return
+        if evicted:
+            logger.info("bundle cache evicted %d bundles", len(evicted))
 
     async def _prepare_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission

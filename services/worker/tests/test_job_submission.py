@@ -352,6 +352,42 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
     assert [t.agent_name for t in trials] == ["nop"]
 
 
+async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """No-local-task-data U5: the bundle cache is bounded, oldest first, and a
+    bundle a pending or running job names is never the one evicted."""
+    from ge_api.settings import get_api_settings
+
+    capped = get_api_settings().model_copy(
+        update={"bundle_cache_max_bytes": 1, "bundle_cache_max_files": 1}
+    )
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: capped)
+    data_dir = tmp_path / "data"
+    stale = bundle_path(data_dir / "bundles", "sha256:" + "e" * 64)
+    (stale / "environment").mkdir(parents=True)
+    (stale / "environment" / "world.bin").write_bytes(b"x" * 4096)
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await drive(service)
+
+    assert not stale.exists()
+    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
+    assert (expected / "task.toml").is_file()
+    assert len(runner.submissions) == 1
+
+
 async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
