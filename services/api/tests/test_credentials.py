@@ -43,6 +43,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.testing import as_user
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.config import Settings
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -2646,6 +2647,79 @@ async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
 
     assert swept == [orphan]
     assert await secret_store.get(gateway_ref) == "sk-funded-gateway-key"
+
+
+def test_settings_secret_refs_names_the_platform_worker_key() -> None:
+    """One place names the refs only settings hold, for the CLI and the schedule."""
+    from ge_api.services.credentials import settings_secret_refs
+
+    worker_ref = "kms:7a1700962352ed024c29ece30d4c410e"
+    configured = Settings(gcpbatch={"worker_credential_ref": worker_ref})
+
+    assert settings_secret_refs(configured) == frozenset({worker_ref})
+    assert settings_secret_refs(Settings()) == frozenset()
+
+
+async def test_gc_spares_material_a_reference_names_under_another_backend(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """After `credentials migrate-store` every row reads `kms:<hex>` while the
+    file store (the rollback copy) still holds `file:<hex>`: same secret."""
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="migrated",
+        secret=FAKE_ANTHROPIC_KEY,
+        salt=SALT,
+    )
+    file_ref = credential.secret_ref
+    # The rewrite `migrate_secret_store` performs: new prefix, same hex.
+    credential.secret_ref = "kms:" + file_ref.removeprefix("file:")
+    await session.flush()
+
+    assert await collect_orphaned_secrets(session, secret_store, dry_run=True) == []
+    assert await secret_store.get(file_ref) == FAKE_ANTHROPIC_KEY
+
+
+async def test_gc_keeps_the_worker_key_named_under_the_other_backend(
+    session: AsyncSession, secret_store
+) -> None:
+    """A worker-key setting still naming the pre-migration backend keeps its key."""
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    worker_ref = await secret_store.put("worker-service-account-key-material")
+    stale = "kms:" + worker_ref.removeprefix("file:")
+
+    swept = await collect_orphaned_secrets(session, secret_store, keep={stale})
+
+    assert swept == []
+    assert await secret_store.get(worker_ref) == "worker-service-account-key-material"
+
+
+async def test_gc_deletes_at_most_limit_orphans_per_pass(
+    session: AsyncSession, secret_store
+) -> None:
+    """The registry lock is held while deleting, so one pass is bounded."""
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    values = {await secret_store.put(f"{FAKE_ANTHROPIC_KEY}{n}"): n for n in range(3)}
+    orphans = sorted(values)
+
+    first = await collect_orphaned_secrets(session, secret_store, limit=2)
+
+    assert first == orphans[:2]
+    assert (
+        await secret_store.get(orphans[2])
+        == f"{FAKE_ANTHROPIC_KEY}{values[orphans[2]]}"
+    )
+    assert await collect_orphaned_secrets(session, secret_store, limit=2) == [
+        orphans[2]
+    ]
 
 
 @pytest.mark.parametrize("_run", range(2))

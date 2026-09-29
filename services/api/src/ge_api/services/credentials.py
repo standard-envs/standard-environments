@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -49,7 +49,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
-from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER
+from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER, Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
@@ -101,6 +101,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "collect_orphaned_secrets",
     "lock_secret_registry",
+    "settings_secret_refs",
     "SPENDLESS_AGENTS",
     "assert_usable_for_run",
     "candidate_credentials_for_agent",
@@ -261,6 +262,20 @@ _SECRET_OWNER_RETIRED = {
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
 }
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
+#: Refs only settings hold, which no column names; the orphan sweep keeps them.
+_SETTINGS_SECRET_REFS: tuple[Callable[[Settings], str | None], ...] = (
+    lambda settings: settings.gcpbatch.worker_credential_ref,
+)
+
+
+def settings_secret_refs(settings: Settings) -> frozenset[str]:
+    """Every vault ref a setting names, for the sweep's `keep`."""
+    return frozenset(ref for read in _SETTINGS_SECRET_REFS if (ref := read(settings)))
+
+
+def _secret_hex(ref: str) -> str:
+    """A ref's backend-free identity: migration moves `file:<hex>` to `kms:<hex>`."""
+    return ref.split(":", 1)[-1]
 
 
 async def lock_secret_registry(session: AsyncSession) -> None:
@@ -1506,12 +1521,17 @@ async def collect_orphaned_secrets(
     *,
     keep: Collection[str] = (),
     dry_run: bool = False,
+    limit: int | None = None,
 ) -> list[str]:
-    """Sweep outside the durable-reference registry, sparing `keep` (refs only settings
-    hold, like the platform worker key); dry-run reports without deleting."""
+    """Sweep at most `limit` refs no row or `keep` names, matched by hex across
+    backends so a migrated store's rollback copy survives; dry-run only reports."""
     await lock_secret_registry(session)
-    referenced = await _referenced_secret_refs(session) | set(keep)
-    orphaned = sorted([ref async for ref in store.iter_refs() if ref not in referenced])
+    referenced = {
+        _secret_hex(ref) for ref in (await _referenced_secret_refs(session)) | set(keep)
+    }
+    orphaned = sorted(
+        [ref async for ref in store.iter_refs() if _secret_hex(ref) not in referenced]
+    )[:limit]
     if not dry_run:
         for ref in orphaned:
             await store.delete(ref)
