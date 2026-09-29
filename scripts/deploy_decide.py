@@ -48,6 +48,14 @@ def should_deploy(since: str, head: str, *, cwd: Path = REPO_ROOT) -> bool:
     return not since or bool(deployable(changed_since(since, head, cwd=cwd)))
 
 
+def superseded(commit: str, last: str, *, cwd: Path = REPO_ROOT) -> bool:
+    """Whether the last production release already contains this older commit."""
+    if not last or commit == last:
+        return False
+    ancestry = ["git", "merge-base", "--is-ancestor", commit, last]
+    return subprocess.run(ancestry, cwd=cwd, check=False).returncode == 0
+
+
 def release_refusal(
     target: dict[str, object], current: dict[str, object]
 ) -> str | None:
@@ -85,6 +93,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     admitted = commands.add_parser("admitted", help="print admitted=true|false")
     admitted.add_argument("--jobs", type=Path, required=True)
+    stale = commands.add_parser("superseded", help="print SUPERSEDED=true|false")
+    stale.add_argument("--commit", required=True)
+    stale.add_argument("--last", default="")
     check_head = commands.add_parser(
         "check-head", help="exit 1 when the release needs another database head"
     )
@@ -95,6 +106,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "pending":
         decision = args.retry or should_deploy(args.since, args.head)
         print(f"deploy={'true' if decision else 'false'}")
+        return 0
+    if args.command == "superseded":
+        skip = superseded(args.commit, args.last)
+        print(f"SUPERSEDED={'true' if skip else 'false'}")
         return 0
     if args.command == "admitted":
         decided = migration_admitted(json.loads(args.jobs.read_text()))

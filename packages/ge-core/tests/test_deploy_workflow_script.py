@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -269,24 +270,98 @@ def test_a_rollback_runs_while_releases_are_paused() -> None:
     assert "DEPLOY_PAUSED" not in dispatch
 
 
-BUILT = "${{ github.event.workflow_run.head_sha || github.sha }}"
-
-
-def test_a_merge_migrates_and_deploys_the_commit_its_build_ran_for() -> None:
-    """#532 review: github.sha is main's tip, which another actor may have moved; the
-    chain carries the owner's Build commit, handed to Deploy in Migrate's run name."""
+def test_a_merge_migrates_and_deploys_the_commit_ci_built() -> None:
+    """#532 review: each run's own head_sha is main's tip when it starts; the commit CI
+    tested rides Build's and Migrate's run names down to Deploy."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
+    assert build["run-name"] == "Build images ${{ github.event.workflow_run.head_sha }}"
+    assert migrate["run-name"] == (
+        "Migrate database ${{ github.event.workflow_run.display_title || github.sha }}"
+    )
     (check,) = [
         s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
-    assert check["env"]["TESTED_SHA"] == BUILT
-    assert migrate["jobs"]["migrate"]["env"]["MIGRATION_SHA"] == BUILT
-    assert migrate["run-name"] == f"Migrate database {BUILT}"
-    (decide,) = [
-        s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
-    ]
-    assert decide["env"]["TITLE"] == "${{ github.event.workflow_run.display_title }}"
+    assert check["env"]["TESTED_SHA"] == "${{ steps.commit.outputs.sha }}"
+    assert migrate["jobs"]["pending"]["outputs"]["commit"] == (
+        "${{ steps.commit.outputs.sha }}"
+    )
+    assert migrate["jobs"]["migrate"]["env"]["MIGRATION_SHA"] == (
+        "${{ needs.pending.outputs.commit }}"
+    )
+    assert (
+        "workflow_run.head_sha" not in (WORKFLOWS / "migrate-database.yml").read_text()
+    )
     assert "workflow_run.head_sha" not in WORKFLOW.read_text()
+
+
+def _name_commit(tmp_path: Path, event: str, title: str) -> subprocess.CompletedProcess:
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOWS / "migrate-database.yml")["jobs"]["pending"][
+            "steps"
+        ]
+        if s.get("id") == "commit"
+    ]
+    output = tmp_path / "output"
+    output.write_text("")
+    return subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **dict(os.environ),
+            "EVENT": event,
+            "TITLE": title,
+            "GITHUB_SHA": "b" * 40,
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_migrate_takes_the_commit_from_builds_title(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_run", f"Build images {'a' * 40}")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == f"sha={'a' * 40}\n"
+
+
+def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_dispatch", "")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
+
+
+def test_a_build_title_without_a_commit_is_refused(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_run", "Build images")
+    assert done.returncode == 1
+    assert "names no commit" in done.stderr
+
+
+def test_an_older_merge_never_rolls_back_a_newer_release(repo: Path) -> None:
+    """#532 review: apply queues by job, not merge order; a stale merge is skipped."""
+    mod = _load()
+    older = _commit(repo, "services/a.py")
+    newer = _commit(repo, "services/b.py")
+
+    assert mod.superseded(older, newer, cwd=repo) is True
+    assert mod.superseded(newer, older, cwd=repo) is False
+    assert mod.superseded(newer, newer, cwd=repo) is False
+    assert mod.superseded(newer, "", cwd=repo) is False
+
+
+def test_apply_checks_merge_order_before_releasing() -> None:
+    steps = _workflow()["jobs"]["apply"]["steps"]
+    (checkout,) = [s for s in steps if "actions/checkout" in s.get("uses", "")]
+    assert checkout["with"]["fetch-depth"] == 0
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    order = names.index("Skip a merge a newer release already carries")
+    skip = steps[order]
+    assert skip["if"] == "github.event_name == 'workflow_run'"
+    assert "deploy_decide.py superseded" in skip["run"]
+    for later in steps[order + 1 :]:
+        if later.get("name") == "Record the outcome":
+            continue
+        assert "env.SUPERSEDED != 'true'" in later.get("if", ""), later
 
 
 def test_a_rollback_is_judged_against_the_database_head() -> None:

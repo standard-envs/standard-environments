@@ -1,6 +1,6 @@
 name: Migrate database
-# Deploy reads the commit from this title: the owner's Build commit, not main's tip.
-run-name: Migrate database ${{ github.event.workflow_run.head_sha || github.sha }}
+# Deploy reads the commit from this title's last word: CI's, carried by Build's title.
+run-name: Migrate database ${{ github.event.workflow_run.display_title || github.sha }}
 
 on:
   # A hand deploy from the Mac: the same decision as a merge's, and Deploy follows.
@@ -25,7 +25,20 @@ jobs:
     timeout-minutes: 5
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
+      commit: ${{ steps.commit.outputs.sha }}
     steps:
+      - name: Name the commit CI tested, from Build's title (a dispatch uses main)
+        id: commit
+        env:
+          EVENT: ${{ github.event_name }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          set -euo pipefail
+          # Each run's own head_sha is main's tip when it starts, which anyone may move.
+          sha="${GITHUB_SHA}"
+          [ "$EVENT" = workflow_dispatch ] || sha="${TITLE##* }"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Build run names no commit: $TITLE" >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -34,9 +47,8 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          # The commit the owner's Build ran for (github.sha is main's tip, which anyone
-          # may have moved); a dispatch uses main. Spans everything since the last success.
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # The decision spans everything since the last run whose migrate job succeeded.
+          TESTED_SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
           applied=""
@@ -90,7 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      MIGRATION_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      MIGRATION_SHA: ${{ needs.pending.outputs.commit }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_MIGRATOR_SERVICE_ACCOUNT: ${{ vars.GCP_MIGRATOR_SERVICE_ACCOUNT }}
       GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}

@@ -142,9 +142,21 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
+      # This queue does not keep merge order, so an older merge arriving after a newer
+      # release is skipped rather than rolling production back; a rollback is dispatched.
+      - name: Skip a merge a newer release already carries
+        if: github.event_name == 'workflow_run'
+        run: |
+          set -euo pipefail
+          last="$(infra/main-vm/last-release.sh sha)"
+          uv run --no-project python scripts/deploy_decide.py superseded \
+            --commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"
+
       - name: Resolve the release (a fresh build, or a rollback's recorded digests)
+        if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           if [ -n "$BUILT" ]; then
@@ -160,6 +172,7 @@ jobs:
             --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
 
       - name: Open the Deployment
+        if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           jq -n --arg ref "$COMMIT" --slurpfile payload "$RUNNER_TEMP/payload.json" \
@@ -170,14 +183,17 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: env.SUPERSEDED != 'true'
         with:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
       - name: Release to the main VM and wait for its report
+        if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
       - name: Move beast's dataset worker to the release
+        if: env.SUPERSEDED != 'true'
         run: infra/beast/release.sh "$(jq -r .commit "$RUNNER_TEMP/payload.json")"
 
       - name: Record the outcome
