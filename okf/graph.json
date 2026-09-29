@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T15:57:04.554147+00:00",
+    "extracted_at": "2026-09-29T16:58:15.342865+00:00",
     "root_path": ".",
     "node_count": 427,
     "edge_count": 1025,
@@ -357,8 +357,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fee960ea4fab1c35e0afb734bee02837234e2ac56094bd9764034373f074809",
-        "word_count": 725,
+        "sha256": "a4a56ef2b62341f72889017e7d4ce2abb4353b2b4f8b60912332e9148f098ba8",
+        "word_count": 735,
         "verified_count": 1
       }
     },
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-29T12:47:21Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "808e0fbec50c94cbf4780a50064ef4503613c7f0744b820e6ecbb5a448ba09de",
-        "word_count": 6718,
+        "sha256": "30d41aece5af136d92bceff26e25ea23449d1c23eb111ab35a9c18953960e8ac",
+        "word_count": 6723,
         "verified_count": 1
       }
     },
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-28T22:11:17Z",
+      "timestamp": "2026-09-29T13:22:28Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8caffe79b7626eb3b671d37074f73e1a483da5a8c67fede2578eebe1c170875c",
-        "word_count": 8778,
+        "sha256": "ecb048a475170850ce4baad202822aef003c85aea47e048c92e3f8ef9130498c",
+        "word_count": 8788,
         "verified_count": 1
       }
     },
@@ -1058,13 +1058,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-29T00:00:12Z",
+      "timestamp": "2026-09-29T12:47:21Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b87e2456bc4715b5e1d27496dbf0a7e4346ae460a44bce795654f76da712a859",
-        "word_count": 2604,
+        "sha256": "cbcd8c80ded422003e5b3f9dfa9e528d3d2c176c915113212739db1b730b63ef",
+        "word_count": 2608,
         "verified_count": 1
       }
     },
@@ -1701,8 +1701,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3c43d8861ad26c6907f6e2f74070ec1df55b3b4005258ebd56f49f32e8b7e954",
-        "word_count": 2410,
+        "sha256": "90814fdbc4d2807059fc9aa45d55c1c4a9a3ca7453857a56483702a942d701ee",
+        "word_count": 2441,
         "verified_count": 1
       }
     },
@@ -14970,7 +14970,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 521,
+        "line_number": 522,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -14985,7 +14985,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 522,
+        "line_number": 523,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -15000,7 +15000,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15014,7 +15014,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15028,7 +15028,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 546,
+        "line_number": 547,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15042,7 +15042,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 645,
+        "line_number": 646,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15056,7 +15056,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 843,
+        "line_number": 844,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -19976,7 +19976,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 193,
+        "line_number": 194,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -19990,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 262,
+        "line_number": 263,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },
