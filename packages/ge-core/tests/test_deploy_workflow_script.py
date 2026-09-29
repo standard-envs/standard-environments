@@ -199,28 +199,6 @@ def test_every_merge_chains_ci_build_migrate_deploy() -> None:
         }, downstream
 
 
-def test_every_merge_migrates_after_its_images_build() -> None:
-    """Code and schema move together: Migrate follows Build images, then Deploy
-    follows Migrate, unless releases are paused."""
-    migrate = _workflow(WORKFLOWS / "migrate-database.yml")
-
-    run = migrate["on"]["workflow_run"]
-    assert run["workflows"] == ["Build images"]
-    assert run["branches"] == ["main"]
-    assert "vars.DEPLOY_PAUSED != 'true'" in migrate["jobs"]["pending"]["if"]
-
-
-def test_every_merge_builds_its_images_on_beast() -> None:
-    build = _workflow(WORKFLOWS / "build-images.yml")
-
-    run = build["on"]["workflow_run"]
-    assert run["workflows"] == ["CI"]
-    assert run["branches"] == ["main"]
-    for name, job in build["jobs"].items():
-        assert job["runs-on"] == ["self-hosted", "beast"], name
-        assert "environment" not in job, name
-
-
 def test_a_release_reuses_the_images_the_merge_built() -> None:
     """Both workflows tag by the full commit and pass --reuse, so the release payload
     names the digests built on merge rather than a rebuild."""

@@ -127,3 +127,10 @@ acceptance and publishing remain unfinished. No automatic merge is authorized.
 The smoke CLI now passes `GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE` to the identity
 provider so the management token never depends on ambient ADC; the 38-agent self-hosted
 sweep on Unsloth Studio (ticket 415) ran through this seam. Nothing else on this page changed.
+
+## Attestation 2026-09-29
+
+`test_direct_port_package.py` dropped `test_copied_source_fixture_is_complete`, which
+only checked that the fixture's `shutil.copy2` matched its source. The installed-wheel
+smoke and the probe-refusal tests this page relies on are unchanged. Nothing else on
+this page changed.

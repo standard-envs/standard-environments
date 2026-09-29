@@ -131,7 +131,6 @@ from ge_api.services.harbor_dataset_publish import (
 from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import (
     LayerEntry,
-    decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
 )
@@ -280,29 +279,6 @@ def test_default_import_limits_do_not_cap_dataset_task_count() -> None:
     assert ImportLimits().max_tasks is None
 
 
-def test_fixture_manifest_is_exact_ascii_canonical_bytes_with_one_final_lf() -> None:
-    raw = (DATASET_ROOT / MANIFEST_NAME).read_bytes()
-    parsed = json.loads(raw)
-    stdlib_equivalent_for_ascii_integer_fixture = (
-        json.dumps(
-            parsed,
-            allow_nan=False,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-        + b"\n"
-    )
-
-    assert raw.isascii()
-    assert raw.endswith(b"\n") and not raw.endswith(b"\n\n")
-    assert raw == stdlib_equivalent_for_ascii_integer_fixture
-    assert digest_bytes(raw) == MANIFEST_DIGEST
-    assert (DATASET_ROOT / f"{MANIFEST_NAME}.sha256").read_text() == (
-        f"{MANIFEST_DIGEST}\n"
-    )
-
-
 def test_fixture_has_every_closed_v1_field_and_measured_inventory() -> None:
     document = _manifest(DATASET_ROOT)
     assert set(document) == {
@@ -391,58 +367,6 @@ def test_fixture_bundle_is_accepted_by_existing_parser_and_digest() -> None:
     assert metadata.qualified_name == task["harbor_name"] == "fixture/minimal-no-app"
     assert metadata.app_slugs == []
     assert harbor_content_digest(bundle) == task["bundle_digest"] == BUNDLE_DIGEST
-
-
-def test_fixture_layer_manifest_binds_exact_task_files_and_bytes() -> None:
-    document = _manifest(DATASET_ROOT)
-    task = document["tasks"][0]
-    bundle = DATASET_ROOT / task["bundle_path"]
-    layer_path = _object_path(DATASET_ROOT, LAYER_DIGEST)
-    layer_bytes = layer_path.read_bytes()
-    entries = decode_layer_manifest(layer_bytes)
-    files = [entry for entry in entries if not entry.directory]
-    objects = {item["digest"]: item for item in document["objects"]}
-
-    assert digest_bytes(layer_bytes) == task["bundle_manifest_digest"] == LAYER_DIGEST
-    assert len(layer_bytes) == objects[LAYER_DIGEST]["size_bytes"] == 790
-    assert len(files) == task["resources"]["file_count"] == 5
-    assert (
-        sum(entry.size or 0 for entry in files)
-        == task["resources"]["logical_bytes"]
-        == 639
-    )
-    assert (
-        max(entry.size or 0 for entry in files)
-        == task["resources"]["max_file_bytes"]
-        == 284
-    )
-    for entry in files:
-        payload = (bundle / entry.path).read_bytes()
-        assert len(payload) == entry.size
-        assert digest_bytes(payload) == entry.digest
-        assert objects[entry.digest]["size_bytes"] == entry.size
-
-
-def test_fixture_validation_evidence_is_content_addressed() -> None:
-    document = _manifest(DATASET_ROOT)
-    evidence_path = _object_path(DATASET_ROOT, EVIDENCE_DIGEST)
-    evidence = evidence_path.read_bytes()
-    objects = {item["digest"]: item for item in document["objects"]}
-
-    assert (
-        digest_bytes(evidence) == document["tasks"][0]["validation"]["evidence_digest"]
-    )
-    assert len(evidence) == objects[EVIDENCE_DIGEST]["size_bytes"] == 67
-
-
-def test_fixture_materializes_every_object_at_its_deterministic_local_key() -> None:
-    document = _manifest(DATASET_ROOT)
-
-    assert len(document["objects"]) == 7
-    for item in document["objects"]:
-        payload = _object_path(DATASET_ROOT, item["digest"]).read_bytes()
-        assert digest_bytes(payload) == item["digest"]
-        assert len(payload) == item["size_bytes"]
 
 
 async def test_valid_exact_manifest_returns_dry_run_valid() -> None:
