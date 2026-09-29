@@ -12,11 +12,180 @@ import logging
 import re
 import shutil
 import tempfile
-from pathlib import Path
+import tomllib
+from collections.abc import AsyncIterator, Callable, Iterable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 
+from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
+from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, digest_bytes
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
+
+#: Compose stacks a bundle may ship; every `services.*.image` must be staged on
+#: the VM too (hil-bench, 2026-09-03: sql-tools and business-info were not).
+COMPOSE_FILES: tuple[str, ...] = (
+    "environment/docker-compose.yaml",
+    "environment/docker-compose.yml",
+    "tests/docker-compose.yaml",
+    "tests/docker-compose.yml",
+)
+#: The small files admission, runtime indexing and image publish read; the next
+#: file a check needs is a row here, never another whole-bundle copy.
+ADMISSION_FILES: tuple[str, ...] = (
+    "task.toml",
+    "environment/Dockerfile",
+    "tests/Dockerfile",
+    *COMPOSE_FILES,
+)
+#: What taxonomy evidence reads (`taxonomy_evidence_from_bundle`), as globs.
+TAXONOMY_FILES: tuple[str, ...] = (
+    "task.toml",
+    "instruction.md",
+    "README.md",
+    "steps/*/instruction.md",
+)
+
+
+class LegacyTarballBundle(ValueError):
+    """The digest is a `put_dir` tarball, which cannot be read file by file."""
+
+    def __init__(self, archive_digest: str) -> None:
+        super().__init__(
+            f"{archive_digest} is a legacy tarball bundle; re-store it as a layer "
+            "manifest with `ge-ingest restore-layered`"
+        )
+
+
+class CorruptBundleObject(ValueError):
+    """A stored file's bytes do not hash to the digest its manifest names."""
+
+    def __init__(self, path: str, digest: str) -> None:
+        super().__init__(f"{path} does not match its digest {digest}")
+
+
+async def bundle_entries(
+    storage: ObjectStorage, archive_digest: str
+) -> tuple[LayerEntry, ...]:
+    """A stored bundle's layer manifest, refusing a legacy tarball by name."""
+    if await storage.get_prefix(archive_digest, 1) != b"{":
+        raise LegacyTarballBundle(archive_digest)
+    return decode_layer_manifest(await storage.get_bytes(archive_digest))
+
+
+def _matching(patterns: Iterable[str]) -> Callable[[str], bool]:
+    globs = tuple(patterns)
+    return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
+
+
+async def _fetch(
+    storage: ObjectStorage, entries: Iterable[LayerEntry], wanted: Callable[[str], bool]
+) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for entry in entries:
+        if entry.directory or entry.digest is None or not wanted(entry.path):
+            continue
+        data = await storage.get_bytes(entry.digest)
+        if digest_bytes(data) != entry.digest:
+            raise CorruptBundleObject(entry.path, entry.digest)
+        files[entry.path] = data
+    return files
+
+
+async def read_bundle_files(
+    storage: ObjectStorage, archive_digest: str, patterns: Iterable[str]
+) -> dict[str, bytes]:
+    """The files of a stored bundle matching *patterns*, one object read each
+    through its layer manifest; a path the bundle lacks is absent."""
+    entries = await bundle_entries(storage, archive_digest)
+    return await _fetch(storage, entries, _matching(patterns))
+
+
+@dataclass(frozen=True)
+class OpenedBundle:
+    root: Path
+    entries: tuple[LayerEntry, ...]
+    files: dict[str, bytes]
+
+    def changes(self) -> dict[str, bytes]:
+        """The read files whose bytes under `root` now differ from the store's."""
+        return {
+            path: current
+            for path, data in self.files.items()
+            if (current := (self.root / path).read_bytes()) != data
+        }
+
+
+@asynccontextmanager
+async def open_bundle(
+    storage: ObjectStorage,
+    archive_digest: str,
+    patterns: Iterable[str],
+    *,
+    expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    skeleton: bool = False,
+) -> AsyncIterator[OpenedBundle]:
+    """A private temporary tree of every directory and the files matching
+    *patterns* (plus what *expand* names), removed on exit."""
+    entries = await bundle_entries(storage, archive_digest)
+    files = await _fetch(storage, entries, _matching(patterns))
+    if expand is not None:
+        # Named paths match exactly: a compose-supplied name is never a glob.
+        named = expand(files) - set(files)
+        files.update(await _fetch(storage, entries, named.__contains__))
+    root = Path(tempfile.mkdtemp(prefix="ge-bundle-view-"))
+    try:
+        for entry in entries:
+            path = root / entry.path
+            if entry.directory:
+                path.mkdir(parents=True, exist_ok=True)
+            elif entry.path in files or skeleton:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(files.get(entry.path, b""))
+        yield OpenedBundle(root, entries, files)
+    finally:
+        _rmtree(root)
+
+
+@asynccontextmanager
+async def bundle_view(
+    storage: ObjectStorage,
+    archive_digest: str,
+    patterns: Iterable[str],
+    *,
+    expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+) -> AsyncIterator[Path]:
+    """`open_bundle`'s tree alone."""
+    async with open_bundle(storage, archive_digest, patterns, expand=expand) as opened:
+        yield opened.root
+
+
+def admission_view(
+    storage: ObjectStorage, archive_digest: str
+) -> AbstractAsyncContextManager[Path]:
+    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names."""
+    return bundle_view(
+        storage, archive_digest, ADMISSION_FILES, expand=source_build_files
+    )
+
+
+def source_build_files(files: dict[str, bytes]) -> set[str]:
+    """The Dockerfiles an `on_demand` task's compose names, from read files."""
+    try:
+        raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
+        if image_policy(raw) != POLICY:
+            return set()
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError):
+        return set()
+    return declared_build_files(
+        {
+            path.split("/", 1)[0]: data.decode("utf-8", errors="replace")
+            for path, data in files.items()
+            if path in COMPOSE_FILES
+        }
+    )
 
 
 def bundle_path(bundle_root: Path, archive_digest: str) -> Path:

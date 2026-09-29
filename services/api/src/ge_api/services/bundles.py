@@ -530,7 +530,7 @@ async def prepare_bundle(
     storage: ObjectStorage,
     source_dir: Path,
     *,
-    layered: bool = False,
+    layered: bool = True,
     dataset: dict[str, object] | None = None,
     dataset_id: str | None = None,
 ) -> PreparedBundle:
@@ -541,12 +541,9 @@ async def prepare_bundle(
     content in 11.32 GB of store -- 15x -- because effectively every byte of a
     task bundle is world content it shares with hundreds of other tasks.
 
-    It is a flag rather than the default because the two paths address different
-    things: `put_dir` returns the digest of a tarball, `put_dir_layered` the
-    digest of a manifest. Both are valid values for `archive_digest`, which is
-    documented as an address rather than an identity, but a store holding a mix
-    can only be read by something that knows which is which -- so the choice
-    belongs to the caller that also owns the store.
+    It is the default because the control plane reads a stored task file by
+    file through its manifest and never copies it whole; a `put_dir` tarball
+    (`layered=False`, kept for `--no-layers`) cannot be read that way.
     """
     metadata = parse_bundle(source_dir, dataset=dataset, dataset_id=dataset_id)
     digest = harbor_content_digest(source_dir)
@@ -728,7 +725,7 @@ async def ingest_bundle(
     principal: Principal,
     source_dir: Path,
     *,
-    layered: bool = False,
+    layered: bool = True,
     forked_from_digest: str | None = None,
     provenance: TaskProvenance | None = None,
 ) -> IngestResult:

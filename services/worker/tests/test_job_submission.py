@@ -276,7 +276,11 @@ def controllable_clock(monkeypatch) -> Callable[[float], None]:
 async def ingested_task(session, users, bundle_storage, tmp_path):
     """One small task, in the index and in the store."""
     result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        write_bundle(tmp_path / "bundle"),
+        layered=True,
     )
     return result.task
 
@@ -968,6 +972,51 @@ async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     assert job.failure_retryable is False
     assert "run `ge-ingest dataset-images publish acme`" in job.last_error
     assert runner.submissions == []
+
+
+async def test_a_completed_publish_remaps_from_the_admission_files_alone(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """No-local-task-data plan: the worker re-reads the held task's image refs
+    from its admission files, never by copying the whole bundle to disk."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_api.testing import WholeBundleGuard
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    guard = WholeBundleGuard(bundle_storage)
+    service = make_service(session, runner, data_dir=data_dir, storage=guard)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Completed:
+        async def poll_images(self, *_a, **_k):
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+    service._image_publish_client = Completed()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert guard.reads
+    assert not (data_dir / "bundles").exists()
 
 
 async def test_a_job_claimed_after_its_deadline_launches_when_the_publish_completed(

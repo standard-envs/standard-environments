@@ -8,12 +8,13 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-import tempfile
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -25,11 +26,14 @@ from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
-from ge_api.services.task_runtime import COMPOSE_FILES, inspect_image_references
-from ge_api.services.task_runtime_backfill import runtime_from_storage
+from ge_api.services.task_runtime import (
+    COMPOSE_FILES,
+    inspect_image_references,
+    inspect_task_runtime,
+)
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.aws_batch.resources import task_resources
-from ge_core.bundle import materialise_bundle
+from ge_core.bundle import admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import require_workload_image_names
 from ge_core.gcp_batch.manifest import CasLocation
@@ -271,7 +275,6 @@ async def resolve_sandbox(
     settings: Settings,
     storage: ObjectStorage,
     task: StoredRunSubject,
-    bundle_root: Path,
     session: AsyncSession | None = None,
     image_publisher: ImagePublishStarter | None = None,
     image_liveness: ImageLiveness | None = None,
@@ -285,18 +288,17 @@ async def resolve_sandbox(
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
         return environment, await _docker_frozen_images(
-            task, storage=storage, bundle_root=bundle_root, session=session
+            task, storage=storage, session=session
         )
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
-            task, storage=storage, bundle_root=bundle_root, session=session
+            task, storage=storage, session=session
         )
     if selection.provider == "awsbatch":
         return await resolve_aws_sandbox(
             settings=settings,
             storage=storage,
             task=task,
-            bundle_root=bundle_root,
             gateway=gateway,
             session=session,
             image_liveness=image_liveness,
@@ -325,19 +327,24 @@ async def resolve_sandbox(
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
     else:
-        root = await materialise_bundle(storage, task.archive_digest, bundle_root)
-        toml_path = root / "task.toml"
-        if not toml_path.is_file():
-            reasons.append("task bundle has no task.toml")
-        else:
-            reasons.extend(task_regrade_reasons(toml_path.read_text()))
-        sources = _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
-        if sources is not None:
-            kwargs["images"] = await _live_source_images(
-                _approved_sources(root, sources, task, GCPBATCH), image_liveness
+        async with admission_view(storage, task.archive_digest) as root:
+            toml_path = root / "task.toml"
+            if not toml_path.is_file():
+                reasons.append("task bundle has no task.toml")
+            else:
+                reasons.extend(task_regrade_reasons(toml_path.read_text()))
+            sources = (
+                _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
             )
+            approved = (
+                _approved_sources(root, sources, task, GCPBATCH)
+                if sources is not None
+                else None
+            )
+            local_refs = [] if sources is not None else local_image_references(root)
+        if approved is not None:
+            kwargs["images"] = await _live_source_images(approved, image_liveness)
             _require_source_build_bootstrap(settings)
-        local_refs = [] if sources is not None else local_image_references(root)
         if local_refs and session is None:
             reasons.append("image mapping needs a database session")
         elif local_refs:
@@ -367,19 +374,12 @@ async def resolve_sandbox(
     return GCPBATCH, kwargs
 
 
-async def _index_runtime_now(
-    task: StoredRunSubject,
-    *,
-    storage: ObjectStorage,
-    bundle_root: Path | None,
+def _retain_runtime(
+    task: StoredRunSubject, root: Path
 ) -> tuple[str | None, bool | None, list[str] | None]:
-    """Index one task's runtime facts from its bundle at submit and retain them."""
-    if task.archive_digest is None:
-        return None, None, None
+    """Index one task's runtime facts from its admission files and retain them."""
     try:
-        requirements = await runtime_from_storage(
-            storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
-        )
+        requirements = inspect_task_runtime(root)
     except Exception as exc:  # noqa: BLE001 -- unindexable stays "not indexed"
         logger.warning(
             "runtime index at submit failed for %s: %s", task.org, type(exc).__name__
@@ -449,7 +449,6 @@ async def _docker_frozen_images(
     task: StoredRunSubject,
     *,
     storage: ObjectStorage | None,
-    bundle_root: Path | None,
     session: AsyncSession | None,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
@@ -460,21 +459,28 @@ async def _docker_frozen_images(
         raise JobSubmissionRefused(
             "docker refused at submit: image freezing requires the catalog session"
         )
-    try:
-        root = await materialise_bundle(
-            storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
-        )
-    except FileNotFoundError as exc:
-        # No such object: the worker cannot materialise it either, so Harbor
-        # never sees a bare tag. Anything else is transient and must not admit
-        # a job the worker could later run unfrozen (Codex security, PR 345).
-        logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
-        return {}
-    except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
-        raise JobSubmissionRefused(
-            "docker refused at submit: task bundle unreadable while freezing "
-            f"images ({type(exc).__name__}); retry the submission"
-        ) from exc
+    async with AsyncExitStack() as stack:
+        try:
+            root = await stack.enter_async_context(
+                admission_view(storage, task.archive_digest)
+            )
+        except FileNotFoundError as exc:
+            # No such object: the worker cannot materialise it either, so Harbor
+            # never sees a bare tag. Anything else is transient and must not admit
+            # a job the worker could later run unfrozen (Codex security, PR 345).
+            logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
+            return {}
+        except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
+            raise JobSubmissionRefused(
+                "docker refused at submit: task bundle unreadable while freezing "
+                f"images ({type(exc).__name__}); retry the submission"
+            ) from exc
+        return await _docker_images_from(root, task, session)
+
+
+async def _docker_images_from(
+    root: Path, task: StoredRunSubject, session: AsyncSession
+) -> dict[str, Any]:
     policies = _compose_pull_policies(root)
     if policies:
         raise JobSubmissionRefused(
@@ -559,7 +565,6 @@ async def resolve_run_group_sandboxes(
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
-    bundle_root: Path | None = None,
 ) -> list[tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending]:
     """Resolve a group from indexed facts; a task never indexed is indexed now
     from its stored bundle when `storage` is given, never admitted blind (166).
@@ -573,21 +578,18 @@ async def resolve_run_group_sandboxes(
         return [
             (
                 RunnerEnvironment.DOCKER.value,
-                await _docker_frozen_images(
-                    task, storage=storage, bundle_root=bundle_root, session=session
-                ),
+                await _docker_frozen_images(task, storage=storage, session=session),
             )
             for task in tasks
         ]
     if selection.provider == "awsbatch":
-        if storage is None or bundle_root is None:
+        if storage is None:
             raise JobSubmissionRefused("awsbatch requires stored task bundles")
         return [
             await resolve_aws_sandbox(
                 settings=settings,
                 storage=storage,
                 task=task,
-                bundle_root=bundle_root,
                 gateway=gateway,
                 session=session,
                 image_liveness=image_liveness,
@@ -617,33 +619,43 @@ async def resolve_run_group_sandboxes(
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
+    # Every stored task's admission files are read, concurrently; the bundle,
+    # never a stale row, decides source approval (297), and nothing else is read.
+    stored = [task for task in tasks if storage is not None and task.archive_digest]
+    reads = asyncio.Semaphore(_ADMISSION_READS)
+
+    async def inspect(task: StoredRunSubject) -> _GroupFacts:
+        assert storage is not None and task.archive_digest is not None
+        async with reads:
+            return await _group_facts(task, storage)
+
+    with _timed_stage("admission_files", context=f"{len(stored)} tasks"):
+        outcomes = await asyncio.gather(
+            *(inspect(task) for task in stored), return_exceptions=True
+        )
+    facts = dict(zip(map(id, stored), outcomes, strict=True))
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     for task in tasks:
-        # Source review and approval must precede the legacy metadata fallback.
-        root = None
-        sources = None
-        if storage is not None and task.archive_digest is not None:
-            root = await materialise_bundle(
-                storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
-            )
-            sources = _admission_sources(root, GCPBATCH)
-            if sources is not None:
-                # 427: frozen now; their liveness is probed at claim, not here.
-                task_images[task.archive_digest] = _approved_sources(
-                    root, sources, task, GCPBATCH
-                )
-                _require_source_build_bootstrap(settings)
-        elif getattr(task, "runtime_image_policy", None) == "on_demand":
-            raise JobSubmissionRefused(
-                "source image approval requires the immutable stored bundle"
-            )
+        found = facts.get(id(task))
+        if isinstance(found, BaseException):
+            raise found
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
         refs = getattr(task, "runtime_image_references", None)
-        if (mode is None or has_steps is None or refs is None) and storage is not None:
-            mode, has_steps, refs = await _index_runtime_now(
-                task, storage=storage, bundle_root=bundle_root
+        sources = None
+        live_refs: list[str] | None = None
+        if found is not None:
+            sources, live_refs = found.sources, found.refs
+            if found.approved is not None:
+                # 427: frozen now; their liveness is probed at claim, not here.
+                task_images[task.archive_digest or ""] = found.approved
+                _require_source_build_bootstrap(settings)
+            if mode is None or has_steps is None or refs is None:
+                mode, has_steps, refs = found.runtime
+        elif getattr(task, "runtime_image_policy", None) == "on_demand":
+            raise JobSubmissionRefused(
+                "source image approval requires the immutable stored bundle"
             )
         if mode is None or has_steps is None or refs is None:
             if settings.gcpbatch.require_task_runtime_metadata or sources is not None:
@@ -673,9 +685,7 @@ async def resolve_run_group_sandboxes(
             raise JobSubmissionRefused(
                 "gcpbatch refused at submit: " + "; ".join(task_reasons)
             )
-        if root is not None:
-            refs = [] if sources is not None else local_image_references(root)
-        task_refs.append(list(refs))
+        task_refs.append(list(refs if live_refs is None else live_refs))
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     with _timed_stage("image_map", context=f"{len(tasks)} tasks, {len(all_refs)} refs"):
@@ -715,6 +725,37 @@ async def resolve_run_group_sandboxes(
         else:
             resolved.append((GCPBATCH, child_kwargs))
     return resolved
+
+
+#: Concurrent admission-file reads per run-group submit (40 apex tasks: 1.6 s).
+_ADMISSION_READS = 16
+
+
+@dataclass(frozen=True, slots=True)
+class _GroupFacts:
+    sources: ImageSources | None
+    approved: dict[str, str] | None
+    refs: list[str]
+    runtime: tuple[str | None, bool | None, list[str] | None]
+
+
+async def _group_facts(task: StoredRunSubject, storage: ObjectStorage) -> _GroupFacts:
+    assert task.archive_digest is not None
+    async with admission_view(storage, task.archive_digest) as root:
+        sources = _admission_sources(root, GCPBATCH)
+        approved = (
+            _approved_sources(root, sources, task, GCPBATCH)
+            if sources is not None
+            else None
+        )
+        refs = [] if sources is not None else local_image_references(root)
+        indexed = None not in (
+            getattr(task, "runtime_verifier_environment_mode", None),
+            getattr(task, "runtime_has_explicit_steps", None),
+            getattr(task, "runtime_image_references", None),
+        )
+        runtime = (None, None, None) if indexed else _retain_runtime(task, root)
+    return _GroupFacts(sources, approved, refs, runtime)
 
 
 async def _unmapped_reasons(
@@ -807,7 +848,6 @@ async def resolve_aws_sandbox(
     settings: Settings,
     storage: ObjectStorage,
     task: StoredRunSubject,
-    bundle_root: Path,
     gateway: str | None,
     session: AsyncSession | None = None,
     image_liveness: ImageLiveness | None = None,
@@ -828,7 +868,25 @@ async def resolve_aws_sandbox(
     if reasons:
         raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
     assert task.archive_digest is not None
-    root = await materialise_bundle(storage, task.archive_digest, bundle_root)
+    async with admission_view(storage, task.archive_digest) as root:
+        return await _aws_admission(
+            root,
+            settings=settings,
+            task=task,
+            session=session,
+            image_liveness=image_liveness,
+        )
+
+
+async def _aws_admission(
+    root: Path,
+    *,
+    settings: Settings,
+    task: StoredRunSubject,
+    session: AsyncSession | None,
+    image_liveness: ImageLiveness | None,
+) -> tuple[str, dict[str, Any]]:
+    reasons: list[str] = []
     task_toml = root / "task.toml"
     if not task_toml.is_file():
         raise JobSubmissionRefused("awsbatch task bundle has no task.toml")

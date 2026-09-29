@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ge_api.services.regrade import task_regrade_reasons
+from ge_api.testing import view_of
 
 BASE = """schema_version = "1.4"
 [task]
@@ -421,20 +423,11 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     bundle, retains the facts, and maps its images like any indexed task (166)."""
     from ge_api.schemas import SandboxSelection
     from ge_api.services.sandbox import resolve_run_group_sandboxes
-    from ge_api.services.task_runtime import TaskRuntimeRequirements
     from ge_core.config import Settings
 
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
-
-    async def fake_runtime(storage, digest, bundle_root):
-        assert digest == "sha256:acct"
-        return TaskRuntimeRequirements(
-            verifier_environment_mode="separate",
-            has_explicit_steps=False,
-            image_references=("apex-accounting-env:0.1.0",),
-        )
 
     mapped_refs: list[list[str]] = []
 
@@ -447,11 +440,9 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
 
     (tmp_path / "task.toml").write_text(
         '[environment]\ndocker_image="apex-accounting-env:0.1.0"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
     )
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.materialise_bundle", AsyncMock(return_value=tmp_path)
-    )
-    monkeypatch.setattr("ge_api.services.sandbox.runtime_from_storage", fake_runtime)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
     task = SimpleNamespace(
         org="apex-accounting",
@@ -467,7 +458,6 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
         tasks=[task],
         session=AsyncMock(),
         storage=object(),
-        bundle_root=Path("/tmp/bundles"),
     )
 
     assert mapped_refs == [["apex-accounting-env:0.1.0"]]
@@ -592,10 +582,11 @@ async def test_docker_lane_freezes_the_bundle_platform_image_from_the_registry(
         '[verifier]\nenvironment_mode = "separate"\n'
     )
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
     resolved = await resolve_run_group_sandboxes(
@@ -604,7 +595,6 @@ async def test_docker_lane_freezes_the_bundle_platform_image_from_the_registry(
         tasks=[task],
         session=session,
         storage=object(),
-        bundle_root=tmp_path,
     )
 
     assert resolved == [
@@ -649,10 +639,11 @@ async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text("FROM large-base:1\n")
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     task = SimpleNamespace(
         task_id=uuid4(),
         archive_digest="sha256:archive",
@@ -666,7 +657,6 @@ async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
         tasks=[task],
         session=AsyncMock(),
         storage=object(),
-        bundle_root=tmp_path,
     )
 
     assert resolved == [("docker", {"images": {"large-base:1": pinned}})]
@@ -689,10 +679,11 @@ async def test_docker_lane_refuses_an_image_with_no_registry_digest(
         '[verifier]\nenvironment_mode = "separate"\n'
     )
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
     with pytest.raises(JobSubmissionRefused, match="'never-published:1.0' has no"):
@@ -702,7 +693,6 @@ async def test_docker_lane_refuses_an_image_with_no_registry_digest(
             tasks=[task],
             session=session,
             storage=object(),
-            bundle_root=tmp_path,
         )
 
 
@@ -734,10 +724,11 @@ async def test_docker_lane_refuses_a_task_bound_to_two_digests_of_one_tag(
         '[verifier]\nenvironment_mode = "separate"\n'
     )
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr(module, "materialise_bundle", materialised)
+    monkeypatch.setattr(module, "admission_view", materialised)
     task = SimpleNamespace(task_id=uuid4(), archive_digest="sha256:archive", org="ex")
 
     with pytest.raises(JobSubmissionRefused, match="more than one central registry"):
@@ -747,7 +738,6 @@ async def test_docker_lane_refuses_a_task_bound_to_two_digests_of_one_tag(
             tasks=[task],
             session=AsyncMock(),
             storage=object(),
-            bundle_root=tmp_path,
         )
 
 
@@ -782,10 +772,11 @@ async def test_single_job_docker_submission_freezes_its_images_too(
         '[verifier]\nenvironment_mode = "separate"\n'
     )
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
     environment, kwargs = await resolve_sandbox(
@@ -793,7 +784,6 @@ async def test_single_job_docker_submission_freezes_its_images_too(
         settings=Settings(),
         storage=object(),
         task=task,
-        bundle_root=tmp_path,
         session=session,
     )
 
@@ -818,10 +808,11 @@ async def _docker_resolve(monkeypatch, root: Path, session, task=None, **kwargs)
     from ge_api.services.sandbox import resolve_run_group_sandboxes
     from ge_core.config import Settings
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     task = task or SimpleNamespace(
         task_id=None, archive_digest="sha256:archive", org="example"
     )
@@ -831,7 +822,6 @@ async def _docker_resolve(monkeypatch, root: Path, session, task=None, **kwargs)
         tasks=[task],
         session=session,
         storage=object(),
-        bundle_root=root.parent,
         **kwargs,
     )
 
@@ -861,10 +851,11 @@ async def test_docker_lane_freezes_when_no_sandbox_is_named_and_docker_is_the_ru
     await session.flush()
     root = _docker_bundle(tmp_path, 'docker_image = "apex-agents-env:0.2.0"')
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
     settings = Settings()
     assert settings.runner.environment.value == "docker"
@@ -874,7 +865,6 @@ async def test_docker_lane_freezes_when_no_sandbox_is_named_and_docker_is_the_ru
         settings=settings,
         storage=object(),
         task=task,
-        bundle_root=tmp_path,
         session=session,
     )
 
@@ -943,10 +933,12 @@ async def test_docker_lane_refuses_when_the_bundle_read_fails_transiently(
     from ge_api.services.sandbox import resolve_run_group_sandboxes
     from ge_core.config import Settings
 
-    async def flaky(_storage, _digest, _root):
+    @asynccontextmanager
+    async def flaky(_storage, _digest):
         raise TimeoutError("cas read timed out")
+        yield Path()  # pragma: no cover
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", flaky)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", flaky)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
     with pytest.raises(JobSubmissionRefused, match="bundle unreadable"):
@@ -956,7 +948,6 @@ async def test_docker_lane_refuses_when_the_bundle_read_fails_transiently(
             tasks=[task],
             session=AsyncMock(),
             storage=object(),
-            bundle_root=tmp_path,
         )
 
 
@@ -1062,10 +1053,12 @@ async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(
     from ge_api.services.sandbox import resolve_run_group_sandboxes
     from ge_core.config import Settings
 
-    async def missing(_storage, digest, _root):
+    @asynccontextmanager
+    async def missing(_storage, digest):
         raise FileNotFoundError(f"no object for {digest}")
+        yield Path()  # pragma: no cover
 
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", missing)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", missing)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:absent", org="example")
 
     resolved = await resolve_run_group_sandboxes(
@@ -1074,7 +1067,6 @@ async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(
         tasks=[task],
         session=AsyncMock(),
         storage=object(),
-        bundle_root=tmp_path,
     )
 
     assert resolved == [("docker", {})]
@@ -1166,8 +1158,9 @@ async def test_resolve_sandbox_holds_a_single_job_on_its_publish(
 
     root = _docker_bundle(tmp_path, 'docker_image = "apex-agents-env:0.2.0"')
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
     async def unmapped(_session, references):
         return {}, list(references)
@@ -1178,7 +1171,7 @@ async def test_resolve_sandbox_holds_a_single_job_on_its_publish(
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
@@ -1188,7 +1181,6 @@ async def test_resolve_sandbox_holds_a_single_job_on_its_publish(
             settings=Settings(),
             storage=object(),
             task=task,
-            bundle_root=tmp_path,
             session=AsyncMock(),
             image_publisher=start,
         )
@@ -1214,8 +1206,9 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
         '[[steps]]\nname = "a"\n'
     )
 
-    async def materialised(_storage, _digest, _root):
-        return root
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
 
     async def unmapped(_session, references):
         return {}, list(references)
@@ -1229,7 +1222,7 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
     task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
 
@@ -1239,7 +1232,6 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
             settings=Settings(),
             storage=object(),
             task=task,
-            bundle_root=tmp_path,
             session=AsyncMock(),
             image_publisher=start,
         )

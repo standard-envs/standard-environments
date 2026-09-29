@@ -135,7 +135,7 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.bundle import digest_from_bundle_path, materialise_bundle
+from ge_core.bundle import admission_view, digest_from_bundle_path
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -822,10 +822,7 @@ class JobService:
             return 0
         try:
             report = await backfill_task_runtime(
-                session,
-                self._services.storage,
-                self._services.settings.bundle_root,
-                limit=batch,
+                session, self._services.storage, limit=batch
             )
         except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
             logger.warning("runtime index sweep failed: %s", type(exc).__name__)
@@ -1923,17 +1920,10 @@ class JobService:
             digest = digest_from_bundle_path(raw) if raw else None
             if digest:
                 break
-        local_refs = (
-            local_image_references(
-                await materialise_bundle(
-                    self._services.storage,
-                    digest,
-                    self._services.settings.bundle_root,
-                )
-            )
-            if digest
-            else []
-        )
+        local_refs: list[str] = []
+        if digest:
+            async with admission_view(self._services.storage, digest) as root:
+                local_refs = local_image_references(root)
         mapping, unmapped = (
             await registry_image_map(session, local_refs) if local_refs else ({}, [])
         )

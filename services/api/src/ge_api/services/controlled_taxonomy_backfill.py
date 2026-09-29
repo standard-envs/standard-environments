@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
 import json
-import tarfile
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
@@ -51,7 +50,7 @@ from ge_api.services.controlled_taxonomy_status import (
     reachable_task as _reachable_task,
 )
 from ge_api.services.dataset_filters import current_publication_ids
-from ge_core.bundle import materialise_bundle
+from ge_core.bundle import TAXONOMY_FILES, bundle_view
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.storage import ObjectStorage
@@ -221,39 +220,34 @@ async def _evidence(
     dataset_name: str,
     *,
     storage: ObjectStorage,
-    bundle_root: Path,
 ) -> TaxonomyEvidence:
     if task.archive_digest is None:
         raise TaxonomyEvidenceError("taxonomy_evidence_unavailable")
-    try:
-        bundle = await materialise_bundle(storage, task.archive_digest, bundle_root)
-    except (
-        EOFError,
-        FileNotFoundError,
-        KeyError,
-        ValueError,
-        gzip.BadGzipFile,
-        tarfile.TarError,
-    ) as exc:
-        raise TaxonomyEvidenceError("taxonomy_evidence_unavailable") from exc
     source_labels = [("dataset_name", dataset_name)]
     source_labels.extend(("legacy_tag", tag) for tag in task.tags)
-    return await asyncio.to_thread(
-        taxonomy_evidence_from_bundle,
-        bundle,
-        task_id=str(task.task_id),
-        benchmark_id=dataset_name,
-        title=task.title,
-        summary=task.summary or "",
-        source_labels=tuple(source_labels),
-        declared_tools=tuple(membership.app_identities),
-        runtime_shape=(
-            ("environment_type", membership.environment_type),
-            ("verifier_environment_mode", membership.verifier_environment_mode),
-            ("step_count", str(membership.step_count)),
-            ("dimensions", ",".join(membership.dimensions)),
-        ),
-    )
+    async with AsyncExitStack() as stack:
+        try:
+            bundle = await stack.enter_async_context(
+                bundle_view(storage, task.archive_digest, TAXONOMY_FILES)
+            )
+        except (EOFError, FileNotFoundError, KeyError, ValueError) as exc:
+            raise TaxonomyEvidenceError("taxonomy_evidence_unavailable") from exc
+        return await asyncio.to_thread(
+            taxonomy_evidence_from_bundle,
+            bundle,
+            task_id=str(task.task_id),
+            benchmark_id=dataset_name,
+            title=task.title,
+            summary=task.summary or "",
+            source_labels=tuple(source_labels),
+            declared_tools=tuple(membership.app_identities),
+            runtime_shape=(
+                ("environment_type", membership.environment_type),
+                ("verifier_environment_mode", membership.verifier_environment_mode),
+                ("step_count", str(membership.step_count)),
+                ("dimensions", ",".join(membership.dimensions)),
+            ),
+        )
 
 
 def _cached_resolution(
@@ -691,7 +685,6 @@ async def backfill_controlled_taxonomy(
                     membership,
                     dataset_name,
                     storage=storage,
-                    bundle_root=bundle_root,
                 )
             except TaxonomyEvidenceError:
                 evidence = None

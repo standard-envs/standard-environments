@@ -28,7 +28,7 @@ from ge_api.services.sandbox import (
     registry_image_map,
 )
 from ge_api.settings import ApiSettings
-from ge_core.bundle import materialise_bundle
+from ge_core.bundle import admission_view
 from ge_core.config import Settings
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
@@ -535,28 +535,26 @@ async def _stored_image_inventory(
         if policy != "on_demand" and refs is not None:
             required.extend(refs)
             continue
-        root = await materialise_bundle(storage, digest, bundle_root)
-        sources = inspect_image_sources(root)
-        if sources is not None:
-            if not runnable:
-                continue
-            source_aliases.update(sources.aliases)
-            source_aliases.update(sources.base_images)
-            source_aliases.update(sources.external_images)
-            try:
-                read_build_network_policy(root)
-                dependencies = approved_source_images(root, sources)
-            except ImageSourceError as exc:
-                raise ImagePublishError(
-                    "source_image_approval", f"{digest}: {exc}"
-                ) from exc
-            approved.update(
-                (f"{digest}/source/{alias}", target)
-                for alias, target in dependencies.items()
-            )
-            builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
-        else:
-            required.extend(local_image_references(root))
+        async with admission_view(storage, digest) as root:
+            sources = inspect_image_sources(root)
+            if sources is None:
+                required.extend(local_image_references(root))
+            elif runnable:
+                source_aliases.update(sources.aliases)
+                source_aliases.update(sources.base_images)
+                source_aliases.update(sources.external_images)
+                try:
+                    read_build_network_policy(root)
+                    dependencies = approved_source_images(root, sources)
+                except ImageSourceError as exc:
+                    raise ImagePublishError(
+                        "source_image_approval", f"{digest}: {exc}"
+                    ) from exc
+                approved.update(
+                    (f"{digest}/source/{alias}", target)
+                    for alias, target in dependencies.items()
+                )
+                builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
         if heartbeat and index % 25 == 0:
             heartbeat(f"{dataset}: {index}/{len(rows)} bundles inventoried")
     return list(dict.fromkeys(required)), source_aliases, builds, approved
