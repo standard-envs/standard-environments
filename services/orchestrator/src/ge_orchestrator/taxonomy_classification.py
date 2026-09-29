@@ -45,6 +45,8 @@ CLASSIFIER_VERSION = TAXONOMY_CLASSIFIER_VERSION
 JEV_MODEL = OPENROUTER_JEV_MODEL
 FALLBACK_MODEL = OPENROUTER_FALLBACK_MODEL
 _MAX_REPORT_BYTES = 128 * 1024 * 1024
+#: Canonical rows measure ~1.3 KiB at max selections; the bound scales past ~100k tasks.
+_REPORT_BYTES_PER_TASK = 4 * 1024
 _CLASSIFICATION_CONCURRENCY = 8
 _PERMANENT_CODES = ("taxonomy_provider_rejected", "taxonomy_provider_credits_exhausted")
 _Outcome = tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]
@@ -419,9 +421,10 @@ def report_from_document(value: object) -> TaxonomyReport:
         raise TaxonomyClassificationRefused("taxonomy_report_invalid") from exc
 
 
-def read_report(path: Path) -> TaxonomyReport:
+def read_report(path: Path, *, task_total: int = 0) -> TaxonomyReport:
+    limit = max(_MAX_REPORT_BYTES, task_total * _REPORT_BYTES_PER_TASK)
     try:
-        raw, truncated = _regular_bytes(path, _MAX_REPORT_BYTES)
+        raw, truncated = _regular_bytes(path, limit)
         if truncated:
             raise TaxonomyClassificationRefused("taxonomy_report_invalid")
         document = json.loads(raw)

@@ -630,6 +630,49 @@ async def test_activity_classifies_under_a_budget_of_any_size(
 
 
 @pytest.mark.asyncio
+async def test_activity_reads_a_report_larger_than_the_fixed_bound_for_its_tasks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    manifest = _manifest()
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
+    report = await build_report(
+        tmp_path,
+        manifest,
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    write_report(tmp_path / REPORT_NAME, report)
+    # Stand-in for a >100k-task report against the fixed 128 MiB bound.
+    monkeypatch.setattr(
+        taxonomy_module, "_MAX_REPORT_BYTES", len(report.report_bytes) - 1
+    )
+    primary = FakeClassifier(_accepted_response())
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+
+    result = await activities.classify(request)
+
+    assert result.report_digest == report.digest
+    assert primary.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_activity_names_the_missing_key_when_no_classifier_is_configured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

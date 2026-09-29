@@ -778,7 +778,9 @@ class DatasetActivities:
         progress_path = context.envelope_root / PROGRESS_NAME
         try:
             try:
-                report = await asyncio.to_thread(read_report, report_path)
+                report = await asyncio.to_thread(
+                    read_report, report_path, task_total=len(tasks)
+                )
             except FileNotFoundError:
                 try:
                     resume = await asyncio.to_thread(read_progress, progress_path)
@@ -855,7 +857,9 @@ class DatasetActivities:
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except FileExistsError:
-            report = await asyncio.to_thread(read_report, report_path)
+            report = await asyncio.to_thread(
+                read_report, report_path, task_total=len(tasks)
+            )
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except TaxonomyClassificationRetryable as exc:
@@ -903,7 +907,9 @@ class DatasetActivities:
         if getattr(context.run, "taxonomy_report_digest", None) is not None:
             try:
                 taxonomy_report = await asyncio.to_thread(
-                    read_report, context.envelope_root / REPORT_NAME
+                    read_report,
+                    context.envelope_root / REPORT_NAME,
+                    task_total=context.definition.task_count,
                 )
                 manifest_path = (
                     context.envelope_root / "harbor-dataset-manifest.v1.json"
