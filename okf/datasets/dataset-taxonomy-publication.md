@@ -25,6 +25,7 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/settings.py"
   - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "docs/runbooks/controlled-taxonomy-rollout.md"
@@ -51,6 +52,7 @@ covers:
   - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/settings.py"
   - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
   - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "services/api/src/ge_api/routers/datasets.py"
@@ -91,12 +93,20 @@ non-UTF-8 prose by using a deterministic replacement character, and
 classification memory is bounded by the concurrency window. OpenRouter's Jev
 decisions endpoint (`typesafe/jev-1.13`) is
 the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
-for transport, schema, confidence, ambiguity, or capacity failures. When both
+for transport, schema, confidence, ambiguity, or capacity failures. The primary
+confidence bar is `TAXONOMY_CONFIDENCE_BAR` (0.75, lowered from 0.90 on
+2026-09-29 by the owner); it floors every persisted primary except a
+`low_confidence_best_guess` primary. Secondaries keep their 0.90 floor
+(`TAXONOMY_SECONDARY_CONFIDENCE_BAR`), and a secondary within 0.05 below it still
+forces the fallback. The dataset worker can raise the primary bar with
+`taxonomy_primary_confidence_bar` (hidden, never below 0.75).
+Reports written under 0.90 stay valid, so the classifier version is unchanged.
+The controlled backfill CLI uses the constant. When both
 routes leave a task unresolved on confidence, publication proceeds on a best
 guess: the response whose weakest primary is strongest supplies every primary
 plus its secondaries at or above 0.90, and the report row carries
 `fallback_reason: low_confidence_best_guess` (from either model). The validator
-accepts a sub-0.90 primary only under that marker, and the classify activity
+accepts a primary under the bar only under that marker, and the classify activity
 counts the marked rows in `classification_unresolved_total`, which no longer
 fails the workflow. A task with no structurally valid response still stops
 publication, and the refusal names the task. Authentication rejections stop without

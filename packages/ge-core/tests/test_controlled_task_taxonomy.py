@@ -6,6 +6,7 @@ import pytest
 
 from ge_core.ports import TaxonomyClassifier
 from ge_core.task_taxonomy import (
+    TAXONOMY_CONFIDENCE_BAR,
     TAXONOMY_REGISTRY,
     AxisDecision,
     ClassificationError,
@@ -171,7 +172,7 @@ def test_resolve_classification_selects_primary_and_thresholded_secondaries() ->
             FallbackReason.SCHEMA_ERROR,
         ),
         (
-            _successful_response(domain_confidence=0.89),
+            _successful_response(domain_confidence=0.74),
             FallbackReason.LOW_PRIMARY_CONFIDENCE,
         ),
         (
@@ -201,7 +202,7 @@ def test_resolve_classification_requires_fallback(
     assert result.fallback_reason is reason
 
 
-def test_threshold_has_a_point_nine_floor() -> None:
+def test_secondary_threshold_has_a_point_nine_floor() -> None:
     result = resolve_classification(
         _successful_response(domain_secondaries=(SecondaryScore("engineering", 0.86),)),
         secondary_threshold=0.80,
@@ -332,3 +333,61 @@ def test_best_guess_rejects_structurally_invalid_decisions() -> None:
     )
 
     assert best_guess_classification((missing_primary,)) is None
+
+
+def test_primary_bar_is_point_seven_five() -> None:
+    assert TAXONOMY_CONFIDENCE_BAR == 0.75
+    assert resolve_classification(
+        _successful_response(domain_confidence=0.80)
+    ).assignments
+    assert (
+        resolve_classification(
+            _successful_response(domain_confidence=0.70)
+        ).fallback_reason
+        is FallbackReason.LOW_PRIMARY_CONFIDENCE
+    )
+    assert (
+        resolve_classification(
+            _successful_response(domain_confidence=0.72), primary_threshold=0.60
+        ).fallback_reason
+        is FallbackReason.LOW_PRIMARY_CONFIDENCE
+    )
+
+
+def test_secondaries_keep_the_point_nine_bar() -> None:
+    result = resolve_classification(
+        _successful_response(
+            domain_secondaries=(
+                SecondaryScore("engineering", 0.82),
+                SecondaryScore("mathematics", 0.80),
+                SecondaryScore("health_medicine", 0.78),
+            )
+        )
+    )
+
+    assert result.fallback_reason is None
+    assert [
+        item.key for item in result.assignments if item.axis is TaxonomyAxis.DOMAIN
+    ] == ["natural_sciences"]
+
+
+def test_validator_takes_a_point_eight_primary_and_marks_only_below_the_bar() -> None:
+    def rows(domain: float) -> tuple[TaxonomyAssignment, ...]:
+        return (
+            TaxonomyAssignment(TaxonomyAxis.DOMAIN, "natural_sciences", domain, True),
+            TaxonomyAssignment(
+                TaxonomyAxis.CAPABILITY, "analysis_reasoning", 0.97, True
+            ),
+        )
+
+    assert assignments_are_valid(rows(0.80))
+    assert not assignments_are_valid(rows(0.74))
+    assert assignments_are_valid(rows(0.74), allow_low_confidence_primary=True)
+    assert not assignments_are_valid(rows(0.74), minimum_confidence=0.60)
+    assert not assignments_are_valid(
+        (
+            *rows(0.80),
+            TaxonomyAssignment(TaxonomyAxis.DOMAIN, "engineering", 0.80, False),
+        ),
+        allow_low_confidence_primary=True,
+    )

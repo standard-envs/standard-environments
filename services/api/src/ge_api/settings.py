@@ -25,6 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import StorageSettings, default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.task_taxonomy import TAXONOMY_CONFIDENCE_BAR
 
 
 class CredentialModelCatalog(BaseModel):
@@ -113,6 +114,10 @@ class ApiSettings(BaseSettings):
     )
     #: Dedicated catalog-classification credential; never serialized or reused by jobs.
     taxonomy_openrouter_api_key: SecretStr | None = Field(default=None, exclude=True)
+    #: Jev primary-confidence bar; below it a task falls back. Floored at 0.75.
+    taxonomy_primary_confidence_bar: float = Field(
+        default=TAXONOMY_CONFIDENCE_BAR, ge=TAXONOMY_CONFIDENCE_BAR, le=1, exclude=True
+    )
     #: Bound on concurrent OpenRouter classification requests across both routes.
     taxonomy_openrouter_max_in_flight: int = Field(default=4, ge=1, le=16, exclude=True)
     #: Bound each cold imported-trial restore and the host-local shared cache.

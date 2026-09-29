@@ -18,6 +18,7 @@ from ge_core.task_taxonomy import (
     OPENROUTER_JEV_MODEL,
     OPENROUTER_TAXONOMY_PROVIDER,
     TAXONOMY_CLASSIFIER_VERSION,
+    TAXONOMY_CONFIDENCE_BAR,
     TAXONOMY_REGISTRY,
     ClassificationError,
     ClassifierResponse,
@@ -170,6 +171,7 @@ async def classify_evidence(
     evidence: TaxonomyEvidence,
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
+    confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> _Outcome:
     primary_response = await primary.classify(evidence)
     if primary_response.error is ClassificationError.RATE_LIMIT:
@@ -179,7 +181,7 @@ async def classify_evidence(
         )
     if primary_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(primary_response))
-    first = resolve_classification(primary_response)
+    first = resolve_classification(primary_response, primary_threshold=confidence_bar)
     if not first.requires_fallback:
         return first.assignments, None, JEV_MODEL
     fallback_response = await fallback.classify(evidence)
@@ -190,7 +192,7 @@ async def classify_evidence(
         )
     if fallback_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(fallback_response))
-    second = resolve_classification(fallback_response)
+    second = resolve_classification(fallback_response, primary_threshold=confidence_bar)
     if second.requires_fallback:
         if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
             raise TaxonomyClassificationRetryable("taxonomy_provider_unavailable")
@@ -213,9 +215,13 @@ async def _classify_batch(
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
     on_partial: Callable[[dict[str, _Outcome]], Awaitable[None]] | None = None,
+    confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> dict[str, _Outcome]:
     outcomes = await asyncio.gather(
-        *(classify_evidence(evidence, primary, fallback) for _, evidence in rows),
+        *(
+            classify_evidence(evidence, primary, fallback, confidence_bar)
+            for _, evidence in rows
+        ),
         return_exceptions=True,
     )
     if on_partial is not None and any(isinstance(o, BaseException) for o in outcomes):
@@ -304,6 +310,7 @@ async def build_report(
     resume_results: Sequence[TaskTaxonomyResult] = (),
     checkpoint_results: Callable[[Sequence[TaskTaxonomyResult]], Awaitable[None]]
     | None = None,
+    confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> TaxonomyReport:
     dataset = manifest.get("dataset")
     tasks = manifest.get("tasks")
@@ -313,6 +320,9 @@ async def build_report(
         raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
     cache: dict[str, _Outcome] = {}
     results: list[TaskTaxonomyResult] = []
+    # Reused rows are not re-judged against a raised confidence_bar: progress lives in
+    # the run's own envelope, so only a same-run retry after a mid-run config change
+    # reaches it, and every reused row still clears the 0.75 floor the validator checks.
     for stored in resume_results:
         cache[stored.evidence_digest] = _outcome_of(stored)
     if resume is not None:
@@ -390,7 +400,11 @@ async def build_report(
 
         cache.update(
             await _classify_batch(
-                tuple(unique.items()), primary, fallback, persist_partial
+                tuple(unique.items()),
+                primary,
+                fallback,
+                persist_partial,
+                confidence_bar,
             )
         )
         for harbor_name, source_task_id, digest in lightweight:
