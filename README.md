@@ -221,7 +221,7 @@ the test record, and every push goes through it:
   image files also run every suite whose tests read them. Unmapped code runs the
   full gate.
 - A branch's first push also needs a code-review receipt: one headless
-  `/compound-engineering:ce-code-review` pass on Opus 5.5, whose findings are fixed
+  `/compound-engineering:ce-code-review` pass on Sonnet 5.5, whose findings are fixed
   before the push (see `CLAUDE.md`, Git rules 6 to 8).
 - `GE_PRE_PUSH_FULL=1 git push` forces the complete gate.
 
