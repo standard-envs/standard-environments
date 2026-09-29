@@ -146,14 +146,20 @@ jobs:
           persist-credentials: false
 
       # This queue does not keep merge order, so an older merge arriving after a newer
-      # release is skipped rather than rolling production back; a rollback is dispatched.
+      # release is skipped, and while paused so is a code-only one (it could undo a rollback).
       - name: Skip a merge a newer release already carries
         if: github.event_name == 'workflow_run'
+        env:
+          PAUSED: ${{ vars.DEPLOY_PAUSED }}
         run: |
           set -euo pipefail
           last="$(infra/main-vm/last-release.sh sha)"
-          uv run --no-project python scripts/deploy_decide.py superseded \
-            --commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"
+          args=(--commit "$COMMIT" --last "$last")
+          if [ "$PAUSED" = true ] && [ -n "$last" ]; then
+            released="$(infra/main-vm/last-release.sh payload | jq -r .alembic_head)"
+            args+=(--paused --built-head "$(jq -r .alembic_head <<< "$BUILT")" --released-head "$released")
+          fi
+          uv run --no-project python scripts/deploy_decide.py superseded "${args[@]}" >> "$GITHUB_ENV"
 
       - name: Resolve the release (a fresh build, or a rollback's recorded digests)
         if: env.SUPERSEDED != 'true'

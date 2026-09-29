@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T13:02:32.166357+00:00",
+    "extracted_at": "2026-09-29T13:16:05.340044+00:00",
     "root_path": ".",
     "node_count": 427,
     "edge_count": 1025,
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T13:02:00Z",
+      "timestamp": "2026-09-29T13:16:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7a465df2a4ac0b7338ea5863d796543427c37a98fcb2f08eac805b698179d27f",
-        "word_count": 2298,
+        "sha256": "b0b99faa7e939abb2b050d403e34ba5fc88f4de7946b93ac9c52472219072596",
+        "word_count": 2333,
         "verified_count": 1
       }
     },
@@ -19990,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 253,
+        "line_number": 255,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

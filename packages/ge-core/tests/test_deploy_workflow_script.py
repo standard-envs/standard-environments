@@ -349,6 +349,39 @@ def test_an_older_merge_never_rolls_back_a_newer_release(repo: Path) -> None:
     assert mod.superseded(newer, "", cwd=repo) is False
 
 
+def test_a_paused_late_code_only_release_never_undoes_a_rollback(repo: Path) -> None:
+    """#532 review: a chain admitted before the pause must not re-release over a
+    rollback; only one that carries its migration still ships with it."""
+    mod = _load()
+    rolled_back_to = _commit(repo, "services/a.py")
+    late = _commit(repo, "services/b.py")
+
+    assert mod.superseded(late, rolled_back_to, cwd=repo) is False
+    assert (
+        mod.superseded(
+            late, rolled_back_to, cwd=repo, paused=True, built="h1", released="h1"
+        )
+        is True
+    )
+    assert (
+        mod.superseded(
+            late, rolled_back_to, cwd=repo, paused=True, built="h2", released="h1"
+        )
+        is False
+    )
+
+
+def test_the_skip_reads_the_pause_and_both_heads_while_paused() -> None:
+    (skip,) = [
+        s
+        for s in _workflow()["jobs"]["apply"]["steps"]
+        if s.get("name") == "Skip a merge a newer release already carries"
+    ]
+    assert skip["env"]["PAUSED"] == "${{ vars.DEPLOY_PAUSED }}"
+    assert "--paused --built-head" in skip["run"]
+    assert "last-release.sh payload" in skip["run"]
+
+
 def test_apply_checks_merge_order_before_releasing() -> None:
     steps = _workflow()["jobs"]["apply"]["steps"]
     (checkout,) = [s for s in steps if "actions/checkout" in s.get("uses", "")]
