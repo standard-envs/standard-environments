@@ -94,3 +94,11 @@ def _isolate_implicit_dotenv(request, monkeypatch):
         monkeypatch.setitem(
             settings.model_config, "env_file", env_file if live else None
         )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_data_dir(request, monkeypatch, tmp_path_factory):
+    """`data_dir` defaults to `cwd/.ge-data`; each test writes under its own tmp."""
+    if any(request.node.get_closest_marker(marker) for marker in _LIVE_MARKERS):
+        return
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path_factory.mktemp("ge-data")))

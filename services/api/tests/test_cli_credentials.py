@@ -808,3 +808,18 @@ async def test_credentials_import_forwards_the_configured_cap_and_reports_a_full
     )
     assert [o.status for o in report.outcomes] == ["refused", "refused"]
     assert "at most 7" in (report.outcomes[0].detail or "")
+
+
+async def test_a_cli_built_vault_writes_under_tmp_not_the_checkout() -> None:
+    """The CLI's `build_secret_store(get_settings())` once filled `cwd/.ge-data`."""
+    from pathlib import Path
+
+    from ge_core.adapters.factory import build_secret_store
+    from ge_core.config import Settings
+
+    settings = Settings()
+    ref = await build_secret_store(settings).put("sk-test-hermetic-data-dir-0123456789")
+    written = settings.secrets_root / ref.split(":", 1)[1]
+
+    assert written.is_file()
+    assert (Path.cwd() / ".ge-data").resolve() not in written.resolve().parents
