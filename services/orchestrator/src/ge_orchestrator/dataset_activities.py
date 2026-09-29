@@ -68,6 +68,7 @@ from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
+    InFlightLimiter,
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
@@ -89,12 +90,16 @@ from .dataset_workflow import (
     PublishResult,
 )
 from .taxonomy_classification import (
+    CACHE_DIRNAME,
     PROGRESS_NAME,
     REPORT_NAME,
+    ClassificationTally,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
     TaxonomyReport,
     build_report,
+    cache_path,
+    prune_progress_results,
     read_progress,
     read_progress_results,
     read_report,
@@ -118,6 +123,7 @@ class _Context:
     source_root: Path
     source_tasks_path: PurePosixPath
     envelope_root: Path
+    taxonomy_cache_root: Path
 
 
 def _admission_contract(
@@ -492,6 +498,9 @@ class DatasetActivities:
             envelope_root=_contained(
                 self._settings.dataset_envelope_root, PurePosixPath(request.run_id)
             ),
+            taxonomy_cache_root=_contained(
+                self._settings.dataset_envelope_root, PurePosixPath(CACHE_DIRNAME)
+            ),
         )
 
     async def _update(
@@ -784,6 +793,13 @@ class DatasetActivities:
             )
         report_path = context.envelope_root / REPORT_NAME
         progress_path = context.envelope_root / PROGRESS_NAME
+        dataset = manifest.get("dataset")
+        cache_dir = cache_path(
+            context.taxonomy_cache_root,
+            str(dataset.get("name", "")) if isinstance(dataset, dict) else "",
+            self._settings.taxonomy_primary_confidence_bar,
+        )
+        tally = ClassificationTally()
         try:
             try:
                 report = await asyncio.to_thread(
@@ -811,12 +827,10 @@ class DatasetActivities:
                 def checkpoint_results(
                     done: Sequence[TaskTaxonomyResult],
                 ) -> Awaitable[None]:
-                    return asyncio.to_thread(
-                        write_progress_results, progress_path, done
-                    )
+                    return asyncio.to_thread(write_progress_results, cache_dir, done)
 
                 resume_results = await asyncio.to_thread(
-                    read_progress_results, progress_path
+                    read_progress_results, cache_dir
                 )
 
                 if self._taxonomy_primary is not None:
@@ -832,6 +846,7 @@ class DatasetActivities:
                         resume_results=resume_results,
                         checkpoint_results=checkpoint_results,
                         confidence_bar=self._settings.taxonomy_primary_confidence_bar,
+                        tally=tally,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -844,7 +859,7 @@ class DatasetActivities:
                         ) from None
                     async with httpx.AsyncClient() as client:
                         secret = key.get_secret_value()
-                        limiter = asyncio.Semaphore(
+                        limiter = InFlightLimiter(
                             self._settings.taxonomy_openrouter_max_in_flight
                         )
                         report = await build_report(
@@ -870,8 +885,19 @@ class DatasetActivities:
                             confidence_bar=(
                                 self._settings.taxonomy_primary_confidence_bar
                             ),
+                            tally=tally,
                         )
                 await asyncio.to_thread(write_report, report_path, report)
+                activity.logger.info(
+                    "taxonomy classified %d tasks and reused %d",
+                    tally.fresh,
+                    tally.reused,
+                )
+                await asyncio.to_thread(
+                    prune_progress_results,
+                    cache_dir,
+                    {task.evidence_digest for task in report.tasks},
+                )
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except FileExistsError:

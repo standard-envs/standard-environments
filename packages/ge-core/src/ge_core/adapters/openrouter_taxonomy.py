@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
+from types import TracebackType
 
 import httpx
 
@@ -54,14 +55,40 @@ class _RequestSchemaFailure(_SchemaFailure):
     pass
 
 
+class InFlightLimiter(asyncio.Semaphore):
+    """A semaphore that counts the requests holding a slot."""
+
+    def __init__(self, value: int) -> None:
+        super().__init__(value)
+        self.active = 0
+
+    async def __aenter__(self) -> None:
+        await super().__aenter__()
+        self.active += 1
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.active -= 1
+        await super().__aexit__(exc_type, exc, traceback)
+
+
 class _ProviderStatus(Exception):
     def __init__(
-        self, status_code: int, retry_after: float | None, in_flight: bool
+        self,
+        status_code: int,
+        retry_after: float | None,
+        in_flight: bool,
+        alone: bool = False,
     ) -> None:
         super().__init__(status_code)
         self.status_code = status_code
         self.retry_after = retry_after
         self.in_flight = in_flight
+        self.alone = alone
 
 
 def _build_state(evidence: TaxonomyEvidence) -> dict[str, object]:
@@ -230,30 +257,39 @@ class _OpenRouterTaxonomyClassifier:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        async with (
-            self._slot(),
-            asyncio.timeout(_DEADLINE_SECONDS),
-            self._http.stream(
-                "POST",
-                f"{self._base_url}{self._path}",
-                headers=headers,
-                content=encoded,
-                timeout=_HTTP_TIMEOUT_SECONDS,
-            ) as response,
-        ):
-            if not response.is_success:
-                raise await _provider_status(response)
-            chunks: list[bytes] = []
-            size = 0
-            async for chunk in response.aiter_bytes():
-                size += len(chunk)
-                if size > _MAX_RESPONSE_BODY:
-                    raise _SchemaFailure
-                chunks.append(chunk)
+        async with self._slot():
+            alone = self._others() == 0
+            async with (
+                asyncio.timeout(_DEADLINE_SECONDS),
+                self._http.stream(
+                    "POST",
+                    f"{self._base_url}{self._path}",
+                    headers=headers,
+                    content=encoded,
+                    timeout=_HTTP_TIMEOUT_SECONDS,
+                ) as response,
+            ):
+                if not response.is_success:
+                    status = await _provider_status(response)
+                    # Nothing of ours was in flight to settle, so an in-flight 402
+                    # is OpenRouter's spelling of a balance too low for the request.
+                    status.alone = alone and self._others() == 0
+                    raise status
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > _MAX_RESPONSE_BODY:
+                        raise _SchemaFailure
+                    chunks.append(chunk)
         return _json_object(b"".join(chunks))
 
     def _slot(self) -> contextlib.AbstractAsyncContextManager[object]:
         return self._limiter or contextlib.nullcontext()
+
+    def _others(self) -> int | None:
+        active = getattr(self._limiter, "active", None)
+        return None if active is None else active - 1
 
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
         try:
@@ -305,7 +341,9 @@ class _OpenRouterTaxonomyClassifier:
             )
         except _ProviderStatus as exc:
             status_code = exc.status_code
-            if status_code == 429 or (status_code == 402 and exc.in_flight):
+            if status_code == 429 or (
+                status_code == 402 and exc.in_flight and not exc.alone
+            ):
                 return ClassifierResponse(
                     error=ClassificationError.RATE_LIMIT,
                     retry_after_seconds=exc.retry_after,

@@ -11,6 +11,7 @@ import pytest
 
 from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
+    InFlightLimiter,
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
@@ -636,6 +637,100 @@ async def test_in_flight_budget_402_that_never_clears_is_a_rate_limit() -> None:
     assert result.error is ClassificationError.RATE_LIMIT
     assert calls == 4
     assert len(sleeps.delays) == 3
+
+
+# Bodies captured from OpenRouter on 2026-09-29 with the account's credit nearly spent.
+REAL_LOW_BALANCE = {
+    "error": {
+        "message": (
+            "This request would exceed your available credits given your current "
+            "in-flight requests. Retry after in-flight requests settle, or add credits."
+        ),
+        "code": 402,
+        "metadata": {
+            "reason": "in_flight_budget_exhausted",
+            "limit_source": "openrouter_in_flight_budget",
+            "headers": {"Retry-After": "120"},
+            "provider_name": None,
+        },
+    }
+}
+REAL_INSUFFICIENT = {
+    "error": {
+        "message": (
+            "This request requires more credits, or fewer max_tokens. You requested "
+            "up to 128000 tokens, but can only afford 67523."
+        ),
+        "code": 402,
+        "metadata": {"limit_source": "openrouter_credits", "provider_name": None},
+    }
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "classifier_type",
+    [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
+)
+@pytest.mark.parametrize("body", [REAL_LOW_BALANCE, REAL_INSUFFICIENT])
+async def test_a_402_with_none_of_our_requests_in_flight_is_exhausted_credit(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+    body: dict[str, object],
+) -> None:
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(402, json=body, headers={"Retry-After": "120"})
+
+    sleeps = _Sleeps()
+    async with _client(respond) as http:
+        result = await classifier_type(
+            http,
+            api_key=API_KEY,
+            limiter=InFlightLimiter(4),
+            sleep=sleeps,
+            max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
+        ).classify(_evidence())
+
+    assert result.error is ClassificationError.PERMANENT
+    assert result.credits_exhausted
+    assert calls == 1
+    assert sleeps.delays == []
+
+
+@pytest.mark.asyncio
+async def test_a_402_while_our_other_request_is_in_flight_is_still_a_rate_limit() -> (
+    None
+):
+    settled = asyncio.Event()
+    started = asyncio.Event()
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        if not started.is_set():
+            started.set()
+            await settled.wait()
+            return _ok(request)
+        settled.set()
+        return httpx.Response(
+            402, json=REAL_LOW_BALANCE, headers={"Retry-After": "120"}
+        )
+
+    limiter = InFlightLimiter(4)
+    async with _client(respond) as http:
+        holder = asyncio.create_task(
+            _jev(http, _Sleeps(), limiter=limiter).classify(_evidence())
+        )
+        await started.wait()
+        rejected = await _jev(http, _Sleeps(), limiter=limiter).classify(_evidence())
+        await holder
+
+    assert rejected.error is ClassificationError.RATE_LIMIT
+    assert rejected.retry_after_seconds == 120
+    assert not rejected.credits_exhausted
 
 
 @pytest.mark.asyncio
