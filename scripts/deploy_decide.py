@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     admitted.add_argument("--jobs", type=Path, required=True)
     stale = commands.add_parser("superseded", help="print SUPERSEDED=true|false")
     stale.add_argument("--commit", required=True)
-    stale.add_argument("--last", default="")
+    stale.add_argument("--last", action="append", default=[])
     stale.add_argument("--paused", action="store_true")
     stale.add_argument("--built-head", default="")
     stale.add_argument("--released-head", default="")
@@ -122,12 +122,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"deploy={'true' if decision else 'false'}")
         return 0
     if args.command == "superseded":
-        skip = superseded(
-            args.commit,
-            args.last,
-            paused=args.paused,
-            built=args.built_head,
-            released=args.released_head,
+        # The newest success and the newest attempt: a failed one may have moved the VM.
+        skip = any(
+            superseded(
+                args.commit,
+                last,
+                cwd=REPO_ROOT,
+                paused=args.paused,
+                built=args.built_head,
+                released=args.released_head,
+            )
+            for last in args.last or [""]
         )
         print(f"SUPERSEDED={'true' if skip else 'false'}")
         return 0

@@ -382,6 +382,24 @@ def test_the_skip_reads_the_pause_and_both_heads_while_paused() -> None:
     assert "last-release.sh payload" in skip["run"]
 
 
+def test_a_failed_newer_release_still_supersedes_an_older_merge(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#532 review: the newest attempt counts too, since a failed release may have
+    updated the VM before failing on beast."""
+    mod = _load()
+    succeeded = _commit(repo, "services/a.py")
+    older = _commit(repo, "services/b.py")
+    failed = _commit(repo, "services/c.py")
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+
+    args = ["superseded", "--commit", older, "--last", succeeded, "--last", failed]
+    status = mod.main(args)
+
+    assert status == 0
+    assert capsys.readouterr().out.strip() == "SUPERSEDED=true"
+
+
 def test_apply_checks_merge_order_before_releasing() -> None:
     steps = _workflow()["jobs"]["apply"]["steps"]
     (checkout,) = [s for s in steps if "actions/checkout" in s.get("uses", "")]
@@ -391,6 +409,7 @@ def test_apply_checks_merge_order_before_releasing() -> None:
     skip = steps[order]
     assert skip["if"] == "github.event_name == 'workflow_run'"
     assert "deploy_decide.py superseded" in skip["run"]
+    assert "last-release.sh newest-sha" in skip["run"]
     for later in steps[order + 1 :]:
         if later.get("name") == "Record the outcome":
             continue

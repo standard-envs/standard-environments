@@ -154,7 +154,9 @@ jobs:
         run: |
           set -euo pipefail
           last="$(infra/main-vm/last-release.sh sha)"
-          args=(--commit "$COMMIT" --last "$last")
+          # The newest attempt too: a failed newer release may already have moved the VM.
+          attempted="$(infra/main-vm/last-release.sh newest-sha)"
+          args=(--commit "$COMMIT" --last "$last" --last "$attempted")
           if [ "$PAUSED" = true ] && [ -n "$last" ]; then
             released="$(infra/main-vm/last-release.sh payload | jq -r .alembic_head)"
             args+=(--paused --built-head "$(jq -r .alembic_head <<< "$BUILT")" --released-head "$released")
