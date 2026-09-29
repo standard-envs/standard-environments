@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
     MAX_RAW_BYTES_PER_POLL,
@@ -878,9 +879,16 @@ def _read_unfollowed(path: Path, limit: int) -> bytes | None:
 def _task_instruction(task_dir: Path) -> str | None:
     """446: the request Harbor gives the agent, the text the final document opens
     on; *task_dir* comes from the watcher's validated trial `config.json`."""
-    text = _read_unfollowed(task_dir / "instruction.md", _MAX_INSTRUCTION_BYTES)
+    # Multi-step trials keep agent logs under trial/steps/<name>/agent, which the
+    # tailer does not read yet, so this opens only single-step-shaped streams.
+    path = resolve_instruction_path(task_dir)
+    if path is None:
+        return None
+    text = _read_unfollowed(path, _MAX_INSTRUCTION_BYTES)
     if not text:
         return None
+    if path.parent != task_dir:
+        text += b"\n\n[multi-step task: the first step's instruction]"
     if len(text) > _MAX_INSTRUCTION_BYTES:
         cut = text[:_MAX_INSTRUCTION_BYTES].decode("utf-8", errors="ignore")
         return cut + "\n[instruction truncated for the live preview]"

@@ -32,6 +32,7 @@ from ge_api.services.authoring_criteria import (
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.gate import materialise_bundle
 from ge_api.services.visibility import may_edit, visible_to
+from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.layer_manifest import (
     LayerEntry,
     LayerManifestError,
@@ -137,12 +138,15 @@ def _project_workspace(
     root: Path,
     expected_digest: str,
 ) -> WorkspaceProjection:
-    instruction = _read_text(root / "instruction.md", label="instruction.md")
+    instruction_path = resolve_instruction_path(root)
+    if instruction_path is None:
+        raise AuthoringValidationError("task bundle has no regular instruction.md")
+    instruction = _read_text(instruction_path, label="instruction.md")
     task_toml = _read_text(root / "task.toml", label="task.toml")
     sources = _criteria_sources(root)
     criteria = project_criteria_sources(sources)
     captured_files = {
-        "instruction.md": instruction.encode("utf-8"),
+        instruction_path.relative_to(root).as_posix(): instruction.encode("utf-8"),
         "task.toml": task_toml.encode("utf-8"),
         **{path: source.encode("utf-8") for path, source in sources},
     }

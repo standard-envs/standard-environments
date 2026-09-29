@@ -34,6 +34,13 @@ from ge_api.services.harbor_dataset_import import (
     verifier_environment_mode,
 )
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_core.harbor.task_instruction import (
+    ROOT_INSTRUCTION,
+    STEPS_DIR,
+    declared_step_names,
+    is_step_name,
+    ordered_step_names,
+)
 from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -849,6 +856,25 @@ def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
     value = _read_opened(opened)
     unchanged = _close_regular(opened)
     return value if value is not None and unchanged else None
+
+
+def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | None:
+    """The first sorted declared step's instruction, else the root file."""
+    task_toml = _read_regular(root_fd, task_root / "task.toml")
+    try:
+        declared = declared_step_names(tomllib.loads((task_toml or b"").decode()))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        declared = []
+    if not declared:
+        return _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
+    if not all(
+        is_step_name(name)
+        and _regular_exists(root_fd, task_root / STEPS_DIR / name / ROOT_INSTRUCTION)
+        for name in declared
+    ):
+        return None
+    first = ordered_step_names(declared)[0]
+    return _read_regular(root_fd, task_root / STEPS_DIR / first / ROOT_INSTRUCTION)
 
 
 def _read_regular_limited(
@@ -2356,7 +2382,7 @@ def _validate_output_inventory(
         if task_directory is None:
             continue
         task_root = context.definition.tasks_path / task_directory
-        instruction_file = _read_regular(context.root_fd, task_root / "instruction.md")
+        instruction_file = _read_task_instruction(context.root_fd, task_root)
         if (
             instruction_file is None
             or _digest_bytes(instruction_file) != conversion_row.instruction_digest
