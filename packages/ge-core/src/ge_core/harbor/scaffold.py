@@ -292,6 +292,9 @@ def instruction_has_canary(root: Path) -> bool:
         with path.open("rb") as handle:
             raw = handle.read(limit + 1)
         budget -= min(len(raw), limit)
+        # Finding shown invalid: a file with no newline inside the cap has an
+        # unterminated first line that cannot be checked, so it counts as no
+        # canary; truncating at the cap instead would accept a cut line.
         if len(raw) > limit:
             raw = raw[: raw.rfind(b"\n") + 1]
         text = raw.decode("utf-8", errors="replace")
