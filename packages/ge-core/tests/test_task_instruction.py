@@ -180,3 +180,16 @@ def test_repeated_step_declarations_are_refused_not_rescanned(tmp_path: Path) ->
 
     assert not has_required_instruction(task)
     assert len(declared_instruction_paths(task)) == 1
+
+
+def test_an_oversized_task_toml_and_an_overlong_step_name_fail_closed(
+    tmp_path: Path,
+) -> None:
+    big = _task(tmp_path / "big", root_text="root", steps={})
+    (big / "task.toml").write_text("# pad\n" * 300_000)
+    long_name = _task(tmp_path / "long", root_text=None, steps={})
+    (long_name / "task.toml").write_text(f'[[steps]]\nname = "{"x" * 300}"\n')
+
+    for task in (big, long_name):
+        assert not has_required_instruction(task)
+        assert resolve_instruction_path(task) is None

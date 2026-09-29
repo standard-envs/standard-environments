@@ -10,6 +10,7 @@ from typing import Any
 ROOT_INSTRUCTION = "instruction.md"
 STEPS_DIR = "steps"
 MAX_DECLARED_STEPS = 256
+MAX_TASK_TOML_BYTES = 1024 * 1024
 
 
 def ordered_step_names(names: Iterable[str]) -> list[str]:
@@ -38,14 +39,21 @@ def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
 def is_step_name(name: str) -> bool:
     """A single path component: nothing that could leave the steps directory."""
     return (
-        name not in {"", ".", ".."} and "\0" not in name and Path(name).parts == (name,)
+        name not in {"", ".", ".."}
+        and "\0" not in name
+        and len(name.encode("utf-8", errors="replace")) <= 255
+        and Path(name).parts == (name,)
     )
 
 
 def read_task_toml(task_dir: Path) -> dict[str, Any]:
-    """The parsed task.toml, or {} when it is absent or unreadable."""
+    """The parsed task.toml; {} if absent, a malformed-steps marker if oversized."""
     try:
-        return tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+        with (task_dir / "task.toml").open("rb") as handle:
+            raw = handle.read(MAX_TASK_TOML_BYTES + 1)
+        if len(raw) > MAX_TASK_TOML_BYTES:
+            return {STEPS_DIR: "task.toml exceeds the size cap"}
+        return tomllib.loads(raw.decode("utf-8"))
     except (OSError, ValueError):
         return {}
 
