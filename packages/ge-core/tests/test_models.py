@@ -221,3 +221,10 @@ def test_category_b_models_have_no_dict_catchalls() -> None:
                     f"{module.__name__}.{name}.{field_name} is a jsonb-shaped "
                     "catch-all in a category B model"
                 )
+
+
+def test_benchmark_reference_imports_accepted() -> None:
+    from ge_core.models.task import TaskProvenance
+
+    assert TaskProvenance.BENCHMARK_REFERENCE.imported_state is ReviewState.ACCEPTED
+    assert TaskProvenance.CONTRIBUTED.imported_state is ReviewState.DRAFT

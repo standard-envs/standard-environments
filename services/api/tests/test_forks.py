@@ -19,6 +19,7 @@ from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.services.bundles import TaskIdentityInAuthoring, ingest_bundle
 from ge_api.services.forks import ForkRefused, fork_task, rewrite_task_name
 from ge_api.testing import write_bundle
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -158,6 +159,36 @@ async def test_a_fork_inherits_provenance_rather_than_defaulting(
     )
 
     assert result.task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+
+
+async def test_fork_of_accepted_benchmark_task_lands_draft(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork is a user's copy, not an import: it is never accepted unreviewed."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    await session.flush()
+
+    result = await fork_task(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        parent,
+        bundle_root=tmp_path / "bundles",
+        name="widget-fork",
+    )
+
+    assert result.task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert result.task.state is ReviewState.DRAFT
 
 
 async def test_a_fork_gets_its_own_ungated_gate_row(

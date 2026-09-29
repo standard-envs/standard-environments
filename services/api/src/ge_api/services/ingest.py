@@ -781,6 +781,8 @@ async def _ingest_one_task(
     # threading an import concern through the shared submit path is how that
     # path grows callers-specific parameters.
     result.task.provenance = provenance
+    if result.created:
+        result.task.state = provenance.imported_state
     await session.flush()
 
     await _link_images(session, result.task.task_id, task_dir, images, outcome)
