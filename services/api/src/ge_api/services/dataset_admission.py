@@ -859,17 +859,16 @@ def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
 
 
 def _read_task_instruction(root_fd: int, task_root: PurePosixPath) -> bytes | None:
-    """Root instruction.md, else the first sorted declared step's (multi-step)."""
-    root_instruction = _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
-    if root_instruction is not None:
-        return root_instruction
+    """The first sorted declared step's instruction, else the root file."""
     task_toml = _read_regular(root_fd, task_root / "task.toml")
     try:
         declared = declared_step_names(tomllib.loads((task_toml or b"").decode()))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         declared = []
     first = ordered_step_names(declared)[:1]
-    if not first or not is_step_name(first[0]):
+    if not first:
+        return _read_regular(root_fd, task_root / ROOT_INSTRUCTION)
+    if not is_step_name(first[0]):
         return None
     return _read_regular(root_fd, task_root / STEPS_DIR / first[0] / ROOT_INSTRUCTION)
 

@@ -218,6 +218,8 @@ def write_example_criteria(task_dir: Path) -> None:
     )
 
 
+# Step-scoped tests/ and solution/ of a multi-step task are not validated here yet;
+# only the instruction rule follows Harbor's declared steps.
 def check_structure(task_dir: Path) -> list[Finding]:
     """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
     findings = []

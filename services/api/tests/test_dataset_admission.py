@@ -2317,6 +2317,7 @@ def _make_multistep(
     *,
     first_step_text: str | None = None,
     declare: bool = True,
+    stale_root: bool = False,
 ) -> DatasetPipelineDefinition:
     """Drop the root instruction.md; steps b/a prove 'first' is the sorted first."""
     task_root = catalog_root / "enterpriseops" / "tasks" / "incident-1"
@@ -2331,6 +2332,9 @@ def _make_multistep(
         "steps/b/instruction.md": b"second step",
         "steps/a/instruction.md": (first_step_text or first).encode("utf-8"),
     }
+    if stale_root:
+        files["instruction.md"] = b"stale root prompt"
+        (task_root / "instruction.md").write_bytes(files["instruction.md"])
     for path in ("steps/b", "steps/a"):
         (task_root / path).mkdir(parents=True)
     for path in ("steps/b/instruction.md", "steps/a/instruction.md"):
@@ -2380,6 +2384,17 @@ def test_full_validation_rejects_step_files_task_toml_does_not_declare(
         "instruction digest" in detail
         for detail in _details(report, "conversion_index:coverage_mismatch")
     )
+
+
+def test_full_validation_ignores_a_stale_root_file_once_steps_are_declared(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _make_multistep(tmp_path, definition, receipt, stale_root=True)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert _details(report, "conversion_index:coverage_mismatch") == []
 
 
 def test_full_validation_rejects_a_missing_first_declared_step_instruction(
