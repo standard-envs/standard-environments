@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
   AgentRosterEntry,
+  Page,
   CredentialDraft,
   CredentialPatch,
   EndpointDraft,
@@ -606,14 +607,19 @@ export function useTaskRuns(
   });
 }
 
-export function useAgentRoster(devUserId: string) {
-  return useQuery({
+/** The one roster query both the picker and the vault read: verdicts only,
+ *  since model lists load per agent once it is picked. */
+function agentRosterQuery(devUserId: string) {
+  return {
     queryKey: queryKeys.agents(devUserId),
-    // Verdicts only: model lists load per agent once it is picked.
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal, { deferModels: true }),
-    staleTime: 60_000,
-    select: (page) => page.items,
-  });
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      api.fetchAgentRoster(signal, { deferModels: true }),
+    select: (page: Page<AgentRosterEntry>) => page.items,
+  };
+}
+
+export function useAgentRoster(devUserId: string) {
+  return useQuery({ ...agentRosterQuery(devUserId), staleTime: 60_000 });
 }
 
 function loadedAgentRows(
@@ -2110,12 +2116,7 @@ export function useVault(
 
   /** The roster the self-hosted-servers module requires; opt-in, and never
    *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
-  const roster = useQuery({
-    queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal, { deferModels: true }),
-    select: (page) => page.items,
-    enabled: loadAgentRoster,
-  });
+  const roster = useQuery({ ...agentRosterQuery(devUserId), enabled: loadAgentRoster });
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 

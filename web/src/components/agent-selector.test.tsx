@@ -4270,14 +4270,54 @@ describe("AgentSelector with a deferred roster", () => {
     expect(onTargetsChange).not.toHaveBeenCalled();
   });
 
-  it("keeps only the latest pick when an earlier one resolves after it", async () => {
+  it("adds both of two different harnesses picked before either row arrives", async () => {
     const pending = new Map<string, (agent: AgentRosterEntry) => void>();
-    const onTargetsChange = renderLazy(
-      [deferred(openRouterAgent("aider")), deferred(openRouterAgent("trae-agent"))],
-      vi.fn(
-        (name: string) =>
-          new Promise<AgentRosterEntry>((settle) => pending.set(name, settle)),
-      ),
+    const onTargetsChange = vi.fn();
+    function Harness() {
+      const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+      return (
+        <AgentSelector
+          agents={[deferred(openRouterAgent("aider")), deferred(openRouterAgent("trae-agent"))]}
+          targets={targets}
+          onTargetsChange={(next) => {
+            onTargetsChange(next);
+            setTargets(next);
+          }}
+          onLoadAgentModels={(name) =>
+            new Promise<AgentRosterEntry>((settle) => pending.set(name, settle))
+          }
+        />
+      );
+    }
+    render(<Harness />);
+    const user = userEvent.setup();
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "trae-agent");
+    await act(async () => {
+      pending.get("trae-agent")!(openRouterAgent("trae-agent"));
+      pending.get("aider")!(openRouterAgent("aider"));
+    });
+
+    expect(onTargetsChange.mock.lastCall![0].map((t: RunTargetSelection) => t.harness)).toEqual(
+      ["trae-agent", "aider"],
+    );
+  });
+
+  it("keeps only the latest pick of a single-target selector", async () => {
+    const pending = new Map<string, (agent: AgentRosterEntry) => void>();
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[deferred(openRouterAgent("aider")), deferred(openRouterAgent("trae-agent"))]}
+        targets={[]}
+        onTargetsChange={onTargetsChange}
+        maxTargets={1}
+        onLoadAgentModels={(name) =>
+          new Promise<AgentRosterEntry>((settle) => pending.set(name, settle))
+        }
+      />,
     );
     const user = userEvent.setup();
     const harness = screen.getByRole("combobox", { name: "Harness" });
