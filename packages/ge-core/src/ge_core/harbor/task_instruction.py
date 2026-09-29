@@ -22,11 +22,7 @@ def ordered_step_names(names: Iterable[str]) -> list[str]:
 
 
 def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
-    """Names of the `[[steps]]` a task.toml declares.
-
-    A malformed declaration (not a list, nameless, duplicated, over the cap)
-    yields "" so the instruction check fails instead of reading nothing.
-    """
+    """Declared `[[steps]]` names; a malformed declaration yields "" and fails."""
     if STEPS_DIR not in task_toml:
         return []
     steps = task_toml[STEPS_DIR]
@@ -74,10 +70,7 @@ def _step_instruction(task_dir: Path, name: str) -> Path | None:
 def declared_instruction_paths(
     task_dir: Path, task_toml: Mapping[str, Any] | None = None
 ) -> list[Path | None]:
-    """What Harbor reads: every declared step's instruction, else the root file.
-
-    A missing file is None so callers can tell which instruction is absent.
-    """
+    """Every declared step's instruction, else the root file; None if absent."""
     toml = read_task_toml(task_dir) if task_toml is None else task_toml
     names = declared_step_names(toml)
     if names:
@@ -95,10 +88,7 @@ def has_required_instruction(
 
 
 def resolve_instruction_path(task_dir: Path) -> Path | None:
-    """The first declared step's instruction, else the root file; None if absent.
-
-    Harbor ignores a root instruction.md once steps are declared.
-    """
+    """The first declared step's instruction (the root only if none declared)."""
     names = ordered_step_names(declared_step_names(read_task_toml(task_dir)))
     if names:
         return _step_instruction(task_dir, names[0])
