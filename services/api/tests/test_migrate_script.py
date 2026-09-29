@@ -2,9 +2,12 @@
 
 import importlib.util
 import os
+import shutil
 import socket
 import tempfile
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
 INSTANCE = "proj:us-east1:ge-dev-pg"
@@ -36,6 +39,20 @@ def _load():
 
 
 _OPEN_SOCKETS: list[socket.socket] = []
+_SOCKET_ROOTS: list[Path] = []
+
+
+def _release_control_planes() -> None:
+    while _OPEN_SOCKETS:
+        _OPEN_SOCKETS.pop().close()
+    while _SOCKET_ROOTS:
+        shutil.rmtree(_SOCKET_ROOTS.pop(), ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _released_control_planes():
+    yield
+    _release_control_planes()
 
 
 def _control_plane(
@@ -50,6 +67,7 @@ def _control_plane(
     dev = tmp_path / "dev"
     (dev / ".terraform").mkdir(parents=True)
     root = Path(tempfile.mkdtemp(prefix="ge-sock-", dir="/tmp"))  # AF_UNIX path limit
+    _SOCKET_ROOTS.append(root)
     (dev / ".terraform" / "ge-cloud-sql-target.env").write_text(
         f"GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME={INSTANCE}\n"
         "GE_DB_RUNTIME_USER=ge-dev-runtime@proj.iam\n"
@@ -157,17 +175,15 @@ def test_the_refusal_says_what_to_do():
     assert "control-plane:db:proxy" in message and "GE_MIGRATE_DATABASE_URL" in message
 
 
-def test_nothing_is_migrated_when_no_database_was_named(monkeypatch) -> None:
+def test_nothing_is_migrated_when_no_database_was_named(monkeypatch, tmp_path) -> None:
     """There is no default database any more: with neither the app's URL nor the
     migrator's own set, the script refuses rather than hand Alembic an empty target."""
-    import pytest
-
     from ge_api.settings import DatabaseNotConfigured, get_api_settings
 
     migrate = _load()
     monkeypatch.delenv("GE_API_DATABASE_URL", raising=False)
     monkeypatch.delenv(migrate.MIGRATOR_URL_ENV, raising=False)
-    monkeypatch.chdir(tempfile.mkdtemp())  # no `.env` to read either
+    monkeypatch.chdir(tmp_path)  # no `.env` to read either
     get_api_settings.cache_clear()
     try:
         with pytest.raises(DatabaseNotConfigured):
@@ -176,3 +192,13 @@ def test_nothing_is_migrated_when_no_database_was_named(monkeypatch) -> None:
         assert migrate.starting_database_url({migrate.MIGRATOR_URL_ENV: "x"}) == ""
     finally:
         get_api_settings.cache_clear()
+
+
+def test_a_live_control_plane_is_released_with_its_socket_and_directory(tmp_path):
+    _, root = _control_plane(tmp_path, live_socket=True)
+    sock = _OPEN_SOCKETS[-1]
+
+    _release_control_planes()
+
+    assert sock.fileno() == -1
+    assert not root.exists()

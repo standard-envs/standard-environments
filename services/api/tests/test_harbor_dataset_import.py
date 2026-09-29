@@ -1808,6 +1808,43 @@ async def test_cancellation_waits_for_sync_writer_before_cleanup(
     assert list(snapshot_parent.iterdir()) == []
 
 
+async def test_cancellation_while_the_snapshot_root_is_created_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel that lands while the worker thread runs mkdtemp still removes it."""
+    module = harbor_dataset_module()
+    snapshot_parent = tmp_path / "snapshots"
+    snapshot_parent.mkdir()
+    created = threading.Event()
+    release = threading.Event()
+    original_create = module._create_snapshot_root
+
+    def slow_create(parent: Path | None) -> Path:
+        root = original_create(parent)
+        created.set()
+        release.wait(5)
+        return root
+
+    monkeypatch.setattr(module, "_create_snapshot_root", slow_create)
+    importer = _importer(module, snapshot_parent=snapshot_parent)
+    running = asyncio.create_task(
+        importer.import_harbor_dataset(
+            module.ManifestLocation(root=DATASET_ROOT), MANIFEST_DIGEST, dry_run=True
+        )
+    )
+    while not created.is_set() and not running.done():
+        await asyncio.sleep(0.001)
+    assert created.is_set()
+
+    running.cancel()
+    await asyncio.sleep(0.01)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    assert list(snapshot_parent.iterdir()) == []
+
+
 async def test_cleanup_errors_are_not_silently_ignored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

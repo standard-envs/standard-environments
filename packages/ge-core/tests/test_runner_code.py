@@ -143,6 +143,63 @@ def test_a_failing_wheel_build_is_reported_as_unavailable_code(
         runner_code.process_wheels.cache_clear()
 
 
+def test_a_failing_wheel_build_leaves_no_temp_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import tempfile
+
+    from ge_core import runner_code
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def broken(root: Path, out_dir: Path):
+        (out_dir / "ge_core-0.1.0-py3-none-any.whl").write_bytes(b"partial")
+        raise subprocess.CalledProcessError(2, ["uv", "build"])
+
+    monkeypatch.setattr(runner_code, "build_wheels", broken)
+    runner_code.process_wheels.cache_clear()
+    try:
+        with pytest.raises(runner_code.CodeBundleUnavailable):
+            runner_code.process_wheels()
+    finally:
+        runner_code.process_wheels.cache_clear()
+
+    assert list(tmp_path.glob("ge-runner-code-*")) == []
+
+
+def test_built_wheels_live_until_the_process_exits_then_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cached wheels are read on every ship, so they are removed at exit."""
+    import atexit
+    import tempfile
+
+    from ge_core import runner_code
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    at_exit: list = []
+    monkeypatch.setattr(
+        atexit, "register", lambda fn, *a, **k: at_exit.append((fn, a, k))
+    )
+
+    def built(root: Path, out_dir: Path) -> tuple:
+        (out_dir / WHEEL).write_bytes(b"core")
+        return ()
+
+    monkeypatch.setattr(runner_code, "build_wheels", built)
+    runner_code.process_wheels.cache_clear()
+    try:
+        runner_code.process_wheels()
+    finally:
+        runner_code.process_wheels.cache_clear()
+    assert [p.name for p in tmp_path.glob("ge-runner-code-*/*")] == [WHEEL]
+
+    for fn, args, kwargs in at_exit:
+        fn(*args, **kwargs)
+    assert list(tmp_path.glob("ge-runner-code-*")) == []
+
+
 def _prebuilt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **names: bytes) -> Path:
     """A deployed image's wheel directory, as `write_manifest` lays it out."""
     from ge_core import runner_code
