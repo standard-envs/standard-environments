@@ -10,7 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-REVIEW_MODEL = "claude-opus-5-5"
+#: Git rule 6 reviews on Sonnet 5.5; an earlier Opus 5.5 receipt still counts.
+REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -27,8 +28,9 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     final = results[-1]
     if final.get("subtype") != "success" or final.get("is_error") is not False:
         return None, "the review run failed"
-    if not any(str(m).startswith(REVIEW_MODEL) for m in final.get("modelUsage") or {}):
-        return None, f"the review did not run on {REVIEW_MODEL}"
+    used = [str(m) for m in final.get("modelUsage") or {}]
+    if not any(m.startswith(REVIEW_MODELS) for m in used):
+        return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
     try:
         report = json.loads(final.get("result") or "")
     except ValueError:

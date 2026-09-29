@@ -219,7 +219,7 @@ def _review_receipt(
     *,
     verdict: str = "Ready to merge",
     findings: tuple[dict, ...] = (),
-    model: str = "claude-opus-5-5",
+    model: str = "claude-sonnet-5-5",
     subtype: str = "success",
     status: str = "complete",
 ) -> str:
@@ -1368,7 +1368,7 @@ BASE = "b" * 40
         "no-result",
         "max-turns",
         "failed-status",
-        "not-opus",
+        "other-model",
         "abbreviated-head",
         "other-base",
         "empty-branch",
@@ -1383,6 +1383,17 @@ def test_review_receipt_refuses_anything_but_a_complete_opus_review(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and reason in refused
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])
+def test_review_receipt_accepts_a_sonnet_or_opus_5_5_review(
+    tmp_path: Path, model: str
+) -> None:
+    """Git rule 6 runs the review on Sonnet 5.5; an Opus 5.5 receipt still counts."""
+    path = tmp_path / "receipt.json"
+    path.write_text(_review_receipt(HEAD, BASE, model=model))
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
 def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
