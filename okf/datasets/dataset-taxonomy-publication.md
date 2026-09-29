@@ -151,7 +151,7 @@ classifier identity>/.cache-<evidence digest>.json`. The identity is the taxonom
 version, classifier version, provider, both model ids and both confidence bars, so
 a run that changes any of them starts a fresh directory. A retry, or a new run of the
 same dataset after a failed one, reuses every row whose evidence digest matches and
-calls the provider only for new or changed tasks. Each batch reads only the rows for its own digests, so history does not cost memory. A reused row is read through the
+calls the provider only for new or changed tasks. Each batch reads only the rows for its own digests, so history does not cost memory, and it also reads per-digest rows a run stored in its own envelope before the durable cache existed. A reused row is read through the
 strict report validator and must also clear the run's primary bar (a
 `low_confidence_best_guess` row is exempt), else it is classified again. A record
 that no longer reads, such as one from an older classifier version, is replaced.

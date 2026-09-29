@@ -837,7 +837,13 @@ class DatasetActivities:
                 def load_results(
                     digests: Sequence[str],
                 ) -> Awaitable[Sequence[TaskTaxonomyResult]]:
-                    return asyncio.to_thread(read_progress_results, cache_dir, digests)
+                    # Rows a run wrote under its own envelope before the durable cache.
+                    return asyncio.to_thread(
+                        lambda: (
+                            *read_progress_results(cache_dir, digests),
+                            *read_progress_results(progress_path, digests),
+                        )
+                    )
 
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None

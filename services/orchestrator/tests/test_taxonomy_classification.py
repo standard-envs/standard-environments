@@ -1776,3 +1776,24 @@ async def test_cache_rows_are_loaded_for_the_current_batch_only(
     )
 
     assert asked == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_reuses_rows_a_run_stored_before_the_durable_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_accepted_response())
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+    paid = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    write_progress_results(tmp_path / request.run_id / PROGRESS_NAME, paid.tasks)
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == 0
