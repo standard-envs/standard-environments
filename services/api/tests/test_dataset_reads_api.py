@@ -1133,7 +1133,7 @@ async def test_leaderboard_deadline_includes_slot_wait(monkeypatch) -> None:
     assert caught.value.headers == {"Retry-After": "1"}
 
 
-async def test_leaderboard_does_not_backfill_failed_attempt_ordinals_for_one_submitter(
+async def test_leaderboard_failed_attempt_does_not_consume_a_scored_round_ordinal(
     client, session, two_publications
 ) -> None:
     memberships = list(
@@ -1176,14 +1176,81 @@ async def test_leaderboard_does_not_backfill_failed_attempt_ordinals_for_one_sub
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["items"] == []
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert page["items"][0]["score"] == 1.0
+    assert page["nearest_incomplete_round"] is None
+
+
+async def test_leaderboard_progress_counts_only_eligible_scores_as_round_attempts(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+
+    older_job = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    older = await _score(
+        session,
+        older_job,
+        tasks[0],
+        seed="sonnet-5",
+        config_version="1.0.0",
+        finished_at=first_time,
+    )
+    older_configuration = dict(older.evaluation_config)
+    older_configuration["model_provider"] = "anthropic"
+    older_configuration["model_name"] = "claude-sonnet-5"
+    older.evaluation_config = older_configuration
+    older.evaluation_config_digest = _digest("sonnet-5")
+
+    newer_trials = []
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trial = await _score(
+            session,
+            job,
+            task,
+            seed=f"sonnet-5-5-{index}",
+            config_version="1.0.0",
+            finished_at=first_time + timedelta(days=1),
+        )
+        configuration = dict(trial.evaluation_config)
+        configuration["model_provider"] = "anthropic"
+        configuration["model_name"] = "claude-sonnet-5-5"
+        trial.evaluation_config = configuration
+        trial.evaluation_config_digest = _digest("sonnet-5-5")
+        newer_trials.append(trial)
+    invalid_payload = dict(newer_trials[-1].harbor_payload)
+    invalid_payload["_ge_evidence_authority"] = "invalid"
+    invalid_payload["_ge_evidence_reason"] = "batch_phase_not_succeeded"
+    newer_trials[-1].harbor_payload = invalid_payload
+    await session.flush()
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
     progress = response.json()["nearest_incomplete_round"]
-    assert progress["round_number"] == 2
-    assert progress["covered_task_count"] == 1
-    assert {task["task_id"] for task in progress["missing_tasks"]} == {
-        str(memberships[1].task_id),
-        str(memberships[2].task_id),
-    }
+    assert progress["configuration"]["model_name"] == "claude-sonnet-5-5"
+    assert progress["round_number"] == 1
+    assert progress["covered_task_count"] == 2
+    assert progress["missing_tasks"] == [
+        {
+            "task_id": str(memberships[2].task_id),
+            "name": memberships[2].harbor_name,
+        }
+    ]
 
 
 async def test_leaderboard_failures_do_not_shift_another_submitters_round(
