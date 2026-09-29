@@ -64,11 +64,13 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialRolesConflict,
     CredentialUnusable,
+    collect_orphaned_secrets,
     live_secrets,
     lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_gateway_api_key,
     resolve_job_credentials,
+    settings_secret_refs,
 )
 from ge_api.services.dataset_images import (
     ImageLiveness,
@@ -190,7 +192,7 @@ from ge_core.ports.runner import (
     RunStatus,
     RuntimeState,
 )
-from ge_core.ports.secrets import SecretNotFound
+from ge_core.ports.secrets import EnumerableSecretStore, SecretNotFound
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     agent_failure_is_retryable,
@@ -248,6 +250,8 @@ logger = logging.getLogger(__name__)
 #: backfill command uploads whatever a poll gave up on.
 _SHIP_DEADLINE_SECONDS = 600.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+#: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
+SECRET_GC_BATCH = 500
 #: From the claim: the group's intent follows a regional inspection capped at 5 s;
 #: after this a reservation with none (a refused group) acquires alone.
 _AWS_INTENT_WAIT_SECONDS = 10.0
@@ -4233,6 +4237,23 @@ class JobService:
             )
             await session.commit()
             return purged
+
+    async def collect_orphaned_secrets(self) -> int:
+        """One bounded pass of the vault orphan sweep; the next tick takes the rest."""
+        store = self._services.secrets
+        if not isinstance(store, EnumerableSecretStore):
+            return 0
+        async with self._sessionmaker() as session:
+            swept = await collect_orphaned_secrets(
+                session,
+                store,
+                keep=settings_secret_refs(self._services.settings),
+                limit=SECRET_GC_BATCH,
+            )
+            await session.commit()
+        if swept:
+            logger.info("secret gc deleted %d unreferenced vault objects", len(swept))
+        return len(swept)
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:

@@ -53,6 +53,9 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     ]
     if settings.reconcile_interval_seconds > 0:
         rows.append(Sweep("remote-lane-reconcile", reconcile, "reconcile_remote_lanes"))
+    if settings.secret_gc_interval_seconds > 0:
+        gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
+        rows.append(Sweep("secret-gc", gc_every, "collect_orphaned_secrets"))
     return tuple(rows)
 
 
