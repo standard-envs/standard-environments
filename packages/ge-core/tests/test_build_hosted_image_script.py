@@ -285,3 +285,22 @@ def test_reuse_stops_when_the_registry_fails_for_another_reason(monkeypatch) -> 
             ["web", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
             + ["--reuse"]
         )
+
+
+def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core import config
+
+    script = _load()
+
+    script._stage_app(tmp_path)
+
+    app = tmp_path / "app"
+    monkeypatch.chdir(app)
+    monkeypatch.setattr(
+        config, "__file__", str(tmp_path / "a" / "b" / "c" / "d" / "e.py")
+    )
+    assert config._default_smoke_proof_seed() == (
+        app / "okf" / "research" / "gateway-smokes.json"
+    )

@@ -459,11 +459,16 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
     released = re.search(r"for image in ([\w -]+); do", WORKFLOW.read_text())
     assert released is not None
     wanted = {stages[name] for name in released[1].split()}
-    functions = [
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name in wanted
-    ]
+    defined = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    # A stage's own `_stage_*` helpers (control-plane's `_stage_app`) archive for it.
+    wanted |= {
+        call.func.id
+        for name in wanted
+        for call in ast.walk(defined[name])
+        if isinstance(call, ast.Call)
+        and getattr(call.func, "id", "").startswith("_stage_")
+    }
+    functions = [defined[name] for name in wanted]
     archived = [
         arg.value
         for function in functions

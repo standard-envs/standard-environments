@@ -18,7 +18,7 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
 generated:
   by: "process:harbor-direct-catalog-reconstruction"
-  at: "2026-09-10T00:00:00Z"
+  at: "2026-09-29T19:13:00Z"
 stale_after: "2026-12-09T00:00:00Z"
 related:
   - "okf/agents/qualification-2026-09-10.md"
@@ -64,6 +64,9 @@ Its runner bindings resolve only maintained import paths, and the runner image
 contract covers each policy's complete declared source closure. Fourteen
 retained real-run records authorize the current source hashes for the
 OpenRouter gateway. The GUI does not yet provide select-to-results acceptance.
+Since 2026-09-29 the committed ledger (`okf/research/gateway-smokes.json`) also holds
+the 17 self-hosted smokes from the ticket-415 Qwen sweep, and the control-plane image
+ships it, so production's roster reads the same proofs as a checkout.
 Operators must select a task matching each policy's requirements: most MCP
 policies require task-provided stdio servers; Singleshot and Responses do not
 execute task tools.
