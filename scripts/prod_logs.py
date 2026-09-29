@@ -22,11 +22,12 @@ LOGS = REPO_ROOT / "logs"
 LOG_NAME = "gcplogs-docker-driver"
 #: Compose's service label, which infra/main-vm/compose.yaml asks gcplogs to carry.
 SERVICE_LABEL = "com.docker.compose.service"
-PAGE = 1000
 #: A window closes this far behind now, and each read re-reads this much before its
 #: cursor, deduplicated by insert id, for entries that become readable late.
 LAG = timedelta(seconds=10)
 OVERLAP = timedelta(minutes=2)
+#: The most one read covers; reads carry no page limit, so each window is complete.
+STEP = timedelta(minutes=5)
 
 Gcloud = Callable[[list[str]], str]
 
@@ -60,20 +61,20 @@ def read_window(
     instance: str,
     after: int,
     until: int,
-    limit: int | None = PAGE,
+    zone: str | None = None,
 ) -> list[dict[str, object]]:
-    """Entries received in (after, until]: receive time, since a late entry keeps
+    """Every entry received in (after, until]: receive time, since a late entry keeps
     its own earlier timestamp and a timestamp cursor would skip it."""
     query = (
         f'logName="projects/{project}/logs/{LOG_NAME}" '
         f'AND jsonPayload.instance.name="{instance}" '
-        f'AND receiveTimestamp>"{rfc3339(after)}" '
+        + (f'AND resource.labels.zone="{zone}" ' if zone else "")
+        + f'AND receiveTimestamp>"{rfc3339(after)}" '
         f'AND receiveTimestamp<="{rfc3339(until)}"'
     )
-    capped = [] if limit is None else [f"--limit={limit}"]
     out = run(
         ["logging", "read", query, f"--project={project}", "--order=asc",
-         *capped, "--format=json"]
+         "--format=json"]
     )  # fmt: skip
     entries = json.loads(out or "[]")
     return sorted(entries, key=lambda entry: ns(str(entry["receiveTimestamp"])))
@@ -117,13 +118,18 @@ class Cursor:
 
     @classmethod
     def load(cls, path: Path, floor: int) -> Cursor:
-        """The saved cursor however old it is; `floor` applies only without one."""
+        """The saved cursor however old it is; `floor` applies only without one, and
+        an unreadable one stops the stream rather than restart and duplicate."""
+        if not path.exists():
+            return cls(floor)
         try:
             state = json.loads(path.read_text())
             seen = {k: int(v) for k, v in state["seen"].items()}
             return cls(int(state["at"]), seen, int(state.get("start", state["at"])))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return cls(floor)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise SystemExit(
+                f"prod_logs: {path} is unreadable ({exc}); delete it to start again"
+            ) from None
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,31 +176,17 @@ def poll(
     now: int,
     logs: Path,
     state: Path | None = None,
+    zone: str | None = None,
 ) -> bool:
-    """Writes one window and reports whether it reached now; a full page halves the
-    window, since `--order` sorts by timestamp and could skip receive times."""
+    """Writes the overlap plus at most `STEP` past the cursor in one read, and reports
+    whether that reached now."""
     until = now - _nanos(LAG)
     if until <= cursor.at:
         return True
-    # The overlap is re-read whole: it is bounded in time, and a page limit there
-    # would count entries already written against the new ones.
-    overlap_from = max(cursor.at - _nanos(OVERLAP), cursor.start or cursor.at)
-    entries = (
-        read_window(run, project, instance, overlap_from, cursor.at, limit=None)
-        if overlap_from < cursor.at
-        else []
-    )
-    end = until
-    while True:
-        ahead = read_window(run, project, instance, cursor.at, end)
-        if len(ahead) >= PAGE and end - cursor.at <= 1:
-            # One receive instant holds a full page: read all of it.
-            ahead = read_window(run, project, instance, cursor.at, end, limit=None)
-        elif len(ahead) >= PAGE:
-            end = cursor.at + (end - cursor.at) // 2
-            continue
-        break
-    fresh = [e for e in entries + ahead if str(e.get("insertId")) not in cursor.seen]
+    end = min(until, cursor.at + _nanos(STEP))
+    after = max(cursor.at - _nanos(OVERLAP), cursor.start or cursor.at)
+    entries = read_window(run, project, instance, after, end, zone)
+    fresh = [e for e in entries if str(e.get("insertId")) not in cursor.seen]
     with deferred_stop():
         append(fresh, logs)
         for entry in fresh:
@@ -214,23 +206,27 @@ def stream(
     cursor: Cursor,
     logs: Path,
     *,
+    zone: str | None = None,
     state: Path | None = None,
     interval: float,
     passes: int | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], int] = time.time_ns,
 ) -> Cursor:
-    """Polls until `passes` caught-up passes (or failed reads) run out, draining a
-    backlog without sleeping; a failed read keeps the cursor and prints why."""
+    """Polls until `passes` caught-up passes run out, draining a backlog without
+    sleeping; an endless stream retries a failed read, a bounded one exits on it."""
     while passes is None or passes > 0:
-        caught_up = True
         try:
-            caught_up = poll(run, project, instance, cursor, clock(), logs, state)
-        except subprocess.CalledProcessError as exc:
-            detail = (exc.stderr or "").strip() or str(exc)
-            print(f"prod_logs: read failed, retrying: {detail}", file=sys.stderr)
-        except json.JSONDecodeError as exc:
-            print(f"prod_logs: unreadable reply, retrying: {exc}", file=sys.stderr)
+            caught_up = poll(run, project, instance, cursor, clock(), logs, state, zone)
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+            detail = getattr(exc, "stderr", None) or str(exc)
+            if passes is not None:
+                raise SystemExit(f"prod_logs: read failed: {detail.strip()}") from None
+            print(
+                f"prod_logs: read failed, retrying: {detail.strip()}", file=sys.stderr
+            )
+            sleep(interval)
+            continue
         if not caught_up:
             continue
         passes = None if passes is None else passes - 1
@@ -263,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?")
     parser.add_argument("instance", nargs="?")
+    parser.add_argument("--zone", help="the VM's zone, which the query also filters on")
     parser.add_argument(
         "--since",
         default="10m",
@@ -280,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.project or not args.instance:
         parser.error("project and instance are required unless --prune")
-    state = LOGS / f".prod-logs-{args.project}-{args.instance}.json"
+    where = "-".join(filter(None, (args.project, args.zone, args.instance)))
+    state = LOGS / f".prod-logs-{where}.json"
     with exclusive(state):
         cursor = Cursor.load(state, _since(args.since, time.time_ns()))
         print(
@@ -293,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
             args.instance,
             cursor,
             LOGS,
+            zone=args.zone,
             state=state,
             interval=args.interval,
             passes=1 if args.once else None,

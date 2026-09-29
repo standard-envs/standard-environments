@@ -197,7 +197,8 @@ tf=infra/control-plane/dev
 # Both from the same Terraform root, so the ambient gcloud project never decides.
 project="${GE_GCP_PROJECT:-$(echo var.project_id | terraform -chdir="$tf" console | tr -d '"')}"
 instance="$(terraform -chdir="$tf" output -raw main_vm_instance)"
-uv run python scripts/prod_logs.py "$project" "$instance" --since "${GE_LOGS_SINCE:-10m}"
+zone="$(terraform -chdir="$tf" output -raw main_vm_zone)"
+uv run python scripts/prod_logs.py "$project" "$instance" --zone "$zone" --since "${GE_LOGS_SINCE:-10m}"
 '''
 
 [tasks."main-vm:logs:prune"]
