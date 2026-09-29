@@ -48,6 +48,8 @@ covers:
   - "infra/control-plane/dev/hosted_vm.tf"
   - "infra/control-plane/dev/tests/hosted_vm.tftest.hcl"
   - ".github/workflows/release-window.yml"
+  # The public coming-soon page on the apex, beside the app it links to.
+  - "landing/**"
 depends_on: []
 implements: []
 supersedes: []
@@ -113,8 +115,9 @@ re-mints every client.
 - `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
   only route, `dev.general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
-  not on the VM; any other hostname gets 404, including the main domain until its
-  coming-soon page ships. There is no Cloudflare Access app: WorkOS invite-only sign-in is
+  not on the VM; any other hostname gets 404. The main domain is not a tunnel route: it
+  is the coming-soon Worker `ge-coming-soon` (`landing/`), deployed with `npx wrangler
+  deploy` from `landing/`, which also claims `general-environments.ai` as its custom domain. There is no Cloudflare Access app: WorkOS invite-only sign-in is
   the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The
