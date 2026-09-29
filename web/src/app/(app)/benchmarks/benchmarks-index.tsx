@@ -232,6 +232,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
+  const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
   const missingPageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
     limit: 500,
@@ -241,9 +242,15 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     missingOffset,
   }, true);
   const page = leaderboard.data;
-  if (page && page.incompleteRoundOffset !== incompleteOffset) {
-    setIncompleteOffset(page.incompleteRoundOffset);
-    setMissingOffset(0);
+  const returnedRoundKey = page?.nearestIncompleteRound
+    ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
+    : null;
+  if (page) {
+    const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
+    const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
+    if (offsetChanged) setIncompleteOffset(page.incompleteRoundOffset);
+    if (offsetChanged || roundChanged) setMissingOffset(0);
+    if (returnedRoundKey !== incompleteRoundKey) setIncompleteRoundKey(returnedRoundKey);
   }
   if (leaderboard.isPending) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;

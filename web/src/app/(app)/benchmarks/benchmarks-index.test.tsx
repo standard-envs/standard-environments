@@ -342,6 +342,75 @@ describe("BenchmarksPage", () => {
     });
   });
 
+  it("resets missing-task pagination when a new round replaces the same offset", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const configuration = {
+      digest: `sha256:${"b".repeat(64)}`,
+      modelProvider: "anthropic",
+      modelName: "claude-sonnet-5",
+      modelQuantization: null,
+      harness: "claude-code",
+      harnessVersion: "2.1.266",
+      reasoningEffort: "xhigh",
+      agentOptions: {},
+      credentialSource: "byo_oauth" as const,
+      judge: {
+        backend: "claude-code",
+        model: "claude-haiku-4-5-20251001",
+        effort: "provider_default",
+        modelQuantization: null,
+        credentialSource: "byo_oauth" as const,
+        credentialProvider: "anthropic",
+      },
+    };
+    const missingTask = {
+      taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+      name: "128-jr-1-f7f95d92",
+    };
+    const progress = (
+      roundNumber: number,
+      missingTaskOffset: number,
+      missingTasks: datasetApi.DatasetLeaderboardProgress["missingTasks"],
+    ): datasetApi.DatasetLeaderboardProgress => ({
+      configuration,
+      roundNumber,
+      coveredTaskCount: roundNumber === 1 ? 459 : 479,
+      taskCount: 480,
+      latestCompletedAt: "2026-09-23T10:00:00Z",
+      missingTaskTotal: roundNumber === 1 ? 21 : 1,
+      missingTaskLimit: 20,
+      missingTaskOffset,
+      missingTasks,
+    });
+    const page = (nearestIncompleteRound: datasetApi.DatasetLeaderboardProgress) => ({
+      total: 0,
+      limit: 500,
+      offset: 0,
+      taskCount: 480,
+      items: [],
+      incompleteRoundTotal: 1,
+      incompleteRoundOffset: 0,
+      nearestIncompleteRound,
+    });
+    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+      .mockResolvedValueOnce(page(progress(1, 0, [missingTask])))
+      .mockResolvedValueOnce(page(progress(2, 20, [])))
+      .mockResolvedValue(page(progress(2, 0, [missingTask])));
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    await user.click(await screen.findByRole("button", { name: "Next missing tasks" }));
+
+    await waitFor(() => {
+      expect(leaderboard).toHaveBeenLastCalledWith(
+        APEX_AGENTS.id,
+        expect.any(AbortSignal),
+        expect.objectContaining({ incompleteOffset: 0, missingOffset: 0 }),
+      );
+    });
+  });
+
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
