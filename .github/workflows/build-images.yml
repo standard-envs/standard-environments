@@ -1,4 +1,6 @@
 name: Build images
+# Migrate reads the commit from this title: CI's, which this run builds, not main's tip.
+run-name: Build images ${{ github.event.workflow_run.head_sha }}
 
 # Every merge builds both images for its commit on beast (KTD9), so the next release
 # promotes images that already exist: Deploy's build step reuses them by tag.

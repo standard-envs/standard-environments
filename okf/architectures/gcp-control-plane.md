@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-28T18:30:00Z"
+timestamp: "2026-09-29T02:14:38Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -21,9 +21,9 @@ sources:
 covers:
   - "infra/control-plane/**"
 verified:
-  by: "claude/main-vm-2-infra"
-  at: "2026-09-28T18:30:00Z"
-  method: "PR 525 Codex round (2026-09-28): monitoring and Cloud KMS joined required_apis (moved blocks keep the enabled APIs; the live plan shows two moves and no changes), the alert gains an optional email channel, and the operator gets objectUser on the release bucket and the deployer role on the instance; terraform test 7 runs pass. Earlier: PR 525 review, release pointer (2026-09-28): the deployer's custom role is now compute.instances.getGuestAttributes alone plus objectUser on the new release bucket, read against deployer.tf, main_vm.tf and tests/main_vm.tftest.hcl (4 runs pass); terraform plan against live state shows no changes with the VM off. Earlier: Main VM layer 2 (2026-09-28): the Hosted dev VM section is replaced by Main VM, read against main_vm.tf, network_app.tf, deployer.tf, vault.tf, modules/temporal-server (allowed_client_cidrs) and tests/main_vm.tftest.hcl; terraform test (5 runs) passes; the network, peering and vault resources are applied, the VM is not. Earlier: Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  by: "claude/deploy-every-merge"
+  at: "2026-09-29T02:14:38Z"
+  method: "Deploy every merge (2026-09-29): the migration paragraph now says the workflow runs after each main merge's Build images run (or an owner dispatch making the same decision) and names the workflow_run event, replacing the CI-completion wording stale since PR 527; re-read against migrate-database.yml and github_migrations.tf, which needed no change. Earlier: PR 525 Codex round (2026-09-28): monitoring and Cloud KMS joined required_apis (moved blocks keep the enabled APIs; the live plan shows two moves and no changes), the alert gains an optional email channel, and the operator gets objectUser on the release bucket and the deployer role on the instance; terraform test 7 runs pass. Earlier: PR 525 review, release pointer (2026-09-28): the deployer's custom role is now compute.instances.getGuestAttributes alone plus objectUser on the new release bucket, read against deployer.tf, main_vm.tf and tests/main_vm.tftest.hcl (4 runs pass); terraform plan against live state shows no changes with the VM off. Earlier: Main VM layer 2 (2026-09-28): the Hosted dev VM section is replaced by Main VM, read against main_vm.tf, network_app.tf, deployer.tf, vault.tf, modules/temporal-server (allowed_client_cidrs) and tests/main_vm.tftest.hcl; terraform test (5 runs) passes; the network, peering and vault resources are applied, the VM is not. Earlier: Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -111,11 +111,12 @@ until that write is reconciled.
 LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
 run against LiteLLM.
 
-After the initial cutover, the migration workflow runs after successful `main`
-CI when the merged commit added a migration, or on an owner-only dispatch; the
-protected environment supplies the human approval boundary. GitHub OIDC is
-restricted to the immutable owner actor, repository, migration workflow on
-`main`, the dispatch or CI-completion event, and migration environment; it may
+After the initial cutover, the migration workflow runs after every `main` merge's
+`Build images` run, migrating when a migration landed since the last applied run,
+or on an owner-only dispatch that makes the same decision; the protected
+environment supplies the human approval boundary. GitHub OIDC is restricted to the
+immutable owner actor, repository, migration workflow on `main`, the dispatch or
+`workflow_run` event, and migration environment; it may
 impersonate only the migrator service account. The workflow rechecks CI, refuses stale commits, serializes migration
 jobs, never cancels an in-progress migration, and verifies the exact repository
 head with zero pending migrations before reporting success.

@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0011: Production on One Main VM, Released Nightly Through a Bucket"
-description: "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; merges build images, and a nightly window migrates and releases them through a bucket the VM polls."
+title: "ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket"
+description: "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, migrates, and releases through a bucket the VM polls."
 resource: "infra/control-plane/dev/main_vm.tf"
 tags:
   - adr
@@ -9,7 +9,7 @@ tags:
   - gcp
   - release
   - security
-timestamp: "2026-09-29T00:50:00Z"
+timestamp: "2026-09-29T02:14:38Z"
 status: stable
 sources:
   - "infra/control-plane/dev/main_vm.tf"
@@ -21,14 +21,13 @@ sources:
   - "infra/main-vm/ge-release.sh"
   - "infra/main-vm/set-release.sh"
   - ".github/workflows/build-images.yml"
-  - ".github/workflows/release-window.yml"
   - ".github/workflows/migrate-database.yml"
   - ".github/workflows/deploy.yml"
 verified:
-  by: "claude/main-vm-3-release"
-  at: "2026-09-29T00:50:00Z"
+  by: "claude/deploy-every-merge"
+  at: "2026-09-29T02:14:38Z"
   details: "Written for layer 3 of the main-VM plan: each decision read against the Terraform, the VM scripts and the four workflows as built; the Cloudflare tunnel and redirects were created and checked live."
-  method: "PR 527 third round (2026-09-29): the consequence now says any release, not only a rollback, is refused across a different Alembic head or while a failed newest migration run leaves the head unknown; read against deploy.yml and last-release.sh. Earlier: Main VM layer 3 (2026-09-28): read against main_vm.tf, deployer.tf (release bucket, getGuestAttributes only), network_app.tf, vault.tf, infra/main-vm/*, and build-images.yml, release-window.yml, migrate-database.yml and deploy.yml; terraform test 4 runs and the watcher, set-release and workflow suites green; tunnel ge-main answered 530 (no connector yet) and the three redirect names answered 301 on 2026-09-28."
+  method: "Opus review (2026-09-29): a later nightly batch needs Migrate's pending condition and the migrator trust policy to admit the schedule event, not only a schedule line; read against migrate-database.yml and github_migrations.tf. Earlier: Deploy every merge (2026-09-29): decision 6 amended in place by the owner: every merge builds, migrates and releases; the nightly window moves to the alternatives as tried and dropped; release-window.yml leaves the sources; the consequences name the merge's actor and an approval refused by a later merge. Read against build-images.yml, migrate-database.yml and deploy.yml. Earlier: PR 527 third round (2026-09-29): the consequence now says any release, not only a rollback, is refused across a different Alembic head or while a failed newest migration run leaves the head unknown; read against deploy.yml and last-release.sh. Earlier: Main VM layer 3 (2026-09-28): read against main_vm.tf, deployer.tf (release bucket, getGuestAttributes only), network_app.tf, vault.tf, infra/main-vm/*, and build-images.yml, release-window.yml, migrate-database.yml and deploy.yml; terraform test 4 runs and the watcher, set-release and workflow suites green; tunnel ge-main answered 530 (no connector yet) and the three redirect names answered 301 on 2026-09-28."
   status: pass
 related:
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
@@ -39,7 +38,7 @@ depends_on:
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
 ---
 
-# ADR-0011: Production on One Main VM, Released Nightly Through a Bucket
+# ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket
 
 ## Status
 
@@ -47,7 +46,7 @@ Accepted. Supersedes decision 4 of [ADR-0010](adr-0010-invite-only-hosted-dev.md
 
 ## Date
 
-2026-09-28
+2026-09-28; decision 6 amended 2026-09-29.
 
 ## Context
 
@@ -55,7 +54,8 @@ Production ran on the owner's laptop: API, web, worker, orchestrator, the file
 credential vault and the run data. PR 503 moved job execution onto a hosted Temporal
 server, and ADR-0010 planned one e2-medium VM for invited friends with its own Temporal
 dev server and Caddy. The owner wants the laptop to stop being production, friends and
-the owner on one site, and to release from the Mac or on a timer, not on every merge.
+the owner on one site. On 2026-09-29 the owner chose releasing every merge over the
+nightly window this ADR first set.
 
 ## Decision
 
@@ -72,11 +72,11 @@ the owner on one site, and to release from the Mac or on a timer, not on every m
    delete, so a revoked secret leaves no copy.
 5. **The dataset orchestrator runs natively on beast**, which builds images, from a
    worktree pinned to the released commit.
-6. **Merges build; a nightly window releases.** Build images makes both images for each
-   merge, tagged by commit. The release window (07:00 UTC, or started from the Mac)
-   triggers Migrate database, which triggers Deploy. Deploy reuses the merge's images
-   by digest and releases `main`. Merges never migrate, so production's code and schema
-   change in the same window.
+6. **Every merge builds, migrates and releases.** Build images makes both images for
+   each merge, tagged by commit, and triggers Migrate database, which triggers Deploy.
+   Deploy reuses the merge's images by digest and releases the commit Migrate decided
+   on, so production's code and schema change with the same merge. Dispatching Migrate
+   from the Mac makes the same decision by hand.
 7. **The VM pulls its release.** Deploy writes `release.json` (commit, digests, Alembic
    head) to a private bucket with a generation precondition. The VM polls it every 30 s
    with its own read-only identity and reports the generation it applied as a guest
@@ -89,8 +89,10 @@ the owner on one site, and to release from the Mac or on a timer, not on every m
 - **Two VMs (friends and production).** Rejected: the same code and database twice.
 - **Tailscale on the VM to reach Temporal.** Rejected: peering needs no auth key on the
   VM and keeps Temporal's frontend on private addresses.
-- **Deploy on every merge.** Rejected by the owner: beast lags, and releases should be
-  deliberate or nightly.
+- **A nightly release window.** Built in PR 527 because beast lagged, then dropped by
+  the owner on 2026-09-29: every merge deploys. Batching later needs more than a
+  `schedule:` line: Migrate's `pending` condition and the migrator's GCP trust policy
+  admit only `workflow_dispatch` and `workflow_run`, so both must accept the schedule.
 - **Releases through instance metadata.** Rejected in PR 525's review: `setMetadata`
   cannot be limited to one key, so a deploy token could rewrite `startup-script`,
   which runs as root at boot.
@@ -99,13 +101,13 @@ the owner on one site, and to release from the Mac or on a timer, not on every m
 
 - The laptop runs no worker or orchestrator against production; local development
   uses its own deployment name or database and the local Temporal dev server.
-- A migration merged today reaches production in the next window, with the code that
-  needs it; that window's release waits for the owner to approve the migration
-  environment. A rollback reuses an earlier release's recorded digests. Any release is
+- A migration reaches production with its merge and the code that needs it; that
+  release waits for the owner to approve the migration environment. A merge that lands
+  while the approval waits makes that run refuse, and the next merge asks again. A rollback reuses an earlier release's recorded digests. Any release is
   refused across a different Alembic head, or while the newest migration run's outcome
   leaves the head unknown.
-- The nightly window depends on the schedule's actor being the owner (the last to
-  change its cron), since Migrate database admits only the owner's actor id.
+- The chain runs only for merges pushed by the owner, since CI's actor carries through
+  each workflow_run and Migrate database admits only the owner's actor id.
 - A release waits up to 30 s for the VM's next poll; overlapping releases are refused
   rather than one replacing the other.
 - The VM has no docker worker, so gates and image builds stay on local stacks and beast.
