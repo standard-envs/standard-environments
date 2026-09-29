@@ -15,6 +15,7 @@ import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
 from ge_core.adapters.openrouter_taxonomy import TAXONOMY_REQUEST_ATTEMPTS
 from ge_core.task_taxonomy import (
+    TAXONOMY_CONFIDENCE_BAR,
     AxisDecision,
     ClassificationError,
     ClassifierResponse,
@@ -42,6 +43,12 @@ from ge_orchestrator.taxonomy_classification import (
     write_progress_results,
     write_report,
 )
+
+
+def _settings(bar: float = TAXONOMY_CONFIDENCE_BAR) -> SimpleNamespace:
+    return SimpleNamespace(
+        taxonomy_openrouter_api_key=None, taxonomy_primary_confidence_bar=bar
+    )
 
 
 class FakeClassifier:
@@ -77,7 +84,7 @@ def _retrying_activity(
         }
     )
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -518,7 +525,7 @@ async def test_activity_persists_and_reuses_the_report(
     primary = FakeClassifier(_accepted_response())
     fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=primary,
         taxonomy_fallback=fallback,
     )
@@ -559,7 +566,7 @@ async def test_activity_honors_provider_retry_after(
     _write_bundles(tmp_path)
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=FakeClassifier(
             ClassifierResponse(
                 error=ClassificationError.RATE_LIMIT,
@@ -595,7 +602,7 @@ async def test_activity_refuses_manifest_over_reserved_task_budget_before_calls(
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     primary = FakeClassifier(_accepted_response())
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -654,7 +661,7 @@ async def test_activity_reads_a_report_larger_than_the_fixed_bound_for_its_tasks
     )
     primary = FakeClassifier(_accepted_response())
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -722,6 +729,7 @@ async def test_activity_opts_its_openrouter_routes_into_request_retries(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
+            taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
         )
     )
 
@@ -750,7 +758,7 @@ async def test_activity_names_the_missing_key_when_no_classifier_is_configured(
 ) -> None:
     _write_bundles(tmp_path)
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
-    activities = DatasetActivities(SimpleNamespace(taxonomy_openrouter_api_key=None))
+    activities = DatasetActivities(_settings())
 
     async def context(request):
         return SimpleNamespace(envelope_root=tmp_path)
@@ -893,7 +901,7 @@ async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
     primary = FakeClassifier(_accepted_response())
     fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=primary,
         taxonomy_fallback=fallback,
     )
@@ -978,7 +986,7 @@ async def test_activity_keeps_successes_of_a_batch_with_one_retryable_failure(
         | {"incident-7": ClassifierResponse(error=ClassificationError.RATE_LIMIT)}
     )
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -1069,13 +1077,13 @@ async def test_best_guess_can_come_from_the_primary_route(tmp_path: Path) -> Non
     report = await build_report(
         tmp_path,
         _manifest(),
-        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_weak_response(0.72)),
         FakeClassifier(_weak_response(0.55)),
     )
 
     assert report.tasks[0].resolved_model == JEV_MODEL
     assert report.tasks[0].fallback_reason == "low_confidence_best_guess"
-    assert _domain(report).confidence == 0.80
+    assert _domain(report).confidence == 0.72
     assert taxonomy_report_from_document(report.document) == report
 
 
@@ -1124,7 +1132,7 @@ async def test_report_validator_rejects_a_low_primary_without_the_marker(
     report = await build_report(
         tmp_path,
         _manifest(),
-        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_weak_response(0.72)),
         FakeClassifier(_weak_response(0.55)),
     )
     document = report.document
@@ -1141,7 +1149,7 @@ async def test_activity_counts_best_guesses_on_the_run_row(
     _write_bundles(tmp_path)
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        _settings(),
         taxonomy_primary=FakeClassifier(_weak_response(0.51)),
         taxonomy_fallback=FakeClassifier(_weak_response(0.62)),
     )
@@ -1165,3 +1173,125 @@ async def test_activity_counts_best_guesses_on_the_run_row(
     assert result.task_total == 2
     assert result.unresolved_total == 2
     assert updates[-1]["classification_unresolved_total"] == 2
+
+
+@pytest.mark.asyncio
+async def test_primary_at_point_eight_resolves_on_jev_without_a_fallback_call(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    fallback = FakeClassifier(_accepted_response())
+
+    report = await build_report(
+        tmp_path, _manifest(), FakeClassifier(_weak_response(0.80)), fallback
+    )
+
+    assert fallback.calls == 0
+    assert [task.fallback_reason for task in report.tasks] == [None, None]
+    assert {task.resolved_model for task in report.tasks} == {JEV_MODEL}
+    assert report.low_confidence_total == 0
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+async def test_primary_at_point_seven_falls_back(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    fallback = FakeClassifier(_accepted_response())
+
+    report = await build_report(
+        tmp_path, _manifest(), FakeClassifier(_weak_response(0.70)), fallback
+    )
+
+    assert fallback.calls > 0
+    assert report.tasks[0].fallback_reason == "low_primary_confidence"
+    assert report.tasks[0].resolved_model == FALLBACK_MODEL
+
+
+@pytest.mark.asyncio
+async def test_a_raised_bar_sends_a_point_eight_primary_to_the_fallback(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    fallback = FakeClassifier(_accepted_response())
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        fallback,
+        confidence_bar=0.85,
+    )
+
+    assert fallback.calls > 0
+    assert report.tasks[0].fallback_reason == "low_primary_confidence"
+
+
+@pytest.mark.asyncio
+async def test_activity_applies_the_configured_bar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    fallback = FakeClassifier(_accepted_response())
+    activities = DatasetActivities(
+        _settings(0.85),
+        taxonomy_primary=FakeClassifier(_weak_response(0.80)),
+        taxonomy_fallback=fallback,
+    )
+
+    async def context(request):
+        return SimpleNamespace(
+            envelope_root=tmp_path, run=SimpleNamespace(taxonomy_report_digest=None)
+        )
+
+    async def update(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+
+    await activities.classify(request)
+
+    assert fallback.calls > 0
+
+
+def test_settings_default_and_floor_the_primary_bar() -> None:
+    from pydantic import ValidationError
+
+    from ge_api.settings import ApiSettings
+
+    assert ApiSettings().taxonomy_primary_confidence_bar == 0.75
+    assert (
+        ApiSettings(taxonomy_primary_confidence_bar=0.9).taxonomy_primary_confidence_bar
+        == 0.9
+    )
+    with pytest.raises(ValidationError):
+        ApiSettings(taxonomy_primary_confidence_bar=0.6)
+
+
+@pytest.mark.asyncio
+async def test_validator_accepts_point_eight_and_marks_only_below_the_bar(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    accepted = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_accepted_response()),
+    )
+    assert taxonomy_report_from_document(accepted.document) == accepted
+
+    guess = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.72)),
+        FakeClassifier(_weak_response(0.55)),
+    )
+    document = guess.document
+    document["tasks"][0]["fallback_reason"] = None
+    with pytest.raises(TaxonomyReportInvalid):
+        taxonomy_report_from_document(document)

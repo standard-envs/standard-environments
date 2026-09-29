@@ -831,6 +831,7 @@ class DatasetActivities:
                         reset_checkpoint=reset_checkpoint,
                         resume_results=resume_results,
                         checkpoint_results=checkpoint_results,
+                        confidence_bar=self._settings.taxonomy_primary_confidence_bar,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -866,6 +867,9 @@ class DatasetActivities:
                             reset_checkpoint=reset_checkpoint,
                             resume_results=resume_results,
                             checkpoint_results=checkpoint_results,
+                            confidence_bar=(
+                                self._settings.taxonomy_primary_confidence_bar
+                            ),
                         )
                 await asyncio.to_thread(write_report, report_path, report)
             require_report_matches_manifest(report, manifest)

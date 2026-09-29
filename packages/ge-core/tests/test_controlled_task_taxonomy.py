@@ -6,6 +6,7 @@ import pytest
 
 from ge_core.ports import TaxonomyClassifier
 from ge_core.task_taxonomy import (
+    TAXONOMY_CONFIDENCE_BAR,
     TAXONOMY_REGISTRY,
     AxisDecision,
     ClassificationError,
@@ -141,7 +142,7 @@ def test_resolve_classification_selects_primary_and_thresholded_secondaries() ->
         _successful_response(
             domain_secondaries=(
                 SecondaryScore("engineering", 0.94),
-                SecondaryScore("mathematics", 0.84),
+                SecondaryScore("mathematics", 0.60),
             )
         )
     )
@@ -171,12 +172,12 @@ def test_resolve_classification_selects_primary_and_thresholded_secondaries() ->
             FallbackReason.SCHEMA_ERROR,
         ),
         (
-            _successful_response(domain_confidence=0.89),
+            _successful_response(domain_confidence=0.74),
             FallbackReason.LOW_PRIMARY_CONFIDENCE,
         ),
         (
             _successful_response(
-                domain_secondaries=(SecondaryScore("engineering", 0.87),)
+                domain_secondaries=(SecondaryScore("engineering", 0.72),)
             ),
             FallbackReason.SECONDARY_NEAR_THRESHOLD,
         ),
@@ -201,10 +202,10 @@ def test_resolve_classification_requires_fallback(
     assert result.fallback_reason is reason
 
 
-def test_threshold_has_a_point_nine_floor() -> None:
+def test_threshold_has_a_point_seven_five_floor() -> None:
     result = resolve_classification(
-        _successful_response(domain_secondaries=(SecondaryScore("engineering", 0.86),)),
-        secondary_threshold=0.80,
+        _successful_response(domain_secondaries=(SecondaryScore("engineering", 0.72),)),
+        secondary_threshold=0.60,
     )
 
     assert result.fallback_reason is FallbackReason.SECONDARY_NEAR_THRESHOLD
@@ -263,7 +264,7 @@ def test_materialized_assignments_enforce_confidence_and_axis_capacity() -> None
 
     assert assignments_are_valid(valid)
     assert not assignments_are_valid(
-        (*valid, TaxonomyAssignment(TaxonomyAxis.DOMAIN, "engineering", 0.89, False))
+        (*valid, TaxonomyAssignment(TaxonomyAxis.DOMAIN, "engineering", 0.74, False))
     )
     assert not assignments_are_valid(
         (
@@ -332,3 +333,33 @@ def test_best_guess_rejects_structurally_invalid_decisions() -> None:
     )
 
     assert best_guess_classification((missing_primary,)) is None
+
+
+def test_primary_bar_is_point_seven_five() -> None:
+    assert TAXONOMY_CONFIDENCE_BAR == 0.75
+    assert resolve_classification(
+        _successful_response(domain_confidence=0.80)
+    ).assignments
+    assert (
+        resolve_classification(
+            _successful_response(domain_confidence=0.70)
+        ).fallback_reason
+        is FallbackReason.LOW_PRIMARY_CONFIDENCE
+    )
+    assert resolve_classification(
+        _successful_response(domain_confidence=0.80), primary_threshold=0.60
+    ).assignments
+
+
+def test_validator_takes_a_point_eight_primary_and_marks_only_below_the_bar() -> None:
+    def rows(domain: float) -> tuple[TaxonomyAssignment, ...]:
+        return (
+            TaxonomyAssignment(TaxonomyAxis.DOMAIN, "natural_sciences", domain, True),
+            TaxonomyAssignment(
+                TaxonomyAxis.CAPABILITY, "analysis_reasoning", 0.97, True
+            ),
+        )
+
+    assert assignments_are_valid(rows(0.80))
+    assert not assignments_are_valid(rows(0.74))
+    assert assignments_are_valid(rows(0.74), allow_low_confidence_primary=True)

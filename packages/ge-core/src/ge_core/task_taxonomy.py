@@ -13,6 +13,8 @@ OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
 OPENROUTER_FALLBACK_MODEL = "openai/gpt-5.4-mini"
 TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
 TAXONOMY_REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
+#: Floor for every persisted taxonomy confidence; settings may only raise the bar.
+TAXONOMY_CONFIDENCE_BAR = 0.75
 
 
 class TaxonomyAxis(StrEnum):
@@ -397,13 +399,13 @@ def assignments_are_valid(
     assignments: tuple[TaxonomyAssignment, ...],
     *,
     registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
-    minimum_confidence: float = 0.90,
+    minimum_confidence: float = TAXONOMY_CONFIDENCE_BAR,
     allow_low_confidence_primary: bool = False,
 ) -> bool:
     """Check a materialized assignment set against one registry version."""
     if not _valid_probability(minimum_confidence):
         raise ValueError("minimum confidence must be a probability")
-    minimum_confidence = max(minimum_confidence, 0.90)
+    minimum_confidence = max(minimum_confidence, TAXONOMY_CONFIDENCE_BAR)
     seen: set[tuple[TaxonomyAxis, str]] = set()
     primary_axes: set[TaxonomyAxis] = set()
     counts: dict[TaxonomyAxis, int] = {axis: 0 for axis in registry.axes}
@@ -437,8 +439,8 @@ def resolve_classification(
     response: ClassifierResponse,
     *,
     registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
-    primary_threshold: float = 0.90,
-    secondary_threshold: float = 0.90,
+    primary_threshold: float = TAXONOMY_CONFIDENCE_BAR,
+    secondary_threshold: float = TAXONOMY_CONFIDENCE_BAR,
     ambiguity_margin: float = 0.05,
 ) -> ClassificationResolution:
     """Validate normalized model output and select closed-registry assignments."""
@@ -447,8 +449,8 @@ def resolve_classification(
         for value in (primary_threshold, secondary_threshold, ambiguity_margin)
     ):
         raise ValueError("thresholds and margins must be probabilities")
-    primary_threshold = max(primary_threshold, 0.90)
-    secondary_threshold = max(secondary_threshold, 0.90)
+    primary_threshold = max(primary_threshold, TAXONOMY_CONFIDENCE_BAR)
+    secondary_threshold = max(secondary_threshold, TAXONOMY_CONFIDENCE_BAR)
     if response.error is ClassificationError.TRANSPORT:
         return _fallback(FallbackReason.TRANSPORT_ERROR)
     if response.error is ClassificationError.PERMANENT:
@@ -564,7 +566,7 @@ def best_guess_classification(
     responses: Sequence[ClassifierResponse],
     *,
     registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
-    secondary_threshold: float = 0.90,
+    secondary_threshold: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> tuple[int, tuple[TaxonomyAssignment, ...]] | None:
     """Pick the response whose weakest primary is strongest, keeping every primary.
 
@@ -573,7 +575,9 @@ def best_guess_classification(
     """
     best: tuple[int, tuple[TaxonomyAssignment, ...], float] | None = None
     for index, response in enumerate(responses):
-        usable = _usable_assignments(response, registry, max(secondary_threshold, 0.90))
+        usable = _usable_assignments(
+            response, registry, max(secondary_threshold, TAXONOMY_CONFIDENCE_BAR)
+        )
         if usable is not None and (best is None or usable[1] > best[2]):
             best = (index, usable[0], usable[1])
     return None if best is None else (best[0], best[1])
@@ -595,6 +599,7 @@ __all__ = [
     "SecondaryScore",
     "TAXONOMY_REGISTRY",
     "TAXONOMY_CLASSIFIER_VERSION",
+    "TAXONOMY_CONFIDENCE_BAR",
     "TAXONOMY_REPORT_FORMAT",
     "TaxonomyAssignment",
     "TaxonomyAxis",
