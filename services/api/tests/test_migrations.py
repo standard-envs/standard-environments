@@ -4558,3 +4558,103 @@ def test_job_deployment_migration_tags_existing_rows_and_downgrades(
                 {"j": job_id},
             )
         engine.dispose()
+
+
+def test_benchmark_import_acceptance_migration_round_trip(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    marker = uuid4().hex
+    user_id = f"acceptance-migration-{marker}"
+    rows = {
+        "imported": ("benchmark_reference", "draft", None),
+        "contributed": ("contributed", "draft", None),
+        "fork": ("benchmark_reference", "draft", "sha256:" + "f" * 64),
+        "reviewed": ("benchmark_reference", "accepted", None),
+    }
+    ids = {kind: uuid4() for kind in rows}
+
+    def states() -> dict[str, str]:
+        with engine.connect() as connection:
+            found = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT task_id, state::text FROM tasks "
+                        "WHERE task_id = ANY(:ids)"
+                    ),
+                    {"ids": list(ids.values())},
+                ).all()
+            )
+        return {kind: found[task_id] for kind, task_id in ids.items()}
+
+    try:
+        command.downgrade(config, "183b1c2d3e4f")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user_id, 'contributor'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            for index, (kind, (provenance, state, fork)) in enumerate(rows.items()):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, digest, "
+                        "state, provenance, forked_from_digest, contributor_id, "
+                        "title) VALUES (:task_id, 'acceptance-migration', :name, 1, "
+                        ":digest, CAST(:state AS review_state), "
+                        "CAST(:provenance AS task_provenance), :fork, :user_id, "
+                        "'Acceptance migration')"
+                    ),
+                    {
+                        "task_id": ids[kind],
+                        "name": f"{kind}-{marker}",
+                        "digest": f"sha256:{marker}{index:032d}",
+                        "state": state,
+                        "provenance": provenance,
+                        "fork": fork,
+                        "user_id": user_id,
+                    },
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO submissions "
+                    "(task_id, contributor_id, target, state) VALUES "
+                    "(:task_id, :user_id, 'review_only', 'accepted'::review_state)"
+                ),
+                {"task_id": ids["reviewed"], "user_id": user_id},
+            )
+
+        command.upgrade(config, "head")
+        assert states() == {
+            "imported": "accepted",
+            "contributed": "draft",
+            "fork": "draft",
+            "reviewed": "accepted",
+        }
+
+        command.downgrade(config, "183b1c2d3e4f")
+        assert states() == {
+            "imported": "draft",
+            "contributed": "draft",
+            "fork": "draft",
+            "reviewed": "accepted",
+        }
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM submissions WHERE task_id = :task_id"),
+                {"task_id": ids["reviewed"]},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:ids)"),
+                {"ids": list(ids.values())},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+        engine.dispose()

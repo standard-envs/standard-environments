@@ -905,7 +905,10 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
     )
 
     assert response.status_code == 200, response.text
-    progress = response.json()["nearest_incomplete_round"]
+    body = response.json()
+    assert body["incomplete_round_total"] == 3
+    assert body["incomplete_round_offset"] == 0
+    progress = body["nearest_incomplete_round"]
     assert progress["covered_task_count"] == 2
     assert progress["round_number"] == 1
     assert progress["missing_tasks"] == [
@@ -914,6 +917,18 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
             "name": memberships[2].harbor_name,
         }
     ]
+
+    next_response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+        params={"incomplete_offset": 1},
+    )
+
+    assert next_response.status_code == 200, next_response.text
+    next_body = next_response.json()
+    assert next_body["incomplete_round_total"] == 3
+    assert next_body["incomplete_round_offset"] == 1
+    assert next_body["nearest_incomplete_round"]["round_number"] == 2
 
 
 async def test_leaderboard_preserves_import_provenance_after_regrade(
@@ -1040,12 +1055,19 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         *,
         limit,
         offset,
+        incomplete_offset,
         missing_limit,
         missing_offset,
     ):
         nonlocal calls, active, maximum_active
         assert seen_principal == principal
-        assert (limit, offset, missing_limit, missing_offset) == (20, 0, 20, 0)
+        assert (limit, offset, incomplete_offset, missing_limit, missing_offset) == (
+            20,
+            0,
+            0,
+            20,
+            0,
+        )
         calls += 1
         active += 1
         maximum_active = max(maximum_active, active)
@@ -1053,7 +1075,12 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         await release.wait()
         active -= 1
         return SimpleNamespace(
-            rows=[], total=0, task_count=0, nearest_incomplete_round=None
+            rows=[],
+            total=0,
+            task_count=0,
+            nearest_incomplete_round=None,
+            incomplete_round_total=0,
+            incomplete_round_offset=0,
         )
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
@@ -1093,10 +1120,11 @@ async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
         *,
         limit,
         offset,
+        incomplete_offset,
         missing_limit,
         missing_offset,
     ):
-        del limit, offset, missing_limit, missing_offset
+        del limit, offset, incomplete_offset, missing_limit, missing_offset
         await asyncio.sleep(1)
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
@@ -1301,6 +1329,48 @@ async def test_leaderboard_failures_do_not_shift_another_submitters_round(
     assert page["total"] == 1
     assert page["items"][0]["round_number"] == 1
     assert "submitted_by" not in page["items"][0]
+
+
+async def test_leaderboard_keeps_same_configuration_submitter_rounds_separate(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    for submitted_by, seed in ((READER, "reader"), (STRANGER, "stranger")):
+        for index, task in enumerate(tasks):
+            job = await _run(
+                session,
+                task,
+                status=RunStatus.SUCCEEDED,
+                submitted_by=submitted_by,
+            )
+            await _score(
+                session,
+                job,
+                task,
+                seed=f"{seed}-round-{index}",
+                config_version="1.0.0",
+                finished_at=finished_at,
+            )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    rows = response.json()["items"]
+    assert len(rows) == 2
+    assert {row["round_number"] for row in rows} == {1}
+    assert all("submitted_by" not in row for row in rows)
 
 
 async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(

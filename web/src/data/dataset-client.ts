@@ -224,11 +224,14 @@ export interface DatasetLeaderboardPage {
   readonly offset: number;
   readonly taskCount: number;
   readonly nearestIncompleteRound: DatasetLeaderboardProgress | null;
+  readonly incompleteRoundTotal: number;
+  readonly incompleteRoundOffset: number;
 }
 
 export interface DatasetLeaderboardQuery {
   readonly limit?: number;
   readonly offset?: number;
+  readonly incompleteOffset?: number;
   readonly missingLimit?: number;
   readonly missingOffset?: number;
 }
@@ -306,6 +309,8 @@ const datasetLeaderboardWireSchema = z.object({
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
   task_count: z.number().int().nonnegative(),
+  incomplete_round_total: z.number().int().nonnegative().optional(),
+  incomplete_round_offset: z.number().int().nonnegative().optional(),
   nearest_incomplete_round: z.object({
     configuration: datasetLeaderboardProgressConfigurationWireSchema,
     round_number: z.number().int().positive(),
@@ -606,6 +611,7 @@ export async function fetchDatasetLeaderboard(
   const params = new URLSearchParams({
     limit: String(query.limit ?? 20),
     offset: String(query.offset ?? 0),
+    incomplete_offset: String(query.incompleteOffset ?? 0),
     missing_limit: String(query.missingLimit ?? 20),
     missing_offset: String(query.missingOffset ?? 0),
   });
@@ -620,6 +626,9 @@ export async function fetchDatasetLeaderboard(
     limit: page.limit,
     offset: page.offset,
     taskCount: page.task_count,
+    incompleteRoundTotal:
+      page.incomplete_round_total ?? (page.nearest_incomplete_round ? 1 : 0),
+    incompleteRoundOffset: page.incomplete_round_offset ?? 0,
     nearestIncompleteRound: page.nearest_incomplete_round ? {
       configuration: leaderboardProgressConfigurationFromWire(
         page.nearest_incomplete_round.configuration,
@@ -650,6 +659,85 @@ export async function fetchDatasetLeaderboard(
       importedTaskCount: row.imported_task_count,
     })),
   };
+}
+
+class LeaderboardSnapshotChangedError extends Error {}
+export const MAX_INLINE_COMPLETED_ROUNDS = 1_000;
+
+/** Fetch every completed round while preserving one inline leaderboard table. */
+export async function fetchAllDatasetLeaderboard(
+  datasetId: string,
+  signal?: AbortSignal,
+  query: DatasetLeaderboardQuery = {},
+): Promise<DatasetLeaderboardPage | undefined> {
+  const readAllPages = async (): Promise<DatasetLeaderboardPage | undefined> => {
+    let first = await fetchDatasetLeaderboard(datasetId, signal, query);
+    const requestedIncompleteOffset = query.incompleteOffset ?? 0;
+    if (first && !first.nearestIncompleteRound && requestedIncompleteOffset > 0) {
+      const nextIncompleteOffset = Math.max(0, first.incompleteRoundTotal - 1);
+      if (nextIncompleteOffset !== requestedIncompleteOffset) {
+        first = first.incompleteRoundTotal === 0
+          ? { ...first, incompleteRoundOffset: 0 }
+          : await fetchDatasetLeaderboard(datasetId, signal, {
+              ...query,
+              incompleteOffset: nextIncompleteOffset,
+              missingOffset: 0,
+            });
+      }
+    }
+    if (!first) return first;
+    const targetTotal = Math.min(first.total, MAX_INLINE_COMPLETED_ROUNDS);
+    if (first.items.length >= targetTotal) {
+      return { ...first, items: first.items.slice(0, targetTotal) };
+    }
+
+    const items = [...first.items];
+    while (items.length < targetTotal) {
+      const page = await fetchDatasetLeaderboard(datasetId, signal, {
+        ...query,
+        offset: first.offset + items.length,
+      });
+      if (
+        !page
+        || page.items.length === 0
+        || page.total !== first.total
+        || page.offset !== first.offset + items.length
+      ) {
+        throw new LeaderboardSnapshotChangedError();
+      }
+      items.push(...page.items);
+    }
+    if (items.length < targetTotal) {
+      throw new LeaderboardSnapshotChangedError();
+    }
+    return { ...first, items: items.slice(0, targetTotal) };
+  };
+
+  // Offset pages can move; accept only two consecutive matching full reads,
+  // and restart the aggregation when their ordered public rows differ.
+  let previous: DatasetLeaderboardPage | undefined;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    let current: DatasetLeaderboardPage | undefined;
+    try {
+      current = await readAllPages();
+    } catch (error) {
+      if (!(error instanceof LeaderboardSnapshotChangedError)) throw error;
+      previous = undefined;
+      continue;
+    }
+    if (!current || current.items.length <= current.limit) return current;
+    const prior = previous;
+    if (
+      current
+      && prior
+      && current.total === prior.total
+      && JSON.stringify(current.items) === JSON.stringify(prior.items)
+    ) {
+      return current;
+    }
+    previous = current;
+  }
+  throw new Error("Leaderboard changed while loading completed rounds; retry the request.");
 }
 
 /* ── the corpus task list ─────────────────────────────────────────────── */

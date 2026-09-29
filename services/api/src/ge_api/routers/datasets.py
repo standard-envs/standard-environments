@@ -364,6 +364,7 @@ async def get_dataset_leaderboard(
     dataset_id: UUID,
     limit: Annotated[int, Query(ge=1)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    incomplete_offset: Annotated[int, Query(ge=0)] = 0,
     missing_limit: Annotated[int, Query(ge=1)] = 20,
     missing_offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DatasetLeaderboardPage:
@@ -389,6 +390,7 @@ async def get_dataset_leaderboard(
                     dataset_id,
                     limit=limit,
                     offset=offset,
+                    incomplete_offset=incomplete_offset,
                     missing_limit=missing_limit,
                     missing_offset=missing_offset,
                 )
@@ -406,6 +408,8 @@ async def get_dataset_leaderboard(
         dataset_id=dataset_id,
         task_count=leaderboard.task_count,
         nearest_incomplete_round=leaderboard.nearest_incomplete_round,
+        incomplete_round_total=leaderboard.incomplete_round_total,
+        incomplete_round_offset=leaderboard.incomplete_round_offset,
     )
 
 

@@ -2653,6 +2653,8 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     dataset_id: UUID
     task_count: int = Field(ge=0)
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None
+    incomplete_round_total: int = Field(default=0, ge=0)
+    incomplete_round_offset: int = Field(default=0, ge=0)
 
 
 class RunRead(BaseModel):

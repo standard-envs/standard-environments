@@ -688,6 +688,12 @@ async def index_prepared_bundle(
         runtime_image_policy=metadata.runtime_image_policy,
         forked_from_digest=forked_from_digest,
         **({} if provenance is None else {"provenance": provenance}),
+        # An import writes its provenance's state; a fork is a copy, not an import.
+        **(
+            {"state": provenance.imported_state}
+            if provenance is not None and forked_from_digest is None
+            else {}
+        ),
     )
     session.add(task)
     await session.flush()

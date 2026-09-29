@@ -15,7 +15,7 @@ covers:
   - "packages/ge-core/tests/test_*port*.py"
 generated:
   by: "process:direct-harbor-functional-runs"
-  at: "2026-09-15T23:06:25Z"
+  at: "2026-09-29T19:13:00Z"
 stale_after: "2026-12-09T00:00:00Z"
 related:
   - "okf/agents/README.md"
@@ -127,3 +127,10 @@ acceptance and publishing remain unfinished. No automatic merge is authorized.
 The smoke CLI now passes `GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE` to the identity
 provider so the management token never depends on ambient ADC; the 38-agent self-hosted
 sweep on Unsloth Studio (ticket 415) ran through this seam. Nothing else on this page changed.
+
+## Attestation 2026-09-29
+
+The committed ledger now also holds the 17 self-hosted smokes the ticket-415 sweep
+recorded on 2026-09-15 (model `sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66`),
+copied from the operator's data-dir ledger after each source hash matched the current
+registry at pin `104d81c8`; it holds 58 proofs. Nothing else on this page changed.

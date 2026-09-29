@@ -421,8 +421,9 @@ strict community leaderboard, which admits complete-publication rounds with a
 comparable persisted configuration identity. Each row averages one primary
 score per task for one completed round; later complete rounds retain their own
 ordinal. The disclosure also identifies the earliest reachable comparable
-incomplete round among those with the greatest task coverage and links every
-public task it still needs. Individual
+incomplete round among those with the greatest task coverage, links every public
+task it still needs, and lets the caller navigate to each less-complete reachable
+round. Individual
 completed graded runs remain on the benchmark detail page and do not turn the
 library card into an activity feed.
 
@@ -519,10 +520,11 @@ published task, so another contributor's failed run or a private required task
 cannot suppress or produce a complete score.
 
 Incomplete progress is separate and actionable: it is shown only for the signed-in
-submitter's own round, and every missing task must be visible to that submitter.
+submitter's own rounds, and every missing task must be visible to that submitter.
 An ineligible attempt leaves its task missing instead of hiding the entire
 configuration, so a later eligible score can fill that scored-round position. The
-missing-task total is exact while ids and names use their own bounded page. Its
+response gives the exact number and selected offset of reachable incomplete rounds;
+the missing-task total is exact while ids and names use their own bounded page. Its
 owner-only configuration includes the agent and judge credential-source
 categories, optional judge provider, and persisted digest needed to reproduce the
 same round; it never includes a credential identifier or secret. Visitors see the
@@ -538,10 +540,16 @@ identical while omitted credential and environment categories cannot be tested
 against the persisted digest. Cost and runtime are summed from the trials that
 report them and carry explicit coverage counts, so missing optional telemetry does
 not erase a valid score or masquerade as complete metadata. Submitter identity,
-credentials, funding route, and worker lane are absent from ranked rows. The benchmark library
-opens this table inline from each card and labels partial cost/runtime coverage.
-Its bounded pages include previous and next controls, so every row in the exact
-total remains reachable.
+credentials, funding route, and worker lane are absent from ranked rows. The
+benchmark library opens this table inline from each card and labels partial
+cost/runtime coverage. The client walks at most the top 1,000 completed rounds
+into one inline table without pagination and labels a truncated total. It accepts a multi-page read only after two
+consecutive passes return the same ordered public row payloads, restarting when
+a concurrent completion or regrade changes them. The response exposes no row
+identifier; the stateless table uses a position-scoped render key, so it adds no
+submitter-correlation surface. Previous and next controls select the caller's incomplete rounds,
+reset the independent missing-task page, and clamp a stale selection after its
+round completes.
 
 The leaderboard executes its ranked page, exact total, personal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is

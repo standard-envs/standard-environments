@@ -377,17 +377,17 @@
       ],
       "description": "Maintained provenance and implementation-status index for benchmark-native agent policies.",
       "resource": null,
-      "timestamp": "2026-09-10T00:00:00Z",
+      "timestamp": "2026-09-29T19:13:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "d5feac6a7b661a7920878a112f34d59233ece697454f58dd3785fa1e34c44b3d",
-        "word_count": 309,
+        "sha256": "31b7b7d1f03e83ab9e1d325bed4efe4214684db100c3ed403c8e60146081bb44",
+        "word_count": 342,
         "verified_count": 0,
         "generated": {
           "by": "process:harbor-direct-catalog-reconstruction",
-          "at": "2026-09-10T00:00:00Z",
+          "at": "2026-09-29T19:13:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -408,17 +408,17 @@
       ],
       "description": "Real operator-run results, test reduction, and remaining GUI acceptance.",
       "resource": null,
-      "timestamp": "2026-09-15T23:06:25Z",
+      "timestamp": "2026-09-29T19:13:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "90e703d4ad46f2f1de4bb8e89f37683ceb7a3c4f3095c6c3dafc6dac9c0163a2",
-        "word_count": 877,
+        "sha256": "ea3ea7457f910401aa682ea58f1829774dbbec16f18dd232bfd6d1d3474fd4f5",
+        "word_count": 925,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
-          "at": "2026-09-15T23:06:25Z",
+          "at": "2026-09-29T19:13:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -521,13 +521,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-29T00:55:13Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9d30749e94003c9064306f9be6836dc320141dfe5f6132d9056125b2cf33bd5",
-        "word_count": 3068,
+        "sha256": "3406ba23deb9b1a3c8a2d601225e67cb853a8d96b10edc0614d30aef26c7525e",
+        "word_count": 3090,
         "verified_count": 1
       }
     },
@@ -606,7 +606,7 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-28T21:30:17Z",
+      "timestamp": "2026-09-29T00:55:13Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
@@ -615,8 +615,8 @@
         "word_count": 8857,
         "verified_count": 1,
         "generated": {
-          "by": "controller",
-          "at": "2026-09-28T21:30:17Z",
+          "by": "claude/benchmark-imports-accepted",
+          "at": "2026-09-29T00:55:13Z",
           "tool": null,
           "metadata": {}
         }
@@ -834,8 +834,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ecb048a475170850ce4baad202822aef003c85aea47e048c92e3f8ef9130498c",
-        "word_count": 8788,
+        "sha256": "1499f051eeb96be65a70bcdbaa32468cf94183bd69d0fafbfb526a58f34ed0d1",
+        "word_count": 8847,
         "verified_count": 1
       }
     },
@@ -1640,13 +1640,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-28T19:30:00Z",
+      "timestamp": "2026-09-29T00:55:13Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e2350337cb628c4a8d703f18c2403baf4a630f06aee2d84b823cadac1d737d9b",
-        "word_count": 2396,
+        "sha256": "6f29cd4cf2457dcc44b7afad6519a57a971cc3d7d0148be00deddf5bda199aa2",
+        "word_count": 2438,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T14:40:00Z",
+      "timestamp": "2026-09-29T19:05:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90814fdbc4d2807059fc9aa45d55c1c4a9a3ca7453857a56483702a942d701ee",
-        "word_count": 2441,
+        "sha256": "989d2e8247c94f38cd4eb49ec395f798cd9e1004f8b224be8dbe7f39d9703968",
+        "word_count": 2485,
         "verified_count": 1
       }
     },
@@ -1885,13 +1885,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-29T00:55:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "43072102759f5a4f34ec3b9a5b3a4b7606b0e41bbe3503766ec6f8c2af8a7920",
-        "word_count": 1017,
+        "sha256": "ac5cdaee0b9fbb70427ed4a0bf0e75ead4d01c4094e18d582a821600892dc463",
+        "word_count": 1049,
         "verified_count": 1
       }
     },
@@ -11989,7 +11989,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor harness matrix",
-        "line_number": 82,
+        "line_number": 85,
         "raw_target": "../architectures/harbor-harness-matrix.md"
       }
     },
@@ -12003,7 +12003,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent-roster contract",
-        "line_number": 82,
+        "line_number": 85,
         "raw_target": "../schemas/agent-roster.md"
       }
     },
@@ -12877,7 +12877,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 258,
+        "line_number": 261,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -12891,7 +12891,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 272,
+        "line_number": 275,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12905,7 +12905,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 315,
+        "line_number": 318,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -12919,7 +12919,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 336,
+        "line_number": 339,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -15163,7 +15163,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 522,
+        "line_number": 525,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -15178,7 +15178,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 523,
+        "line_number": 526,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -15193,7 +15193,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 524,
+        "line_number": 527,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15207,7 +15207,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 524,
+        "line_number": 527,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15221,7 +15221,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 547,
+        "line_number": 550,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15235,7 +15235,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 646,
+        "line_number": 649,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15249,7 +15249,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 844,
+        "line_number": 850,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -19823,7 +19823,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 210,
+        "line_number": 214,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -19837,7 +19837,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 234,
+        "line_number": 238,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -20181,7 +20181,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 194,
+        "line_number": 199,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -20195,7 +20195,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 263,
+        "line_number": 268,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

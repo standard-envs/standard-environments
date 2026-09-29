@@ -23,6 +23,7 @@ DEPLOYABLE = (
     "scripts/build_hosted_image.py",
     "scripts/temporal-dev.sh",
     "scripts/build_batch_runner_image.py",
+    "okf/research/gateway-smokes.json",
 )
 MIGRATION_RUNBOOK = "okf/runbooks/approved-database-migrations.md"
 

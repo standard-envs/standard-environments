@@ -3,7 +3,9 @@
 An `on_demand` task names every external image dependency in its immutable
 `task.toml`. Publishing and accepting that task version approves those exact
 digest references. Source builds on either cloud provider require an accepted
-task. An environment-image catalog row cannot approve or replace a dependency.
+task. An admin benchmark import both publishes and accepts: `benchmark_reference`
+imports land accepted with no per-task review (principal decision, 2026-09-28).
+An environment-image catalog row cannot approve or replace a dependency.
 
 ```toml
 [metadata.ge]

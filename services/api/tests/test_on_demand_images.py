@@ -1,6 +1,8 @@
+import shutil
 from pathlib import PurePosixPath
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api.schemas import SandboxSelection
 from ge_api.services.bundles import ingest_bundle
@@ -62,6 +64,52 @@ async def ingest_source_task(session, storage, root, approved=APPROVED):
     )
     await session.flush()
     return result.task
+
+
+async def test_imported_benchmark_source_task_passes_gcp_source_gate(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """An admin import of a docker.io-approved source bundle, as live data has it,
+    is admitted to a GCP source build without per-task review."""
+    from ge_api.services.bundles import harbor_content_digest
+    from ge_api.services.ingest import ingest_dataset
+
+    live_base = "docker.io/library/alpine@sha256:" + "d" * 64
+    dataset = tmp_path / "dataset"
+    staged = await ingest_source_task(
+        session, bundle_storage, tmp_path / "staging", approved=live_base
+    )
+    await session.delete(staged)
+    await session.flush()
+    bundle = tmp_path / "staging"
+    shutil.move(bundle, dataset / "task")
+    (dataset / "dataset.toml").write_text(
+        '[dataset]\nname = "terminal-fixture/terminal-fixture"\nversion = "1.0.0"\n\n'
+        '[[tasks]]\nname = "terminal-fixture/task"\n'
+        f'digest = "{harbor_content_digest(dataset / "task")}"\n'
+    )
+    admin = Principal(user_id=users["admin"], role=Role.ADMIN)
+    report = await ingest_dataset(
+        session, bundle_storage, admin, dataset, record_images=False
+    )
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"]
+    from ge_api.db.tables import Task
+
+    task = await session.scalar(sa.select(Task).where(Task.org == "terminal-fixture"))
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
+    )
+
+    _, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=source_settings(),
+        storage=bundle_storage,
+        task=task,
+        bundle_root=tmp_path / "materialized",
+        session=session,
+    )
+
+    assert kwargs["images"] == {"alpine:3.22": live_base}
 
 
 @pytest.mark.parametrize("unindexed", [False, True])
