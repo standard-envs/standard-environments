@@ -540,8 +540,11 @@ not erase a valid score or masquerade as complete metadata. Submitter identity,
 credentials, funding route, and worker lane are absent from ranked rows. The
 benchmark library opens this table inline from each card and labels partial
 cost/runtime coverage. The client walks every bounded completed-round page into
-one inline table without pagination, using a stable opaque submitter-scoped row
-identifier. Previous and next controls select the caller's incomplete rounds,
+one inline table without pagination. It accepts a multi-page read only after two
+consecutive passes return the same ordered public row payloads, restarting when
+a concurrent completion or regrade changes them. The response exposes no row
+identifier; the stateless table uses a position-scoped render key, so it adds no
+submitter-correlation surface. Previous and next controls select the caller's incomplete rounds,
 reset the independent missing-task page, and clamp a stale selection after its
 round completes.
 

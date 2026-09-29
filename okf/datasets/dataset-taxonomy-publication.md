@@ -316,9 +316,11 @@ fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
 The benchmark card walks every bounded response page and renders all completed
-rounds together in one inline table without completed-round navigation. Each row
-has a stable opaque identifier scoped to its submitter, configuration, and round
-without exposing the submitter. Its
+rounds together in one inline table without completed-round navigation. It
+accepts the aggregation only after two consecutive passes return the same ordered
+public row payloads, and restarts when a concurrent completion or regrade changes
+them. No row identifier is exposed; the stateless table uses a position-scoped
+render key and creates no contributor-correlation surface. Its
 personal incomplete-round section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor
