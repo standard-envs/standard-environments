@@ -1976,6 +1976,7 @@ describe("BenchmarkDetail for a visitor", () => {
     );
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
       total: 0, limit: 20, offset: 0, taskCount: 480,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0,
       nearestIncompleteRound: null, items: [],
     });
     const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");

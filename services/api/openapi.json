@@ -3458,6 +3458,18 @@
             "title": "Dataset Id",
             "type": "string"
           },
+          "incomplete_round_offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Incomplete Round Offset",
+            "type": "integer"
+          },
+          "incomplete_round_total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Incomplete Round Total",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DatasetLeaderboardRow"
@@ -17359,6 +17371,17 @@
               "default": 0,
               "minimum": 0,
               "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "incomplete_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Incomplete Offset",
               "type": "integer"
             }
           },

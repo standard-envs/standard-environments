@@ -136,6 +136,7 @@ describe("useDatasetLeaderboard", () => {
           "leaderboard",
           20,
           0,
+          0,
           20,
           0,
         ],

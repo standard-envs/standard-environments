@@ -230,13 +230,14 @@ export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
 
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
-  const [offset, setOffset] = useState(0);
+  const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
-  const pageSize = 20;
+  const missingPageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
-    limit: pageSize,
-    offset,
-    missingLimit: pageSize,
+    limit: 500,
+    offset: 0,
+    incompleteOffset,
+    missingLimit: missingPageSize,
     missingOffset,
   });
   if (leaderboard.isPending) {
@@ -250,11 +251,6 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   }
   const page = leaderboard.data;
   const shown = page.items.length;
-  const first = shown === 0 ? 0 : page.offset + 1;
-  const last = page.offset + shown;
-  const pageSummary = shown === 0
-    ? `0 of ${page.total} completed rounds`
-    : `${first}–${last} of ${page.total} completed rounds`;
   return (
     <>
       <section aria-label="Completed benchmark rounds" className="mb-6">
@@ -270,7 +266,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               </tr>
             </thead>
             <tbody>
-              {page.items.map((row, index) => {
+              {page.items.map((row) => {
                 const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
                 const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
                 const extraAttempts = row.attemptCount - row.taskCount;
@@ -279,7 +275,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                   .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
                   .join(", ") || "default";
                 return (
-                  <tr key={`${row.configuration.digest}-${row.roundNumber}-${page.offset + index}`} className="border-t border-border-soft" title={row.configuration.digest}>
+                  <tr key={`${row.configuration.digest}-${row.roundNumber}`} className="border-t border-border-soft" title={row.configuration.digest}>
                     <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
                     <td className="px-2 py-2">
                       {row.configuration.modelProvider}/{row.configuration.modelName}
@@ -312,19 +308,16 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       ) : (
         <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
       )}
-      <nav aria-label="Completed round pages" className="flex items-center justify-end gap-2 px-2 pt-3 text-faint">
-        <span>{pageSummary}</span>
-        <Button size="sm" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>
-          Previous rounds
-        </Button>
-        <Button size="sm" disabled={shown === 0 || last >= page.total} onClick={() => setOffset(page.offset + page.limit)}>
-          Next rounds
-        </Button>
-      </nav>
       </section>
       {page.nearestIncompleteRound ? (
         <IncompleteRoundProgress
           progress={page.nearestIncompleteRound}
+          incompleteRoundTotal={page.incompleteRoundTotal}
+          incompleteRoundOffset={page.incompleteRoundOffset}
+          onIncompleteOffsetChange={(nextOffset) => {
+            setIncompleteOffset(nextOffset);
+            setMissingOffset(0);
+          }}
           onMissingOffsetChange={setMissingOffset}
         />
       ) : null}
@@ -334,9 +327,15 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
 
 function IncompleteRoundProgress({
   progress,
+  incompleteRoundTotal,
+  incompleteRoundOffset,
+  onIncompleteOffsetChange,
   onMissingOffsetChange,
 }: {
   progress: DatasetLeaderboardProgress;
+  incompleteRoundTotal: number;
+  incompleteRoundOffset: number;
+  onIncompleteOffsetChange: (offset: number) => void;
   onMissingOffsetChange: (offset: number) => void;
 }) {
   const missingCount = progress.missingTaskTotal;
@@ -349,8 +348,10 @@ function IncompleteRoundProgress({
   const missingFirst = missingShown === 0 ? 0 : progress.missingTaskOffset + 1;
   const missingLast = progress.missingTaskOffset + missingShown;
   return (
-    <section aria-label="Your closest incomplete benchmark round">
-      <h3 className="mb-2 text-faint">Your closest incomplete round</h3>
+    <section aria-label="Your incomplete benchmark round">
+      <h3 className="mb-2 text-faint">
+        {incompleteRoundOffset === 0 ? "Your closest incomplete round" : "Your incomplete round"}
+      </h3>
       <p>
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
       </p>
@@ -411,6 +412,25 @@ function IncompleteRoundProgress({
           </Button>
         </nav>
       </details>
+      <nav aria-label="Incomplete round pages" className="mt-3 flex items-center justify-end gap-2 text-faint">
+        <span>
+          {incompleteRoundOffset + 1} of {incompleteRoundTotal} incomplete rounds
+        </span>
+        <Button
+          size="sm"
+          disabled={incompleteRoundOffset === 0}
+          onClick={() => onIncompleteOffsetChange(Math.max(0, incompleteRoundOffset - 1))}
+        >
+          Previous incomplete round
+        </Button>
+        <Button
+          size="sm"
+          disabled={incompleteRoundOffset + 1 >= incompleteRoundTotal}
+          onClick={() => onIncompleteOffsetChange(incompleteRoundOffset + 1)}
+        >
+          Next incomplete round
+        </Button>
+      </nav>
     </section>
   );
 }

@@ -550,6 +550,8 @@ describe("fetchDatasetLeaderboard", () => {
       offset: 0,
       dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
       task_count: 240,
+      incomplete_round_total: 3,
+      incomplete_round_offset: 1,
       nearest_incomplete_round: {
         configuration: {
           digest: DIGEST,
@@ -588,11 +590,13 @@ describe("fetchDatasetLeaderboard", () => {
     await expect(fetchDatasetLeaderboard(
       "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
       undefined,
-      { limit: 5, offset: 10, missingLimit: 2, missingOffset: 4 },
+      { limit: 5, offset: 10, incompleteOffset: 1, missingLimit: 2, missingOffset: 4 },
     )).resolves.toMatchObject({
       total: 1,
       limit: 20,
       offset: 0,
+      incompleteRoundTotal: 3,
+      incompleteRoundOffset: 1,
       nearestIncompleteRound: {
         roundNumber: 1,
         coveredTaskCount: 239,
@@ -629,7 +633,7 @@ describe("fetchDatasetLeaderboard", () => {
       }],
     });
     expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/leaderboard?limit=5&offset=10&missing_limit=2&missing_offset=4"),
+      expect.stringContaining("/leaderboard?limit=5&offset=10&incomplete_offset=1&missing_limit=2&missing_offset=4"),
       expect.objectContaining({ method: "GET" }),
     );
   });

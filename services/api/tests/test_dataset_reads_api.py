@@ -905,7 +905,10 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
     )
 
     assert response.status_code == 200, response.text
-    progress = response.json()["nearest_incomplete_round"]
+    body = response.json()
+    assert body["incomplete_round_total"] == 3
+    assert body["incomplete_round_offset"] == 0
+    progress = body["nearest_incomplete_round"]
     assert progress["covered_task_count"] == 2
     assert progress["round_number"] == 1
     assert progress["missing_tasks"] == [
@@ -914,6 +917,18 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
             "name": memberships[2].harbor_name,
         }
     ]
+
+    next_response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+        params={"incomplete_offset": 1},
+    )
+
+    assert next_response.status_code == 200, next_response.text
+    next_body = next_response.json()
+    assert next_body["incomplete_round_total"] == 3
+    assert next_body["incomplete_round_offset"] == 1
+    assert next_body["nearest_incomplete_round"]["round_number"] == 2
 
 
 async def test_leaderboard_preserves_import_provenance_after_regrade(
@@ -1040,12 +1055,19 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         *,
         limit,
         offset,
+        incomplete_offset,
         missing_limit,
         missing_offset,
     ):
         nonlocal calls, active, maximum_active
         assert seen_principal == principal
-        assert (limit, offset, missing_limit, missing_offset) == (20, 0, 20, 0)
+        assert (limit, offset, incomplete_offset, missing_limit, missing_offset) == (
+            20,
+            0,
+            0,
+            20,
+            0,
+        )
         calls += 1
         active += 1
         maximum_active = max(maximum_active, active)
@@ -1053,7 +1075,12 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         await release.wait()
         active -= 1
         return SimpleNamespace(
-            rows=[], total=0, task_count=0, nearest_incomplete_round=None
+            rows=[],
+            total=0,
+            task_count=0,
+            nearest_incomplete_round=None,
+            incomplete_round_total=0,
+            incomplete_round_offset=0,
         )
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
@@ -1093,10 +1120,11 @@ async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
         *,
         limit,
         offset,
+        incomplete_offset,
         missing_limit,
         missing_offset,
     ):
-        del limit, offset, missing_limit, missing_offset
+        del limit, offset, incomplete_offset, missing_limit, missing_offset
         await asyncio.sleep(1)
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)

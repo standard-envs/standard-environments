@@ -160,6 +160,8 @@ describe("BenchmarksPage", () => {
       limit: 20,
       offset: 0,
       taskCount: 480,
+      incompleteRoundTotal: 2,
+      incompleteRoundOffset: 0,
       nearestIncompleteRound: {
         configuration: {
           digest: `sha256:${"b".repeat(64)}`,
@@ -221,35 +223,48 @@ describe("BenchmarksPage", () => {
         importedTaskCount: 0,
       }],
     };
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(leaderboardPage);
+    const leaderboard = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(leaderboardPage);
     const activity = vi.spyOn(runsApi, "fetchRuns");
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
     expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    expect(leaderboard).toHaveBeenCalledWith(
+      APEX_AGENTS.id,
+      expect.any(AbortSignal),
+      expect.objectContaining({ limit: 500, offset: 0 }),
+    );
     expect(screen.queryByRole("table", { name: "Completed graded run activity" })).not.toBeInTheDocument();
     expect(screen.getByText("0.730")).toBeInTheDocument();
     expect(screen.getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
     expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
-    expect(screen.getByText("1–1 of 1 completed rounds")).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Completed round pages" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Previous rounds" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Next rounds" })).toBeDisabled();
+    expect(screen.queryByRole("navigation", { name: "Completed round pages" })).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Incomplete round pages" })).toHaveTextContent(
+      "1 of 2 incomplete rounds",
+    );
+    expect(screen.getByRole("button", { name: "Previous incomplete round" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next incomplete round" })).toBeEnabled();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
-    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Your incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("region", { name: "Your incomplete benchmark round" })).toHaveTextContent(
       'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default · Options: reasoning_effort="xhigh"',
     );
-    expect(screen.getByRole("region", { name: "Your closest incomplete benchmark round" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Your incomplete benchmark round" })).toHaveTextContent(
       "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",
     );
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
       "href",
       "/tasks/d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+    );
+    await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
+    expect(leaderboard).toHaveBeenLastCalledWith(
+      APEX_AGENTS.id,
+      expect.any(AbortSignal),
+      expect.objectContaining({ incompleteOffset: 1, missingOffset: 0 }),
     );
     expect(activity).not.toHaveBeenCalled();
   });
@@ -462,6 +477,7 @@ describe("BenchmarksPage for a visitor", () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
       total: 0, limit: 20, offset: 0, taskCount: 480,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0,
       nearestIncompleteRound: null, items: [],
     });
     const runs = vi.spyOn(runsApi, "fetchRuns");
