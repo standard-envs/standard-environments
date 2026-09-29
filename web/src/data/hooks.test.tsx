@@ -136,8 +136,10 @@ describe("useDatasetLeaderboard", () => {
           "leaderboard",
           20,
           0,
+          0,
           20,
           0,
+          false,
         ],
       });
       const options = query?.options as unknown as {
@@ -146,6 +148,25 @@ describe("useDatasetLeaderboard", () => {
       };
       expect(options.staleTime).toBe(30_000);
       expect(options.refetchOnWindowFocus).toBe(true);
+    } finally {
+      mounted.unmount();
+      client.clear();
+    }
+  });
+
+  it("can fetch every completed round as one inline result", async () => {
+    const fetchOne = vi.spyOn(datasetApi, "fetchDatasetLeaderboard");
+    const fetchAll = vi
+      .spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+      .mockResolvedValue(undefined);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(fetchAll).toHaveBeenCalledTimes(1));
+      expect(fetchOne).not.toHaveBeenCalled();
     } finally {
       mounted.unmount();
       client.clear();

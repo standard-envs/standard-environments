@@ -462,6 +462,7 @@ export function useDatasetLeaderboard(
   devUserId: string,
   enabled = true,
   query: datasetApi.DatasetLeaderboardQuery = {},
+  allCompleted = false,
 ) {
   return useQuery({
     queryKey: [
@@ -469,11 +470,15 @@ export function useDatasetLeaderboard(
       "leaderboard",
       query.limit ?? 20,
       query.offset ?? 0,
+      query.incompleteOffset ?? 0,
       query.missingLimit ?? 20,
       query.missingOffset ?? 0,
+      allCompleted,
     ],
     queryFn: async ({ signal }) =>
-      (await datasetApi.fetchDatasetLeaderboard(datasetId, signal, query)) ?? null,
+      (await (allCompleted
+        ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, query)
+        : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null,
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
