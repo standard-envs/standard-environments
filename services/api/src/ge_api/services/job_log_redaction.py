@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -55,6 +55,23 @@ def _encode_materials(materials: Sequence[str]) -> str:
     return payload
 
 
+async def refuse_revoked_credentials(
+    session: AsyncSession, credential_ids: Collection[UUID]
+) -> None:
+    """Under the registry lock, refuse a launch whose injected key was revoked."""
+    ids = set(credential_ids)
+    usable_ids = set(
+        await session.scalars(
+            sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(ids),
+                UserCredential.revoked_at.is_(None),
+            )
+        )
+    )
+    if usable_ids != ids:
+        raise JobLogRedactionUnavailable("injected credential is no longer available")
+
+
 async def record_job_log_redaction_context(
     session: AsyncSession,
     secret_store: SecretStore,
@@ -72,16 +89,7 @@ async def record_job_log_redaction_context(
     )
     await lock_secret_registry(session)
     ids = set(credential_ids)
-    usable_ids = set(
-        await session.scalars(
-            sa.select(UserCredential.credential_id).where(
-                UserCredential.credential_id.in_(ids),
-                UserCredential.revoked_at.is_(None),
-            )
-        )
-    )
-    if usable_ids != ids:
-        raise JobLogRedactionUnavailable("injected credential is no longer available")
+    await refuse_revoked_credentials(session, ids)
     count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(JobLogRedactionContext)

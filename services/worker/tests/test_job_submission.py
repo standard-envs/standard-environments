@@ -2725,10 +2725,9 @@ async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
     assert "redirected" in (job.last_error or "")
 
 
-async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
+async def test_prelaunch_gateway_retry_keeps_no_key_copy(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    from ge_api.services.job_log_redaction import load_job_log_redaction_materials
     from ge_core.adapters.litellm_proxy import LiteLlmProxyError
     from ge_core.ports.model_gateway import ModelTarget
 
@@ -2766,12 +2765,8 @@ async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert runner.submissions == []
-    assert (
-        await load_job_log_redaction_materials(
-            session, service._services.secrets, job.job_id
-        )
-        == []
-    )
+    assert job.log_redaction_by_pattern
+    assert await _redaction_rows(session, job.job_id) == 0
     job.available_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
 
@@ -2784,9 +2779,7 @@ async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
     assert len(runner.submissions) == 1
     runtime = runner.submissions[0].gateway_runtime
     assert runtime is not None
-    assert runtime.key in await load_job_log_redaction_materials(
-        session, service._services.secrets, job.job_id
-    )
+    assert await _redaction_rows(session, job.job_id) == 0
 
 
 async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
@@ -5345,10 +5338,22 @@ async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
     assert runner.submissions == []
 
 
-@pytest.mark.parametrize("oversized", [False, True])
-async def test_log_redaction_context_is_committed_before_runner_submit(
-    isolated_engine, bundle_storage, tmp_path, oversized
+async def _redaction_rows(session, job_id) -> int:
+    from ge_api.db.tables import JobLogRedactionContext
+
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobLogRedactionContext)
+        .where(JobLogRedactionContext.job_id == job_id)
+    )
+    return count or 0
+
+
+async def test_a_launch_keeps_no_key_copy_and_marks_the_run_before_submit(
+    isolated_engine, bundle_storage, tmp_path
 ) -> None:
+    """Per-run key copies filled the vault (principal, 2026-09-29): the launch
+    writes none, and commits the pattern-scrub mark before the runner can start."""
     from ge_api.db.tables import Contributor
     from ge_core.models.user import ContributorStatus
 
@@ -5369,44 +5374,25 @@ async def test_log_redaction_context_is_committed_before_runner_submit(
             CONTRIBUTOR,
             write_bundle(tmp_path / "capture-bundle"),
         )
-        ingested_task = ingested.task
-        from ge_api.services.job_log_redaction import (
-            MAX_CONTEXT_BYTES,
-            JobLogRedactionUnavailable,
-            load_job_log_redaction_credential_ids,
-            load_job_log_redaction_materials,
-        )
-
         injected = "sk-worker-capture-original-A9x_Kd3Qw8Ex2mQw8Ex2m"
-        if oversized:
-            injected += "A9x_Kd3" * (MAX_CONTEXT_BYTES // 7)
         checked = []
 
-        class ContextCheckingRunner(FakeRunner):
+        class MarkCheckingRunner(FakeRunner):
             async def submit(self, spec):
                 assert spec.judge_credential is not None
                 assert injected in spec.judge_credential.env.values()
                 async with async_sessionmaker(isolated_engine)() as reader:
-                    assert await load_job_log_redaction_credential_ids(
-                        reader, spec.job_id
-                    ) == {credential.credential_id}
-                    if oversized:
-                        with pytest.raises(JobLogRedactionUnavailable):
-                            await load_job_log_redaction_materials(
-                                reader, service._services.secrets, spec.job_id
-                            )
-                    else:
-                        assert injected in await load_job_log_redaction_materials(
-                            reader, service._services.secrets, spec.job_id
-                        )
-                        await service._services.secrets.delete(credential.secret_ref)
-                        assert injected in await load_job_log_redaction_materials(
-                            reader, service._services.secrets, spec.job_id
-                        )
+                    row = await reader.get(JobSubmission, spec.job_id)
+                    assert row is not None and row.log_redaction_by_pattern
+                    assert await _redaction_rows(reader, spec.job_id) == 0
+                vault = service._services.settings.secrets_root
+                assert [path.name for path in vault.iterdir()] == [
+                    credential.secret_ref.removeprefix("file:")
+                ]
                 checked.append(spec.job_id)
                 return await super().submit(spec)
 
-        runner = ContextCheckingRunner()
+        runner = MarkCheckingRunner()
         service = make_service(
             session,
             runner,
@@ -5425,7 +5411,7 @@ async def test_log_redaction_context_is_committed_before_runner_submit(
         )
         job = await submit_task_job(
             session,
-            ingested_task,
+            ingested.task,
             meter=service._services.meter,
             bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
@@ -5441,12 +5427,60 @@ async def test_log_redaction_context_is_committed_before_runner_submit(
         assert len(runner.submissions) == 1
 
 
+async def test_a_launch_is_refused_when_its_injected_credential_was_revoked(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The capture step's revocation check stays when its key copy goes."""
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.credentials import revoke_credential
+    from ge_api.services.job_log_redaction import JobLogRedactionUnavailable
+    from ge_core.models.credential import CredentialMaterial, CredentialRole
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "revoked", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    secret = "sk-revoked-before-launch-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="revoked",
+        secret=secret,
+        salt="revoked-test",
+    )
+    session.add(
+        JobCredential(
+            job_id=job.job_id,
+            credential_id=credential.credential_id,
+            role=CredentialRole.AGENT,
+        )
+    )
+    await session.flush()
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config={},
+        credential=CredentialMaterial(env={"OPENAI_API_KEY": secret}),
+    )
+
+    with pytest.raises(JobLogRedactionUnavailable):
+        await service._capture_log_redaction_context(session, job, spec)
+
+
 @pytest.mark.parametrize("previous_capture", [False, True])
-async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
+async def test_a_retry_launch_adds_no_copy_and_leaves_an_earlier_one(
     session, users, ingested_task, bundle_storage, tmp_path, previous_capture
 ) -> None:
+    """A run that started before the change keeps its capture; the retry adds none."""
     from ge_api.services.job_log_redaction import (
-        JobLogRedactionUncertified,
         load_job_log_redaction_materials,
         record_job_log_redaction_context,
     )
@@ -5461,7 +5495,6 @@ async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
     job = await _harbor_job_with_trials(session, ingested_task, service, [])
     job.attempts = 2
     earlier = "sk-earlier-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
-    current = "sk-current-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
     if previous_capture:
         await record_job_log_redaction_context(
             session, service._services.secrets, job.job_id, [earlier]
@@ -5469,31 +5502,27 @@ async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
     spec = JobSpec(
         job_id=job.job_id,
         harbor_job_config={},
-        credential=CredentialMaterial(env={"OPENAI_API_KEY": current}),
+        credential=CredentialMaterial(
+            env={"OPENAI_API_KEY": "sk-current-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"}
+        ),
     )
 
     await service._capture_log_redaction_context(session, job, spec)
 
-    if previous_capture:
-        assert await load_job_log_redaction_materials(
-            session, service._services.secrets, job.job_id
-        ) == sorted([earlier, current])
-    else:
-        with pytest.raises(JobLogRedactionUncertified):
-            await load_job_log_redaction_materials(
-                session, service._services.secrets, job.job_id
-            )
+    assert job.log_redaction_by_pattern
+    assert await _redaction_rows(session, job.job_id) == int(previous_capture)
+    assert await load_job_log_redaction_materials(
+        session, service._services.secrets, job.job_id
+    ) == ([earlier] if previous_capture else None)
 
 
-@pytest.mark.parametrize("source_capture", [False, True])
-async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertified(
-    session, users, ingested_task, bundle_storage, tmp_path, source_capture
+@pytest.mark.parametrize("missing_material", [False, True])
+async def test_a_regrade_launch_reads_no_source_capture_and_adds_none(
+    session, users, ingested_task, bundle_storage, tmp_path, missing_material
 ) -> None:
-    from ge_api.services.job_log_redaction import (
-        JobLogRedactionUncertified,
-        load_job_log_redaction_materials,
-        record_job_log_redaction_context,
-    )
+    """A regrade no longer inherits its source's copy, so an unreadable one no
+    longer refuses the launch."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
     from ge_core.models.credential import CredentialMaterial
 
     service = make_service(
@@ -5505,6 +5534,14 @@ async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertifie
     source = await _harbor_job_with_trials(
         session, ingested_task, service, [JUDGE_FAILURE]
     )
+    context = await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        source.job_id,
+        ["sk-source-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"],
+    )
+    if missing_material:
+        await service._services.secrets.delete(context.secret_ref)
     job = JobSubmission(
         job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
     )
@@ -5513,173 +5550,18 @@ async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertifie
     job.retry_of_trial_id = await session.scalar(
         sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
     )
-    source_secret = "sk-source-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
-    judge_secret = "sk-regrade-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
-    if source_capture:
-        await record_job_log_redaction_context(
-            session, service._services.secrets, source.job_id, [source_secret]
-        )
     spec = JobSpec(
         job_id=job.job_id,
         harbor_job_config={},
-        judge_credential=CredentialMaterial(env={"OPENAI_API_KEY": judge_secret}),
+        judge_credential=CredentialMaterial(
+            env={"OPENAI_API_KEY": "sk-regrade-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"}
+        ),
     )
 
     await service._capture_log_redaction_context(session, job, spec)
 
-    if source_capture:
-        assert await load_job_log_redaction_materials(
-            session, service._services.secrets, job.job_id
-        ) == sorted([source_secret, judge_secret])
-    else:
-        with pytest.raises(JobLogRedactionUncertified):
-            await load_job_log_redaction_materials(
-                session, service._services.secrets, job.job_id
-            )
-
-
-@pytest.mark.parametrize("regrade", [False, True])
-@pytest.mark.parametrize("missing_material", [False, True])
-async def test_limited_log_context_propagates_without_hiding_missing_secrets(
-    session, users, ingested_task, bundle_storage, tmp_path, regrade, missing_material
-) -> None:
-    from ge_api.services.job_log_redaction import (
-        JobLogRedactionUnavailable,
-        JobLogRedactionUncertified,
-        load_job_log_redaction_materials,
-        record_job_log_redaction_context,
-    )
-
-    service = make_service(
-        session,
-        FakeRunner(),
-        data_dir=tmp_path / "limited-capture",
-        storage=bundle_storage,
-    )
-    source = await _harbor_job_with_trials(
-        session, ingested_task, service, [JUDGE_FAILURE]
-    )
-    context = await record_job_log_redaction_context(
-        session,
-        service._services.secrets,
-        source.job_id,
-        [],
-        diagnostics_unavailable=True,
-    )
-    if missing_material:
-        await service._services.secrets.delete(context.secret_ref)
-    job = source
-    if regrade:
-        job = JobSubmission(
-            job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
-        )
-        session.add(job)
-        await session.flush()
-        job.retry_of_trial_id = await session.scalar(
-            sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
-        )
-    else:
-        job.attempts = 2
-    spec = JobSpec(job_id=job.job_id, harbor_job_config={})
-
-    if missing_material:
-        with pytest.raises(JobLogRedactionUnavailable) as exc:
-            await service._capture_log_redaction_context(session, job, spec)
-        assert not isinstance(exc.value, JobLogRedactionUncertified)
-    else:
-        await service._capture_log_redaction_context(session, job, spec)
-        with pytest.raises(JobLogRedactionUncertified):
-            await load_job_log_redaction_materials(
-                session, service._services.secrets, job.job_id
-            )
-
-
-async def test_inherited_context_revocation_survives_deleted_source_evidence(
-    session, users, ingested_task, bundle_storage, tmp_path
-) -> None:
-    from ge_api.db.tables import Job
-    from ge_api.services.credentials import revoke_credential
-    from ge_api.services.job_log_redaction import (
-        JobLogRedactionUncertified,
-        load_job_log_redaction_credential_ids,
-        load_job_log_redaction_materials,
-        purge_revoked_job_log_contexts,
-        record_job_log_redaction_context,
-    )
-    from ge_core.ports.secrets import SecretNotFound
-
-    service = make_service(
-        session,
-        FakeRunner(),
-        data_dir=tmp_path / "purged-inheritance",
-        storage=bundle_storage,
-    )
-    credential = await register_credential(
-        session,
-        service._services.secrets,
-        user_id="dev-contributor",
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.API_KEY,
-        label="original agent",
-        secret="sk-inherited-agent-A9x_Kd3Qw8Ex2mQw8Ex2m",
-        salt="inherit",
-    )
-    source = await _harbor_job_with_trials(
-        session, ingested_task, service, [JUDGE_FAILURE]
-    )
-    first = await record_job_log_redaction_context(
-        session,
-        service._services.secrets,
-        source.job_id,
-        [await service._services.secrets.get(credential.secret_ref)],
-        credential_ids=[credential.credential_id],
-    )
-    trial_id = await session.scalar(
-        sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
-    )
-    target = JobSubmission(
-        job_id=uuid4(),
-        submitted_by="dev-contributor",
-        harbor_job_config={},
-        retry_of_trial_id=trial_id,
-    )
-    session.add(target)
-    await session.flush()
-    spec = JobSpec(job_id=target.job_id, harbor_job_config={})
-    await service._capture_log_redaction_context(session, target, spec)
-    assert await load_job_log_redaction_credential_ids(session, target.job_id) == {
-        credential.credential_id
-    }
-    await session.execute(sa.delete(Job).where(Job.job_id == source.job_id))
-    assert (
-        await session.scalar(sa.select(Trial.job_id).where(Trial.trial_id == trial_id))
-        is None
-    )
-
-    await revoke_credential(
-        session,
-        service._services.secrets,
-        credential_id=credential.credential_id,
-        user_id="dev-contributor",
-    )
-
-    with pytest.raises(JobLogRedactionUncertified):
-        await load_job_log_redaction_materials(
-            session, service._services.secrets, target.job_id
-        )
-    assert await purge_revoked_job_log_contexts(session, service._services.secrets) == 2
-    with pytest.raises(SecretNotFound):
-        await service._services.secrets.get(first.secret_ref)
-    with pytest.raises(JobLogRedactionUncertified):
-        await load_job_log_redaction_materials(
-            session, service._services.secrets, target.job_id
-        )
-    target.attempts = 2
-    await service._capture_log_redaction_context(session, target, spec)
-    with pytest.raises(JobLogRedactionUncertified):
-        await load_job_log_redaction_materials(
-            session, service._services.secrets, target.job_id
-        )
+    assert job.log_redaction_by_pattern
+    assert await _redaction_rows(session, job.job_id) == 0
 
 
 async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
