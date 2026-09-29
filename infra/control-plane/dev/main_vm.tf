@@ -86,6 +86,14 @@ resource "google_project_iam_member" "main_vm_logs" {
   member   = local.runtime_sa_member
 }
 
+# The storage adapter bills its calls to the project (quota_project_id).
+resource "google_project_iam_member" "main_vm_quota" {
+  for_each = local.main_vm
+  project  = var.project_id
+  role     = "roles/serviceusage.serviceUsageConsumer"
+  member   = local.runtime_sa_member
+}
+
 # SSH through IAP with OS Login; the VM runs as the runtime account.
 resource "google_project_iam_member" "main_vm_operator" {
   for_each = var.main_vm_enabled ? toset(["roles/compute.osAdminLogin", "roles/iap.tunnelResourceAccessor"]) : toset([])

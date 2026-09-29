@@ -342,6 +342,16 @@ def test_newest_state_is_the_latest_release_attempts_even_when_it_failed(
     assert done.stdout.strip() == "failure"
 
 
+def test_newest_sha_is_the_latest_release_attempts_even_when_it_failed(
+    github: dict[str, str],
+) -> None:
+    """#532 review: a failed newer release may already have moved the VM."""
+    done = _last(github, "newest-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == FAILED
+
+
 def test_a_worktree_made_by_hand_gets_the_env_link(beast: dict[str, object]) -> None:
     """PR 527 review: the runbook's manual `git worktree add` leaves no .env, and the
     orchestrator reads its base settings from there."""

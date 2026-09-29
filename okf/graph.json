@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T13:29:21.898357+00:00",
+    "extracted_at": "2026-09-29T15:57:04.554147+00:00",
     "root_path": ".",
-    "node_count": 428,
-    "edge_count": 1026,
-    "density": 0.005614,
+    "node_count": 427,
+    "edge_count": 1025,
+    "density": 0.005635,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -337,7 +337,7 @@
     },
     {
       "id": "okf/adrs/adr-0011-main-vm-hosting.md",
-      "label": "ADR-0011: Production on One Main VM, Released Nightly Through a Bucket",
+      "label": "ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket",
       "concept_type": "adr",
       "file_type": "okf_concept",
       "domain": "adrs",
@@ -350,15 +350,15 @@
         "release",
         "security"
       ],
-      "description": "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; merges build images, and a nightly window migrates and releases them through a bucket the VM polls.",
+      "description": "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, migrates, and releases through a bucket the VM polls.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T00:50:00Z",
+      "timestamp": "2026-09-29T14:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fc2989ada99cf76b1f74907f6549c8a6ae5063bccb0a7b1e990da31c3045c919",
-        "word_count": 640,
+        "sha256": "7fee960ea4fab1c35e0afb734bee02837234e2ac56094bd9764034373f074809",
+        "word_count": 725,
         "verified_count": 1
       }
     },
@@ -639,13 +639,13 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-28T18:30:00Z",
+      "timestamp": "2026-09-29T14:37:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b5d44ee1f0507b6ded1f603c579dca018110313996d3e9edd71fd794c0a504dd",
-        "word_count": 1213,
+        "sha256": "f439029217b814e4083d603bfffcc3bbc71564f753d913667091b01122e52448",
+        "word_count": 1261,
         "verified_count": 1
       }
     },
@@ -725,8 +725,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3098672b5d5380198de16e9cdd87ea112f2edd7dd5aa37f9c9c30e3f32e91e10",
-        "word_count": 1370,
+        "sha256": "9d980f98e0473ba2dca6bafaf55332cfb8b84ea86315097788588f9e14437a91",
+        "word_count": 1382,
         "verified_count": 1
       }
     },
@@ -1472,15 +1472,15 @@
         "database",
         "migration"
       ],
-      "description": "Migrate the GE database in the release window (nightly or started by the owner) when main added a migration, or on an explicit owner dispatch; Deploy follows.",
+      "description": "Migrate the GE database after every merge that added a migration, or on an owner dispatch that makes the same decision; Deploy follows.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-29T00:50:00Z",
+      "timestamp": "2026-09-29T13:02:00Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2722958874573b43da92ed6010ca1a4f80dd33a91cf23fac92ff91368e269c87",
-        "word_count": 804,
+        "sha256": "d1dc85f7135663c129af71a2657a704fc23f16afcc0143e794bf3190d8f7c062",
+        "word_count": 914,
         "verified_count": 1
       }
     },
@@ -1584,13 +1584,13 @@
       ],
       "description": "Provision, rehearse, execute, verify, and roll back the offline transfer from the local GE PostgreSQL database to its dedicated Cloud SQL instance.",
       "resource": "infra/control-plane/scripts/migrate_ge_database.sh",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-29T14:37:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "61eaf7e4a9fbb8c75b0bc1a34efa88a36a02958338b22c759a572b08cef8b0a4",
-        "word_count": 2180,
+        "sha256": "eb766318c4c19c8680af5697301cf7e03a3cc110220e0cfd48ff349e1a9a8a04",
+        "word_count": 2197,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,13 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T00:50:00Z",
+      "timestamp": "2026-09-29T14:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5655c3a476745692ec04279874e830b1d6bf28fa0405778aefdf3c7cf7b2be58",
-        "word_count": 1990,
+        "sha256": "3c43d8861ad26c6907f6e2f74070ec1df55b3b4005258ebd56f49f32e8b7e954",
+        "word_count": 2410,
         "verified_count": 1
       }
     },
@@ -3138,25 +3138,6 @@
         ".github"
       ],
       "description": "Referenced target: .github/workflows/build-images.yml",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": ".github/workflows/release-window.yml",
-      "label": "Release Window",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": ".github",
-      "source_file": ".github/workflows/release-window.yml",
-      "status": "unverified",
-      "tags": [
-        ".github"
-      ],
-      "description": "Referenced target: .github/workflows/release-window.yml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11595,18 +11576,6 @@
     },
     {
       "source": "okf/adrs/adr-0011-main-vm-hosting.md",
-      "target": ".github/workflows/release-window.yml",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": ".github/workflows/release-window.yml"
-      }
-    },
-    {
-      "source": "okf/adrs/adr-0011-main-vm-hosting.md",
       "target": ".github/workflows/migrate-database.yml",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11699,7 +11668,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0010",
-        "line_number": 46,
+        "line_number": 45,
         "raw_target": "adr-0010-invite-only-hosted-dev.md"
       }
     },
@@ -13820,7 +13789,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runbook",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -13834,7 +13803,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the main VM runbook",
-        "line_number": 164,
+        "line_number": 165,
         "raw_target": "../runbooks/main-vm.md"
       }
     },
@@ -19993,7 +19962,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 91,
+        "line_number": 92,
         "raw_target": "temporal-server.md"
       }
     },
@@ -20007,7 +19976,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 175,
+        "line_number": 193,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -20021,7 +19990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 225,
+        "line_number": 262,
         "raw_target": "workos-identity-lifecycle.md"
       }
     },

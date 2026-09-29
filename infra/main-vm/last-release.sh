@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The newest successful production release among GitHub Deployments (KTD9), the one for
-# <commit>, the newest attempt's state, or the database's Alembic head.
-# Usage: last-release.sh sha | payload [<commit>] | newest-state | schema
+# <commit>, the newest attempt's state or commit, or the database's Alembic head.
+# Usage: last-release.sh sha | payload [<commit>] | newest-state | newest-sha | schema
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | newest-state | schema}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | newest-state | newest-sha | schema}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -25,12 +25,13 @@ newest_success() {
   done
 }
 
-if [[ "${mode}" == newest-state ]]; then
+if [[ "${mode}" == newest-state || "${mode}" == newest-sha ]]; then
   # The newest deploy.yml attempt, successful or not; empty with none on record.
   newest="$(gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
-    --jq '.[0].id // empty')"
+    --jq '.[0] // empty | "\(.id):\(.sha)"')"
   [[ -z "${newest}" ]] && exit 0
-  gh api "repos/${repo}/deployments/${newest}/statuses?per_page=1" --jq '.[0].state // empty'
+  [[ "${mode}" == newest-sha ]] && { echo "${newest#*:}"; exit 0; }
+  gh api "repos/${repo}/deployments/${newest%%:*}/statuses?per_page=1" --jq '.[0].state // empty'
   exit 0
 fi
 
