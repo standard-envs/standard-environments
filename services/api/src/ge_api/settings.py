@@ -25,6 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import StorageSettings, default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
 from ge_core.task_taxonomy import TAXONOMY_CONFIDENCE_BAR
 
 
@@ -182,9 +183,9 @@ class ApiSettings(BaseSettings):
     credential_model_catalogs: list[CredentialModelCatalog] = Field(
         default_factory=_default_credential_model_catalogs
     )
-    #: `GE_API_CATALOG_REFRESH_DAYS` (191): how long a direct-API-key catalog
-    #: fetch is cached before the next read re-fetches it.
-    catalog_refresh_days: int = Field(default=7, gt=0)
+    #: `GE_API_CATALOG_REFRESH_SECONDS`: how long a direct-API model list is
+    #: reused; the shared window every provider list refreshes on (2026-09-30).
+    catalog_refresh_seconds: int = Field(default=MODEL_LIST_REFRESH_SECONDS, gt=0)
 
     @model_validator(mode="after")
     def credential_model_catalog_keys_are_unique(self) -> ApiSettings:

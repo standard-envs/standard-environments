@@ -249,6 +249,8 @@ def _review_receipt(
     model: str = "claude-sonnet-5-5",
     subtype: str = "success",
     status: str = "complete",
+    prose_after: str | None = None,
+    reported_by: str | None = None,
 ) -> str:
     """The event array `claude -p --output-format json` writes with verbose on,
     ending in the result event whose `result` is the ce-code-review JSON."""
@@ -258,10 +260,20 @@ def _review_receipt(
         "scope": {"base": base, "head_sha": head},
         "findings": list(findings),
     }
+    # With prose_after, the report is an earlier assistant message (reported_by
+    # names a subagent's tool call) and the result is a prose summary.
+    emitted = [
+        {
+            "type": "assistant",
+            "parent_tool_use_id": reported_by,
+            "message": {"content": [{"type": "text", "text": json.dumps(report)}]},
+        }
+    ]
     return json.dumps(
         [
             {"type": "system", "subtype": "init", "model": model},
             {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+            *(emitted if prose_after is not None else []),
             {
                 "type": "user",
                 "message": {
@@ -275,7 +287,7 @@ def _review_receipt(
                 "subtype": subtype,
                 "is_error": subtype != "success",
                 "modelUsage": {model: {"inputTokens": 1}},
-                "result": json.dumps(report),
+                "result": json.dumps(report) if prose_after is None else prose_after,
             },
         ]
     )
@@ -1367,6 +1379,38 @@ def test_review_receipt_refuses_a_review_behind_the_merge_base(
     assert refused is not None and "is not ahead of the merge base" in refused
 
 
+def test_review_receipt_survives_merging_main_into_the_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one review ran against an older main; merging main moved the merge base,
+    and the hook refused every such branch until it was reviewed again."""
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    run = lambda *args: subprocess.run(  # noqa: E731
+        [*git, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    for name in ("old-main", "branch", "new-main"):
+        if name == "branch":
+            run("checkout", "-qb", "feature")
+        if name == "new-main":
+            run("checkout", "-q", "main")
+        (tmp_path / name).write_text(name)
+        run("add", ".")
+        run("commit", "-qm", name)
+    old_main, reviewed, new_main = (
+        run("rev-parse", ref) for ref in ("main~1", "feature", "main")
+    )
+    run("checkout", "-q", "feature")
+    run("merge", "-q", "--no-edit", "main")
+    pushed = run("rev-parse", "HEAD")
+    review = tmp_path / ".review"
+    review.mkdir()
+    (review / "one.json").write_text(_review_receipt(reviewed, old_main))
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().refusal(review, pushed, new_main) is None
+
+
 def _load_review_receipt():
     path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
     spec = importlib.util.spec_from_file_location("review_receipt", path)
@@ -1781,3 +1825,83 @@ def test_pre_push_comment_blocks_do_not_exceed_two_lines():
         longest = max(longest, current)
 
     assert longest <= 2
+
+
+def test_review_receipt_reads_the_report_a_prose_summary_follows(
+    tmp_path: Path,
+) -> None:
+    """PR 551 and 546: the review emitted its JSON report, then ended on a prose
+    summary, and the hook refused the receipt as not JSON."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(HEAD, BASE, prose_after="The JSON report is above.")
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
+
+
+def test_review_receipt_ignores_a_report_only_a_subagent_wrote(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(HEAD, BASE, prose_after="Done.", reported_by="toolu_1")
+    )
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
+def test_review_receipt_takes_the_latest_report_before_a_prose_summary(
+    tmp_path: Path,
+) -> None:
+    """A later failed report under a prose result refuses, whatever came earlier."""
+    complete = json.loads(_review_receipt(HEAD, BASE, prose_after="Done."))
+    failed = json.loads(
+        _review_receipt(HEAD, BASE, status="failed", prose_after="Done.")
+    )
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(complete[:-1] + failed[1:]))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "did not complete" in refused
+
+
+def test_review_receipt_never_trades_a_final_json_report_for_an_earlier_one(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit: a final JSON report without `status` fell back to an earlier
+    complete one; only a prose result reads earlier messages."""
+    earlier = json.loads(_review_receipt(HEAD, BASE, prose_after="Done."))
+    earlier[-1]["result"] = json.dumps({"verdict": "Ready to merge"})
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(earlier))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "did not complete" in refused
+
+
+def test_review_receipt_refuses_a_later_fallback_report_without_status(
+    tmp_path: Path,
+) -> None:
+    """Codex: under a prose result, a later report missing `status` was skipped and
+    an older complete one cleared the push."""
+    complete = json.loads(_review_receipt(HEAD, BASE, prose_after="Done."))
+    later = {"verdict": "Ready to merge", "scope": {"base": BASE, "head_sha": HEAD}}
+    complete.insert(
+        -1,
+        {
+            "type": "assistant",
+            "parent_tool_use_id": None,
+            "message": {"content": [{"type": "text", "text": json.dumps(later)}]},
+        },
+    )
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(complete))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "did not complete" in refused
