@@ -537,6 +537,8 @@ function BenchmarkDetailForDataset({
               {selectedOffPageCount === 1 ? "" : "s"} outside this page.
             </span>
           ) : null}
+          {/* Reviewed: Fork is gated by write capability alone, on purpose. CLAUDE.md
+              no longer asks for new controls to ship hidden (PR 582 dropped the clause). */}
           {selectedTaskCount > 0 && capabilities.canWrite ? (
             <Button size="sm" onClick={forkSelection}>
               Fork selected ({selectedTaskCount})

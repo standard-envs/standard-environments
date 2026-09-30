@@ -198,11 +198,16 @@ export function CustomBenchmarkFieldsEditor({
           onChange={(event) => onChange({ ...value, description: event.target.value })}
         />
       </label>
+      {/* A failed refetch keeps the cached registry's controls, with a Retry beside them. */}
       {registry.error ? (
         <p role="alert" className="font-mono text-[11.5px] text-danger">
-          {registry.error.message}
+          {registry.error.message}{" "}
+          <button type="button" className="underline" onClick={() => void registry.refetch()}>
+            Retry
+          </button>
         </p>
-      ) : registry.data ? (
+      ) : null}
+      {registry.data ? (
         registry.data.axes.map((axis) => {
           const field = AXIS_FIELDS[axis.axis];
           if (field === undefined) return null;
@@ -216,7 +221,7 @@ export function CustomBenchmarkFieldsEditor({
             />
           );
         })
-      ) : (
+      ) : registry.error ? null : (
         <p className="font-mono text-[11px] text-faint">loading taxonomy…</p>
       )}
       <label className="grid gap-1 text-[11.5px]">

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { CustomBenchmarkFields, TaxonomyRegistry } from "@/data/custom-benchmarks-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 
 import {
   CustomBenchmarkFieldsEditor,
@@ -188,4 +189,23 @@ it("stops the description at the API's 4,000 characters", async () => {
 
   const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
   expect(last.description).toHaveLength(4000);
+});
+
+// Code review, PR 576: a failed background refetch of a cached registry hid every
+// taxonomy control, leaving the fields impossible to edit.
+it("keeps cached taxonomy controls when a registry refetch fails, with a Retry", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(customBenchmarkKeys.taxonomy(), REGISTRY);
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  render(<Editor onChange={vi.fn()} />, { wrapper: Wrapper });
+  expect(screen.getByRole("group", { name: /^domain/i })).toBeInTheDocument();
+
+  await client.invalidateQueries({ queryKey: customBenchmarkKeys.taxonomy() });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("503");
+  expect(screen.getByRole("group", { name: /^domain/i })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
