@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { authConfiguration, isPublicPath, safeReturnPath, signInHref, workosEnabled } from "./auth-config";
+import { authConfiguration, safeReturnPath, signInHref, workosEnabled } from "./auth-config";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -52,14 +52,6 @@ it("accepts explicit deployment origins", () => {
   expect(authConfiguration()).toEqual({ origin: "https://app.test", upstream: "https://api.test" });
 });
 
-it.each(["/benchmarks", "/benchmarks/abc-123", "/benchmarks/abc?view=runs"])("lets a visitor open %s", (path) => {
-  expect(isPublicPath(path)).toBe(true);
-});
-
-it.each(["/", "/tasks", "/runs", "/benchmarks-admin", "/benchmarks/abc/tasks", "/settings"])("keeps %s behind sign-in", (path) => {
-  expect(isPublicPath(path)).toBe(false);
-});
-
-it("sends a visitor to the sign-in screen with the page they wanted", () => {
+it("sends a signed-out caller to the sign-in screen with the page they wanted", () => {
   expect(signInHref("/runs?group=7")).toBe("/auth/sign-in?returnTo=%2Fruns%3Fgroup%3D7");
 });

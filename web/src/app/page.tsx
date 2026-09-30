@@ -1,11 +1,6 @@
 import { redirect } from "next/navigation";
 
-import { workosEnabled } from "@/lib/auth-config";
-
+/** Every page needs a session under WorkOS; the app layout sends a signed-out visitor to sign-in. */
 export default async function Home() {
-  if (workosEnabled()) {
-    const { withAuth } = await import("@workos-inc/authkit-nextjs");
-    if (!(await withAuth()).user) redirect("/benchmarks");
-  }
   redirect("/tasks");
 }

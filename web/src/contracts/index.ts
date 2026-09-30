@@ -20,8 +20,6 @@ export interface Identity {
   readonly role: Role;
   /** Reviewing is a capability, not a role (SPEC §6.2). */
   readonly canReview: boolean;
-  /** Nobody is signed in: benchmarks are readable and everything else asks for sign-in. */
-  readonly visitor?: boolean;
 }
 
 /* ── Credentials (SPEC §5.3c, §8.4j — the vault) ──────────────────────── */

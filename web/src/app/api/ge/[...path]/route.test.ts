@@ -13,11 +13,10 @@ vi.mock("next/headers", () => ({
 vi.mock("@/lib/api-transport", () => ({
   forwardAuthenticatedRequest: vi.fn(async () => new Response("oidc-ok")),
   forwardDevHeaderRequest: vi.fn(async () => new Response("dev-ok")),
-  forwardVisitorRequest: vi.fn(async () => new Response("visitor-ok")),
 }));
 
 import { withAuth } from "@workos-inc/authkit-nextjs";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest, forwardVisitorRequest } from "@/lib/api-transport";
+import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
 import { GET } from "./route";
 
 afterEach(() => {
@@ -42,17 +41,22 @@ it("forwards through the OIDC bridge with the session's bearer token", async () 
   expect(forwardDevHeaderRequest).not.toHaveBeenCalled();
 });
 
-it("hands a request with no WorkOS session to the visitor bridge, never with a token", async () => {
-  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
-  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
-  const { request: req, context } = request("datasets");
+it.each(["datasets", "datasets/abc/leaderboard", "runs"])(
+  "answers 401 to %s with no WorkOS session and calls no forwarder",
+  async (path) => {
+    vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+    vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
+    const { request: req, context } = request(path);
 
-  const response = await GET(req, context);
+    const response = await GET(req, context);
 
-  expect(await response.text()).toBe("visitor-ok");
-  expect(forwardVisitorRequest).toHaveBeenCalledWith(req, ["datasets"], expect.anything());
-  expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
-});
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ detail: "Sign-in required" });
+    expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
+    expect(forwardDevHeaderRequest).not.toHaveBeenCalled();
+  },
+);
 
 it("forwards through the dev bridge with the cookie-selected fixture, not a browser header (ticket 403)", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");

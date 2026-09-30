@@ -160,7 +160,7 @@ The OKF knowledge base is managed and verified using the repository's `ge-okf` t
 uv run ge-okf validate okf/ --profile okf-v0.2
 uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
 
-# Extract and export knowledge graph (JSON, JSONL, GraphML, Markdown)
+# Export the knowledge graph locally (JSON, JSONL, GraphML, Markdown); git ignores it
 uv run ge-okf graph okf/ -o okf/ --format all
 
 # Run deterministic freshness audit

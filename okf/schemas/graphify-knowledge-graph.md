@@ -18,9 +18,9 @@ generated:
   by: "process:okf-protocol-sync"
   at: "2026-09-11T20:35:00Z"
 verified:
-  by: "ge-okf/0.1.0"
-  at: "2026-09-11T20:35:00Z"
-  method: "PR346 nested-worktree normalization plus PR348 deterministic graph regeneration, package tests, freshness, impact, and strict validation"
+  by: "okf-graph-on-main"
+  at: "2026-09-30T11:58:04Z"
+  method: "Graph exports ignored (2026-09-30): the Export Formats section now says the four files land in okf/ by default and are git-ignored, generated locally and never committed; re-read against cli.py graph_cmd defaults, graph.py export paths and .gitignore. Earlier: PR346 nested-worktree normalization plus PR348 deterministic graph regeneration, package tests, freshness, impact, and strict validation"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -92,7 +92,9 @@ resolution to erase the original reference context.
 
 ## Export Formats
 
-The `ge-okf graph` command exports knowledge graphs across multiple formats:
+The `ge-okf graph` command exports knowledge graphs across multiple formats. By
+default it writes them to `okf/`, where git ignores them: generate them locally
+when needed and never commit them.
 
 1. **JSON (`graph.json`)**: Full nested representation containing nodes, edges, graph metrics, and degree centralities.
 2. **JSONL (`graph.jsonl`)**: Line-delimited stream of node and edge records suitable for high-throughput pipeline ingestion.
