@@ -58,7 +58,9 @@ class ImageResolver(Protocol):
 
     async def labels_for(self, reference: str) -> dict[str, str]: ...
 
-    async def entrypoint_for(self, reference: str) -> list[str] | None: ...
+    async def entrypoint_for(self, reference: str) -> list[str] | None:
+        """The image's OCI Entrypoint, or None when it has none."""
+        ...
 
 
 def split_reference(reference: str) -> tuple[str, str, str]:
