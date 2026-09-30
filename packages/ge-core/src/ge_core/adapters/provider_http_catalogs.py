@@ -54,8 +54,7 @@ __all__ = [
     "openai_shaped_model_ids",
 ]
 
-#: Ticket 191: `GE_API_CATALOG_REFRESH_DAYS`, default 7 -- the API layer may
-#: override this per instance; this is the value an unconfigured build uses.
+#: The shared model-list window; `GE_API_CATALOG_REFRESH_SECONDS` overrides it.
 DEFAULT_REFRESH_SECONDS = MODEL_LIST_REFRESH_SECONDS
 _FAILURE_TTL_SECONDS = 15
 _MAX_BODY = 2 * 1024 * 1024

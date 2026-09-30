@@ -51,6 +51,7 @@ __all__ = [
     "provider_for_credential",
     "schedule_platform_catalog_warm",
     "single_provider_catalog",
+    "borrowed_catalog",
     "rejected_elsewhere",
     "selected_account_catalog",
     "surface_catalogs",
@@ -119,8 +120,10 @@ def borrowed_catalog(
 ) -> bool:
     """`selected` cannot list the account API (a codex subscription) yet this list is
     another credential's; its own source answers instead, e.g. the CLI (2026-09-30)."""
-    return selected.kind not in provider.catalog_credential_kinds and (
-        catalog.credential_id not in (None, selected.credential_id)
+    return (
+        selected.kind in provider.credential_kinds
+        and selected.kind not in provider.catalog_credential_kinds
+        and catalog.credential_id not in (None, selected.credential_id)
     )
 
 

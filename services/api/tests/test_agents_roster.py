@@ -4250,13 +4250,9 @@ _CODEX_CLI_MODELS = json.loads(
 )
 
 
-async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys(
-    api_app, client: httpx.AsyncClient, users: dict[str, str]
-) -> None:
-    """2026-09-30: with an OpenAI key and a subscription both vaulted, the
-    subscription choice borrowed the key's `/v1/models` list, offering old models
-    the subscription refuses (gpt-5.4-mini). It lists what its CLI serves."""
-    from ge_api.deps import get_model_catalogs
+def _codex_api_and_cli_service():
+    """The real codex composite: an OpenAI key whose `/v1/models` carries an old
+    model the subscription refuses, and the recorded subscription CLI list."""
     from ge_core.adapters.model_catalogs import CodexCliCatalog, CodexModelsCatalog
 
     class _RecordedCli(CodexCliCatalog):
@@ -4282,6 +4278,16 @@ async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys
             **kwargs,
         )
 
+    return build_model_catalog_service(
+        _NoOpenRouterGateway(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={"codex": codex_models},
+    )
+
+
+async def _register_codex_key_and_subscription(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> tuple[str, str]:
     subscription = await _register(
         client,
         users,
@@ -4305,11 +4311,22 @@ async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys
         label="openai_api_key",
         secret="sk-proj-" + "A1b2C3d" * 7,
     )
-    service = build_model_catalog_service(
-        _NoOpenRouterGateway(),
-        secret_store=_FakeSecretStore(),
-        http_adapters={"codex": codex_models},
-    )
+    return subscription, key
+
+
+def _codex_cli_listed() -> list[str]:
+    return [m["slug"] for m in _CODEX_CLI_MODELS["models"] if m["visibility"] == "list"]
+
+
+async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """2026-09-30: beside an OpenAI key, the subscription choice borrowed the key's
+    `/v1/models`, offering old models it refuses (gpt-5.4-mini)."""
+    from ge_api.deps import get_model_catalogs
+
+    subscription, key = await _register_codex_key_and_subscription(client, users)
+    service = _codex_api_and_cli_service()
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -4319,13 +4336,9 @@ async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys
     assert response.status_code == 200, response.text
     codex = next(e for e in response.json()["items"] if e["name"] == "codex")
     by_id = {c["credential_id"]: c for c in codex["credential_choices"]}
-    listed = [
-        m["slug"] for m in _CODEX_CLI_MODELS["models"] if m["visibility"] == "list"
-    ]
     assert by_id[subscription]["model_catalog"]["choices"] == [
-        f"openai/{slug}" for slug in listed
+        f"openai/{slug}" for slug in _codex_cli_listed()
     ]
-    assert "openai/gpt-5.4-mini" not in by_id[subscription]["model_catalog"]["choices"]
     assert "openai/gpt-5.4-mini" in by_id[key]["model_catalog"]["choices"]
 
 
