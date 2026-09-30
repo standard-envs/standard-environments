@@ -56,7 +56,13 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
 def _report(final: dict, events: list) -> dict | None:
     """The result's JSON report, else the session's own last one: a review can end
     on a prose summary after emitting it. A subagent's message never counts."""
-    texts = [str(final.get("result") or "")] + [
+    try:
+        stated = json.loads(str(final.get("result") or ""))
+    except ValueError:
+        stated = None  # a prose summary: read the session's own messages
+    else:
+        return stated if isinstance(stated, dict) else None
+    texts = [
         str(block.get("text") or "")
         for event in reversed(events)
         if isinstance(event, dict)

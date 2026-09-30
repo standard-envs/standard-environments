@@ -1808,3 +1808,18 @@ def test_review_receipt_takes_the_latest_report_before_a_prose_summary(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and "did not complete" in refused
+
+
+def test_review_receipt_never_trades_a_final_json_report_for_an_earlier_one(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit: a final JSON report without `status` fell back to an earlier
+    complete one; only a prose result reads earlier messages."""
+    earlier = json.loads(_review_receipt(HEAD, BASE, prose_after="Done."))
+    earlier[-1]["result"] = json.dumps({"verdict": "Ready to merge"})
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(earlier))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "did not complete" in refused
