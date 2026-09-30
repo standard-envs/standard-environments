@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T22:56:51.136396+00:00",
+    "extracted_at": "2026-09-30T00:17:37.340053+00:00",
     "root_path": ".",
-    "node_count": 436,
-    "edge_count": 1042,
-    "density": 0.005494,
+    "node_count": 439,
+    "edge_count": 1045,
+    "density": 0.005435,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -668,13 +668,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-27T23:25:21Z",
+      "timestamp": "2026-09-29T19:45:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3962d547a48f61826de9f7dca5d667d405d94b77234fde2eab6c4b5dbd7e958c",
-        "word_count": 3125,
+        "sha256": "625b66ace121b36e44c090bf85ba244f231b90b0192919e432445a0e616e4818",
+        "word_count": 3161,
         "verified_count": 1
       }
     },
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-29T19:24:14Z",
+      "timestamp": "2026-09-29T23:55:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f91e453f6559beb317dc0dc580ad15da246387e91e1d07793f9016e61442c296",
-        "word_count": 6852,
+        "sha256": "fb3deb6e00b94326d483d1772f804ba3e50ba0eb4a7e167d3d1800d52caf078c",
+        "word_count": 6900,
         "verified_count": 1
       }
     },
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-29T22:35:00Z",
+      "timestamp": "2026-09-29T23:55:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "796326875d9f771a2b74320d499b674081cf55f6378c050ecf5f4e9853baaa97",
-        "word_count": 9090,
+        "sha256": "4751d55885b5c76570483f578ecff6235b566102df509b94a4bfa822a7df029f",
+        "word_count": 9134,
         "verified_count": 1
       }
     },
@@ -862,8 +862,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e82d87123fecf9df284c8a562750b40bac8879e422e7a55403c114027d4bcf03",
-        "word_count": 7676,
+        "sha256": "b85560dc6b73b393175655d2db17c945b2b92e95fd234bd943daa8c22a8d181a",
+        "word_count": 7643,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -1058,13 +1058,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-29T20:33:53Z",
+      "timestamp": "2026-09-30T00:20:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "48b83c3cad2d2472c8caf506632671c1380f58df77c3787e4b9fab4e6f4fb401",
-        "word_count": 2803,
+        "sha256": "afd29c2f659e08f7ef638a198346b53494823576d6bcd7c65a7cae5139c4c50f",
+        "word_count": 3069,
         "verified_count": 1
       }
     },
@@ -1912,13 +1912,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-29T19:40:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3f8bf51c255b103ee0e58f06bc08e6f30df2e60c567936be2a8e4cb4977b2e9b",
-        "word_count": 2138,
+        "sha256": "9c3b32131303b9f1d2d13d5c2c7c97aaa878b45750397181ab19ab3e38143620",
+        "word_count": 2419,
         "verified_count": 1
       }
     },
@@ -5198,6 +5198,63 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/runner_contract.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "label": "Local Runner",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "label": "Client",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "label": "Compose Networks",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/compose_networks.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -14194,7 +14251,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 161,
+        "line_number": 164,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -14209,7 +14266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 161,
+        "line_number": 164,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -14223,7 +14280,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 384,
+        "line_number": 387,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -15201,7 +15258,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 550,
+        "line_number": 553,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -15216,7 +15273,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 551,
+        "line_number": 554,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -15231,7 +15288,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 552,
+        "line_number": 555,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15245,7 +15302,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 552,
+        "line_number": 555,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15259,7 +15316,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 575,
+        "line_number": 578,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15273,7 +15330,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 674,
+        "line_number": 677,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15287,7 +15344,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 875,
+        "line_number": 878,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -15409,6 +15466,42 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "packages/ge-core/src/ge_core/runner_contract.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/local_runner.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/gcp_batch/client.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/compose_networks.py"
       }
     },
     {
@@ -15625,7 +15718,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 520,
+        "line_number": 526,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -15639,7 +15732,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 521,
+        "line_number": 527,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -15653,7 +15746,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 522,
+        "line_number": 528,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -15667,7 +15760,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 523,
+        "line_number": 529,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -15681,7 +15774,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 524,
+        "line_number": 530,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -15695,7 +15788,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 525,
+        "line_number": 531,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -15709,7 +15802,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 526,
+        "line_number": 532,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -15723,7 +15816,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 527,
+        "line_number": 533,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -15737,7 +15830,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 528,
+        "line_number": 534,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -15751,7 +15844,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 529,
+        "line_number": 535,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -15765,7 +15858,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 530,
+        "line_number": 536,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
@@ -15779,7 +15872,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 534,
+        "line_number": 540,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -17218,7 +17311,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 199,
+        "line_number": 215,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -17232,7 +17325,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 375,
+        "line_number": 391,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }
