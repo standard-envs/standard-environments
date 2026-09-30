@@ -2210,6 +2210,9 @@ def test_agents_openapi_contract_is_a_page() -> None:
         "limit",
         "offset",
         "compact_models",
+        # The picker's lazy reads: verdicts first, one agent's models on pick.
+        "agent",
+        "defer_models",
     }
 
 

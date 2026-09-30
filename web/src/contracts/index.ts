@@ -518,6 +518,9 @@ export interface AgentCredentialChoice {
 export interface AgentRosterEntry {
   readonly name: string;
   readonly state: "available" | "unavailable";
+  /** A picker list row: `state` and `reason` are final, but every model list is
+   *  empty until `fetchAgentModels` reads this agent in full. */
+  readonly modelsDeferred?: boolean;
   readonly credentialProvider?: CredentialProvider;
   readonly credentialKinds: readonly CredentialKind[];
   readonly satisfyingCredentialId?: string;

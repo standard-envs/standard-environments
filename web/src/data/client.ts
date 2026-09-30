@@ -447,6 +447,7 @@ const agentRosterPageWireSchema = z.object({
   shared_models: z
     .record(z.string(), z.array(agentCatalogModelWireSchema))
     .default(() => ({})),
+  models_deferred: z.boolean().default(false),
 });
 
 // Not strict: a tab on an older bundle must survive a key a newer API adds (442).
@@ -991,12 +992,16 @@ function modelCatalogFromWire(
   };
 }
 
+/** The picker's list reads with `deferModels` (verdicts only); `agent` reads
+ *  that one agent in full, model lists included. */
 export async function fetchAgentRoster(
   signal?: AbortSignal,
+  { deferModels = false, agent }: { deferModels?: boolean; agent?: string } = {},
 ): Promise<Page<AgentRosterEntry>> {
-  const response = await fetch(
-    `${API_BASE_URL}/agents?limit=500&compact_models=true`,
-    {
+  const query = new URLSearchParams({ compact_models: "true" });
+  if (deferModels) query.set("defer_models", "true");
+  if (agent) query.set("agent", agent);
+  const response = await fetch(`${API_BASE_URL}/agents?limit=500&${query}`, {
     method: "GET",
     signal,
   });
@@ -1014,7 +1019,7 @@ export async function fetchAgentRoster(
   while (wire.items.length < wire.total) {
     const offset = wire.items.length;
     const nextResponse = await fetch(
-      `${API_BASE_URL}/agents?offset=${offset}&limit=${wire.limit}&compact_models=true`,
+      `${API_BASE_URL}/agents?offset=${offset}&limit=${wire.limit}&${query}`,
       { method: "GET", signal },
     );
     const nextPayload: unknown = await nextResponse.json().catch(() => null);
@@ -1043,6 +1048,7 @@ export async function fetchAgentRoster(
     items: wire.items.map((agent) => ({
       name: agent.name,
       state: agent.state,
+      ...(wire.models_deferred ? { modelsDeferred: true } : {}),
       ...(agent.credential_provider
         ? { credentialProvider: agent.credential_provider }
         : {}),
@@ -1177,6 +1183,19 @@ const openRouterModelSearchWireSchema = z.object({
   fresh_until: z.string().datetime({ offset: true }).nullable().optional(),
   stale_until: z.string().datetime({ offset: true }).nullable().optional(),
 });
+
+/** One picked agent's full row: its model catalogs, credential choices and routes. */
+export async function fetchAgentModels(
+  name: string,
+  signal?: AbortSignal,
+): Promise<AgentRosterEntry> {
+  const page = await fetchAgentRoster(signal, { agent: name });
+  const [agent] = page.items;
+  if (page.items.length !== 1 || agent?.name !== name) {
+    throw new Error(`Agent roster returned no row for ${name}.`);
+  }
+  return agent;
+}
 
 export interface OpenRouterModelSearchResult {
   readonly items: readonly AgentCatalogModel[];
