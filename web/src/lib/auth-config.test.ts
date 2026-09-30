@@ -5,7 +5,15 @@ import { authConfiguration, safeReturnPath, signInHref, workosEnabled } from "./
 afterEach(() => vi.unstubAllEnvs());
 
 it.each(["//attacker.test", "/\\attacker.test", "https://attacker.test", "/auth/sign-in", "/\nattacker"])("rejects unsafe return path %s", (path) => {
-  expect(safeReturnPath(path)).toBe("/tasks");
+  expect(safeReturnPath(path)).toBe("/benchmarks");
+});
+
+it.each([null, ""])("defaults a missing return path %s to benchmarks", (path) => {
+  expect(safeReturnPath(path)).toBe("/benchmarks");
+});
+
+it.each(["/benchmarks?domain=finance", "/runs?group=7"])("retains a local return path %s", (path) => {
+  expect(safeReturnPath(path)).toBe(path);
 });
 
 it("retains a local task return path", () => {

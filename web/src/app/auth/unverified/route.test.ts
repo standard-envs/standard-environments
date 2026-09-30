@@ -31,7 +31,7 @@ it("does not sign out an account GE still verifies", async () => {
   const response = await GET();
   expect(signOut).not.toHaveBeenCalled();
   expect(response.status).toBe(307);
-  expect(response.headers.get("location")).toBe("https://ge.test/tasks");
+  expect(response.headers.get("location")).toBe("https://ge.test/benchmarks");
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 

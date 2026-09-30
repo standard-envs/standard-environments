@@ -28,10 +28,16 @@ it("starts sign-in through the configured callback and preserves a local return 
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
+it("starts sign-in without a return path at benchmarks", async () => {
+  vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
+  await signIn(new NextRequest("https://ge.test/auth/start"));
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/benchmarks" });
+});
+
 it("sanitizes an external return path at the sign-in route boundary", async () => {
   vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
   await signIn(new NextRequest("https://ge.test/auth/start?returnTo=https%3A%2F%2Fattacker.invalid%2Fstolen"));
-  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks" });
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/benchmarks" });
 });
 
 it.each(["//evil.invalid/x", "/auth/callback?code=forged", "/tasks%0d%0aSet-Cookie:x=1", "/tasks\nx"])("falls back to the default return path for a hostile returnTo: %s", async (hostile) => {
@@ -39,7 +45,7 @@ it.each(["//evil.invalid/x", "/auth/callback?code=forged", "/tasks%0d%0aSet-Cook
   const url = new URL("https://ge.test/auth/start");
   url.searchParams.set("returnTo", decodeURIComponent(hostile));
   await signIn(new NextRequest(url));
-  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks" });
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/benchmarks" });
 });
 
 it("returns a non-cacheable generic error when callback verification rejects sensitive input", async () => {
@@ -51,7 +57,7 @@ it("returns a non-cacheable generic error when callback verification rejects sen
   expect(response.status).toBe(400);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.text()).toBe("Sign-in failed. Return to /auth/sign-in to try again.");
-  expect(handleAuth).toHaveBeenCalledWith(expect.objectContaining({ baseURL: "https://ge.test", returnPathname: "/tasks" }));
+  expect(handleAuth).toHaveBeenCalledWith(expect.objectContaining({ baseURL: "https://ge.test", returnPathname: "/benchmarks" }));
 });
 
 it("does not expose authentication routes in development identity mode", async () => {

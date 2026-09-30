@@ -9,6 +9,7 @@ import { CommandPalette, openCommandPalette } from "@/components/command-palette
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { ROLES } from "@/contracts";
+import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
@@ -23,7 +24,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">
       <header className="relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)] backdrop-blur-xl sm:gap-4 sm:px-4">
-        <Link href="/tasks" className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
+        <Link href={DEFAULT_APP_PATH} className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
           <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">
             <Boxes size={16} strokeWidth={2.2} />
           </span>

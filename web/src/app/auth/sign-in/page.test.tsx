@@ -22,12 +22,12 @@ it("says access is by invitation and continues to the WorkOS handoff with the re
 
 it("offers no way in without an account", async () => {
   render(await SignIn({ searchParams: Promise.resolve({}) }));
-  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/auth/start?returnTo=%2Ftasks"]);
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/auth/start?returnTo=%2Fbenchmarks"]);
 });
 
 it("drops a hostile return path before it reaches the handoff link", async () => {
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "//evil.invalid/x" }) }));
-  expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/auth/start?returnTo=%2Ftasks");
+  expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/auth/start?returnTo=%2Fbenchmarks");
 });
 
 it("is not a login step in development identity mode", async () => {
