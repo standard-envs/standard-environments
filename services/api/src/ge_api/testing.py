@@ -29,7 +29,7 @@ import re
 import shutil
 import time
 from argparse import Namespace
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -131,29 +131,27 @@ def ensure_database(url: str) -> None:
             ).scalar()
             if exists:
                 return
-            # The name is derived from our own configuration, never from test
-            # input, and identifiers cannot be bound as parameters.
-            #
-            # Retried: under xdist every worker creates its own database at
-            # the same moment, and CREATE DATABASE fails outright while a
-            # sibling's copy holds template1 ("source database is being
-            # accessed by other users"). A duplicate-database error means a
-            # sibling won the race for OUR name, which is success.
-            for attempt in range(10):
-                try:
-                    connection.execute(
-                        sa.text(f'CREATE DATABASE "{target.database}"')  # noqa: S608
-                    )
-                    return
-                except (sa.exc.OperationalError, sa.exc.ProgrammingError) as exc:
-                    sqlstate = getattr(exc.orig, "sqlstate", None)
-                    if sqlstate == pg_errors.DuplicateDatabase.sqlstate:
-                        return
-                    if sqlstate != pg_errors.ObjectInUse.sqlstate or attempt == 9:
-                        raise
-                    time.sleep(0.2 * (attempt + 1))
+            _create_database(connection, target.database)
     finally:
         engine.dispose()
+
+
+def _create_database(
+    connection: Any, name: str, *, sleep: Callable[[float], None] | None = None
+) -> None:
+    """CREATE DATABASE, retried while a sibling xdist worker's copy holds template1
+    (ObjectInUse); a duplicate means a sibling won the race for this name."""
+    for attempt in range(10):
+        try:
+            connection.execute(sa.text(f'CREATE DATABASE "{name}"'))  # noqa: S608
+            return
+        except (sa.exc.OperationalError, sa.exc.ProgrammingError) as exc:
+            sqlstate = getattr(exc.orig, "sqlstate", None)
+            if sqlstate == pg_errors.DuplicateDatabase.sqlstate:
+                return
+            if sqlstate != pg_errors.ObjectInUse.sqlstate or attempt == 9:
+                raise
+            (sleep or time.sleep)(0.2 * (attempt + 1))
 
 
 def recreate_worker_database(url: str, worker: str) -> None:
@@ -273,9 +271,7 @@ def migrated_template(base_url: str) -> str:
                 _drop(connection, stale)
             if name not in owned:
                 build = f"{stem}_tpb_{uuid4().hex[:12]}"
-                connection.execute(
-                    sa.text(f'CREATE DATABASE "{build}"')  # noqa: S608
-                )
+                _create_database(connection, build)
                 try:
                     _upgrade_to_head(base.set(database=build))
                     _terminate(connection, build)

@@ -2093,34 +2093,43 @@ async def test_run_group_cancel_serializes_with_worker_adoption(
     worker_task = asyncio.create_task(adopt_child())
     await worker_locked.wait()
     api_app.dependency_overrides[get_session] = cancellation_session
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
-    ) as cancelling_client:
-        cancel_task = asyncio.create_task(
-            cancelling_client.post(
-                f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    cancel_task: asyncio.Task | None = None
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as cancelling_client:
+            cancel_task = asyncio.create_task(
+                cancelling_client.post(
+                    f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+                )
             )
-        )
-        cancel_pid = await awaitable_pid
+            cancel_pid = await awaitable_pid
 
-        async def cancellation_is_waiting_on_worker() -> None:
-            async with factory() as observer:
-                while True:
-                    wait_event_type = await observer.scalar(
-                        sa.text(
-                            "SELECT wait_event_type FROM pg_stat_activity "
-                            "WHERE pid = :pid"
-                        ),
-                        {"pid": cancel_pid},
-                    )
-                    if wait_event_type == "Lock":
-                        return
-                    await asyncio.sleep(0)
+            async def cancellation_is_waiting_on_worker() -> None:
+                async with factory() as observer:
+                    while True:
+                        wait_event_type = await observer.scalar(
+                            sa.text(
+                                "SELECT wait_event_type FROM pg_stat_activity "
+                                "WHERE pid = :pid"
+                            ),
+                            {"pid": cancel_pid},
+                        )
+                        if wait_event_type == "Lock":
+                            return
+                        await asyncio.sleep(0)
 
-        await asyncio.wait_for(cancellation_is_waiting_on_worker(), timeout=3)
+            await asyncio.wait_for(cancellation_is_waiting_on_worker(), timeout=3)
+            release_worker.set()
+            response, _ = await asyncio.gather(cancel_task, worker_task)
+    finally:
+        # A timed-out wait must still free the worker's row lock and the override.
         release_worker.set()
-        response, _ = await asyncio.gather(cancel_task, worker_task)
-    api_app.dependency_overrides[get_session] = previous
+        pending = [
+            t for t in (cancel_task, worker_task) if t is not None and not t.done()
+        ]
+        await asyncio.gather(*pending, return_exceptions=True)
+        api_app.dependency_overrides[get_session] = previous
 
     assert response.status_code == 202, response.text
     async with factory() as verify:

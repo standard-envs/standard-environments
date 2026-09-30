@@ -321,3 +321,30 @@ def test_long_base_names_sharing_a_prefix_never_share_a_template() -> None:
 
     assert len(stems) == 2
     assert all(len(stem) + len("_tpl_") + 12 <= 63 for stem in stems)
+
+
+def test_a_scratch_create_retries_while_a_sibling_copies_template1() -> None:
+    """CodeRabbit: xdist workers build their templates at once, and CREATE DATABASE
+    fails with ObjectInUse while a sibling copies template1; it retried only in
+    `ensure_database`."""
+    from types import SimpleNamespace
+
+    import sqlalchemy as sa
+    from psycopg import errors as pg_errors
+
+    from ge_api import testing
+
+    busy = sa.exc.OperationalError(
+        "CREATE DATABASE", {}, SimpleNamespace(sqlstate=pg_errors.ObjectInUse.sqlstate)
+    )
+    calls: list[str] = []
+
+    class Connection:
+        def execute(self, statement):
+            calls.append(str(statement))
+            if len(calls) < 3:
+                raise busy
+
+    testing._create_database(Connection(), "ge_test_x_tpb_1", sleep=lambda _: None)
+
+    assert calls == ['CREATE DATABASE "ge_test_x_tpb_1"'] * 3
