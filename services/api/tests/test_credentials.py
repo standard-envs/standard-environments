@@ -2616,6 +2616,26 @@ async def test_the_sweep_deletes_material_no_row_references(
     assert await secret_store.get(kept.secret_ref) == FAKE_ANTHROPIC_OAUTH
 
 
+async def test_a_negative_sweep_limit_is_refused_not_read_as_all_but_n(
+    session: AsyncSession, secret_store
+) -> None:
+    """Review: `[:limit]` with -5 swept every orphan but the last five."""
+    from ge_api.cli import build_parser
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    orphans = [await secret_store.put(f"orphan-{n}") for n in range(3)]
+
+    with pytest.raises(ValueError, match="zero or more"):
+        await collect_orphaned_secrets(session, secret_store, limit=-1)
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["credentials", "gc", "--limit", "-1"])
+    assert [await secret_store.get(ref) for ref in orphans] == [
+        "orphan-0",
+        "orphan-1",
+        "orphan-2",
+    ]
+
+
 async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:

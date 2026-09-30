@@ -72,6 +72,9 @@ async def refuse_revoked_credentials(
         raise JobLogRedactionUnavailable("injected credential is no longer available")
 
 
+# Review (2026-09-30): no production path writes contexts since runs keep no key copy,
+# but pre-2026-09-29 rows still exist; tests seed legacy captures through this
+# writer so their fixtures keep the exact shape production wrote.
 async def record_job_log_redaction_context(
     session: AsyncSession,
     secret_store: SecretStore,
@@ -182,21 +185,6 @@ async def load_job_log_redaction_materials(
             ) from None
         materials.update(values)
     return sorted(materials)
-
-
-async def load_job_log_redaction_credential_ids(
-    session: AsyncSession, job_id: UUID
-) -> set[UUID]:
-    """Carry source identities with inherited material under the registry lock."""
-    ids = await session.scalars(
-        sa.select(JobLogRedactionCredential.credential_id)
-        .join(JobLogRedactionContext)
-        .where(
-            JobLogRedactionContext.job_id == job_id,
-            JobLogRedactionCredential.credential_id.is_not(None),
-        )
-    )
-    return {credential_id for credential_id in ids if credential_id is not None}
 
 
 def _revoked_context() -> Exists:

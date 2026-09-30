@@ -316,6 +316,16 @@ def _positive_decimal(value: str) -> Decimal:
     return parsed
 
 
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ge-ingest",
@@ -1173,7 +1183,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cred_gc.add_argument(
         "--limit",
-        type=int,
+        type=_non_negative_int,
         default=None,
         help="Delete at most this many per run; the registry lock blocks launches.",
     )

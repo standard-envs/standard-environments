@@ -115,8 +115,7 @@ async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
     captured = await load_job_log_redaction_materials(session, store, job.job_id)
-    # `getattr`: tests pass a `SimpleNamespace`; a job without the column is legacy.
-    by_pattern = getattr(job, "log_redaction_by_pattern", False)
+    by_pattern = job.log_redaction_by_pattern
     if captured is not None and not by_pattern:
         return scrubber_for_materials(captured)
     ids = {
@@ -126,7 +125,9 @@ async def credential_scrubber(
     if job.gateway_route is not None:
         if job.gateway_route.job_id != job.job_id:
             raise ValueError("gateway route does not belong to this job")
-        materials.extend(await _vault_material(store, job.gateway_route, by_pattern))
+        materials.extend(
+            await _vault_material(store, job.gateway_route.secret_ref, by_pattern)
+        )
     if not job.submitted_by:
         if ids:
             raise ValueError("bound credentials have no owner")
@@ -138,7 +139,12 @@ async def credential_scrubber(
         # A run keeping no copy is scrubbed by patterns plus the current blob.
         if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION and not by_pattern:
             raise LogPreviewWithheld()
-        materials.extend(await _vault_material(store, credential, by_pattern))
+        # Revoking deletes the blob, so a key with no known shape could not be masked.
+        if by_pattern and credential.revoked_at is not None:
+            raise LogPreviewWithheld()
+        materials.extend(
+            await _vault_material(store, credential.secret_ref, by_pattern)
+        )
     materials.extend(
         await live_secrets(
             session, store, user_id=job.submitted_by, include_revoked=True
@@ -148,12 +154,12 @@ async def credential_scrubber(
 
 
 async def _vault_material(
-    store: SecretStore, holder: Any, best_effort: bool
+    store: SecretStore, secret_ref: str, best_effort: bool
 ) -> list[str]:
-    """The material behind `holder.secret_ref`; a missing one refuses the read
-    unless the run is scrubbed by pattern, where it is simply not masked by value."""
+    """The material behind `secret_ref`; a missing one refuses the read unless
+    the run is scrubbed by pattern, where it is simply not masked by value."""
     try:
-        return [await store.get(holder.secret_ref)]
+        return [await store.get(secret_ref)]
     except SecretNotFound:
         if best_effort:
             return []

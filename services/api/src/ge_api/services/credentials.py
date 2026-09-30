@@ -1525,6 +1525,8 @@ async def collect_orphaned_secrets(
 ) -> list[str]:
     """Sweep at most `limit` refs no row or `keep` names, matched by hex across
     backends so a migrated store's rollback copy survives; dry-run only reports."""
+    if limit is not None and limit < 0:
+        raise ValueError("limit must be zero or more")
     await lock_secret_registry(session)
     referenced = {
         _secret_hex(ref) for ref in (await _referenced_secret_refs(session)) | set(keep)

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-30T11:54:44.240873+00:00",
+    "extracted_at": "2026-09-30T12:11:13.749067+00:00",
     "root_path": ".",
     "node_count": 439,
     "edge_count": 1045,
@@ -748,13 +748,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-25T17:39:45Z",
+      "timestamp": "2026-09-30T12:11:11Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1dc9e92d898c76c3d6398e7a50a0f48e8eb6159afe99a35bac0d0ce4eee65eb6",
-        "word_count": 1045,
+        "sha256": "262b8da9720da035da7e7ed98cd1b08187dc951e3cf70da659b07baa1ac58040",
+        "word_count": 1053,
         "verified_count": 1
       }
     },
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-29T23:55:00Z",
+      "timestamp": "2026-09-30T12:11:11Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c4e893de746bd46a1cc8d13b7138d0c93d57a8e298b2c216a010a6ee776268e1",
-        "word_count": 9228,
+        "sha256": "bc36bcb7c8c9027553f04a36b5f05723314d1f49ed30c095a8160fb4bd8bf4d0",
+        "word_count": 9278,
         "verified_count": 1
       }
     },
@@ -15344,7 +15344,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 886,
+        "line_number": 890,
         "raw_target": "harness-release-catalog.md"
       }
     },

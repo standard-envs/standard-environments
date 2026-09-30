@@ -71,6 +71,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         submitted_by="owner",
         gateway_route=None,
         status="failed",
+        log_redaction_by_pattern=False,
         credential_for=lambda role: None,
         environment="docker",
         output_dir=str(root / "jobs" / str(job_id)),
@@ -340,6 +341,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
     )
     job = SimpleNamespace(
         job_id=job_id,
+        log_redaction_by_pattern=False,
         submitted_by="owner",
         gateway_route=None,
         status="failed",
@@ -517,6 +519,7 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
     )
     job = SimpleNamespace(
         job_id=job_id,
+        log_redaction_by_pattern=False,
         submitted_by="owner",
         gateway_route=None,
         status="failed",
@@ -557,9 +560,8 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
 async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     tmp_path, monkeypatch
 ):
-    """A run launched after 2026-09-29 keeps no key copy (the worker sets
-    `log_redaction_by_pattern` instead); its log is served scrubbed by the vault's
-    current material and patterns, never withheld for the missing copy."""
+    """A run launched after 2026-09-29 keeps no key copy; its log is scrubbed by
+    the vault's current material and patterns, never withheld for the missing copy."""
     import json
 
     from ge_api.db.tables import JobSubmission
@@ -572,7 +574,10 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     blob = json.dumps({"tokens": {"access_token": current_token}})
     (tmp_path / "harbor.log").write_text(f"agent diagnostic x{current_token}\n")
     credential = SimpleNamespace(
-        user_id="owner", kind=CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="oauth-B"
+        user_id="owner",
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret_ref="oauth-B",
+        revoked_at=None,
     )
     job = SimpleNamespace(
         job_id=job_id,
@@ -620,6 +625,37 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     assert response.json()[0]["status"] == "available"
     assert "agent diagnostic" in response.json()[0]["content"]
     assert current_token not in response.text
+
+
+@pytest.mark.anyio
+async def test_a_pattern_scrubbed_run_withholds_its_log_once_its_key_is_revoked():
+    """Review: revoking deletes the blob, so an unshaped key the agent echoed would be
+    served with nothing to mask it by value; the read is withheld instead."""
+    from ge_api.services import job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id, credential_id = uuid4(), uuid4()
+    credential = SimpleNamespace(
+        user_id="owner",
+        kind=CredentialKind.API_KEY,
+        secret_ref="revoked-ref",
+        revoked_at=datetime(2026, 9, 30, tzinfo=UTC),
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: credential_id,
+    )
+    session = SimpleNamespace(get=AsyncMock(return_value=credential))
+
+    async def vault(ref):
+        raise SecretNotFound(ref)
+
+    store = SimpleNamespace(get=AsyncMock(side_effect=vault))
+    with pytest.raises(job_logs.LogPreviewWithheld):
+        await job_logs.credential_scrubber(session, store, job)
 
 
 @pytest.mark.anyio
@@ -851,6 +887,7 @@ async def test_log_route_serves_a_shipped_docker_job_once_the_folder_is_gone(
     shutil.rmtree(job_dir)
     job = SimpleNamespace(
         job_id=job_id,
+        log_redaction_by_pattern=False,
         submitted_by="owner",
         gateway_route=None,
         status=RunStatus.SUCCEEDED,
@@ -1013,6 +1050,7 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     job_id = uuid4()
     job = SimpleNamespace(
         job_id=job_id,
+        log_redaction_by_pattern=False,
         submitted_by="owner",
         environment="gcpbatch",
         status="running",
@@ -1104,7 +1142,7 @@ async def test_captured_context_scrubs_original_tokens_without_current_credentia
         get=AsyncMock(side_effect=AssertionError("must not read deleted gateway key"))
     )
     scrubber, _ = await job_logs.credential_scrubber(
-        session, store, SimpleNamespace(job_id=uuid4())
+        session, store, SimpleNamespace(job_id=uuid4(), log_redaction_by_pattern=False)
     )
     assert token not in scrubber("Docker failed with x" + token)
     assert "Docker failed" in scrubber("Docker failed with x" + token)
