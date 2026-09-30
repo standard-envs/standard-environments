@@ -94,6 +94,8 @@ class WorkerSettings(BaseSettings):
     reconcile_interval_seconds: int = 300
     #: How often the vault orphan sweep runs (`collect_orphaned_secrets`); 0 disables.
     secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
+    #: How often the harness CLI release catalog re-syncs from npm; 0 disables.
+    harness_release_sync_interval_seconds: int = Field(default=3600, ge=0)
     #: Rotate a stored subscription token this long before it expires (166).
     credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)
     #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
