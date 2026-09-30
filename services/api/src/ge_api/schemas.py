@@ -1528,6 +1528,9 @@ class DatasetTaskRead(BaseModel):
     task: TaskRead
 
 
+TaxonomyKey = Annotated[str, StringConstraints(max_length=128)]
+
+
 class CustomBenchmarkWrite(BaseModel):
     """A custom benchmark's identity; taxonomy keys come from the registry."""
 
@@ -1535,10 +1538,11 @@ class CustomBenchmarkWrite(BaseModel):
 
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
-    #: Ordered keys, first is primary; checked against the registry's caps.
-    domain_keys: list[str] = Field(min_length=1)
-    capability_keys: list[str] = Field(min_length=1)
-    environment_keys: list[str] = Field(default_factory=list)
+    #: Ordered keys, first is primary; checked against the registry's caps. The
+    #: schema bounds sit above any registry cap, so only oversized input stops here.
+    domain_keys: list[TaxonomyKey] = Field(min_length=1, max_length=32)
+    capability_keys: list[TaxonomyKey] = Field(min_length=1, max_length=32)
+    environment_keys: list[TaxonomyKey] = Field(default_factory=list, max_length=32)
     #: Twenty tags of at most 128 characters each.
     tags: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
         default_factory=list, max_length=20

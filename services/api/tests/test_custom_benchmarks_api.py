@@ -381,3 +381,27 @@ async def test_a_reorder_names_at_most_100_000_tasks(client, users) -> None:
         headers=as_user(OWNER),
     )
     assert refused.status_code == 422, refused.text[:300]
+
+
+async def test_taxonomy_keys_are_bounded_before_the_registry_reads_them(
+    client, users
+) -> None:
+    """Code review, PR 575: unbounded key lists were parsed whole and an unknown
+    key was echoed back; the schema now stops them first, echoing nothing."""
+    long_key = "k" * 129
+    refused = await client.post(
+        "/custom-benchmarks",
+        json={**BODY, "name": "long key", "domain_keys": [long_key]},
+        headers=as_user(OWNER),
+    )
+    assert refused.status_code == 422, refused.text
+    assert "at most 128 characters" in refused.text
+    assert long_key not in refused.text
+
+    many = await client.post(
+        "/custom-benchmarks",
+        json={**BODY, "name": "many keys", "capability_keys": ["x"] * 33},
+        headers=as_user(OWNER),
+    )
+    assert many.status_code == 422, many.text
+    assert "at most 32 items" in many.text

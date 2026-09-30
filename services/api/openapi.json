@@ -3203,8 +3203,10 @@
         "properties": {
           "capability_keys": {
             "items": {
+              "maxLength": 128,
               "type": "string"
             },
+            "maxItems": 32,
             "minItems": 1,
             "title": "Capability Keys",
             "type": "array"
@@ -3217,16 +3219,20 @@
           },
           "domain_keys": {
             "items": {
+              "maxLength": 128,
               "type": "string"
             },
+            "maxItems": 32,
             "minItems": 1,
             "title": "Domain Keys",
             "type": "array"
           },
           "environment_keys": {
             "items": {
+              "maxLength": 128,
               "type": "string"
             },
+            "maxItems": 32,
             "title": "Environment Keys",
             "type": "array"
           },

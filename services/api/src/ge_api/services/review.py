@@ -105,6 +105,10 @@ class ReviewForbidden(PermissionError):
     """The caller may not act on this submission."""
 
 
+class RevisionAlreadyMinted(RuntimeError):
+    """A revision the owner already saved as a version; review cannot mint it again."""
+
+
 class AuthoredRunRequired(RuntimeError):
     """The contributor has not completed an ordinary run of this exact version."""
 
@@ -293,6 +297,14 @@ async def _open_draft_submission(
     )
     if revision is None or revision.revision_id != expected_revision_id:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    if await session.scalar(
+        sa.select(Task.task_id).where(
+            Task.source_draft_revision_id == revision.revision_id
+        )
+    ):
+        raise RevisionAlreadyMinted(
+            "this revision is already saved as a version; edit the draft to submit it"
+        )
     gate = await session.scalar(
         sa.select(DraftRevisionGateResult)
         .where(DraftRevisionGateResult.revision_id == revision.revision_id)

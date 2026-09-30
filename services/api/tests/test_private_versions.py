@@ -356,3 +356,25 @@ async def test_a_revision_under_review_is_sealed_from_a_private_save(
     sealed = await _save(client, draft)
     assert sealed.status_code == 409, sealed.text
     assert "sealed" in sealed.json()["detail"]
+
+
+async def test_a_saved_revision_cannot_then_be_submitted_for_review(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: after a private save the draft still points at the
+    minted revision, whose review could then never be approved."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Saved, then submitted.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+
+    submitted = await client.post(
+        "/review/submissions",
+        json={
+            "draft_id": draft["draft_id"],
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert submitted.status_code == 409, submitted.text
+    assert "already saved as a version" in submitted.text
