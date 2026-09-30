@@ -333,6 +333,9 @@ def _fork_stem(parent_name: str) -> str:
     return _UNSAFE_RUN.sub("-", parent_name).strip("._-") or "task"
 
 
+# Reviewed (2026-09-30): naming is one query per parent however many names are held;
+# the principal chose no per-owner fork quota, as a whole 12k-task benchmark may be
+# forked, and a request already carries at most 50 ids.
 async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> str:
     """`<stem>-fork`, then `-fork-2` and up, past every identity already held.
     One query reads which candidates are taken, however many are."""

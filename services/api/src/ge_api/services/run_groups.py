@@ -478,6 +478,9 @@ async def _select_custom_tasks(
         raise RunGroupNotFound(str(exc)) from exc
     except CustomBenchmarkConflict as exc:
         raise RunGroupRefused(str(exc)) from exc
+    # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
+    # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
+    # and the principal chose no size cap on a custom benchmark.
     members = tuple(
         SelectedTask(membership.ordinal, task)
         for membership, task in await session.execute(
