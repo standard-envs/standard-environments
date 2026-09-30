@@ -100,9 +100,7 @@ def image_references(
     include_pinned: bool = False,
 ) -> tuple[str, ...]:
     """Collect runtime image references from already-read task files.
-
-    `dockerfiles` maps a role directory (`tests`, `environment`) to its Dockerfile.
-    """
+    `dockerfiles` maps a role directory (`tests`, `environment`) to its Dockerfile."""
     references: list[str] = []
     verifier = raw.get("verifier")
     verifier_environment = (
