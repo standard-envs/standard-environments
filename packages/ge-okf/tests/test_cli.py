@@ -114,6 +114,23 @@ def test_cli_graph_export_all(sample_populated_kb: Path, tmp_path: Path):
     assert (out_dir / "GRAPH_REPORT.md").exists()
 
 
+def test_cli_graph_refuses_a_symlinked_output_dir(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    real_dir = tmp_path / "graph_real"
+    real_dir.mkdir()
+    out_dir = tmp_path / "graph_out"
+    out_dir.symlink_to(real_dir)
+
+    result = runner.invoke(
+        app,
+        ["graph", str(sample_populated_kb), "--output-dir", str(out_dir)],
+    )
+
+    assert result.exit_code == 1
+    assert not any(real_dir.iterdir())
+
+
 def test_cli_graph_json_stdout(sample_populated_kb: Path, tmp_path: Path):
     out_dir = tmp_path / "graph_out_json"
     result = runner.invoke(

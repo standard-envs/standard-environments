@@ -10,7 +10,7 @@ import re
 import stat
 import tomllib
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -121,6 +121,13 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
         ),
     ),
 }
+
+
+# A dataset whose every cited real-agent task allows an agent at least this long
+# (task.toml [agent] timeout_sec) is long-horizon: one real-agent run admits it.
+_LONG_HORIZON_AGENT_TIMEOUT_SEC = 8 * 60 * 60.0
+_REAL_AGENT_RUNS = range(3, 11)
+_LONG_HORIZON_REAL_AGENT_RUNS = range(1, 11)
 
 
 _APPROVED_BLOCKER_CODES = frozenset(
@@ -532,6 +539,8 @@ class AdmissionReport:
     # Runtime-only authorization result. It is derived from the same receipt
     # bytes as this report and deliberately omitted from persisted report bytes.
     approved_oracle_calibration: bool = False
+    #: Real-agent runs a long-horizon dataset was validated with; None otherwise.
+    long_horizon_real_runs: int | None = None
 
 
 @dataclass(slots=True)
@@ -544,6 +553,9 @@ class _ValidationContext:
     source_members: dict[tuple[PurePosixPath, str], _SourceMember | None]
     conversion_rows: list[_ConversionIndexRow]
     task_identities: set[str]
+    long_horizon_real_runs: int | None = None
+    #: `[agent] timeout_sec` per task, from the task.toml bytes output validation read.
+    agent_timeouts: dict[str, float | int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -564,6 +576,7 @@ def build_admission_report(
     source_manifest_digest: str | None = None,
     license_evidence: tuple[tuple[str, str], ...] = (),
     approved_oracle_calibration: bool = False,
+    long_horizon_real_runs: int | None = None,
 ) -> AdmissionReport:
     if (decision == "pass" and findings) or (decision == "blocked" and not findings):
         raise ValueError("report decision and findings must agree")
@@ -611,6 +624,14 @@ def build_admission_report(
         document["license_evidence"] = [
             {"path": path, "digest": digest} for path, digest in license_evidence
         ]
+    if long_horizon_real_runs is not None:
+        if (
+            decision != "pass"
+            or type(long_horizon_real_runs) is not int
+            or long_horizon_real_runs not in _LONG_HORIZON_REAL_AGENT_RUNS
+        ):
+            raise ValueError("long-horizon run count belongs to a passing report")
+        document["long_horizon_real_runs"] = long_horizon_real_runs
     report_bytes = _canonical_report_bytes(document)
     return AdmissionReport(
         decision=decision,
@@ -623,6 +644,7 @@ def build_admission_report(
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
         approved_oracle_calibration=approved_oracle_calibration,
+        long_horizon_real_runs=long_horizon_real_runs,
     )
 
 
@@ -707,6 +729,11 @@ def admission_report_from_document(document: object) -> AdmissionReport:
             (_report_str(item["path"]), _report_str(item["digest"]))
             for item in document.get("license_evidence", [])
         )
+        long_horizon_real_runs = document.get("long_horizon_real_runs")
+        if long_horizon_real_runs is not None and (
+            type(long_horizon_real_runs) is not int
+        ):
+            raise AdmissionReportCorrupt("long_horizon_real_runs is not an integer")
     except (KeyError, TypeError) as exc:
         raise AdmissionReportCorrupt(
             f"admission report shape is invalid: {exc}"
@@ -723,6 +750,7 @@ def admission_report_from_document(document: object) -> AdmissionReport:
             task_trees=task_trees,
             source_manifest_digest=source_manifest_digest,
             license_evidence=license_evidence,
+            long_horizon_real_runs=long_horizon_real_runs,
         )
     except (ValueError, TypeError, ValidationError) as exc:
         raise AdmissionReportCorrupt(
@@ -2479,6 +2507,11 @@ def _validate_output_inventory(
                 verifier_inventory_valid = False
             else:
                 verifier_modes.add(verifier_environment_mode(task_document))
+                # Same read and trust as verifier_modes above: a catalog writer racing
+                # validation can forge either, and the builder sets this value anyway.
+                context.agent_timeouts[task_identity] = _document_agent_timeout(
+                    task_document
+                )
         task_conversion_row = conversion_by_name.get(task_identity)
         tree_findings, resources = _task_tree_resources(
             context,
@@ -2870,6 +2903,25 @@ def _real_agent_task_ids(document: dict[str, object]) -> set[str] | None:
     return None
 
 
+def _document_agent_timeout(document: dict[str, object]) -> float | int:
+    agent = document.get("agent")
+    timeout = agent.get("timeout_sec") if isinstance(agent, dict) else None
+    # An `inf` timeout counts: an unbounded agent run is long-horizon by definition.
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float):
+        return 0.0
+    return timeout
+
+
+def _is_long_horizon(context: _ValidationContext, task_ids: set[str]) -> bool:
+    # Cited tasks only, by design: nop and oracle already cover exactly these, and a
+    # review asked for whole-inventory scope (finding shown not to be a defect).
+    return bool(task_ids) and all(
+        task_id in context.task_identities
+        and context.agent_timeouts.get(task_id, 0.0) >= _LONG_HORIZON_AGENT_TIMEOUT_SEC
+        for task_id in task_ids
+    )
+
+
 def _validate_execution_evidence(
     context: _ValidationContext,
 ) -> list[AdmissionFinding]:
@@ -2914,7 +2966,9 @@ def _validate_execution_evidence(
                 )
             )
     references = evidence.real_agents
-    complete = 3 <= len(references) <= 10
+    long_horizon = _is_long_horizon(context, real_task_ids)
+    runs = _LONG_HORIZON_REAL_AGENT_RUNS if long_horizon else _REAL_AGENT_RUNS
+    complete = len(references) in runs
     complete = complete and len({item.path for item in references}) == len(references)
     observed_subtypes: set[str] = set()
     observed_agents: set[str] = set()
@@ -2953,6 +3007,8 @@ def _validate_execution_evidence(
                 "real-agent diagnostics are incomplete",
             )
         )
+    elif long_horizon:
+        context.long_horizon_real_runs = len(references)
     return findings
 
 
@@ -3093,6 +3149,7 @@ def _validate_receipt_bytes(
     source_manifest_digest: str | None = None
     license_evidence: tuple[tuple[str, str], ...] = ()
     approved_oracle_calibration = False
+    long_horizon_real_runs: int | None = None
     full_validation = mode == "full" or (
         mode == "calibration"
         and receipt.execution_evidence.oracle.calibration is not None
@@ -3130,6 +3187,7 @@ def _validate_receipt_bytes(
             calibration is not None
             and _oracle_calibration_approved(context, calibration)
         )
+        long_horizon_real_runs = context.long_horizon_real_runs
     if findings:
         return build_admission_report(
             decision="blocked",
@@ -3152,6 +3210,7 @@ def _validate_receipt_bytes(
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
         approved_oracle_calibration=approved_oracle_calibration,
+        long_horizon_real_runs=long_horizon_real_runs,
     )
 
 
