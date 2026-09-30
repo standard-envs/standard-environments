@@ -14,11 +14,13 @@ from pathlib import Path
 REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 # The review writes "<sha> (merge-base ...)" or "<ref> (merge-base <sha>)".
 _REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
+_NOT_JSON = object()
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
 
 def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
+    """The commit a receipt's completed review covers, or None and why not."""
     try:
         data = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -36,14 +38,18 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     report = _report(final, events)
     if report is None:
         return None, "the review report is not JSON"
-    if report.get("status") != "complete":
+    if not _completed(report):
         return None, "the review did not complete"
-    scope = report.get("scope") or {}
-    head = _full_sha(str(scope.get("head_sha") or ""))
+    scope = report.get("scope")
+    scope = scope if isinstance(scope, dict) else {}  # the skill may write prose
+    # No scope.head_sha: the receipt is named for the commit it reviewed (Git rule 6).
+    head = _full_sha(str(scope.get("head_sha") or receipt.stem))
     if len(head) != 40:
         return None, f"the review covers {head or 'no commit'}, not a full commit SHA"
     if head == base:
         return None, "the review reviews no change: its head is the merge base"
+    if not (scope.get("head_sha") or scope.get("base")):
+        return head, ""
     named = str(scope.get("base") or "")
     ref_base = _REF_BASE.fullmatch(named)
     reviewed = {(named.split() or [""])[0], ref_base[1] if ref_base else ""}
@@ -56,14 +62,26 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     return head, ""
 
 
+def _completed(report: dict) -> bool:
+    """Whether the report says the review finished: complete, or ok with no findings."""
+    status = report.get("status")
+    return status == "complete" or (status == "ok" and report.get("findings") == [])
+
+
+def _json(text: str) -> object:
+    """The JSON value in text, bare or as one ```json fence; _NOT_JSON otherwise."""
+    fenced = re.fullmatch(r"```(?:json)?[ \t]*\n(.*?)\n?```", text.strip(), re.DOTALL)
+    try:
+        return json.loads(fenced[1] if fenced else text)
+    except ValueError:
+        return _NOT_JSON
+
+
 def _report(final: dict, events: list) -> dict | None:
     """The result's JSON report, else the session's own latest JSON message: a review
     can end on a prose summary after emitting it. A subagent's message never counts."""
-    try:
-        stated = json.loads(str(final.get("result") or ""))
-    except ValueError:
-        stated = None  # a prose summary: read the session's own messages
-    else:
+    stated = _json(str(final.get("result") or ""))
+    if stated is not _NOT_JSON:  # else a prose summary: read the session's own messages
         return stated if isinstance(stated, dict) else None
     texts = [
         str(block.get("text") or "")
@@ -75,10 +93,7 @@ def _report(final: dict, events: list) -> dict | None:
         if isinstance(block, dict) and block.get("type") == "text"
     ]
     for text in texts:
-        try:
-            report = json.loads(text)
-        except ValueError:
-            continue
+        report = _json(text)
         if isinstance(report, dict):
             return report
     return None
