@@ -23,6 +23,17 @@ updates:
       default-days: 14
     open-pull-requests-limit: 200
 
+  - package-ecosystem: "npm"
+    directory: "/landing"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 200
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

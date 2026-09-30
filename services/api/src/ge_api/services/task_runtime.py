@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ge_core.bundle import COMPOSE_FILES
 from ge_core.harbor.image_sources import image_policy, inspect_image_sources
 
 _FROM = re.compile(
@@ -54,16 +55,6 @@ def inspect_image_references(
     return image_references(
         raw, dockerfiles, _compose_texts(root), include_pinned=include_pinned
     )
-
-
-#: Compose stacks a bundle may ship; every `services.*.image` must be staged on
-#: the VM too (hil-bench, 2026-09-03: sql-tools and business-info were not).
-COMPOSE_FILES: tuple[str, ...] = (
-    "environment/docker-compose.yaml",
-    "environment/docker-compose.yml",
-    "tests/docker-compose.yaml",
-    "tests/docker-compose.yml",
-)
 
 
 def _compose_texts(root: Path) -> list[str]:

@@ -36,7 +36,6 @@ async def test_invalid_aws_readiness_and_submit_refuse_before_any_io(tmp_path):
             settings=settings,
             storage=storage,
             task=task,
-            bundle_root=tmp_path,
             gateway=None,
             session=session,
         )

@@ -250,6 +250,13 @@ list per statement, so a dataset over asyncpg's 32,767-argument limit publishes.
 Reading the classification report is bounded at 128 MiB or 4 KiB per task,
 whichever is larger, in both classify and publish.
 
+### Evidence reads (2026-09-29)
+
+The controlled backfill builds evidence from `TAXONOMY_FILES` (`task.toml`,
+`instruction.md`, `README.md`, `steps/*/instruction.md`) read through the task's
+layer manifest (`bundle_view`), not from a whole bundle copied into
+`bundle_root`.
+
 ## Benchmark discovery
 
 The Benchmarks screen filters current publications (one newest publication per

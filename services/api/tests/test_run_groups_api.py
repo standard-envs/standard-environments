@@ -67,7 +67,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     read_run_group_attempt_slots,
 )
-from ge_api.testing import allow_only_lanes, as_user
+from ge_api.testing import allow_only_lanes, as_user, view_of
 from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
@@ -8866,15 +8866,13 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
     20s and the POST still returns in well under 2s, because the group is
     accepted with the liveness check deferred to the worker's claim tick."""
     import time
-    from unittest.mock import AsyncMock
 
     dataset_id, tasks = await _benchmark(session, count=1)
     task = tasks[0]
     task.runtime_verifier_environment_mode = "separate"
     task.runtime_has_explicit_steps = False
-    # Pre-set so submit skips `runtime_from_storage` (a different read path
-    # than the `materialise_bundle` this test stubs); `root is not None`
-    # below re-derives the real value from the task.toml this test writes.
+    # Pre-set so submit keeps the row's facts; the stubbed admission view
+    # below re-derives the image refs from the task.toml this test writes.
     task.runtime_image_references = ["worker-image:latest"]
     (tmp_path / "task.toml").write_text(
         'schema_version = "1.4"\n'
@@ -8882,10 +8880,7 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         "authors = []\nkeywords = []\n[metadata]\n"
         '[environment]\ndocker_image = "worker-image:latest"\n'
     )
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.materialise_bundle",
-        AsyncMock(return_value=tmp_path),
-    )
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
     session.add(
         EnvironmentImage(
             reference="worker-image:latest",

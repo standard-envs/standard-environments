@@ -188,6 +188,23 @@ infra/main-vm/set-release.sh "$("${tf[@]}" main_vm_instance)" "$("${tf[@]}" main
   "$("${tf[@]}" main_vm_release_bucket)" "${GE_RELEASE:?set GE_RELEASE to the release JSON or none}"
 '''
 
+[tasks."main-vm:logs"]
+description = "Stream the main VM's container logs from Cloud Logging into logs/prod-<service>-<date>.log (GE_LOGS_SINCE, default 10m)"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+tf=infra/control-plane/dev
+# Both from the same Terraform root, so the ambient gcloud project never decides.
+project="${GE_GCP_PROJECT:-$(echo var.project_id | terraform -chdir="$tf" console | tr -d '"')}"
+instance="$(terraform -chdir="$tf" output -raw main_vm_instance)"
+zone="$(terraform -chdir="$tf" output -raw main_vm_zone)"
+uv run python scripts/prod_logs.py "$project" "$instance" --zone "$zone" --since "${GE_LOGS_SINCE:-10m}"
+'''
+
+[tasks."main-vm:logs:prune"]
+description = "Delete logs/prod-*.log older than 14 days, then the oldest until the rest fit 2 GB"
+run = "uv run python scripts/prod_logs.py --prune"
+
 [tasks."db-dumps:pull"]
 description = "Copy database dumps this Mac lacks into GE_DB_DUMP_DEST (default ~/Backups/ge-db-dumps); never deletes"
 run = 'GE_DB_DUMP_BUCKET="${GE_DB_DUMP_BUCKET:-$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)}" infra/db-dumps/pull.sh'

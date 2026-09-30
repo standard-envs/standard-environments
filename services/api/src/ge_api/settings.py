@@ -128,6 +128,9 @@ class ApiSettings(BaseSettings):
     trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)
     trial_artifact_snapshot_max_files: int = Field(default=100_000, gt=0)
     trial_artifact_cache_max_files: int = Field(default=250_000, gt=0)
+    #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
+    bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
+    bundle_cache_max_files: int = Field(default=500_000, gt=0)
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
     #: Optional for local Restless experiments; the hosted default stays unset.
