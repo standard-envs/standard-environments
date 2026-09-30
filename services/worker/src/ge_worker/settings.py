@@ -92,6 +92,8 @@ class WorkerSettings(BaseSettings):
     #: secrets no live GE job explains (ticket 121). Provider-first, both
     #: directions; `0` disables it.
     reconcile_interval_seconds: int = 300
+    #: How often the vault orphan sweep runs (`collect_orphaned_secrets`); 0 disables.
+    secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
     #: Rotate a stored subscription token this long before it expires (166).
     credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)
     #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
