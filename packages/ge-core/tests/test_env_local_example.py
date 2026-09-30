@@ -16,6 +16,10 @@ FILLED = {
     "GE_SECRETS__KMS_KEY": (
         "projects/p/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault"
     ),
+    "GE_API_CLOUD_SQL_INSTANCE": "general-envs-poc-20260824:us-east1:ge-dev-pg",
+    "GE_API_CLOUD_SQL_IMPERSONATE": (
+        "ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com"
+    ),
     "GE_SECRETS__VAULT_BUCKET": "p-vault",
     "GE_STORAGE__BUCKET": "general-envs-poc-20260824-cas",
     "GE_STORAGE__PROJECT": "general-envs-poc-20260824",
