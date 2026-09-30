@@ -8,6 +8,8 @@ After=network-online.target
 WorkingDirectory=%h/ge-release
 # Overrides the checkout's .env: environment variables win over the dotenv file.
 EnvironmentFile=%h/.config/ge/orchestrator.env
+# The taxonomy fallback runs agy and codex from ~/.local/bin.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/ge-release/.venv/bin/python -m ge_orchestrator.main
 Restart=on-failure
 RestartSec=10

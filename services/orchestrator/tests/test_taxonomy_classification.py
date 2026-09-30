@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from pydantic import SecretStr
 from temporalio.exceptions import ApplicationError
@@ -18,8 +19,10 @@ from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
     InFlightLimiter,
 )
+from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
 from ge_core.task_taxonomy import (
     TAXONOMY_CONFIDENCE_BAR,
+    TAXONOMY_REGISTRY,
     AxisDecision,
     ClassificationError,
     ClassifierResponse,
@@ -53,7 +56,9 @@ from ge_orchestrator.taxonomy_classification import (
 
 def _settings(bar: float = TAXONOMY_CONFIDENCE_BAR) -> SimpleNamespace:
     return SimpleNamespace(
-        taxonomy_openrouter_api_key=None, taxonomy_primary_confidence_bar=bar
+        taxonomy_openrouter_api_key=None,
+        taxonomy_primary_confidence_bar=bar,
+        taxonomy_fallback_transport="openrouter",
     )
 
 
@@ -746,6 +751,7 @@ async def test_activity_applies_a_raised_bar_on_the_openrouter_routes(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
+            taxonomy_fallback_transport="openrouter",
             taxonomy_primary_confidence_bar=0.85,
         )
     )
@@ -789,6 +795,7 @@ async def test_activity_opts_its_openrouter_routes_into_request_retries(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
+            taxonomy_fallback_transport="openrouter",
             taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
         )
     )
@@ -1659,6 +1666,7 @@ async def test_concurrent_activities_share_one_in_flight_limiter(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
+            taxonomy_fallback_transport="openrouter",
             taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
         )
     )
@@ -1797,3 +1805,196 @@ async def test_a_retry_reuses_rows_a_run_stored_before_the_durable_cache(
 
     assert result.task_total == 2
     assert primary.calls == 0
+
+
+def _subscription_response(model: str, domain: float = 0.97) -> ClassifierResponse:
+    weak = _weak_response(domain)
+    return ClassifierResponse(decisions=weak.decisions, resolved_model=model)
+
+
+@pytest.mark.asyncio
+async def test_the_row_records_the_subscription_route_that_answered(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    codex = "codex/gpt-6-sol:low"
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.60)),
+        FakeClassifier(_subscription_response(codex)),
+    )
+
+    assert {task.resolved_model for task in report.tasks} == {codex}
+    assert {task.fallback_reason for task in report.tasks} == {"low_primary_confidence"}
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+async def test_a_low_confidence_best_guess_records_the_subscription_route(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    agy = "agy/gemini-3.8-flash:low"
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.51)),
+        FakeClassifier(_subscription_response(agy, domain=0.62)),
+    )
+
+    assert {task.resolved_model for task in report.tasks} == {agy}
+    assert {task.fallback_reason for task in report.tasks} == {
+        "low_confidence_best_guess"
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_off_schema_subscription_answer_takes_the_best_guess(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    failed = ClassifierResponse(error=ClassificationError.SCHEMA)
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.60)),
+        FakeClassifier(failed),
+    )
+
+    assert {task.fallback_reason for task in report.tasks} == {
+        "low_confidence_best_guess"
+    }
+    assert {task.resolved_model for task in report.tasks} == {JEV_MODEL}
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_run_reuses_rows_the_openrouter_route_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_weak_response(0.60))
+    activities, first = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, first.run_id)
+    await activities.classify(first)
+    subscription, second = _activity_with_cache(tmp_path, monkeypatch, primary)
+    subscription._settings.taxonomy_fallback_transport = "subscription"
+    fallback = FakeClassifier(_accepted_response())
+    subscription._taxonomy_fallback = fallback
+    _envelope_for(tmp_path, second.run_id)
+
+    await subscription.classify(second)
+
+    assert (primary.calls, fallback.calls) == (2, 0)
+    report = read_report(tmp_path / second.run_id / REPORT_NAME)
+    assert {task.resolved_model for task in report.tasks} == {FALLBACK_MODEL}
+
+
+def _jev_only_transport(seen: list[httpx.Request]) -> httpx.MockTransport:
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(400, json={"error": "jev cannot answer"})
+
+    return httpx.MockTransport(respond)
+
+
+@pytest.mark.asyncio
+async def test_subscription_transport_makes_no_paid_fallback_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    seen: list[httpx.Request] = []
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        activities_module.httpx,
+        "AsyncClient",
+        lambda: real_client(transport=_jev_only_transport(seen)),
+    )
+    ran: list[str] = []
+
+    async def clis(
+        argv: list[str], cwd: Path, timeout: float, stdin: bytes | None
+    ) -> tuple[int, bytes]:
+        ran.append(argv[0])
+        output = {
+            axis.value: {
+                "scores": {
+                    term.key: 0.05 for term in TAXONOMY_REGISTRY.terms_for(axis)
+                },
+                **(
+                    {
+                        "primary_key": TAXONOMY_REGISTRY.terms_for(axis)[0].key,
+                        "primary_confidence": 0.95,
+                    }
+                    if TAXONOMY_REGISTRY.policy_for(axis).requires_primary
+                    else {}
+                ),
+            }
+            for axis in TaxonomyAxis
+        }
+        return 0, json.dumps(
+            {"status": "SUCCESS", "structured_output": output}
+        ).encode()
+
+    monkeypatch.setattr(
+        activities_module,
+        "SubscriptionTaxonomyClassifier",
+        lambda **kwargs: SubscriptionTaxonomyClassifier(runner=clis, **kwargs),
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(
+            taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_openrouter_max_in_flight=4,
+            taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
+            taxonomy_fallback_transport="subscription",
+            taxonomy_subscription_fallback_routes="agy/gemini-3.8-flash:low,codex/gpt-6-sol:low",
+            taxonomy_subscription_max_concurrency=2,
+            taxonomy_subscription_timeout_seconds=30.0,
+        )
+    )
+
+    async def context(request):
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+
+    await activities.classify(request)
+
+    report = read_report(tmp_path / REPORT_NAME)
+    assert len(seen) == 2
+    assert {r.url.path for r in seen} == {"/api/alpha/decisions"}
+    assert ran == ["agy", "agy"]
+    assert {task.resolved_model for task in report.tasks} == {
+        "agy/gemini-3.8-flash:low"
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_outage_is_retried_and_never_becomes_a_best_guess(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    outage = ClassifierResponse(error=ClassificationError.TRANSPORT)
+
+    with pytest.raises(TaxonomyClassificationRetryable) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(_weak_response(0.60)),
+            FakeClassifier(outage),
+        )
+
+    assert caught.value.code == "taxonomy_provider_unavailable"

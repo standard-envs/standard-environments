@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,7 +26,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from ge_core.config import StorageSettings, default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
-from ge_core.task_taxonomy import TAXONOMY_CONFIDENCE_BAR
+from ge_core.task_taxonomy import (
+    SUBSCRIPTION_ROUTES_DEFAULT,
+    TAXONOMY_CONFIDENCE_BAR,
+    parse_subscription_routes,
+)
 
 
 class CredentialModelCatalog(BaseModel):
@@ -119,6 +123,22 @@ class ApiSettings(BaseSettings):
     taxonomy_primary_confidence_bar: float = Field(
         default=TAXONOMY_CONFIDENCE_BAR, ge=TAXONOMY_CONFIDENCE_BAR, le=1, exclude=True
     )
+    #: Hidden. `subscription` runs the low-confidence fallback on the AGY then Codex
+    #: CLIs logged in on the worker host, so Jev is the only paid taxonomy call.
+    taxonomy_fallback_transport: Literal["openrouter", "subscription"] = Field(
+        default="openrouter", exclude=True
+    )
+    #: Subscription CLI failover order: comma-separated `<cli>/<model>[:<effort>]`.
+    taxonomy_subscription_fallback_routes: str = Field(
+        default=SUBSCRIPTION_ROUTES_DEFAULT, exclude=True
+    )
+    #: Concurrent subscription CLI calls, and the time limit of each.
+    taxonomy_subscription_max_concurrency: int = Field(
+        default=2, ge=1, le=8, exclude=True
+    )
+    taxonomy_subscription_timeout_seconds: float = Field(
+        default=180.0, gt=0, le=900, exclude=True
+    )
     #: Bound on concurrent OpenRouter classification requests across both routes.
     taxonomy_openrouter_max_in_flight: int = Field(default=4, ge=1, le=16, exclude=True)
     #: Bound each cold imported-trial restore and the host-local shared cache.
@@ -153,6 +173,12 @@ class ApiSettings(BaseSettings):
         default_factory=dict,
         exclude=True,
     )
+
+    @field_validator("taxonomy_subscription_fallback_routes", mode="after")
+    @classmethod
+    def _valid_subscription_routes(cls, value: str) -> str:
+        parse_subscription_routes(value)
+        return value
 
     @field_validator("catalog_keys", mode="after")
     @classmethod

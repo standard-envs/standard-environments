@@ -13,6 +13,7 @@ from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from ge_api import cli
@@ -29,7 +30,10 @@ from ge_api.services.controlled_taxonomy_rollout import (
     OpenRouterKeyMetadata,
 )
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
+from ge_api.settings import ApiSettings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
+from ge_core.adapters.openrouter_taxonomy import OpenRouterStructuredTaxonomyClassifier
+from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
 from ge_core.ports.identity import Principal, Role
 
 MODULE_NAME = "ge_api.services.harbor_dataset_import"
@@ -345,6 +349,24 @@ def test_controlled_taxonomy_worklist_requires_explicit_unresolved_retry() -> No
     assert retry_cursor == 0
 
 
+@pytest.mark.parametrize(
+    ("transport", "route"),
+    [
+        ("openrouter", OpenRouterStructuredTaxonomyClassifier),
+        ("subscription", SubscriptionTaxonomyClassifier),
+    ],
+)
+async def test_controlled_taxonomy_fallback_follows_the_transport_setting(
+    transport: str, route: type
+) -> None:
+    settings = ApiSettings(taxonomy_fallback_transport=transport)  # type: ignore[arg-type]
+
+    async with httpx.AsyncClient() as client:
+        fallback = cli._taxonomy_fallback(settings, client, "test-key")
+
+    assert type(fallback) is route
+
+
 async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
     tmp_path: Path,
 ) -> None:
@@ -371,7 +393,7 @@ async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
     ):
         await cli._taxonomy_batch(
             args,
-            settings=object(),
+            settings=ApiSettings(),
             core=object(),
             client=object(),
             secret="test-key",
@@ -437,7 +459,7 @@ async def test_controlled_taxonomy_batch_refuses_unsettled_provider_allowance(
     ):
         await cli._taxonomy_batch(
             args,
-            settings=object(),
+            settings=ApiSettings(),
             core=object(),
             client=object(),
             secret="test-key",
@@ -663,7 +685,14 @@ async def test_controlled_taxonomy_correction_validates_task_cardinality_before_
     monkeypatch.setattr(
         cli,
         "get_api_settings",
-        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+        lambda: type(
+            "Settings",
+            (),
+            {
+                "taxonomy_openrouter_api_key": Secret(),
+                "taxonomy_fallback_transport": "openrouter",
+            },
+        )(),
     )
     args = cli.build_parser().parse_args(
         [
@@ -799,7 +828,7 @@ async def test_controlled_taxonomy_correction_resume_only_retries_pending_task(
 
     report, exit_status, _ = await cli._taxonomy_batch(
         args,
-        settings=object(),
+        settings=ApiSettings(),
         core=type("Core", (), {"bundle_root": tmp_path / "bundles"})(),
         client=object(),
         secret="test-key",
@@ -898,7 +927,14 @@ async def test_controlled_taxonomy_metadata_failure_is_accounting_block(
     monkeypatch.setattr(
         cli,
         "get_api_settings",
-        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+        lambda: type(
+            "Settings",
+            (),
+            {
+                "taxonomy_openrouter_api_key": Secret(),
+                "taxonomy_fallback_transport": "openrouter",
+            },
+        )(),
     )
     monkeypatch.setattr(
         cli,
@@ -972,7 +1008,14 @@ async def test_controlled_taxonomy_journal_failure_uses_accounting_exit(
     monkeypatch.setattr(
         cli,
         "get_api_settings",
-        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+        lambda: type(
+            "Settings",
+            (),
+            {
+                "taxonomy_openrouter_api_key": Secret(),
+                "taxonomy_fallback_transport": "openrouter",
+            },
+        )(),
     )
     monkeypatch.setattr(
         cli,
@@ -1097,7 +1140,14 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
             recorded_cost_usd=Decimal("0.01"),
         )
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     storage = object()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
@@ -1242,7 +1292,14 @@ async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
             recorded_cost_usd=Decimal("0.01"),
         )
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
     monkeypatch.setattr(cli, "get_settings", lambda: core)
@@ -1348,7 +1405,14 @@ async def test_controlled_taxonomy_resume_uses_durable_checkpoint_with_exhausted
         del args, kwargs
         pytest.fail("durable dry-run checkpoint repeated model work")
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     report_path = tmp_path / "controlled.jsonl"
     args = cli.build_parser().parse_args(
@@ -1481,7 +1545,7 @@ async def test_incomplete_batch_accounting_keeps_reconcilable_intent(
     monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
     report, exit_status, latest = await cli._taxonomy_batch(
         args,
-        settings=object(),
+        settings=ApiSettings(),
         core=type("Core", (), {"bundle_root": tmp_path / "bundles"})(),
         client=object(),
         secret="test-key",
@@ -1554,7 +1618,14 @@ async def test_incomplete_accounting_blocks_resume_before_model_dependencies(
         del args, kwargs
         pytest.fail("accounting-blocked resume opened model dependencies")
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     report_path = tmp_path / "blocked.jsonl"
     args = cli.build_parser().parse_args(
@@ -1726,7 +1797,14 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
             recorded_cost_usd=Decimal("0.03"),
         )
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
     monkeypatch.setattr(cli, "get_settings", lambda: core)
@@ -1904,7 +1982,14 @@ async def test_controlled_taxonomy_locked_operation_performs_no_model_calls(
         del settings
         yield False
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
     monkeypatch.setattr(cli, "get_settings", lambda: core)
@@ -1953,7 +2038,14 @@ async def test_controlled_taxonomy_non_admin_opens_no_storage(
         del args, kwargs
         pytest.fail("non-admin rollout opened an external dependency")
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
     monkeypatch.setattr(cli, "get_settings", lambda: core)
@@ -2156,7 +2248,14 @@ async def test_controlled_taxonomy_backfill_incomplete_and_budget_exit_codes(
             recorded_cost_usd=batch_cost,
         )
 
-    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    settings = type(
+        "Settings",
+        (),
+        {
+            "taxonomy_openrouter_api_key": Secret(),
+            "taxonomy_fallback_transport": "openrouter",
+        },
+    )()
     core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
     monkeypatch.setattr(cli, "get_settings", lambda: core)
@@ -2295,7 +2394,14 @@ async def test_correction_budget_exit_requires_every_requested_task(
     monkeypatch.setattr(
         cli,
         "get_api_settings",
-        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+        lambda: type(
+            "Settings",
+            (),
+            {
+                "taxonomy_openrouter_api_key": Secret(),
+                "taxonomy_fallback_transport": "openrouter",
+            },
+        )(),
     )
     monkeypatch.setattr(
         cli,

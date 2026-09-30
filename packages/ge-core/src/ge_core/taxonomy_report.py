@@ -19,6 +19,7 @@ from ge_core.task_taxonomy import (
     TaxonomyAssignment,
     TaxonomyAxis,
     assignments_are_valid,
+    is_subscription_route,
 )
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}").fullmatch
@@ -149,6 +150,7 @@ def taxonomy_report_from_document(value: object) -> TaxonomyReport:
             or strings["requested_model"] != OPENROUTER_JEV_MODEL
             or strings["resolved_model"]
             not in {OPENROUTER_JEV_MODEL, OPENROUTER_FALLBACK_MODEL}
+            and not is_subscription_route(strings["resolved_model"])
         ):
             raise TaxonomyReportInvalid
         identities.add(harbor_name)
