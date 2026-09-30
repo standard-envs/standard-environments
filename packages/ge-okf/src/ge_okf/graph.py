@@ -30,6 +30,20 @@ def _as_utc(value: datetime | date) -> datetime:
     return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
 
 
+def _write_output(path: Path, content: str) -> None:
+    # Renaming a fresh file over the path replaces a planted symlink, never follows it.
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 class KnowledgeGraphBuilder:
     """Constructs, queries, and exports Graphify structural knowledge graphs."""
 
@@ -754,7 +768,7 @@ class KnowledgeGraphBuilder:
         }
 
         content = json.dumps(data, indent=2)
-        p.write_text(content, encoding="utf-8")
+        _write_output(p, content)
         return content
 
     def export_jsonl(self, output_path: str | Path) -> None:
@@ -762,24 +776,20 @@ class KnowledgeGraphBuilder:
         p = Path(output_path)
         p.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(p, "w", encoding="utf-8") as f:
-            header = {
-                "type": "graph_header",
-                "data": self._compute_metadata().model_dump(mode="json"),
-            }
-            f.write(json.dumps(header) + "\n")
-
-            for node in self._nodes.values():
-                f.write(
-                    json.dumps({"type": "node", "data": node.model_dump(mode="json")})
-                    + "\n"
-                )
-
-            for edge in self._edges:
-                f.write(
-                    json.dumps({"type": "edge", "data": edge.model_dump(mode="json")})
-                    + "\n"
-                )
+        header = {
+            "type": "graph_header",
+            "data": self._compute_metadata().model_dump(mode="json"),
+        }
+        lines = [json.dumps(header)]
+        lines += [
+            json.dumps({"type": "node", "data": node.model_dump(mode="json")})
+            for node in self._nodes.values()
+        ]
+        lines += [
+            json.dumps({"type": "edge", "data": edge.model_dump(mode="json")})
+            for edge in self._edges
+        ]
+        _write_output(p, "".join(line + "\n" for line in lines))
 
     def export_graphml(self, output_path: str | Path) -> str:
         """Export GraphML XML format for Gephi/Cytoscape/Neo4j."""
@@ -891,7 +901,7 @@ class KnowledgeGraphBuilder:
         xml_str = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode(
             "utf-8"
         )
-        p.write_text(xml_str, encoding="utf-8")
+        _write_output(p, xml_str)
         return xml_str
 
     def export_markdown_report(self, output_path: str | Path) -> str:
@@ -1018,7 +1028,7 @@ class KnowledgeGraphBuilder:
 
         lines.append("")
         content = "\n".join(lines)
-        p.write_text(content, encoding="utf-8")
+        _write_output(p, content)
         return content
 
 

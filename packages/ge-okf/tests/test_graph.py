@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from ge_okf.graph import (
     KnowledgeGraphBuilder,
     build_knowledge_graph,
@@ -292,6 +294,27 @@ def test_graph_export_markdown_report(sample_populated_kb: Path, tmp_path: Path)
     assert "# OKF Structural Knowledge Graph Report" in md_content
     assert "Graph Metrics Overview" in md_content
     assert "Top Hub Concepts" in md_content
+
+
+@pytest.mark.parametrize(
+    "name", ["graph.json", "graph.jsonl", "graph.graphml", "GRAPH_REPORT.md"]
+)
+def test_export_replaces_a_symlinked_output_instead_of_writing_through_it(
+    sample_populated_kb: Path, tmp_path: Path, name: str
+):
+    out_dir = tmp_path / "okf_out"
+    out_dir.mkdir()
+    target = tmp_path / "outside.env"
+    target.write_text("SECRET=keep\n", encoding="utf-8")
+    (out_dir / name).symlink_to(target)
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+
+    export_all(kg, out_dir, format="all", workspace_root=tmp_path)
+
+    assert target.read_text(encoding="utf-8") == "SECRET=keep\n"
+    assert not (out_dir / name).is_symlink()
+    assert (out_dir / name).stat().st_size > 0
+    assert not list(out_dir.glob(".*.tmp"))
 
 
 def test_export_all_helper(sample_populated_kb: Path, tmp_path: Path):

@@ -1907,11 +1907,16 @@ def test_review_receipt_refuses_a_later_fallback_report_without_status(
     assert head is None and "did not complete" in refused
 
 
-def _run_graph_hook(tmp_path: Path, hook: str, *args: str, okf: bool = True) -> str:
+def _run_graph_hook(
+    tmp_path: Path, hook: str, *args: str, okf: bool = True, okf_link: bool = False
+) -> str:
     repo = tmp_path / "repo"
     repo.mkdir(parents=True)
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    if okf:
+    if okf_link:
+        (tmp_path / "elsewhere").mkdir()
+        (repo / "okf").symlink_to(tmp_path / "elsewhere")
+    elif okf:
         (repo / "okf").mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -1960,6 +1965,13 @@ def test_a_pull_checkout_or_rebase_rebuilds_the_ignored_okf_graph(
 
 def test_a_repo_without_okf_rebuilds_nothing(tmp_path: Path) -> None:
     assert _run_graph_hook(tmp_path, "post-merge", "0", okf=False) == ""
+
+
+def test_a_symlinked_okf_directory_rebuilds_nothing(tmp_path: Path) -> None:
+    """Codex security: a branch's symlinked okf/ aims the exports outside the repo."""
+    assert (
+        _run_graph_hook(tmp_path, "post-checkout", "a", "b", "1", okf_link=True) == ""
+    )
 
 
 def test_overlapping_graph_refreshes_run_one_at_a_time_and_the_last_runs(
