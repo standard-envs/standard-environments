@@ -68,6 +68,7 @@ from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
+    InFlightLimiter,
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
@@ -89,12 +90,15 @@ from .dataset_workflow import (
     PublishResult,
 )
 from .taxonomy_classification import (
+    CACHE_DIRNAME,
     PROGRESS_NAME,
     REPORT_NAME,
+    ClassificationTally,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
     TaxonomyReport,
     build_report,
+    cache_path,
     read_progress,
     read_progress_results,
     read_report,
@@ -118,6 +122,7 @@ class _Context:
     source_root: Path
     source_tasks_path: PurePosixPath
     envelope_root: Path
+    taxonomy_cache_root: Path
 
 
 def _admission_contract(
@@ -427,6 +432,7 @@ class DatasetActivities:
             raise ValueError("both taxonomy classifiers must be provided together")
         self._taxonomy_primary = taxonomy_primary
         self._taxonomy_fallback = taxonomy_fallback
+        self._taxonomy_limiter: InFlightLimiter | None = None
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
         try:
@@ -491,6 +497,9 @@ class DatasetActivities:
             source_tasks_path=source_tasks_path,
             envelope_root=_contained(
                 self._settings.dataset_envelope_root, PurePosixPath(request.run_id)
+            ),
+            taxonomy_cache_root=_contained(
+                self._settings.dataset_envelope_root, PurePosixPath(CACHE_DIRNAME)
             ),
         )
 
@@ -784,6 +793,13 @@ class DatasetActivities:
             )
         report_path = context.envelope_root / REPORT_NAME
         progress_path = context.envelope_root / PROGRESS_NAME
+        dataset = manifest.get("dataset")
+        cache_dir = cache_path(
+            context.taxonomy_cache_root,
+            str(dataset.get("name", "")) if isinstance(dataset, dict) else "",
+            self._settings.taxonomy_primary_confidence_bar,
+        )
+        tally = ClassificationTally()
         try:
             try:
                 report = await asyncio.to_thread(
@@ -812,12 +828,22 @@ class DatasetActivities:
                     done: Sequence[TaskTaxonomyResult],
                 ) -> Awaitable[None]:
                     return asyncio.to_thread(
-                        write_progress_results, progress_path, done
+                        write_progress_results,
+                        cache_dir,
+                        done,
+                        self._settings.taxonomy_primary_confidence_bar,
                     )
 
-                resume_results = await asyncio.to_thread(
-                    read_progress_results, progress_path
-                )
+                def load_results(
+                    digests: Sequence[str],
+                ) -> Awaitable[Sequence[TaskTaxonomyResult]]:
+                    # Rows a run wrote under its own envelope before the durable cache.
+                    return asyncio.to_thread(
+                        lambda: (
+                            *read_progress_results(cache_dir, digests),
+                            *read_progress_results(progress_path, digests),
+                        )
+                    )
 
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None
@@ -829,9 +855,10 @@ class DatasetActivities:
                         resume=resume,
                         checkpoint=checkpoint,
                         reset_checkpoint=reset_checkpoint,
-                        resume_results=resume_results,
+                        load_results=load_results,
                         checkpoint_results=checkpoint_results,
                         confidence_bar=self._settings.taxonomy_primary_confidence_bar,
+                        tally=tally,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -844,9 +871,11 @@ class DatasetActivities:
                         ) from None
                     async with httpx.AsyncClient() as client:
                         secret = key.get_secret_value()
-                        limiter = asyncio.Semaphore(
-                            self._settings.taxonomy_openrouter_max_in_flight
-                        )
+                        if self._taxonomy_limiter is None:
+                            self._taxonomy_limiter = InFlightLimiter(
+                                self._settings.taxonomy_openrouter_max_in_flight
+                            )
+                        limiter = self._taxonomy_limiter
                         report = await build_report(
                             context.envelope_root,
                             manifest,
@@ -865,13 +894,19 @@ class DatasetActivities:
                             resume=resume,
                             checkpoint=checkpoint,
                             reset_checkpoint=reset_checkpoint,
-                            resume_results=resume_results,
+                            load_results=load_results,
                             checkpoint_results=checkpoint_results,
                             confidence_bar=(
                                 self._settings.taxonomy_primary_confidence_bar
                             ),
+                            tally=tally,
                         )
                 await asyncio.to_thread(write_report, report_path, report)
+                activity.logger.info(
+                    "taxonomy classified %d tasks and reused %d",
+                    tally.fresh,
+                    tally.reused,
+                )
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except FileExistsError:

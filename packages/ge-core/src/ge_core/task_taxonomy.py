@@ -365,6 +365,7 @@ class ClassifierResponse:
     retry_after_seconds: float | None = None
     usage: ClassifierUsage | None = None
     credits_exhausted: bool = False
+    in_flight_budget: bool = False
 
 
 class FallbackReason(StrEnum):

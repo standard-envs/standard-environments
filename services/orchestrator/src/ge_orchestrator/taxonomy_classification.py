@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import shutil
 import stat
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
@@ -20,6 +22,7 @@ from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_CONFIDENCE_BAR,
     TAXONOMY_REGISTRY,
+    TAXONOMY_SECONDARY_CONFIDENCE_BAR,
     ClassificationError,
     ClassifierResponse,
     FallbackReason,
@@ -51,11 +54,28 @@ _REPORT_BYTES_PER_TASK = 4 * 1024
 _CLASSIFICATION_CONCURRENCY = 8
 _PERMANENT_CODES = ("taxonomy_provider_rejected", "taxonomy_provider_credits_exhausted")
 _Outcome = tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]
+CACHE_DIRNAME = ".taxonomy-cache"
+_OPERATOR_MESSAGES = {
+    "taxonomy_provider_credits_exhausted": (
+        "OpenRouter refused for lack of credit, or because another user of the key "
+        "holds its in-flight budget; add credit or wait, then re-run the publish, "
+        "which reuses every task already classified"
+    ),
+}
+
+
+@dataclass(slots=True)
+class ClassificationTally:
+    fresh: int = 0
+    reused: int = 0
 
 
 class TaxonomyClassificationRefused(ValueError):
     def __init__(self, code: str, *, task_id: str | None = None) -> None:
-        super().__init__(code if task_id is None else f"{code}: task {task_id}")
+        detail = code if task_id is None else f"{code}: task {task_id}"
+        if code in _OPERATOR_MESSAGES:
+            detail = f"{detail}: {_OPERATOR_MESSAGES[code]}"
+        super().__init__(detail)
         self.code = code
         self.task_id = task_id
 
@@ -66,10 +86,12 @@ class TaxonomyClassificationRetryable(RuntimeError):
         code: str,
         *,
         retry_after_seconds: float | None = None,
+        in_flight_budget: bool = False,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.retry_after_seconds = retry_after_seconds
+        self.in_flight_budget = in_flight_budget
 
 
 def _regular_bytes(path: Path, limit: int) -> tuple[bytes, bool]:
@@ -178,6 +200,7 @@ async def classify_evidence(
         raise TaxonomyClassificationRetryable(
             "taxonomy_provider_rate_limited",
             retry_after_seconds=primary_response.retry_after_seconds,
+            in_flight_budget=primary_response.in_flight_budget,
         )
     if primary_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(primary_response))
@@ -189,6 +212,7 @@ async def classify_evidence(
         raise TaxonomyClassificationRetryable(
             "taxonomy_provider_rate_limited",
             retry_after_seconds=fallback_response.retry_after_seconds,
+            in_flight_budget=fallback_response.in_flight_budget,
         )
     if fallback_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(fallback_response))
@@ -214,24 +238,31 @@ async def _classify_batch(
     rows: Sequence[tuple[str, TaxonomyEvidence]],
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
-    on_partial: Callable[[dict[str, _Outcome]], Awaitable[None]] | None = None,
+    on_done: Callable[[str, _Outcome], Awaitable[None]] | None = None,
     confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> dict[str, _Outcome]:
+    async def classify_one(digest: str, evidence: TaxonomyEvidence) -> _Outcome:
+        outcome = await classify_evidence(evidence, primary, fallback, confidence_bar)
+        if on_done is not None:
+            await on_done(digest, outcome)
+        return outcome
+
     outcomes = await asyncio.gather(
-        *(
-            classify_evidence(evidence, primary, fallback, confidence_bar)
-            for _, evidence in rows
-        ),
+        *(classify_one(digest, evidence) for digest, evidence in rows),
         return_exceptions=True,
     )
-    if on_partial is not None and any(isinstance(o, BaseException) for o in outcomes):
-        await on_partial(
-            {
-                digest: outcome
-                for (digest, _), outcome in zip(rows, outcomes, strict=True)
-                if not isinstance(outcome, BaseException)
-            }
-        )
+    if len(rows) > 1 and all(
+        isinstance(o, TaxonomyClassificationRetryable) and o.in_flight_budget
+        for o in outcomes
+    ):
+        # A wave that all met the in-flight 402 never sees an idle account, so one
+        # task goes alone: only then can the provider's answer mean spent credit.
+        # Another activity's traffic keeps it retryable; the next attempt is a
+        # Retry-After later, by which time that traffic has settled.
+        try:
+            outcomes[0] = await classify_one(*rows[0])
+        except (TaxonomyClassificationRefused, TaxonomyClassificationRetryable) as exc:
+            outcomes[0] = exc
     permanent = next(
         (
             outcome
@@ -298,6 +329,34 @@ def _result_of(
     )
 
 
+def _clears_bar(stored: TaskTaxonomyResult, confidence_bar: float) -> bool:
+    if stored.fallback_reason == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value:
+        return True
+    return all(
+        item.confidence >= confidence_bar for item in stored.assignments if item.primary
+    )
+
+
+def cache_path(root: Path, dataset_name: str, confidence_bar: float) -> Path:
+    """Durable rows live per dataset and per classifier identity."""
+    identity = json.dumps(
+        [
+            TAXONOMY_REGISTRY.version,
+            CLASSIFIER_VERSION,
+            OPENROUTER_TAXONOMY_PROVIDER,
+            JEV_MODEL,
+            FALLBACK_MODEL,
+            confidence_bar,
+            TAXONOMY_SECONDARY_CONFIDENCE_BAR,
+        ]
+    )
+    return (
+        root
+        / hashlib.sha256(dataset_name.encode()).hexdigest()[:32]
+        / hashlib.sha256(identity.encode()).hexdigest()[:32]
+    )
+
+
 async def build_report(
     envelope_root: Path,
     manifest: Mapping[str, object],
@@ -308,9 +367,12 @@ async def build_report(
     checkpoint: Callable[[int, TaxonomyReport], Awaitable[None]] | None = None,
     reset_checkpoint: Callable[[], Awaitable[None]] | None = None,
     resume_results: Sequence[TaskTaxonomyResult] = (),
+    load_results: Callable[[Sequence[str]], Awaitable[Sequence[TaskTaxonomyResult]]]
+    | None = None,
     checkpoint_results: Callable[[Sequence[TaskTaxonomyResult]], Awaitable[None]]
     | None = None,
     confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
+    tally: ClassificationTally | None = None,
 ) -> TaxonomyReport:
     dataset = manifest.get("dataset")
     tasks = manifest.get("tasks")
@@ -320,11 +382,9 @@ async def build_report(
         raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
     cache: dict[str, _Outcome] = {}
     results: list[TaskTaxonomyResult] = []
-    # Reused rows are not re-judged against a raised confidence_bar: progress lives in
-    # the run's own envelope, so only a same-run retry after a mid-run config change
-    # reaches it, and every reused row still clears the 0.75 floor the validator checks.
     for stored in resume_results:
-        cache[stored.evidence_digest] = _outcome_of(stored)
+        if _clears_bar(stored, confidence_bar):
+            cache[stored.evidence_digest] = _outcome_of(stored)
     if resume is not None:
         resume_valid = True
         try:
@@ -366,7 +426,8 @@ async def build_report(
             cache.clear()
             results.clear()
             for stored in resume_results:
-                cache[stored.evidence_digest] = _outcome_of(stored)
+                if _clears_bar(stored, confidence_bar):
+                    cache[stored.evidence_digest] = _outcome_of(stored)
             if reset_checkpoint is not None:
                 await reset_checkpoint()
     for offset in range(len(results), len(tasks), _CLASSIFICATION_CONCURRENCY):
@@ -385,28 +446,36 @@ async def build_report(
             if digest not in cache:
                 unique.setdefault(digest, evidence)
 
-        async def persist_partial(
-            done: dict[str, _Outcome],
-            rows: list[tuple[str, str, str]] = lightweight,
+        if load_results is not None and unique:
+            for stored in await load_results(tuple(unique)):
+                if stored.evidence_digest in unique and _clears_bar(
+                    stored, confidence_bar
+                ):
+                    cache[stored.evidence_digest] = _outcome_of(stored)
+                    del unique[stored.evidence_digest]
+
+        names = {digest: (name, task_id) for name, task_id, digest in lightweight}
+
+        async def persist_done(
+            digest: str,
+            outcome: _Outcome,
+            names: dict[str, tuple[str, str]] = names,
         ) -> None:
-            if checkpoint_results is not None and done:
-                await checkpoint_results(
-                    [
-                        _result_of(name, task_id, digest, done[digest])
-                        for name, task_id, digest in rows
-                        if digest in done
-                    ]
-                )
+            if checkpoint_results is not None:
+                name, task_id = names[digest]
+                await checkpoint_results([_result_of(name, task_id, digest, outcome)])
 
         cache.update(
             await _classify_batch(
                 tuple(unique.items()),
                 primary,
                 fallback,
-                persist_partial,
+                persist_done,
                 confidence_bar,
             )
         )
+        if tally is not None:
+            tally.fresh += len(unique)
         for harbor_name, source_task_id, digest in lightweight:
             results.append(
                 _result_of(harbor_name, source_task_id, digest, cache[digest])
@@ -421,6 +490,8 @@ async def build_report(
                 ),
             )
         del evidence_batch, unique, evidence
+    if tally is not None:
+        tally.reused = len(results) - tally.fresh
     return TaxonomyReport(
         taxonomy_version=TAXONOMY_REGISTRY.version,
         classifier_version=CLASSIFIER_VERSION,
@@ -529,8 +600,12 @@ def _cache_path(path: Path, digest: str) -> Path:
     return path / f".cache-{digest.replace(':', '-')}.json"
 
 
-def write_progress_results(path: Path, results: Sequence[TaskTaxonomyResult]) -> None:
-    path.mkdir(exist_ok=True)
+def write_progress_results(
+    path: Path,
+    results: Sequence[TaskTaxonomyResult],
+    confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
+) -> None:
+    path.mkdir(parents=True, exist_ok=True)
     for result in results:
         single = TaxonomyReport(
             taxonomy_version=TAXONOMY_REGISTRY.version,
@@ -541,18 +616,27 @@ def write_progress_results(path: Path, results: Sequence[TaskTaxonomyResult]) ->
         try:
             write_report(cache, single)
         except FileExistsError:
-            # An entry another deployment wrote no longer reads; take its place.
+            # Only an entry that no longer reads or fails the bar is stale.
             try:
-                read_report(cache)
+                current = read_report(cache).tasks
+                stale = not all(_clears_bar(row, confidence_bar) for row in current)
             except (TaxonomyClassificationRefused, FileNotFoundError):
+                stale = True
+            if stale:
                 cache.unlink(missing_ok=True)
                 with contextlib.suppress(FileExistsError):
                     write_report(cache, single)
 
 
-def read_progress_results(path: Path) -> tuple[TaskTaxonomyResult, ...]:
+def read_progress_results(
+    path: Path, digests: Sequence[str] | None = None
+) -> tuple[TaskTaxonomyResult, ...]:
     try:
-        entries = sorted(path.glob(".cache-*.json"))
+        entries = (
+            sorted(path.glob(".cache-*.json"))
+            if digests is None
+            else [_cache_path(path, digest) for digest in digests]
+        )
     except OSError:
         return ()
     results: list[TaskTaxonomyResult] = []
@@ -560,7 +644,7 @@ def read_progress_results(path: Path) -> tuple[TaskTaxonomyResult, ...]:
         try:
             results.extend(read_report(entry).tasks)
         except (OSError, TaxonomyClassificationRefused):
-            continue
+            continue  # a missing or unreadable row is just a miss
     return tuple(results)
 
 
@@ -588,12 +672,15 @@ def require_report_matches_manifest(
 
 
 __all__ = [
+    "CACHE_DIRNAME",
+    "ClassificationTally",
     "REPORT_NAME",
     "PROGRESS_NAME",
     "TaxonomyClassificationRefused",
     "TaxonomyClassificationRetryable",
     "TaxonomyReport",
     "build_report",
+    "cache_path",
     "read_progress",
     "read_progress_results",
     "read_report",

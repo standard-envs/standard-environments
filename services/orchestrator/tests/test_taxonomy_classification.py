@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import gc
 import json
 import os
@@ -13,7 +14,10 @@ from temporalio.exceptions import ApplicationError
 
 import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
-from ge_core.adapters.openrouter_taxonomy import TAXONOMY_REQUEST_ATTEMPTS
+from ge_core.adapters.openrouter_taxonomy import (
+    TAXONOMY_REQUEST_ATTEMPTS,
+    InFlightLimiter,
+)
 from ge_core.task_taxonomy import (
     TAXONOMY_CONFIDENCE_BAR,
     AxisDecision,
@@ -31,10 +35,12 @@ from ge_orchestrator.taxonomy_classification import (
     JEV_MODEL,
     PROGRESS_NAME,
     REPORT_NAME,
+    ClassificationTally,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
     TaxonomyReport,
     build_report,
+    cache_path,
     read_progress,
     read_progress_results,
     read_report,
@@ -90,7 +96,9 @@ def _retrying_activity(
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         return None
@@ -532,7 +540,9 @@ async def test_activity_persists_and_reuses_the_report(
     updates: list[dict[str, object]] = []
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         updates.append(values)
@@ -577,7 +587,9 @@ async def test_activity_honors_provider_retry_after(
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     monkeypatch.setattr(activities, "_context", context)
     request = DatasetWorkflowInput(
@@ -608,7 +620,9 @@ async def test_activity_refuses_manifest_over_reserved_task_budget_before_calls(
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     monkeypatch.setattr(activities, "_context", context)
     request = DatasetWorkflowInput(
@@ -667,7 +681,9 @@ async def test_activity_reads_a_report_larger_than_the_fixed_bound_for_its_tasks
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         return None
@@ -735,7 +751,9 @@ async def test_activity_applies_a_raised_bar_on_the_openrouter_routes(
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         return None
@@ -776,7 +794,9 @@ async def test_activity_opts_its_openrouter_routes_into_request_retries(
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         return None
@@ -803,7 +823,9 @@ async def test_activity_names_the_missing_key_when_no_classifier_is_configured(
     activities = DatasetActivities(_settings())
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     monkeypatch.setattr(activities, "_context", context)
     request = DatasetWorkflowInput(
@@ -913,12 +935,15 @@ async def test_activity_discards_progress_from_an_older_classifier(
     with pytest.raises(ApplicationError):
         await activities.classify(request)
 
-    batch_path = next((tmp_path / PROGRESS_NAME).glob("*.json"))
-    document = json.loads(batch_path.read_bytes())
-    document["classifier_version"] = "older-classifier"
-    batch_path.write_bytes(
-        json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
-    )
+    for stored in (
+        *(tmp_path / PROGRESS_NAME).glob("*.json"),
+        *(tmp_path / "taxonomy-cache").rglob(".cache-*.json"),
+    ):
+        document = json.loads(stored.read_bytes())
+        document["classifier_version"] = "older-classifier"
+        stored.write_bytes(
+            json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+        )
     primary.responses["incident-2"] = _accepted_response()
 
     result = await activities.classify(request)
@@ -950,7 +975,9 @@ async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
     original_write = write_report
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         return None
@@ -1034,7 +1061,9 @@ async def test_activity_keeps_successes_of_a_batch_with_one_retryable_failure(
     )
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         return None
@@ -1198,7 +1227,9 @@ async def test_activity_counts_best_guesses_on_the_run_row(
     updates: list[dict[str, object]] = []
 
     async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
 
     async def update(run_id, **values):
         updates.append(values)
@@ -1283,7 +1314,9 @@ async def test_activity_applies_the_configured_bar(
 
     async def context(request):
         return SimpleNamespace(
-            envelope_root=tmp_path, run=SimpleNamespace(taxonomy_report_digest=None)
+            envelope_root=tmp_path,
+            taxonomy_cache_root=tmp_path / "taxonomy-cache",
+            run=SimpleNamespace(taxonomy_report_digest=None),
         )
 
     async def update(*args, **kwargs):
@@ -1340,3 +1373,427 @@ async def test_validator_accepts_point_eight_and_marks_only_below_the_bar(
     document["tasks"][0]["fallback_reason"] = None
     with pytest.raises(TaxonomyReportInvalid):
         taxonomy_report_from_document(document)
+
+
+def _activity_with_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, primary: object, bar: float = 0.75
+) -> tuple[DatasetActivities, DatasetWorkflowInput]:
+    if not (tmp_path / "tasks").exists():
+        _write_bundles(tmp_path)
+    activities = DatasetActivities(
+        _settings(bar),
+        taxonomy_primary=primary,  # type: ignore[arg-type]
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(
+            envelope_root=tmp_path / request.run_id,
+            taxonomy_cache_root=tmp_path / "taxonomy-cache",
+        )
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
+    return activities, DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+
+
+def _envelope_for(tmp_path: Path, run_id: str, only_first: bool = False) -> None:
+    envelope = tmp_path / run_id
+    envelope.mkdir()
+    (envelope / "tasks").symlink_to(tmp_path / "tasks")
+    manifest = _manifest()
+    if only_first:
+        manifest["tasks"] = manifest["tasks"][:1]  # type: ignore[index]
+    (envelope / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
+
+
+@pytest.mark.asyncio
+async def test_a_new_run_reuses_the_classifications_a_failed_run_paid_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = RoutingClassifier(
+        {
+            "incident-1": _accepted_response(),
+            "incident-2": ClassifierResponse(error=ClassificationError.RATE_LIMIT),
+        }
+    )
+    activities, first = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, first.run_id)
+    with pytest.raises(ApplicationError):
+        await activities.classify(first)
+    second = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+    _envelope_for(tmp_path, second.run_id)
+    primary.calls.clear()
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(second)
+
+    assert result.task_total == 2
+    assert primary.calls == ["incident-2"]
+
+
+@pytest.mark.asyncio
+async def test_a_third_run_of_the_same_dataset_makes_no_provider_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_accepted_response())
+    activities, first = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, first.run_id)
+    await activities.classify(first)
+    assert primary.calls == 2
+    second = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+    _envelope_for(tmp_path, second.run_id)
+
+    result = await activities.classify(second)
+
+    assert result.task_total == 2
+    assert primary.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_cached_rows_are_keyed_by_the_confidence_bar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_weak_response(0.80))
+    activities, first = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, first.run_id)
+    await activities.classify(first)
+    assert primary.calls == 2
+    raised, second = _activity_with_cache(tmp_path, monkeypatch, primary, bar=0.85)
+    _envelope_for(tmp_path, second.run_id)
+
+    await raised.classify(second)
+
+    assert primary.calls == 4
+    assert cache_path(tmp_path, "x", 0.75) != cache_path(tmp_path, "x", 0.85)
+
+
+@pytest.mark.asyncio
+async def test_a_cached_row_under_the_bar_is_not_reused(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    weak = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_accepted_response()),
+    )
+    primary = FakeClassifier(_accepted_response())
+    tally = ClassificationTally()
+
+    await build_report(
+        tmp_path,
+        _manifest(),
+        primary,
+        FakeClassifier(_accepted_response()),
+        resume_results=weak.tasks,
+        confidence_bar=0.85,
+        tally=tally,
+    )
+
+    assert primary.calls == 2
+    assert (tally.fresh, tally.reused) == (2, 0)
+
+
+@pytest.mark.asyncio
+async def test_reuse_counts_cover_the_tasks_a_prior_run_classified(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    done = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    tally = ClassificationTally()
+
+    await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+        resume_results=done.tasks[:1],
+        tally=tally,
+    )
+
+    assert (tally.fresh, tally.reused) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_each_classification_is_persisted_as_it_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 2)
+    stuck = asyncio.Event()
+
+    class HangingSecond:
+        async def classify(self, request):
+            if request.task_id == "incident-2":
+                await stuck.wait()
+            return _accepted_response()
+
+    saved: list[str] = []
+
+    async def checkpoint_results(done) -> None:
+        saved.extend(row.source_task_id for row in done)
+
+    build = asyncio.create_task(
+        build_report(
+            tmp_path,
+            _manifest(),
+            HangingSecond(),
+            FakeClassifier(_accepted_response()),
+            checkpoint_results=checkpoint_results,
+        )
+    )
+    for _ in range(200):
+        if saved:
+            break
+        await asyncio.sleep(0.01)
+    build.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await build
+
+    assert saved == ["incident-1"]
+
+
+@pytest.mark.asyncio
+async def test_exhausted_credit_stops_the_activity_with_an_operator_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(
+        ClassifierResponse(error=ClassificationError.PERMANENT, credits_exhausted=True)
+    )
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(request)
+
+    assert caught.value.type == "taxonomy_provider_credits_exhausted"
+    assert caught.value.non_retryable
+    assert "add credit" in caught.value.message
+
+
+@pytest.mark.asyncio
+async def test_a_run_over_fewer_tasks_keeps_the_rows_another_run_paid_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_accepted_response())
+    activities, first = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, first.run_id)
+    await activities.classify(first)
+    second = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+    _envelope_for(tmp_path, second.run_id, only_first=True)
+    await activities.classify(second)
+
+    assert len(list((tmp_path / "taxonomy-cache").rglob(".cache-*.json"))) == 2
+
+
+class InFlightWaveClassifier:
+    """Rate-limits any call that overlaps another, and reports spent credit alone."""
+
+    def __init__(self) -> None:
+        self.active = 0
+
+    async def classify(self, request):
+        others = self.active
+        self.active += 1
+        await asyncio.sleep(0.01)
+        others += self.active - 1
+        self.active -= 1
+        if others:
+            return ClassifierResponse(
+                error=ClassificationError.RATE_LIMIT, in_flight_budget=True
+            )
+        return ClassifierResponse(
+            error=ClassificationError.PERMANENT, credits_exhausted=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_wave_of_in_flight_refusals_is_probed_alone_for_exhausted_credit(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            InFlightWaveClassifier(),
+            FakeClassifier(_accepted_response()),
+        )
+
+    assert caught.value.code == "taxonomy_provider_credits_exhausted"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_activities_share_one_in_flight_limiter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limiters: list[object] = []
+
+    def route(client, **kwargs):
+        limiters.append(kwargs["limiter"])
+        return FakeClassifier(_accepted_response())
+
+    monkeypatch.setattr(activities_module, "OpenRouterJevTaxonomyClassifier", route)
+    monkeypatch.setattr(
+        activities_module, "OpenRouterStructuredTaxonomyClassifier", route
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(
+            taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_openrouter_max_in_flight=4,
+            taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
+        )
+    )
+    _write_bundles(tmp_path)
+    for _ in range(2):
+        run = uuid4()
+        _envelope_for(tmp_path, str(run))
+
+    runs = sorted(p.name for p in tmp_path.iterdir() if p.name.count("-") == 4)
+
+    async def context(request):
+        return SimpleNamespace(
+            envelope_root=tmp_path / request.run_id,
+            taxonomy_cache_root=tmp_path / "taxonomy-cache",
+        )
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    for run_id in runs:
+        await activities.classify(
+            DatasetWorkflowInput(
+                run_id=run_id, definition_id=str(uuid4()), taxonomy_task_budget=2
+            )
+        )
+
+    assert len(limiters) == 4
+    assert len({id(limiter) for limiter in limiters}) == 1
+    assert isinstance(limiters[0], InFlightLimiter)
+
+
+@pytest.mark.asyncio
+async def test_a_wave_of_plain_429s_is_not_probed(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.RATE_LIMIT))
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(
+            tmp_path, _manifest(), primary, FakeClassifier(_accepted_response())
+        )
+
+    assert primary.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_result_replaces_a_cached_row_that_failed_the_bar(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    weak = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_accepted_response()),
+    )
+    strong = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    cache = tmp_path / "cache"
+    write_progress_results(cache, weak.tasks[:1])
+
+    write_progress_results(cache, strong.tasks[:1], 0.85)
+
+    assert read_progress_results(cache) == strong.tasks[:1]
+
+
+@pytest.mark.asyncio
+async def test_a_readable_row_that_clears_the_bar_survives_a_later_writer(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    first = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_weak_response(0.80)),
+        FakeClassifier(_accepted_response()),
+    )
+    later = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    cache = tmp_path / "cache"
+    write_progress_results(cache, first.tasks[:1])
+
+    write_progress_results(cache, later.tasks[:1])
+
+    assert read_progress_results(cache) == first.tasks[:1]
+
+
+@pytest.mark.asyncio
+async def test_cache_rows_are_loaded_for_the_current_batch_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
+    asked: list[int] = []
+
+    async def load_results(digests):
+        asked.append(len(digests))
+        return ()
+
+    await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+        load_results=load_results,
+    )
+
+    assert asked == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_reuses_rows_a_run_stored_before_the_durable_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = FakeClassifier(_accepted_response())
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+    paid = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    write_progress_results(tmp_path / request.run_id / PROGRESS_NAME, paid.tasks)
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == 0
