@@ -1542,6 +1542,8 @@ class CustomBenchmarkWrite(BaseModel):
 
 
 class CustomBenchmarkRead(BaseModel):
+    """A custom benchmark as its owner reads it, with its member count."""
+
     benchmark_id: UUID
     owner_id: str
     name: str
@@ -1569,18 +1571,24 @@ class CustomBenchmarkOrder(BaseModel):
 
 
 class CustomBenchmarkTaskRead(BaseModel):
+    """One member at its ordinal, with the caller's graded run count on it."""
+
     ordinal: int
     run_count: int
     task: TaskRead
 
 
 class TaxonomyTermRead(BaseModel):
+    """One registry term a benchmark field may name."""
+
     key: str
     label: str
     definition: str
 
 
 class TaxonomyAxisRead(BaseModel):
+    """One taxonomy axis: its terms, selection cap and whether a primary is required."""
+
     axis: str
     max_selections: int
     requires_primary: bool
@@ -1588,6 +1596,8 @@ class TaxonomyAxisRead(BaseModel):
 
 
 class TaxonomyRegistryRead(BaseModel):
+    """The versioned taxonomy registry a custom benchmark is checked against."""
+
     version: str
     axes: list[TaxonomyAxisRead]
 
@@ -1611,6 +1621,8 @@ class ForkRequest(BaseModel):
 
 
 class ForkResult(BaseModel):
+    """The forks made, and the benchmark they joined when one was named."""
+
     forks: list[TaskRead]
     benchmark: CustomBenchmarkRead | None
 

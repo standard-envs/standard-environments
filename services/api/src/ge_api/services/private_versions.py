@@ -32,6 +32,8 @@ async def save_private_version(
     *,
     expected_revision_id: UUID,
 ) -> Task:
+    """Mints the draft's revision as the next private version.
+    The owner's benchmarks holding the old version move to it."""
     draft = await session.scalar(
         sa.select(TaskDraft)
         .where(

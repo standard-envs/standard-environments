@@ -46,6 +46,7 @@ _ERRORS: dict[int | str, dict[str, str]] = {
 
 
 def http_error(exc: Exception) -> HTTPException:
+    """Maps a custom benchmark service error to its HTTP status: 404, 409, else 422."""
     if isinstance(exc, CustomBenchmarkNotFound):
         return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, CustomBenchmarkConflict):
@@ -54,6 +55,7 @@ def http_error(exc: Exception) -> HTTPException:
 
 
 def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
+    """The service's field bundle from a create or update body."""
     return BenchmarkFields(
         name=body.name,
         description=body.description,
@@ -66,6 +68,7 @@ def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
 
 
 def benchmark_read(benchmark: CustomBenchmark, task_count: int) -> CustomBenchmarkRead:
+    """The API read of a benchmark with its member count."""
     return CustomBenchmarkRead(
         benchmark_id=benchmark.benchmark_id,
         owner_id=benchmark.owner_id,
@@ -90,6 +93,7 @@ def benchmark_read(benchmark: CustomBenchmark, task_count: int) -> CustomBenchma
     summary="The controlled taxonomy a custom benchmark's fields choose from",
 )
 async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
+    """The registry's axes and terms in display order, for the benchmark form."""
     return TaxonomyRegistryRead(
         version=TAXONOMY_REGISTRY.version,
         axes=[
@@ -116,6 +120,7 @@ async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
 async def list_custom_benchmarks(
     principal: CurrentUser, session: DbSession
 ) -> list[CustomBenchmarkRead]:
+    """The caller's unarchived benchmarks with their member counts."""
     return [
         benchmark_read(row.benchmark, row.task_count)
         for row in await list_owned(session, principal)
@@ -132,6 +137,7 @@ async def list_custom_benchmarks(
 async def create_benchmark(
     body: CustomBenchmarkWrite, principal: Contributor, session: DbSession
 ) -> CustomBenchmarkRead:
+    """Creates an empty private benchmark owned by the caller."""
     try:
         benchmark = await create_custom_benchmark(
             session, principal, benchmark_fields(body)
@@ -151,6 +157,7 @@ async def create_benchmark(
 async def read_benchmark(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
 ) -> CustomBenchmarkRead:
+    """A benchmark the caller owns (any, for an admin), archived or not; else 404."""
     try:
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
@@ -170,6 +177,7 @@ async def update_benchmark(
     principal: Contributor,
     session: DbSession,
 ) -> CustomBenchmarkRead:
+    """Replaces a live benchmark's fields after checking them against the registry."""
     try:
         await update_custom_benchmark(
             session, principal, benchmark_id, benchmark_fields(body)
@@ -194,6 +202,7 @@ async def update_benchmark(
 async def archive_benchmark(
     benchmark_id: UUID, principal: Contributor, session: DbSession
 ) -> CustomBenchmarkRead:
+    """Archives a live benchmark; it leaves the list and refuses edits and new runs."""
     try:
         await archive_custom_benchmark(session, principal, benchmark_id)
         row = await owned_detail(session, principal, benchmark_id)
@@ -217,6 +226,7 @@ async def list_benchmark_tasks(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[CustomBenchmarkTaskRead]:
+    """One page of members in saved order, each with the caller's graded run count."""
     limit = min(limit, settings.max_page_size)
     try:
         rows, total = await list_members(
@@ -250,6 +260,8 @@ async def order_benchmark_tasks(
     principal: Contributor,
     session: DbSession,
 ) -> CustomBenchmarkRead:
+    """Saves a member order, dropping omitted members.
+    409 if the members changed since the client read them."""
     try:
         await set_member_order(
             session, principal, benchmark_id, body.task_ids, body.expected_task_ids

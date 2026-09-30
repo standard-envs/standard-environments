@@ -300,10 +300,12 @@ export type BenchmarkSource =
   | { readonly kind: "dataset"; readonly id: string }
   | { readonly kind: "custom"; readonly id: string };
 
+/** A canonical publication as a run source. */
 export function datasetSource(id: string): BenchmarkSource {
   return { kind: "dataset", id };
 }
 
+/** One of the caller's custom benchmarks as a run source. */
 export function customBenchmarkSource(id: string): BenchmarkSource {
   return { kind: "custom", id };
 }
@@ -317,6 +319,7 @@ export function sourceField(
     : { custom_benchmark_id: source.id };
 }
 
+/** The benchmark page a source links to. */
 export function sourceHref(source: BenchmarkSource): string {
   return source.kind === "dataset"
     ? `/benchmarks/${source.id}`
@@ -328,6 +331,7 @@ export function sourceKey(source: BenchmarkSource): string {
   return source.kind === "dataset" ? source.id : `custom:${source.id}`;
 }
 
+/** Whether a run group ran over this source. */
 export function groupBelongsTo(group: RunGroup, source: BenchmarkSource): boolean {
   return source.kind === "dataset"
     ? group.datasetId === source.id

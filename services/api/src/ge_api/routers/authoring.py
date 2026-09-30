@@ -1240,6 +1240,7 @@ async def save_private_task_version(
     storage: Storage,
     draft_id: UUID,
 ) -> TaskRead:
+    """The next private version of the caller's fork, from its draft; no review."""
     task = await save_private_version(
         session,
         storage,

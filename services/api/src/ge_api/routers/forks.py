@@ -42,6 +42,8 @@ router = APIRouter(prefix="/forks", tags=["forks"])
 async def create_forks(
     body: ForkRequest, principal: Contributor, session: DbSession, storage: Storage
 ) -> ForkResult:
+    """Forks up to 50 visible tasks as private copies.
+    They may join an existing benchmark or a new one."""
     try:
         batch = await fork_for_user(
             session,

@@ -320,6 +320,8 @@ class ForkSourceMissing(LookupError):
 
 @dataclass(frozen=True, slots=True)
 class ForkBatch:
+    """The forks one request made, and the benchmark they joined, if any."""
+
     forks: list[Task]
     benchmark: CustomBenchmark | None
 

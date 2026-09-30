@@ -3071,6 +3071,7 @@
         "type": "object"
       },
       "CustomBenchmarkRead": {
+        "description": "A custom benchmark as its owner reads it, with its member count.",
         "properties": {
           "archived_at": {
             "anyOf": [
@@ -3172,6 +3173,7 @@
         "type": "object"
       },
       "CustomBenchmarkTaskRead": {
+        "description": "One member at its ordinal, with the caller's graded run count on it.",
         "properties": {
           "ordinal": {
             "title": "Ordinal",
@@ -6801,6 +6803,7 @@
         "type": "object"
       },
       "ForkResult": {
+        "description": "The forks made, and the benchmark they joined when one was named.",
         "properties": {
           "benchmark": {
             "anyOf": [
@@ -14182,6 +14185,7 @@
         "type": "object"
       },
       "TaxonomyAxisRead": {
+        "description": "One taxonomy axis: its terms, selection cap and whether a primary is required.",
         "properties": {
           "axis": {
             "title": "Axis",
@@ -14213,6 +14217,7 @@
         "type": "object"
       },
       "TaxonomyRegistryRead": {
+        "description": "The versioned taxonomy registry a custom benchmark is checked against.",
         "properties": {
           "axes": {
             "items": {
@@ -14234,6 +14239,7 @@
         "type": "object"
       },
       "TaxonomyTermRead": {
+        "description": "One registry term a benchmark field may name.",
         "properties": {
           "definition": {
             "title": "Definition",
@@ -17493,6 +17499,7 @@
     },
     "/custom-benchmarks": {
       "get": {
+        "description": "The caller's unarchived benchmarks with their member counts.",
         "operationId": "listCustomBenchmarks",
         "responses": {
           "200": {
@@ -17516,6 +17523,7 @@
         ]
       },
       "post": {
+        "description": "Creates an empty private benchmark owned by the caller.",
         "operationId": "createBenchmark",
         "requestBody": {
           "content": {
@@ -17556,6 +17564,7 @@
     },
     "/custom-benchmarks/taxonomy": {
       "get": {
+        "description": "The registry's axes and terms in display order, for the benchmark form.",
         "operationId": "readTaxonomy",
         "responses": {
           "200": {
@@ -17577,6 +17586,7 @@
     },
     "/custom-benchmarks/{benchmark_id}": {
       "get": {
+        "description": "A benchmark the caller owns (any, for an admin), archived or not; else 404.",
         "operationId": "readBenchmark",
         "parameters": [
           {
@@ -17617,6 +17627,7 @@
         ]
       },
       "patch": {
+        "description": "Replaces a live benchmark's fields after checking them against the registry.",
         "operationId": "updateBenchmark",
         "parameters": [
           {
@@ -17669,6 +17680,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/archive": {
       "post": {
+        "description": "Archives a live benchmark; it leaves the list and refuses edits and new runs.",
         "operationId": "archiveBenchmark",
         "parameters": [
           {
@@ -17711,6 +17723,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/tasks": {
       "get": {
+        "description": "One page of members in saved order, each with the caller's graded run count.",
         "operationId": "listBenchmarkTasks",
         "parameters": [
           {
@@ -17773,6 +17786,7 @@
         ]
       },
       "put": {
+        "description": "Saves a member order, dropping omitted members.\n409 if the members changed since the client read them.",
         "operationId": "orderBenchmarkTasks",
         "parameters": [
           {
@@ -19988,6 +20002,7 @@
     },
     "/drafts/{draft_id}/versions": {
       "post": {
+        "description": "The next private version of the caller's fork, from its draft; no review.",
         "operationId": "savePrivateTaskVersion",
         "parameters": [
           {
@@ -20188,6 +20203,7 @@
     },
     "/forks": {
       "post": {
+        "description": "Forks up to 50 visible tasks as private copies.\nThey may join an existing benchmark or a new one.",
         "operationId": "createForks",
         "requestBody": {
           "content": {

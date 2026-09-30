@@ -35,6 +35,8 @@ class CustomBenchmarkConflict(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class BenchmarkFields:
+    """The owner-entered fields of a benchmark, before registry validation."""
+
     name: str
     description: str
     domain_keys: tuple[str, ...]
@@ -46,12 +48,16 @@ class BenchmarkFields:
 
 @dataclass(frozen=True, slots=True)
 class OwnedBenchmark:
+    """A benchmark with its current member count."""
+
     benchmark: CustomBenchmark
     task_count: int
 
 
 @dataclass(frozen=True, slots=True)
 class MemberRow:
+    """One membership row, its pinned task, and the caller's graded run count on it."""
+
     membership: CustomBenchmarkTask
     task: Task
     run_count: int
@@ -105,6 +111,7 @@ async def _flush_named(session: AsyncSession) -> None:
 async def create_custom_benchmark(
     session: AsyncSession, principal: Principal, fields: BenchmarkFields
 ) -> CustomBenchmark:
+    """Validates the fields and adds an empty private benchmark owned by the caller."""
     valid = validate_fields(fields)
     benchmark = CustomBenchmark(
         owner_id=principal.user_id,
@@ -129,6 +136,8 @@ async def load_owned(
     *,
     for_update: bool = False,
 ) -> CustomBenchmark:
+    """The benchmark if the caller owns it or is an admin.
+    Anyone else gets not found, never forbidden."""
     query = sa.select(CustomBenchmark).where(
         CustomBenchmark.benchmark_id == benchmark_id
     )
@@ -143,6 +152,7 @@ async def load_owned(
 
 
 def require_live(benchmark: CustomBenchmark) -> None:
+    """Refuses an archived benchmark with a conflict."""
     if benchmark.archived_at is not None:
         raise CustomBenchmarkConflict("this custom benchmark is archived")
 
@@ -174,6 +184,7 @@ async def list_owned(
 async def owned_detail(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> OwnedBenchmark:
+    """The caller's benchmark with its member count."""
     benchmark = await load_owned(session, principal, benchmark_id)
     count = await session.scalar(
         sa.select(sa.func.count()).where(
@@ -189,6 +200,7 @@ async def update_custom_benchmark(
     benchmark_id: UUID,
     fields: BenchmarkFields,
 ) -> CustomBenchmark:
+    """Replaces a live benchmark's fields after registry validation."""
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     require_live(benchmark)
     valid = validate_fields(fields)
@@ -207,6 +219,7 @@ async def update_custom_benchmark(
 async def archive_custom_benchmark(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> CustomBenchmark:
+    """Stamps a live benchmark archived; its members and runs are kept."""
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     require_live(benchmark)
     benchmark.archived_at = datetime.now(UTC)
@@ -343,6 +356,7 @@ async def list_members(
     limit: int,
     offset: int,
 ) -> tuple[list[MemberRow], int]:
+    """One page of the benchmark's members in ordinal order, and the total."""
     await load_owned(session, principal, benchmark_id)
     query = member_rows_query(benchmark_id, principal)
     total = await session.scalar(
