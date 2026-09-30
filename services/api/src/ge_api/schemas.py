@@ -1539,7 +1539,10 @@ class CustomBenchmarkWrite(BaseModel):
     domain_keys: list[str] = Field(min_length=1)
     capability_keys: list[str] = Field(min_length=1)
     environment_keys: list[str] = Field(default_factory=list)
-    tags: list[str] = Field(default_factory=list, max_length=20)
+    #: Twenty tags of at most 128 characters each.
+    tags: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
+        default_factory=list, max_length=20
+    )
     visibility: Literal["private", "public"] = "private"
 
 

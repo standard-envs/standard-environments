@@ -407,8 +407,10 @@ async def fork_for_user(
         elif new_benchmark is not None:
             benchmark = await create_custom_benchmark(session, principal, new_benchmark)
 
-        forks: list[Task] = []
-        for task_id in task_ids:
+        # Forked in id order, as the parents were locked, so two batches naming the
+        # same parents take the new names' identity locks in one order.
+        made: dict[UUID, Task] = {}
+        for task_id in sorted(task_ids):
             parent = parents[task_id]
             # Reviewed (2026-09-30): the org is the user id, a uuid4 string from
             # identity.py (dev ids are slugs), so it always fits the identifier
@@ -434,7 +436,8 @@ async def fork_for_user(
                 if parent.state is ReviewState.ACCEPTED
                 else ReviewState.DRAFT
             )
-            forks.append(fork)
+            made[task_id] = fork
+        forks = [made[task_id] for task_id in task_ids]
         await session.flush()
         if benchmark is not None:
             await append_forks(session, benchmark, forks)

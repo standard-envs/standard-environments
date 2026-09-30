@@ -25,7 +25,7 @@ from ge_api.services.custom_benchmarks import (
     create_custom_benchmark,
     set_member_order,
 )
-from ge_api.services.forks import ForkSourceMissing, fork_for_user
+from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.run_groups import _select_custom_tasks
 from ge_api.services.visibility import grant_share, revoke_share
@@ -270,3 +270,45 @@ async def test_a_private_save_takes_the_identity_lock_before_the_task_lock(
                 with suppress(asyncio.CancelledError, DBAPIError):
                     await save
             await saving.rollback()
+
+
+async def test_two_batches_of_the_same_parents_in_either_order_never_deadlock(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: forks took each name's identity lock in request order,
+    so two batches naming the same parents in reverse order could deadlock."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        parents = [
+            (
+                await ingest_bundle(
+                    seed,
+                    bundle_storage,
+                    OWNER,
+                    write_bundle(tmp_path / name, name=f"acme/{name}"),
+                    layered=True,
+                )
+            ).task
+            for name in ("alpha", "beta")
+        ]
+        await seed.commit()
+    ids = [parent.task_id for parent in parents]
+
+    async def batch(order: list) -> object:
+        async with factory() as session:
+            try:
+                result = await fork_for_user(session, bundle_storage, OWNER, order)
+                await asyncio.sleep(0.3)
+                await session.commit()
+                return result
+            except ForkRefused as exc:
+                await session.rollback()
+                return exc
+
+    outcomes = await asyncio.gather(
+        batch(ids), batch(ids[::-1]), return_exceptions=True
+    )
+    assert not [o for o in outcomes if isinstance(o, DBAPIError)], outcomes
+    assert sum(isinstance(o, ForkRefused) for o in outcomes) == 1, outcomes

@@ -352,3 +352,16 @@ async def test_my_benchmarks_list_is_a_page(client, users) -> None:
         "/custom-benchmarks?limit=2&offset=2", headers=as_user(OWNER)
     )
     assert len(rest.json()["items"]) == 1
+
+
+async def test_each_tag_is_at_most_128_characters(client, users) -> None:
+    """Code review, PR 575: 20 tags of unbounded length let one caller store
+    megabytes per benchmark; the principal chose 128 characters a tag."""
+    kept = await _create(client, {**BODY, "name": "long tag", "tags": ["a" * 128]})
+    assert kept["tags"] == ["a" * 128]
+    refused = await client.post(
+        "/custom-benchmarks",
+        json={**BODY, "name": "longer tag", "tags": ["a" * 129]},
+        headers=as_user(OWNER),
+    )
+    assert refused.status_code == 422, refused.text

@@ -3236,6 +3236,7 @@
           },
           "tags": {
             "items": {
+              "maxLength": 128,
               "type": "string"
             },
             "maxItems": 20,
