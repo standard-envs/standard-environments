@@ -9,11 +9,13 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 import yaml
+from test_release_helpers_script import FAKE_GH
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"
@@ -558,3 +560,163 @@ def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
     before_check, found, _ = resolve["run"].partition("deploy_decide.py check-head")
     assert found
     assert "exit 0" not in before_check
+
+
+REPO_API = "repos/davidbzyk/general-environments"
+FAILED_SHA, RELEASED_SHA = "3" * 40, "2" * 40
+FAKE_UV = """#!/usr/bin/env bash
+echo "$*" >>"$FAKE_API/uv"
+echo "SUPERSEDED=false"
+"""
+
+
+def _github(tmp_path: Path, marker: list[str] | None) -> dict[str, str]:
+    """Production Deployments newest first, as deploy.yml and release-pause.sh write
+    them: a `main-vm-pause` marker with `marker` statuses (None: no marker), then a
+    failed release and the successful one before it."""
+    api = tmp_path / "api"
+    api.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in (("gh", FAKE_GH), ("uv", FAKE_UV)):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+
+    def put(path: str, body: object) -> None:
+        (api / f"{path.replace('/', '_')}.json").write_text(json.dumps(body))
+
+    listed = [
+        {"id": 3, "sha": FAILED_SHA, "task": "main-vm-release"},
+        {"id": 2, "sha": RELEASED_SHA, "task": "main-vm-release"},
+    ]
+    put(f"{REPO_API}/deployments/3/statuses", [{"state": "failure"}])
+    put(f"{REPO_API}/deployments/2/statuses", [{"state": "success"}])
+    put(
+        f"{REPO_API}/deployments/2",
+        {"id": 2, "payload": {"commit": RELEASED_SHA, "alembic_head": "head-2"}},
+    )
+    if marker is not None:
+        listed.insert(0, {"id": 6, "sha": FAILED_SHA, "task": "main-vm-pause"})
+        put(f"{REPO_API}/deployments/6/statuses", [{"state": s} for s in marker])
+    put(f"{REPO_API}/deployments", listed)
+    for name in ("output", "env"):
+        (tmp_path / name).write_text("")
+    return {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_API": str(api),
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_ENV": str(tmp_path / "env"),
+        "RUNNER_TEMP": str(tmp_path),
+    }
+
+
+def _run_step(step: dict, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-c", step["run"]], cwd=ROOT, env=env, capture_output=True, text=True
+    )
+
+
+def _check_step() -> dict:
+    (check,) = [
+        s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    ]
+    return check
+
+
+def test_a_failed_release_pauses_the_chain() -> None:
+    """A release that touched production and failed opens a `main-vm-pause`
+    Deployment, so later merges stop at Migrate until the owner clears it."""
+    steps = _workflow()["jobs"]["apply"]["steps"]
+    (release,) = [s for s in steps if s.get("id") == "release"]
+    assert "set -euo pipefail" in release["run"]
+    assert '2>&1 | tee "$RUNNER_TEMP/report"' in release["run"]
+    (record,) = [s for s in steps if s.get("name") == "Record the outcome"]
+    assert record["if"] == "always() && env.DEPLOYMENT_ID != ''"
+    assert record["env"]["RELEASE_OUTCOME"] == "${{ steps.release.outcome }}"
+    before, found, after = record["run"].partition('if [ "$OUTCOME" = failure ]')
+    assert found
+    assert "release-pause.sh pause" not in before
+    assert 'infra/main-vm/release-pause.sh pause "$COMMIT"' in after
+    # The pause is written before the status, so a failed status post cannot skip it.
+    assert record["run"].index("release-pause.sh pause") < record["run"].index(
+        "/statuses"
+    )
+
+
+def test_deploy_after_a_dispatched_migrate_holds_while_auto_paused(
+    tmp_path: Path,
+) -> None:
+    env = _github(tmp_path, ["failure"])
+    env |= {
+        "EVENT": "workflow_run",
+        "MIGRATE_EVENT": "workflow_dispatch",
+        "TITLE": f"Migrate database {RELEASED_SHA}",
+        "MIGRATE_RUN": "1",
+    }
+    assert _check_step()["env"]["MIGRATE_EVENT"] == (
+        "${{ github.event.workflow_run.event }}"
+    )
+
+    done = _run_step(_check_step(), env)
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == (
+        f"commit={RELEASED_SHA}\ndeploy=false\n"
+    )
+    assert "actions/runs" not in (tmp_path / "api" / "calls").read_text()
+
+
+def test_a_rollback_runs_while_auto_paused(tmp_path: Path) -> None:
+    env = _github(tmp_path, ["failure"])
+    env |= {"EVENT": "workflow_dispatch", "RELEASE": RELEASED_SHA}
+
+    done = _run_step(_check_step(), env)
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == (
+        f"commit={RELEASED_SHA}\ndeploy=true\n"
+    )
+    assert not (tmp_path / "api" / "calls").exists()
+
+
+def _skip_step() -> dict:
+    (skip,) = [
+        s
+        for s in _workflow()["jobs"]["apply"]["steps"]
+        if s.get("name") == "Skip a merge a newer release already carries"
+    ]
+    return skip
+
+
+@pytest.mark.parametrize(
+    ("marker", "paused"), [(["failure"], True), (["inactive", "failure"], False)]
+)
+def test_an_admitted_merge_reaching_apply_while_auto_paused_is_judged_as_paused(
+    tmp_path: Path, marker: list[str], paused: bool
+) -> None:
+    """With DEPLOY_PAUSED unset, a failed release's pause still lets through only a
+    release that carries a new database head."""
+    env = _github(tmp_path, marker)
+    env |= {
+        "COMMIT": "4" * 40,
+        "PAUSED": "",
+        "BUILT": json.dumps({"commit": "4" * 40, "alembic_head": "head-4"}),
+    }
+
+    done = _run_step(_skip_step(), env)
+
+    assert done.returncode == 0, done.stderr
+    called = (tmp_path / "api" / "uv").read_text()
+    flags = "--paused --built-head head-4 --released-head head-2"
+    assert (flags in called) is paused
+    assert f"--last {RELEASED_SHA} --last {FAILED_SHA}" in called
+    assert (tmp_path / "env").read_text() == "SUPERSEDED=false\n"
+
+
+def test_the_owner_clears_the_pause_with_one_task() -> None:
+    tasks = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]
+    run = tasks["main-vm:resume"]["run"]
+    assert "infra/main-vm/release-pause.sh clear" in run
+    assert "gh repo view --json nameWithOwner" in run

@@ -48,6 +48,7 @@ jobs:
           # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
           TITLE: ${{ github.event.workflow_run.display_title }}
           MIGRATE_RUN: ${{ github.event.workflow_run.id }}
+          MIGRATE_EVENT: ${{ github.event.workflow_run.event }}
           RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
@@ -61,6 +62,14 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          # The owner's dispatched Migrate waits out a failed release's pause, as it does DEPLOY_PAUSED.
+          if [ "$MIGRATE_EVENT" = workflow_dispatch ]; then
+            paused="$(infra/main-vm/release-pause.sh state)"
+            if [ "$paused" = paused=true ]; then
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           # A merge's migration was decided before any later pause, and may have
           # committed; a Migrate paused before deciding skipped `pending`.
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MIGRATE_RUN}/jobs" > "$RUNNER_TEMP/jobs.json"
@@ -157,6 +166,9 @@ jobs:
           # The newest attempt too: a failed newer release may already have moved the VM.
           attempted="$(infra/main-vm/last-release.sh newest-sha)"
           args=(--commit "$COMMIT" --last "$last" --last "$attempted")
+          # A failed release's pause holds like DEPLOY_PAUSED (release-pause.sh).
+          auto="$(infra/main-vm/release-pause.sh state)"
+          [ "$auto" = paused=true ] && PAUSED=true
           if [ "$PAUSED" = true ] && [ -n "$last" ]; then
             released="$(infra/main-vm/last-release.sh payload | jq -r .alembic_head)"
             args+=(--paused --built-head "$(jq -r .alembic_head <<< "$BUILT")" --released-head "$released")
@@ -197,8 +209,12 @@ jobs:
           service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
       - name: Release to the main VM and wait for its report
+        id: release
         if: env.SUPERSEDED != 'true'
-        run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
+        run: |
+          set -euo pipefail
+          infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" \
+            "$(cat "$RUNNER_TEMP/payload.json")" 2>&1 | tee "$RUNNER_TEMP/report"
 
       - name: Move beast's dataset worker to the release
         if: env.SUPERSEDED != 'true'
@@ -208,7 +224,18 @@ jobs:
         if: always() && env.DEPLOYMENT_ID != ''
         env:
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
         run: |
+          set -euo pipefail
+          log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # A failed release pauses the chain until the owner runs `mise run main-vm:resume`.
+          if [ "$OUTCOME" = failure ]; then
+            case "$RELEASE_OUTCOME" in
+              failure) why="main VM: $(tail -n 1 "$RUNNER_TEMP/report" 2>/dev/null || true)" ;;
+              success) why="beast's dataset worker did not stay up" ;;
+              *) why="stopped before the VM reported" ;;
+            esac
+            infra/main-vm/release-pause.sh pause "$COMMIT" "release ${COMMIT:0:12} failed: ${why}" "$log_url"
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
-            -f state="$OUTCOME" \
-            -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+            -f state="$OUTCOME" -f log_url="$log_url" >/dev/null

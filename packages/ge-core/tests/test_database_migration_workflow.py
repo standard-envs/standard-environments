@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -33,8 +34,9 @@ def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
         "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
         "&& github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' "
         "|| (github.event.workflow_run.conclusion == 'success' "
-        "&& vars.DEPLOY_PAUSED != 'true'))"
+        "&& vars.DEPLOY_PAUSED != 'true' && needs.pause.outputs.paused != 'true'))"
     )
+    assert pending["needs"] == "pause"
     assert "environment" not in pending
     check = pending["steps"][-1]["run"]
     # Codex r2: scan deployment records, never one jobs request per no-op run.
@@ -234,3 +236,76 @@ def test_a_failed_newest_run_migrates_even_with_nothing_pending(
     runs = [(_sha(main, "applied"), "failure"), (_sha(main, "applied"), "success")]
 
     assert _decide(tmp_path, main, event, "docs", runs) == "migrate=true"
+
+
+def _pause_state(tmp_path: Path, event: str, statuses: list[str] | None) -> tuple:
+    """Run the `pause` job's step over one `main-vm-pause` marker (None: no list)."""
+    api = tmp_path / "api"
+    api.mkdir(exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "gh").write_text(FAKE_GH)
+    (bin_dir / "gh").chmod(0o755)
+    if statuses is not None:
+        marker = [{"id": 6, "sha": "3" * 40, "task": "main-vm-pause"}]
+        (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(
+            json.dumps(marker)
+        )
+        name = f"{REPO}/deployments/6/statuses".replace("/", "_")
+        (api / f"{name}.json").write_text(json.dumps([{"state": s} for s in statuses]))
+    output = tmp_path / "output"
+    output.write_text("")
+    jobs = cast("dict[str, Any]", workflow()["jobs"])
+    (step,) = [s for s in jobs["pause"]["steps"] if s.get("id") == "state"]
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_API": str(api),
+            "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+            "GITHUB_OUTPUT": str(output),
+            "EVENT": event,
+        },
+        capture_output=True,
+        text=True,
+    )
+    return done, output.read_text().strip()
+
+
+def test_a_merge_migrates_nothing_while_a_failed_release_holds_the_pause(
+    tmp_path: Path,
+) -> None:
+    """A failed release opens a `main-vm-pause` Deployment; a merge's `pending` is
+    skipped (not admitted) until `mise run main-vm:resume` marks it inactive."""
+    jobs = cast("dict[str, Any]", workflow()["jobs"])
+    job = jobs["pause"]
+    assert job["if"] == (
+        "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
+        "&& github.run_attempt == 1"
+    )
+    assert job["outputs"]["paused"] == "${{ steps.state.outputs.paused }}"
+
+    done, out = _pause_state(tmp_path, "workflow_run", ["failure"])
+    assert done.returncode == 0, done.stderr
+    assert out == "paused=true"
+
+    done, out = _pause_state(tmp_path, "workflow_run", ["inactive", "failure"])
+    assert done.returncode == 0, done.stderr
+    assert out == "paused=false"
+
+
+def test_a_pause_lookup_error_skips_the_merge(tmp_path: Path) -> None:
+    done, out = _pause_state(tmp_path, "workflow_run", None)
+
+    assert done.returncode != 0
+    assert out == ""
+
+
+def test_the_owners_dispatched_migrate_never_reads_the_pause(tmp_path: Path) -> None:
+    """As with DEPLOY_PAUSED, the owner may migrate while paused; Deploy holds."""
+    done, out = _pause_state(tmp_path, "workflow_dispatch", None)
+
+    assert done.returncode == 0, done.stderr
+    assert out == "paused=false"

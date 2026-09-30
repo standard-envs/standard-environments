@@ -18,21 +18,36 @@ OLD, NEW, FAILED = "1" * 40, "2" * 40, "3" * 40
 
 # `gh api` over GitHub's Deployments shapes: a list newest first, one status each,
 # and the payload deploy.yml recorded. `--paginate`, `task=` and `--jq` are applied by
-# jq; a raw `contents` read answers the file at `ref`.
+# jq; a raw `contents` read answers the file at `ref`. A write (`--input`, `-f`) is
+# appended to `posts` as {path, body} and answered with a created Deployment's `id`.
 FAKE_GH = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_API/calls"
-url="" jq_filter="."
+url="" jq_filter="." input="" fields=()
 while (($#)); do
   case "$1" in
     api|--paginate) ;;
     --jq) jq_filter="$2"; shift ;;
     -H) shift ;;
+    --input) input="$2"; shift ;;
+    -f) fields+=("$2"); shift ;;
     *) url="$1" ;;
   esac
   shift
 done
 path="${url%%\\?*}"
+if [[ -n "$input" || ${#fields[@]} -gt 0 ]]; then
+  body='{}'
+  [[ -n "$input" ]] && body="$(cat "$input")"
+  for field in "${fields[@]+"${fields[@]}"}"; do
+    body="$(jq -c --arg k "${field%%=*}" --arg v "${field#*=}" '. + {($k): $v}' \\
+      <<<"$body")"
+  done
+  jq -cn --arg path "$path" --argjson body "$body" '{path: $path, body: $body}' \\
+    >>"$FAKE_API/posts"
+  jq -n '{id: 90, sha: "created", task: "created"}' | jq -r "$jq_filter"
+  exit 0
+fi
 if [[ "$path" == */contents/* ]]; then
   cat "$FAKE_API/contents_${url##*ref=}.py"
   exit 0
@@ -191,6 +206,186 @@ def test_with_nothing_on_record_the_last_sha_is_empty(
 
     assert done.returncode == 0, done.stderr
     assert done.stdout == ""
+
+
+PAUSE = ROOT / "infra" / "main-vm" / "release-pause.sh"
+REPO_API = "repos/davidbzyk/general-environments"
+
+
+def _markers(tmp_path: Path, markers: list[tuple[int, str, list[str]]]) -> None:
+    """`main-vm-pause` Deployments, newest first, ahead of the fixture's releases:
+    (id, failed commit, statuses newest first), as release-pause.sh writes them."""
+    listed = tmp_path / "api" / f"{REPO_API.replace('/', '_')}_deployments.json"
+    releases = json.loads(listed.read_text())
+    ahead = [
+        {"id": id_, "sha": sha, "task": "main-vm-pause"} for id_, sha, _ in markers
+    ]
+    listed.write_text(json.dumps(ahead + releases))
+    for id_, _, states in markers:
+        _api(
+            tmp_path,
+            f"{REPO_API}/deployments/{id_}/statuses",
+            [{"state": state} for state in states],
+        )
+
+
+def _pause(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(PAUSE), *args], env=env, capture_output=True, text=True
+    )
+
+
+def _posts(tmp_path: Path) -> list[dict[str, object]]:
+    posts = tmp_path / "api" / "posts"
+    if not posts.exists():
+        return []
+    return [json.loads(line) for line in posts.read_text().splitlines()]
+
+
+def test_with_no_pause_marker_the_chain_is_not_paused(
+    github: dict[str, str],
+) -> None:
+    done = _pause(github, "state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "paused=false"
+
+
+def test_a_failed_release_marker_pauses_the_chain(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    _markers(tmp_path, [(6, FAILED, ["failure"])])
+
+    done = _pause(github, "state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "paused=true"
+
+
+def test_a_cleared_marker_no_longer_pauses(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    _markers(tmp_path, [(6, FAILED, ["inactive", "failure"])])
+
+    done = _pause(github, "state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "paused=false"
+
+
+def test_a_marker_without_a_status_yet_still_pauses(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A pause whose status write failed after the Deployment opened still holds."""
+    _markers(tmp_path, [(6, FAILED, [])])
+
+    done = _pause(github, "state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "paused=true"
+
+
+def test_a_successful_rollback_after_the_failure_keeps_the_pause(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A rollback records success on a newer release; only the owner's clear ends the
+    pause, or the next merge would re-release the commit that failed."""
+    _markers(tmp_path, [(6, FAILED, ["failure"])])
+    listed = tmp_path / "api" / f"{REPO_API.replace('/', '_')}_deployments.json"
+    rollback = {"id": 7, "sha": OLD, "task": "main-vm-release"}
+    listed.write_text(json.dumps([rollback, *json.loads(listed.read_text())]))
+    _api(tmp_path, f"{REPO_API}/deployments/7/statuses", [{"state": "success"}])
+
+    assert _last(github, "newest-state").stdout.strip() == "success"
+    done = _pause(github, "state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "paused=true"
+
+
+def test_a_github_error_is_not_read_as_unpaused(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    (tmp_path / "api" / f"{REPO_API.replace('/', '_')}_deployments.json").unlink()
+
+    done = _pause(github, "state")
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+
+
+def test_pause_opens_a_marker_with_a_failure_status_and_the_run(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    run = "https://github.com/davidbzyk/general-environments/actions/runs/1"
+    report = f"release {FAILED[:12]} failed: main VM: {FAILED} failed:api " + "x" * 200
+
+    done = _pause(github, "pause", FAILED, report, run)
+
+    assert done.returncode == 0, done.stderr
+    opened, status = _posts(tmp_path)
+    assert opened["path"] == f"{REPO_API}/deployments"
+    assert opened["body"] == {
+        "ref": FAILED,
+        "environment": "production",
+        "task": "main-vm-pause",
+        "auto_merge": False,
+        "required_contexts": [],
+        "description": report[:140],
+    }
+    assert status == {
+        "path": f"{REPO_API}/deployments/90/statuses",
+        "body": {"state": "failure", "description": report[:140], "log_url": run},
+    }
+
+
+def test_pause_refuses_anything_but_a_full_commit(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    done = _pause(github, "pause", "main", "release failed")
+
+    assert done.returncode == 2
+    assert _posts(tmp_path) == []
+
+
+def test_clear_marks_the_newest_marker_inactive(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    _markers(tmp_path, [(6, FAILED, ["failure"]), (5, NEW, ["inactive", "failure"])])
+
+    done = _pause(github, "clear")
+
+    assert done.returncode == 0, done.stderr
+    assert _posts(tmp_path) == [
+        {
+            "path": f"{REPO_API}/deployments/6/statuses",
+            "body": {"state": "inactive", "description": "cleared by the owner"},
+        }
+    ]
+    assert FAILED in done.stdout
+
+
+def test_clear_with_nothing_paused_writes_nothing(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    _markers(tmp_path, [(6, FAILED, ["inactive", "failure"])])
+
+    done = _pause(github, "clear")
+
+    assert done.returncode == 0, done.stderr
+    assert _posts(tmp_path) == []
+    assert "not paused" in done.stdout
+
+
+def test_a_pause_marker_never_reads_as_a_release(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Regression guard: markers live in `production` beside the releases."""
+    _markers(tmp_path, [(6, OLD, ["failure"])])
+
+    assert _last(github, "newest-state").stdout.strip() == "failure"
+    assert _last(github, "newest-sha").stdout.strip() == FAILED
+    assert _last(github, "sha").stdout.strip() == NEW
 
 
 FAKE_TOOL = """#!/usr/bin/env bash

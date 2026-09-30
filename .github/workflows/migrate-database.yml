@@ -19,8 +19,36 @@ permissions:
   id-token: write
 
 jobs:
+  # A failed release holds merges here until `mise run main-vm:resume` (release-pause.sh);
+  # a lookup error fails this job, so `pending` is skipped and nothing is admitted.
+  pause:
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      paused: ${{ steps.state.outputs.paused }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: infra/main-vm
+      - name: Read whether a failed release holds the pause
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # The owner may migrate while paused, as under DEPLOY_PAUSED; Deploy still holds.
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "paused=false" >> "$GITHUB_OUTPUT"
+          else
+            infra/main-vm/release-pause.sh state >> "$GITHUB_OUTPUT"
+          fi
+
   pending:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_PAUSED != 'true'))
+    needs: pause
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_PAUSED != 'true' && needs.pause.outputs.paused != 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

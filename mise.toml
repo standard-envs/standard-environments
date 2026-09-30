@@ -188,6 +188,14 @@ infra/main-vm/set-release.sh "$("${tf[@]}" main_vm_instance)" "$("${tf[@]}" main
   "$("${tf[@]}" main_vm_release_bucket)" "${GE_RELEASE:?set GE_RELEASE to the release JSON or none}"
 '''
 
+[tasks."main-vm:resume"]
+description = "Clear the pause a failed release left, so merges release again (gh workflow run migrate-database.yml releases main now)"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+GITHUB_REPOSITORY="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" infra/main-vm/release-pause.sh clear
+'''
+
 [tasks."main-vm:logs"]
 description = "Stream the main VM's container logs from Cloud Logging into logs/prod-<service>-<date>.log (GE_LOGS_SINCE, default 10m)"
 shell = "bash -c"
