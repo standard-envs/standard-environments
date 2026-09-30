@@ -1905,3 +1905,53 @@ def test_review_receipt_refuses_a_later_fallback_report_without_status(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and "did not complete" in refused
+
+
+def _run_graph_hook(tmp_path: Path, hook: str, *args: str, okf: bool = True) -> str:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    if okf:
+        (repo / "okf").mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv.log"
+    (bin_dir / "uv").write_text(f'#!/bin/sh\necho "$PWD $*" >> {log}\n')
+    (bin_dir / "uv").chmod(0o755)
+    hooks = Path(__file__).parents[2] / ".githooks"
+    subprocess.run(
+        [str(hooks / hook), *args],
+        cwd=repo,
+        check=True,
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+    for _ in range(50):  # the rebuild runs in the background
+        if log.exists():
+            return log.read_text()
+        time.sleep(0.1)
+    return ""
+
+
+@pytest.mark.parametrize(
+    ("hook", "args"),
+    [
+        ("post-merge", ("0",)),
+        ("post-checkout", ("a", "b", "1")),
+        ("post-rewrite", ("rebase",)),
+    ],
+)
+def test_a_pull_checkout_or_rebase_rebuilds_the_ignored_okf_graph(
+    tmp_path: Path, hook: str, args: tuple[str, ...]
+) -> None:
+    """The graph exports are git-ignored (PR 558); nobody regenerates them by hand,
+    so the shared hooks rebuild each checkout's copy after its notes change."""
+    ran = _run_graph_hook(tmp_path, hook, *args)
+
+    assert (
+        ran.strip() == f"{tmp_path / 'repo'} run ge-okf graph okf/ -o okf/ --format all"
+    )
+
+
+def test_a_file_checkout_or_a_repo_without_okf_rebuilds_nothing(tmp_path: Path) -> None:
+    assert _run_graph_hook(tmp_path / "file", "post-checkout", "a", "b", "0") == ""
+    assert _run_graph_hook(tmp_path / "bare", "post-merge", "0", okf=False) == ""

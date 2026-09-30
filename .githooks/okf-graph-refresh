@@ -1,0 +1,9 @@
+#!/bin/sh
+# Rebuilds the git-ignored OKF graph exports in the background; never fails the git
+# command that ran it, and skips a repository without okf/.
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -d "$repo_root/okf" ] || exit 0
+unset $(git rev-parse --local-env-vars)
+cd "$repo_root" || exit 0
+(uv run ge-okf graph okf/ -o okf/ --format all >/dev/null 2>&1 &)
+exit 0

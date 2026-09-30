@@ -251,8 +251,9 @@ schemas and dataset specs in the OKF v0.2 format. `okf/coverage-policy.json` map
 to the notes that cover them. A change that touches covered code updates those notes
 in the same PR, and `make contracts` enforces this with `ge-okf impact` and
 `ge-okf freshness`. The graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,
-`GRAPH_REPORT.md`) are git-ignored: generate them locally with
-`uv run ge-okf graph okf/ -o okf/ --format all` and never commit them.
+`GRAPH_REPORT.md`) are git-ignored and never committed; the shared git hooks rebuild
+them after every pull, merge, checkout and rebase, and
+`uv run ge-okf graph okf/ -o okf/ --format all` rebuilds them by hand.
 
 Good starting points:
 
