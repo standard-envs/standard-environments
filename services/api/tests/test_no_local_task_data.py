@@ -430,7 +430,8 @@ async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(
     assert task.archive_digest == await _stored(bundle_storage, root)
     guard = WholeBundleGuard(bundle_storage)
     runtime = await runtime_from_storage(guard, task.archive_digest)
-    assert runtime.image_references == ("apex-agents-env:0.2.0", "python:3.12-slim")
+    # The prebuilt image is pulled, so the corpus Dockerfile's base is never built.
+    assert runtime.image_references == ("apex-agents-env:0.2.0",)
 
 
 async def test_one_unreadable_tarball_stops_no_other_restore(
