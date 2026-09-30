@@ -374,3 +374,33 @@ def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
     assert not job_env.is_approved_job_env_selector(
         "REWARDKIT_JUDGE", "cheaperinference/glm-5.3-flash"
     )
+
+
+async def test_a_picked_codex_judge_subscription_lists_its_cli_models(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """2026-09-30 review: the judge picker kept a subscription on the OpenAI key's
+    `/v1/models` list, the bug the roster and admission no longer have."""
+    from test_agents_roster import (
+        _codex_api_and_cli_service,
+        _codex_cli_listed,
+        _register_codex_key_and_subscription,
+    )
+
+    from ge_api.deps import get_model_catalogs
+
+    subscription, _key = await _register_codex_key_and_subscription(client, users)
+    service = _codex_api_and_cli_service()
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        response = await client.get(
+            "/judges/models",
+            params={"credential_id": subscription},
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    codex = next(s for s in response.json()["sources"] if s["id"] == "codex")
+    assert [m["slug"] for m in codex["models"]] == _codex_cli_listed()
