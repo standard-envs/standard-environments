@@ -1,9 +1,25 @@
 #!/bin/sh
-# Rebuilds the git-ignored OKF graph exports in the background; never fails the git
-# command that ran it, and skips a repository without okf/.
+# Rebuilds the git-ignored OKF graph in the background with the hooks' own checkout's
+# ge-okf (never the checked-out branch's code), one run at a time per worktree.
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -d "$repo_root/okf" ] || exit 0
+git_dir=$(git rev-parse --absolute-git-dir) || exit 0
+tooling=$(cd "$(dirname "$0")/.." && pwd)
 unset $(git rev-parse --local-env-vars)
-cd "$repo_root" || exit 0
-(uv run ge-okf graph okf/ -o okf/ --format all >/dev/null 2>&1 &)
+lock="$git_dir/okf-graph.lock"
+pending="$git_dir/okf-graph.pending"
+: > "$pending"
+(
+  # A lock older than 10 minutes belongs to a killed run.
+  find "$lock" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null
+  while mkdir "$lock" 2>/dev/null; do
+    while [ -e "$pending" ]; do
+      rm -f "$pending"
+      uv run --project "$tooling" ge-okf graph "$repo_root/okf" \
+        -o "$repo_root/okf" --format all >/dev/null 2>&1
+    done
+    rmdir "$lock"
+    [ -e "$pending" ] || break
+  done
+) >/dev/null 2>&1 &
 exit 0

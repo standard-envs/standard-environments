@@ -1,4 +1,2 @@
 #!/bin/sh
-# Only a branch checkout (flag 1), not a file checkout, can change the notes.
-[ "${3:-1}" = 1 ] || exit 0
 exec "$(dirname "$0")/okf-graph-refresh"

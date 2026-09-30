@@ -143,7 +143,7 @@ scripts/             repo tooling, including the pre-push classifier and
 ```bash
 uv sync --all-packages
 pnpm --dir web install --frozen-lockfile
-make install-hooks            # points core.hooksPath at .githooks
+make install-hooks            # points core.hooksPath at this checkout's .githooks
 ```
 
 ### Configure
@@ -252,7 +252,7 @@ to the notes that cover them. A change that touches covered code updates those n
 in the same PR, and `make contracts` enforces this with `ge-okf impact` and
 `ge-okf freshness`. The graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,
 `GRAPH_REPORT.md`) are git-ignored and never committed; the shared git hooks rebuild
-them after every pull, merge, checkout and rebase, and
+them after every pull, merge, checkout, commit and rebase, and
 `uv run ge-okf graph okf/ -o okf/ --format all` rebuilds them by hand.
 
 Good starting points:

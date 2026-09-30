@@ -94,7 +94,7 @@ resolution to erase the original reference context.
 
 The `ge-okf graph` command exports knowledge graphs across multiple formats. By
 default it writes them to `okf/`, where git ignores them and they are never
-committed. The shared git hooks rebuild them in the background after every pull, merge, checkout and rebase (`.githooks/okf-graph-refresh`), so each checkout's copy follows its notes.
+committed. The shared git hooks rebuild them in the background after every pull, merge, checkout, commit and rebase (`.githooks/okf-graph-refresh`), so each checkout's copy follows its notes.
 
 1. **JSON (`graph.json`)**: Full nested representation containing nodes, edges, graph metrics, and degree centralities.
 2. **JSONL (`graph.jsonl`)**: Line-delimited stream of node and edge records suitable for high-throughput pipeline ingestion.
