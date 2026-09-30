@@ -173,3 +173,18 @@ it("holds the form on a tag past 128 characters", async () => {
     ),
   ).toBe(false);
 });
+
+// Code review, PR 576: the API caps a description at 4,000 characters, which the
+// textarea did not, so a longer one reached the server only to be refused.
+it("stops the description at the API's 4,000 characters", async () => {
+  const wrapper = registryServer();
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper });
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("textbox", { name: "description" }));
+  await user.paste("d".repeat(4001));
+
+  const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
+  expect(last.description).toHaveLength(4000);
+});

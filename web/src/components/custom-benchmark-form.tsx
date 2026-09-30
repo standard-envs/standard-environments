@@ -193,6 +193,7 @@ export function CustomBenchmarkFieldsEditor({
         <textarea
           className="input min-h-16"
           value={value.description}
+          maxLength={4000}
           disabled={disabled}
           onChange={(event) => onChange({ ...value, description: event.target.value })}
         />
