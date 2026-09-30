@@ -623,6 +623,8 @@ def build_admission_report(
             {"path": path, "digest": digest} for path, digest in license_evidence
         ]
     if long_horizon_real_runs is not None:
+        if decision != "pass" or long_horizon_real_runs < 1:
+            raise ValueError("long-horizon run count belongs to a passing report")
         document["long_horizon_real_runs"] = long_horizon_real_runs
     report_bytes = _canonical_report_bytes(document)
     return AdmissionReport(
@@ -3195,7 +3197,6 @@ def _validate_receipt_bytes(
             source_manifest_digest=source_manifest_digest,
             license_evidence=license_evidence,
             approved_oracle_calibration=approved_oracle_calibration,
-            long_horizon_real_runs=long_horizon_real_runs,
         )
     return build_admission_report(
         decision="pass",

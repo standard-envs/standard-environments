@@ -3543,6 +3543,41 @@ def test_a_blocked_long_horizon_report_does_not_claim_the_rule_admitted_it(
     assert b"long_horizon_real_runs" not in report.report_bytes
 
 
+def test_a_long_horizon_report_blocked_by_a_later_validator_records_no_run_count(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+    (tmp_path / "enterpriseops" / "README.md").write_text("x", encoding="utf-8")
+    receipt["license_evidence"] = [
+        {"path": "enterpriseops/README.md", "digest": "sha256:" + "0" * 64}
+    ]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert _codes(report) == ["license_evidence:digest_mismatch"]
+    assert report.long_horizon_real_runs is None
+    assert b"long_horizon_real_runs" not in report.report_bytes
+
+
+@pytest.mark.parametrize("decision,runs", [("blocked", 1), ("pass", 0)])
+def test_the_long_horizon_run_count_is_a_positive_count_on_a_passing_report(
+    decision: str, runs: int
+) -> None:
+    findings = () if decision == "pass" else (AdmissionFinding(code="x:y", detail="d"),)
+    with pytest.raises(ValueError):
+        build_admission_report(
+            decision=decision,  # type: ignore[arg-type]
+            receipt_path=None,
+            receipt_digest=None,
+            findings=findings,
+            long_horizon_real_runs=runs,
+        )
+
+
 def test_long_horizon_single_run_still_needs_gate_coverage(tmp_path: Path) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     definition = _with_real_agent_runs(
