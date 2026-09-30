@@ -100,7 +100,8 @@ async def capabilities(
     registry: HarnessRegistry,
     session: DbSession,
 ) -> CapabilityReportRead:
-    """The startup capability report, recomputed now; admins only (R10)."""
+    """The startup capability report recomputed now, plus the harness registry
+    check the startup log skips; admins only (R10)."""
     del principal
     core = services.settings
     items = [
