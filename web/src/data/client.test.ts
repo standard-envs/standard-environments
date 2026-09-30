@@ -2858,6 +2858,8 @@ describe("self-hosted endpoints (ticket 144)", () => {
             supportsTools: true,
             supportsVision: false,
             supportsReasoning: null,
+            reasoningEfforts: null,
+            defaultReasoningEffort: null,
             contextLength: 40553,
             loaded: true,
             modelFormat: "gguf",

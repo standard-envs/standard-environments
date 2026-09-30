@@ -133,6 +133,9 @@ class ProbedModel:
     supports_tools: bool | None = None
     supports_vision: bool | None = None
     supports_reasoning: bool | None = None
+    #: Effort tiers the server states; None is unknown, () is none stated.
+    efforts: tuple[str, ...] | None = None
+    default_effort: str | None = None
     context_length: int | None = None
     loaded: bool | None = None
     model_format: str | None = None
@@ -401,6 +404,16 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+_MAX_EFFORTS = 16
+
+
+def _efforts(value: object) -> tuple[str, ...] | None:
+    if not isinstance(value, list):
+        return None
+    levels = (_short_ascii(item, lower=True) for item in value[:_MAX_EFFORTS])
+    return tuple(dict.fromkeys(level for level in levels if level))
+
+
 def parse_unsloth_studio_models(body: bytes) -> tuple[ProbedModel, ...]:
     """Studio's ``/v1/models``: OpenAI shape plus a ``task`` on speech models."""
     payload = _json(body)
@@ -461,6 +474,7 @@ def _enrich_unsloth_status(
                 or model.training_context_length,
                 supports_tools=_flag(payload.get("supports_tools")),
                 supports_reasoning=_flag(payload.get("supports_reasoning")),
+                efforts=_efforts(payload.get("reasoning_effort_levels")),
                 parallel_slots=_positive_int(
                     payload.get("parallel_slots"), maximum=_PG_INTEGER_MAX
                 ),
