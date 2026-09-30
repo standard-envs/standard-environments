@@ -110,6 +110,11 @@ async def test_canonical_dry_run_cli_delegates_without_legacy_dependencies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     module = harbor_dataset_module()
+    monkeypatch.setattr(
+        cli,
+        "get_api_settings",
+        lambda: ApiSettings(dataset_max_task_bytes=16 * 1024**3),
+    )
     reached: dict[str, Any] = {}
 
     class ImporterReached(RuntimeError):
@@ -185,6 +190,8 @@ async def test_canonical_dry_run_cli_delegates_without_legacy_dependencies(
     assert reached["manifest_location"] == module.ManifestLocation(root=DATASET_ROOT)
     assert reached["expected_digest"] == MANIFEST_DIGEST
     assert reached["dry_run"] is True
+    # The hidden per-task byte setting reaches the importer the CLI builds.
+    assert constructor["limits"].max_task_bytes == 16 * 1024**3
 
 
 @pytest.mark.parametrize(

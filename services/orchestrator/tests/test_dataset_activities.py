@@ -750,10 +750,12 @@ async def test_force_add_does_not_bypass_oracle_calibration_authorization(
 async def test_full_admission_uses_the_configured_task_byte_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Full admission enforces the activity settings' per-task byte limit."""
     definition, _ = _write_valid_catalog(tmp_path)
     seen: list[ImportLimits] = []
 
     def fake_validate(*args: object, **kwargs: object) -> AdmissionReport:
+        """Capture the limits and stop before any real validation."""
         seen.append(kwargs["limits"])  # type: ignore[arg-type]
         raise RuntimeError("stop after capturing limits")
 
@@ -777,6 +779,7 @@ async def test_full_admission_uses_the_configured_task_byte_limit(
 
 
 def test_task_byte_limit_setting_is_hidden_and_defaults_to_8_gib() -> None:
+    """The setting defaults to 8 GiB, stays out of dumps, and feeds ImportLimits."""
     assert ApiSettings().dataset_max_task_bytes == 8 * 1024**3
     assert ImportLimits.from_settings(ApiSettings()).max_task_bytes == 8 * 1024**3
     assert ImportLimits.from_settings(SimpleNamespace()).max_task_bytes == 8 * 1024**3
@@ -786,9 +789,51 @@ def test_task_byte_limit_setting_is_hidden_and_defaults_to_8_gib() -> None:
 
 
 def test_task_byte_limit_reads_its_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`GE_API_DATASET_MAX_TASK_BYTES` sets the per-task byte limit."""
     monkeypatch.setenv("GE_API_DATASET_MAX_TASK_BYTES", str(16 * 1024**3))
 
     assert ApiSettings().dataset_max_task_bytes == 16 * 1024**3
+
+
+async def test_catalog_sync_loads_the_catalog_under_the_settings_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Catalog sync admits under the activity's own per-task byte limit."""
+    seen: list[tuple[Path, ImportLimits]] = []
+
+    def load(root: Path, limits: ImportLimits) -> SimpleNamespace:
+        """Record the root and limits instead of reading a catalog."""
+        seen.append((root, limits))
+        return SimpleNamespace(catalog_digest="sha256:" + "0" * 64)
+
+    @asynccontextmanager
+    async def fake_session_scope(settings):
+        del settings
+        yield SimpleNamespace()
+
+    async def replace_snapshot(session, snapshot):
+        del session, snapshot
+        return SimpleNamespace(active=1, blocked=0)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.load_catalog_snapshot", load
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", fake_session_scope
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.replace_catalog_snapshot", replace_snapshot
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path, dataset_max_task_bytes=16 * 1024**3
+        )
+    )
+
+    await activities.catalog_sync()
+
+    assert seen[0][0] == tmp_path
+    assert seen[0][1].max_task_bytes == 16 * 1024**3
 
 
 async def test_mark_cancelled_completes_projection_without_deleting_evidence(
@@ -1784,7 +1829,8 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_max_task_bytes=16 * 1024**3,
         )
     )
     updates: list[dict[str, object]] = []
@@ -1798,8 +1844,11 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
 
+    resumed_limits: list[ImportLimits] = []
+
     def recurate(source_root, out_root, **kwargs):
-        del source_root, kwargs
+        del source_root
+        resumed_limits.append(kwargs["limits"])
         candidate = _curated_fixture(Path(out_root))
         candidate.manifest_digest = _digest(raw)
         Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
@@ -1811,6 +1860,8 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
         _workflow_input(run_id="run", definition_id="definition")
     )
 
+    # The resume path re-curates under the same hidden per-task byte limit.
+    assert resumed_limits[0].max_task_bytes == 16 * 1024**3
     digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
     assert result.manifest_digest == digest
     assert updates == [

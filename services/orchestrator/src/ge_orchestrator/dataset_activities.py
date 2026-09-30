@@ -1185,7 +1185,9 @@ class DatasetActivities:
     async def catalog_sync(self) -> CatalogSyncResult:
         try:
             snapshot = await asyncio.to_thread(
-                load_catalog_snapshot, self._settings.dataset_catalog_root
+                load_catalog_snapshot,
+                self._settings.dataset_catalog_root,
+                ImportLimits.from_settings(self._settings),
             )
         except CatalogCheckoutRefused as exc:
             raise ApplicationError(

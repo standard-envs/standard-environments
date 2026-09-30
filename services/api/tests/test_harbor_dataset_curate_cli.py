@@ -155,6 +155,7 @@ def test_dataset_curate_exits_four_on_a_limit_of_zero(tmp_path: Path) -> None:
 def test_dataset_curate_honours_the_configured_task_byte_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A one-byte per-task limit refuses the tree (exit 4) instead of curating it."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
     monkeypatch.setenv("GE_API_DATASET_MAX_TASK_BYTES", "1")

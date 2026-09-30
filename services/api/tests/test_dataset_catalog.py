@@ -16,6 +16,7 @@ from ge_api.services.dataset_catalog import (
     maintenance_blockers,
     parse_catalog_snapshot,
 )
+from ge_api.services.harbor_dataset_import import ImportLimits
 from ge_api.settings import ApiSettings
 
 
@@ -420,6 +421,7 @@ def test_catalog_load_reads_one_file_without_running_a_subprocess(
 def test_catalog_load_admits_under_the_configured_task_byte_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Catalog admission reads the settings' limit, and an explicit one wins."""
     root = tmp_path / "catalog"
     root.mkdir()
     (root / "catalog.json").write_bytes(
@@ -435,6 +437,7 @@ def test_catalog_load_admits_under_the_configured_task_byte_limit(
     real = dataset_catalog_module.validate_dataset_admission
 
     def record(*args: Any, **kwargs: Any) -> Any:
+        """Note the limit admission was asked to enforce, then validate for real."""
         seen.append(kwargs["limits"].max_task_bytes)
         return real(*args, **kwargs)
 
@@ -446,8 +449,9 @@ def test_catalog_load_admits_under_the_configured_task_byte_limit(
     )
 
     load_catalog_snapshot(root)
+    load_catalog_snapshot(root, ImportLimits(max_task_bytes=7))
 
-    assert seen == [16 * 1024**3]
+    assert seen == [16 * 1024**3, 7]
 
 
 def test_catalog_load_validates_each_receipt_without_erasing_other_rows(

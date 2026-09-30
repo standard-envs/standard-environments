@@ -177,9 +177,11 @@ def parse_catalog_snapshot(raw: bytes) -> ParsedCatalogSnapshot:
     )
 
 
-def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
-    """Parse the catalog, admitting each receipt under the configured import limits."""
-    limits = ImportLimits.from_settings(get_api_settings())
+def load_catalog_snapshot(
+    catalog_root: Path, limits: ImportLimits | None = None
+) -> ParsedCatalogSnapshot:
+    """Parse the catalog, admitting each receipt under `limits` or the settings'."""
+    limits = limits or ImportLimits.from_settings(get_api_settings())
     try:
         raw = (catalog_root / "catalog.json").read_bytes()
     except OSError as exc:
