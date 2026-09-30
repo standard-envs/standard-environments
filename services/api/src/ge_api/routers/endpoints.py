@@ -58,6 +58,8 @@ def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelR
         supports_tools=model.supports_tools,
         supports_vision=model.supports_vision,
         supports_reasoning=model.supports_reasoning,
+        reasoning_efforts=model.reasoning_efforts,
+        default_reasoning_effort=model.default_reasoning_effort,
         context_length=model.context_length,
         loaded=model.loaded,
         model_format=model.model_format,

@@ -1018,6 +1018,17 @@ async def refresh_endpoint(
             else row.context_length
         )
         loaded = probed.loaded if probed.loaded is not None else row.loaded
+        # Studio states tiers only for the loaded model: keep the last stated.
+        efforts = (
+            list(probed.efforts)
+            if probed.efforts is not None
+            else row.reasoning_efforts
+        )
+        default_effort = (
+            probed.default_effort
+            if probed.efforts is not None
+            else row.default_reasoning_effort
+        )
         quant_before = row.effective_quantization
         model_format = probed.model_format or row.model_format
         quantization = probed.quantization or row.quantization
@@ -1053,6 +1064,8 @@ async def refresh_endpoint(
             supports_tools,
             supports_vision,
             supports_reasoning,
+            efforts,
+            default_effort,
             context_length,
             model_format,
             quantization,
@@ -1068,6 +1081,8 @@ async def refresh_endpoint(
             row.supports_tools,
             row.supports_vision,
             row.supports_reasoning,
+            row.reasoning_efforts,
+            row.default_reasoning_effort,
             row.context_length,
             row.model_format,
             row.quantization,
@@ -1094,6 +1109,8 @@ async def refresh_endpoint(
         row.supports_tools = supports_tools
         row.supports_vision = supports_vision
         row.supports_reasoning = supports_reasoning
+        row.reasoning_efforts = efforts
+        row.default_reasoning_effort = default_effort
         row.context_length = context_length
         row.loaded = loaded
         row.model_format = model_format
@@ -1534,6 +1551,13 @@ async def endpoint_catalog(
                         if part
                     ),
                     context_length=model.context_length,
+                    efforts=tuple(model.reasoning_efforts or ()),
+                    default_effort=(
+                        model.default_reasoning_effort
+                        if model.default_reasoning_effort
+                        in (model.reasoning_efforts or ())
+                        else None
+                    ),
                     supported_parameters=tuple(
                         name
                         for name, flag in (

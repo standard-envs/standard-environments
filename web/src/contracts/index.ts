@@ -223,6 +223,9 @@ export interface EndpointModel {
   readonly supportsTools: boolean | null;
   readonly supportsVision: boolean | null;
   readonly supportsReasoning: boolean | null;
+  /** Effort tiers the server stated; `null` when it never said. */
+  readonly reasoningEfforts?: readonly string[] | null;
+  readonly defaultReasoningEffort?: string | null;
   readonly contextLength: number | null;
   readonly loaded: boolean | null;
   readonly modelFormat: string | null;

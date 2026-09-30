@@ -3614,3 +3614,58 @@ async def test_revoke_deletes_both_names(
     assert revoked.status_code == 200, revoked.text
     assert _deleted(relay_services, legacy)
     assert _deleted(relay_services, current["gateway_alias"])
+
+
+async def test_the_self_hosted_catalog_emits_derived_efforts(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    from ge_api.services.endpoints import endpoint_catalog
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport = _studio_server(
+        RECORDED_STUDIO_MODELS, "v1_status_loaded.json"
+    )
+    models = await _refresh_models(client, endpoint_id, headers)
+    assert models[QWEN]["reasoning_efforts"] == ["low", "medium", "high", "xhigh"]
+    assert models[QWEN]["default_reasoning_effort"] is None
+
+    async def qwen_entry():
+        catalog = await endpoint_catalog(session, user_id=users["contributor"])
+        alias = models[QWEN]["gateway_alias"]
+        return next(m for m in catalog.models if m.provider_model_id == alias)
+
+    entry = await qwen_entry()
+    assert entry.efforts == ("low", "medium", "high", "xhigh")
+    assert entry.default_effort is None
+    # Idle again: Studio reports reasoning only for the loaded model, so the
+    # last stated tiers are kept, as `supports_reasoning` is.
+    api_app.state.endpoint_transport = _studio_server(RECORDED_STUDIO_MODELS)
+    await _refresh_models(client, endpoint_id, headers)
+    session.expire_all()
+    assert (await qwen_entry()).efforts == ("low", "medium", "high", "xhigh")
+
+
+async def test_changed_effort_levels_void_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport = _studio_server(
+        RECORDED_STUDIO_MODELS, "v1_status_loaded.json"
+    )
+    await _refresh_models(client, endpoint_id, headers)
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    row.judge_certified_at = datetime.now(UTC)
+    await session.commit()
+    fewer = _recorded_status("v1_status_loaded.json")
+    fewer["reasoning_effort_levels"] = ["low", "high"]
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, fewer)
+    models = await _refresh_models(client, endpoint_id, headers)
+    assert models[QWEN]["reasoning_efforts"] == ["low", "high"]
+    assert models[QWEN]["judge_certified"] is False

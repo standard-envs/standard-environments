@@ -2070,6 +2070,9 @@ class EndpointModelRead(BaseModel):
     supports_tools: bool | None
     supports_vision: bool | None
     supports_reasoning: bool | None
+    #: Effort tiers the server stated; null when it never said.
+    reasoning_efforts: list[str] | None = None
+    default_reasoning_effort: str | None = None
     context_length: int | None
     loaded: bool | None
     model_format: str | None
