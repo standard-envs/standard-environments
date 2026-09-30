@@ -465,17 +465,9 @@ def _wrong_typed_context_length(payload: dict) -> None:
     payload["data"][0]["context_length"] = "1048576"
 
 
-@pytest.mark.parametrize(
-    "mutate",
-    [
-        _drop_prompt,
-        _non_numeric_price,
-        _data_not_a_list,
-        _duplicate_ids,
-        _wrong_typed_context_length,
-    ],
-)
+@pytest.mark.parametrize("mutate", [_data_not_a_list, _duplicate_ids])
 async def test_genuinely_malformed_payloads_still_fail_closed(mutate) -> None:
+    """A defect of the body itself, not of one row, still refuses the catalog."""
     module = _gateway_module()
 
     catalog = await _list_models(_mutate(mutate))
@@ -483,6 +475,50 @@ async def test_genuinely_malformed_payloads_still_fail_closed(mutate) -> None:
     assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
     assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
     assert catalog.models == ()
+
+
+@pytest.mark.parametrize(
+    "mutate", [_drop_prompt, _non_numeric_price, _wrong_typed_context_length]
+)
+async def test_a_malformed_row_is_dropped_alone(mutate) -> None:
+    """KTD2: a row that fails its own schema costs that row, never the catalog."""
+    module = _gateway_module()
+
+    catalog = await _list_models(_mutate(mutate))
+
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    assert catalog.reason is None
+    assert [model.provider_model_id for model in catalog.models] == [
+        "example/reasoner-mini",
+        "example/voice-omni",
+    ]
+
+
+async def test_every_eligible_row_unusable_still_fails_the_catalog_closed() -> None:
+    """A body whose every eligible row is unusable is a contract change, not a row."""
+    module = _gateway_module()
+    payload = _evolved_payload()
+    for item in payload["data"]:
+        item["pricing"]["prompt"] = "-1"
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_a_duplicate_id_behind_a_dropped_row_still_fails_closed() -> None:
+    """Two entries for one id stay ambiguous even when one of them is dropped."""
+    module = _gateway_module()
+    payload = _evolved_payload()
+    shadow = json.loads(json.dumps(payload["data"][0]))
+    shadow["pricing"]["prompt"] = "-1"
+    payload["data"].append(shadow)
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
 
 
 def _deeply_nested(payload: dict) -> None:
@@ -645,20 +681,61 @@ async def test_in_bound_billing_prices_pass_through_byte_identical() -> None:
         ("completion", ""),
         ("input_cache_write", "-0.0000000000000000001"),
         ("input_cache_write", "not-a-price"),
+        ("prompt", "-1"),
+        ("completion", "-1"),
+        ("prompt", "1000001"),
     ],
 )
-async def test_unparseable_or_negative_prices_still_fail_closed(
+async def test_a_row_with_an_unacceptable_price_is_dropped_alone(
     field: str, value: str
 ) -> None:
+    """KTD2: a price the parser refuses (OpenRouter's `-1` too) drops only its row."""
     module = _gateway_module()
     payload = _precision_payload()
     payload["data"][0]["pricing"][field] = value
+    dropped = payload["data"][0]["id"]
+    kept = sorted(item["id"] for item in payload["data"][1:])
 
     catalog = await _list_models(json.dumps(payload).encode())
 
-    assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
-    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
-    assert catalog.models == ()
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    assert catalog.reason is None
+    ids = [model.provider_model_id for model in catalog.models]
+    assert dropped not in ids
+    assert ids == kept
+
+
+_LIVE_0930_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "openrouter-v1-models-2026-09-30.json"
+)
+
+
+async def test_prepare_run_refuses_a_row_the_catalog_dropped() -> None:
+    """A dropped router row can never be launched: the priced-route contract holds."""
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling
+
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_BodyTransport(_LIVE_0930_FIXTURE.read_bytes()),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 9, 30, tzinfo=UTC),
+    )
+
+    with pytest.raises(
+        ValueError, match="OpenRouter model is unavailable: typesafe/jev-router"
+    ):
+        await gateway.prepare_run(
+            module.ModelSelection(
+                targets=(module.ModelTarget("grok-build", "typesafe/jev-router"),),
+                attempts=1,
+                token_bound=100_000,
+            ),
+            _credential_ref(),
+            SpendCeiling(user_id="contributor", max_job_usd=10),
+        )
 
 
 def test_port_price_invariant_is_unchanged() -> None:
