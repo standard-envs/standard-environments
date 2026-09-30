@@ -161,6 +161,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
 
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
+  expect(workspace.task.canEdit).toBe(false);
 });
 
 it("shares only the narrow authoring document contract", () => {

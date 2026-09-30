@@ -1242,6 +1242,7 @@ export async function loadTaskPreviewWorkspace(
       state: task.state,
       provenance: task.provenance,
       visibility: task.visibility,
+      canEdit: wire.can_edit,
     },
     criteria: mapCriteria({
       ...wire.criteria,

@@ -28,7 +28,7 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
-import { BenchmarkRunLauncher } from "../../../runs/benchmark-run-launcher";
+import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 
 type View = "tasks" | "runs";
@@ -38,8 +38,29 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-/** One private benchmark: its fields, its ordered forks, and runs over them. */
+/** One private benchmark: its fields, its ordered forks, and runs over them.
+ * Keyed by view and group, so a same-page `?view=runs&group=` link remounts it. */
 export function CustomBenchmarkDetail({
+  benchmarkId,
+  initialView = "tasks",
+  initialGroupId,
+}: {
+  benchmarkId: string;
+  initialView?: View;
+  initialGroupId?: string;
+}) {
+  return (
+    <CustomBenchmarkDetailView
+      key={`${benchmarkId}:${initialView}:${initialGroupId ?? ""}`}
+      benchmarkId={benchmarkId}
+      initialView={initialView}
+      initialGroupId={initialGroupId}
+    />
+  );
+}
+
+/** The benchmark's header, its Tasks and Runs tabs, and the actions its owner has. */
+function CustomBenchmarkDetailView({
   benchmarkId,
   initialView = "tasks",
   initialGroupId,
@@ -53,9 +74,10 @@ export function CustomBenchmarkDetail({
   const queryClient = useQueryClient();
   const label = useTaxonomyLabels();
   const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
-  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId);
   const source = customBenchmarkSource(benchmarkId);
   const [view, setView] = useState<View>(initialView);
+  // The Runs view never shows members, so they are read only once Tasks opens.
+  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -300,6 +322,7 @@ function MemberTable({
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [launcherShown, setLauncherShown] = useState(false);
   const dirty = order.length !== saved.length || order.some((id, index) => id !== saved[index]);
 
   /** Moves one member up or down in the local order. */
@@ -352,6 +375,10 @@ function MemberTable({
   }
 
   const allSelected = selected.size === order.length;
+  const overLimit = !allSelected && selected.size > MAX_SUBSET_TASKS;
+  const launchable = selected.size > 0 && !dirty && !overLimit;
+  // Mounted on first use and hidden after, so run settings survive order edits.
+  if (launchable && !launcherShown) setLauncherShown(true);
   return (
     <>
       {editable && dirty ? (
@@ -371,12 +398,22 @@ function MemberTable({
         </div>
       ) : null}
 
-      {editable && selected.size > 0 ? (
-        dirty ? (
-          <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
-            Save or discard the order before launching.
-          </p>
-        ) : (
+      {editable && selected.size > 0 && dirty ? (
+        <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
+          Save or discard the order before launching.
+        </p>
+      ) : null}
+      {editable && !allSelected && selected.size >= MAX_SUBSET_TASKS ? (
+        <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
+          {overLimit
+            ? `Over the ${MAX_SUBSET_TASKS}-task subset limit: select every task or remove ${
+                selected.size - MAX_SUBSET_TASKS
+              }.`
+            : `The ${MAX_SUBSET_TASKS}-task subset limit is reached. Remove one to choose another.`}
+        </p>
+      ) : null}
+      {editable && launcherShown ? (
+        <div hidden={!launchable}>
           <BenchmarkRunLauncher
             source={customBenchmarkSource(benchmark.benchmarkId)}
             devUserId={devUserId}
@@ -388,7 +425,7 @@ function MemberTable({
             selectedTaskCount={selected.size}
             totalTaskCount={order.length}
           />
-        )
+        </div>
       ) : null}
 
       <table aria-label="Benchmark tasks" className="w-full border-collapse text-[12.5px]">
@@ -424,6 +461,11 @@ function MemberTable({
                       type="checkbox"
                       aria-label={`Select ${task.title}`}
                       checked={selected.has(id)}
+                      disabled={
+                        !selected.has(id) &&
+                        selected.size >= MAX_SUBSET_TASKS &&
+                        selected.size + 1 < order.length
+                      }
                       onChange={() => toggle(id)}
                     />
                   ) : null}

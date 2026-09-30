@@ -41,7 +41,8 @@ function workspaceResponse(
     JSON.stringify({
       draft: {
         draft_id: DRAFT_ID,
-        base_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        // task_drafts' successor_or_fork CHECK: a draft has a base or a fork parent.
+        base_task_id: isFork ? null : "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         forked_from_digest: isFork ? `sha256:${"a".repeat(64)}` : null,
         org: "acme",
         name: "my-private-fork",
@@ -218,6 +219,44 @@ describe("DraftWorkbench saving a private fork", () => {
       ),
     ).toHaveRole("alert");
     expect(pushRoute).not.toHaveBeenCalled();
+  });
+
+  it("offers neither Submit nor Save version until the base task is known", async () => {
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === apiUrl(`/tasks/${BASE_TASK_ID}`)) return new Promise<Response>(() => {});
+        return workspaceResponse(
+          undefined,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          undefined,
+          "completed",
+          {
+            nop_reward: 0,
+            oracle_reward: 1,
+            nop_exceptions: 0,
+            oracle_exceptions: 0,
+            gate_error: null,
+            canary_present: true,
+            schema_valid: true,
+            quality_check_passed: true,
+            checked_at: "2026-08-29T12:00:00Z",
+            passed: true,
+            outcome: "passing",
+          },
+        );
+      }),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
   });
 
   it.each([

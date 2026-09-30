@@ -214,6 +214,7 @@ describe("editing a private fork", () => {
       authorRunStatus: "not_applicable",
       provenance: "benchmark_reference",
       visibility: "private",
+      canEdit: true,
       ...overrides,
     };
   }
@@ -254,6 +255,7 @@ describe("editing a private fork", () => {
   it.each([
     ["a benchmark task", { visibility: "benchmark" as const }],
     ["someone else's private task", { contributorId: "dev-reviewer" }],
+    ["a superseded version of mine", { canEdit: false }],
   ])("offers no Edit on %s", async (_label, overrides) => {
     renderTask(forkTask(overrides));
 

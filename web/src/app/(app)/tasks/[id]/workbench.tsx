@@ -196,7 +196,8 @@ export function Workbench({
   /* The owner's private task (a fork) is edited in a draft and saved without review. */
   const editsPrivately =
     capabilities.canWrite &&
-    task?.visibility === "private" &&
+    task?.canEdit === true &&
+    task.visibility === "private" &&
     task.contributorId === identity.userId;
 
   /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the

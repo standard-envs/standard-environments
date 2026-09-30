@@ -307,6 +307,8 @@ function DraftRunControls({
   });
   const savesPrivately =
     base.data?.visibility === "private" && base.data.contributorId === identity.userId;
+  // Submit is offered only once the base is known not to be the caller's private task.
+  const baseKnown = workspace.baseTaskId === null || base.isSuccess;
   const save = useMutation({
     mutationFn: () => savePrivateVersion(workspace),
     onSuccess: (taskId) => {
@@ -356,7 +358,11 @@ function DraftRunControls({
             {run.isCancelling ? "Cancelling…" : "Cancel"}
           </Button>
         ) : null}
-        {savesPrivately ? (
+        {!baseKnown ? (
+          <Button variant="primary" disabled>
+            Checking…
+          </Button>
+        ) : savesPrivately ? (
           <Button
             variant="primary"
             disabled={!capabilities.canWrite || workspace.state !== "draft" || save.isPending}
@@ -384,6 +390,11 @@ function DraftRunControls({
           </Button>
         )}
       </div>
+      {base.error ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          Could not load the task this draft edits: {base.error.message}
+        </p>
+      ) : null}
       {save.error ? (
         <p role="alert" className="mx-3 mt-2 text-xs text-err">
           Save failed: {save.error.message}

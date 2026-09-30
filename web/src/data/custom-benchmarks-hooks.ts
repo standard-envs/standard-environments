@@ -45,9 +45,14 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string) {
 }
 
 /** Every member, paged through: saving an order posts the full list. */
-export function useCustomBenchmarkMembers(devUserId: string, benchmarkId: string) {
+export function useCustomBenchmarkMembers(
+  devUserId: string,
+  benchmarkId: string,
+  enabled = true,
+) {
   return useQuery({
     queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
+    enabled,
     queryFn: async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {

@@ -725,6 +725,8 @@ export interface Task {
   readonly provenance: TaskProvenance;
   /** Optional because fixtures and list rows predate it; the workspace read carries it. */
   readonly visibility?: TaskVisibility;
+  /** The workspace read's `can_edit`: the current version, and the caller may edit it. */
+  readonly canEdit?: boolean;
 }
 
 export interface TaskSummary {

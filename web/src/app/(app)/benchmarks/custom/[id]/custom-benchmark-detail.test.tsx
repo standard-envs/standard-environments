@@ -20,7 +20,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 /* Both run surfaces have their own suites; here they only echo their props. */
-vi.mock("../../../runs/benchmark-run-launcher", () => ({
+vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),
   BenchmarkRunLauncher: (props: {
     source: BenchmarkSource;
     taskSelection: unknown;
@@ -172,8 +173,66 @@ it("launches a custom source over the chosen tasks, and waits on an unsaved orde
   });
 
   await user.click(screen.getByRole("button", { name: "Move task-1-fork down" }));
-  expect(screen.queryByTestId("launch")).not.toBeInTheDocument();
+  expect(screen.getByTestId("launch")).not.toBeVisible();
   expect(screen.getByText("Save or discard the order before launching.")).toBeInTheDocument();
+});
+
+it("keeps the configured launcher mounted through an order edit or an empty selection", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  const launcher = screen.getByTestId("launch");
+
+  await user.click(screen.getByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+
+  expect(screen.getByTestId("launch")).toBe(launcher);
+  expect(launcher).toBeVisible();
+});
+
+it("holds a subset to the 500-task limit the API enforces", async () => {
+  const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
+  serve(members);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+
+  expect(screen.getByText(/500-task subset limit/)).toBeInTheDocument();
+  expect(screen.getByTestId("launch")).not.toBeVisible();
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
+    count: "499/502",
+  });
+  expect(screen.getByTestId("launch")).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Select Task 3" })).toBeEnabled();
+});
+
+it("reads no members when it opens on the Runs view", async () => {
+  serve([member(1)]);
+
+  renderDetail("runs");
+
+  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
+  expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
+});
+
+it("follows a same-page link to the Runs view and a group", async () => {
+  serve([member(1)]);
+
+  const { rerender } = renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  rerender(
+    <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="runs" initialGroupId="g1" />,
+  );
+
+  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
 });
 
 it("tells an empty benchmark how to fill it and offers no launch", async () => {
