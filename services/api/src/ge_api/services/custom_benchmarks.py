@@ -244,25 +244,31 @@ async def archive_custom_benchmark(
 
 
 async def _rewrite_members(
-    session: AsyncSession, benchmark_id: UUID, tasks: Sequence[tuple[UUID, str]]
+    session: AsyncSession, benchmark_id: UUID, task_ids: Sequence[UUID]
 ) -> None:
-    """Replaces the benchmark's members with these tasks, ordinals from 0."""
+    """Keeps only these members, renumbered from 0 in this order, in place.
+    No row is re-inserted, so no task key is re-checked or locked."""
     await session.execute(
         sa.delete(CustomBenchmarkTask).where(
-            CustomBenchmarkTask.benchmark_id == benchmark_id
+            CustomBenchmarkTask.benchmark_id == benchmark_id,
+            CustomBenchmarkTask.task_id.not_in(task_ids),
         )
     )
-    await session.flush()
-    session.add_all(
-        CustomBenchmarkTask(
-            benchmark_id=benchmark_id,
-            ordinal=ordinal,
-            task_id=task_id,
-            task_digest=digest,
+    if not task_ids:
+        return
+    # One UPDATE: a second would re-check (and lock) every task key it touched,
+    # and the deferrable key lets one statement permute the ordinals.
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        .values(
+            ordinal=sa.case(
+                {task_id: index for index, task_id in enumerate(task_ids)},
+                value=CustomBenchmarkTask.task_id,
+            )
         )
-        for ordinal, (task_id, digest) in enumerate(tasks)
+        .execution_options(synchronize_session="fetch")
     )
-    await session.flush()
 
 
 async def set_member_order(
@@ -294,9 +300,7 @@ async def set_member_order(
         raise CustomBenchmarkConflict(
             f"not members of this benchmark: {', '.join(strangers)}"
         )
-    await _rewrite_members(
-        session, benchmark_id, [(task_id, current[task_id]) for task_id in task_ids]
-    )
+    await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
     return benchmark

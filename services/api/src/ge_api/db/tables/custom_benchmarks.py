@@ -76,6 +76,10 @@ class CustomBenchmarkTask(Base):
             name="fk_custom_benchmark_task_exact",
             ondelete="RESTRICT",
         ),
+        # Checked at each statement's end, so one UPDATE can permute the ordinals.
+        sa.PrimaryKeyConstraint(
+            "benchmark_id", "ordinal", deferrable=True, initially="IMMEDIATE"
+        ),
         sa.UniqueConstraint("benchmark_id", "task_id"),
         sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
         sa.Index("ix_custom_benchmark_tasks_task_id", "task_id"),
@@ -85,8 +89,7 @@ class CustomBenchmarkTask(Base):
     benchmark_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
-        primary_key=True,
     )
-    ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    ordinal: Mapped[int] = mapped_column(sa.Integer)
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)

@@ -16,6 +16,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    """Create custom benchmarks and their members, and let run groups name one."""
     op.create_table(
         "custom_benchmarks",
         sa.Column(
@@ -77,11 +78,18 @@ def upgrade() -> None:
             "benchmark_id",
             sa.Uuid(),
             sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
-            primary_key=True,
+            nullable=False,
         ),
-        sa.Column("ordinal", sa.Integer(), primary_key=True),
+        sa.Column("ordinal", sa.Integer(), nullable=False),
         sa.Column("task_id", sa.Uuid(), nullable=False),
         sa.Column("task_digest", sa.Text(), nullable=False),
+        sa.PrimaryKeyConstraint(
+            "benchmark_id",
+            "ordinal",
+            name=op.f("pk_custom_benchmark_tasks"),
+            deferrable=True,
+            initially="IMMEDIATE",
+        ),
         sa.ForeignKeyConstraint(
             ("task_id", "task_digest"),
             ("tasks.task_id", "tasks.digest"),
@@ -119,12 +127,14 @@ def upgrade() -> None:
         "(dataset_id IS NULL) <> (custom_benchmark_id IS NULL)",
         postgresql_not_valid=True,
     )
-    # The NOT VALID add's exclusive lock ends at this commit; the scan then blocks no writes.
+    # The NOT VALID add's exclusive lock ends at this commit,
+    # so the validating scan then blocks no writes.
     with op.get_context().autocommit_block():
         op.execute(f"ALTER TABLE run_groups VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
+    """Drop the custom benchmark source from run groups, then both tables."""
     op.execute(
         """
         DO $$ BEGIN

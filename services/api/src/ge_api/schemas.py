@@ -1570,9 +1570,10 @@ class CustomBenchmarkOrder(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_ids: list[UUID]
+    #: Bounded far above any real benchmark (the largest import is about 12,000).
+    task_ids: list[UUID] = Field(max_length=100_000)
     #: The members the client read; a member added since then refuses the save.
-    expected_task_ids: list[UUID]
+    expected_task_ids: list[UUID] = Field(max_length=100_000)
 
 
 class CustomBenchmarkTaskRead(BaseModel):

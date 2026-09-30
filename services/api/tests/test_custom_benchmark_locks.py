@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Task, TaskDraft, User
+from ge_api.db.tables import CustomBenchmarkTask, Task, TaskDraft, User
 from ge_api.services.authoring import (
     AuthoringConflict,
     create_or_resume_draft,
@@ -312,3 +312,62 @@ async def test_two_batches_of_the_same_parents_in_either_order_never_deadlock(
     )
     assert not [o for o in outcomes if isinstance(o, DBAPIError)], outcomes
     assert sum(isinstance(o, ForkRefused) for o in outcomes) == 1, outcomes
+
+
+async def test_a_reorder_takes_no_lock_on_its_member_tasks(isolated_engine) -> None:
+    """Code review, PR 575: re-inserting every member re-checked its task key,
+    so a reorder waited on a task a private save held and then deadlocked."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        forks = [
+            Task(
+                org=OWNER.user_id,
+                name=f"reorder-fork-{index}",
+                version=1,
+                digest="sha256:" + uuid4().hex + uuid4().hex,
+                contributor_id=OWNER.user_id,
+                title=f"Fork {index}",
+                forked_from_digest="sha256:" + "d" * 64,
+            )
+            for index in range(3)
+        ]
+        seed.add_all(forks)
+        await seed.flush()
+        benchmark = await create_custom_benchmark(
+            seed,
+            OWNER,
+            BenchmarkFields(
+                name="reorder",
+                description="",
+                domain_keys=("software_computing",),
+                capability_keys=("coding_software_maintenance",),
+                environment_keys=(),
+                tags=(),
+            ),
+        )
+        await append_forks(seed, benchmark, forks)
+        await seed.commit()
+    ids = [fork.task_id for fork in forks]
+
+    async with factory() as saving, factory() as reordering:
+        await saving.execute(
+            sa.select(Task).where(Task.task_id == ids[0]).with_for_update()
+        )
+        await reordering.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        await set_member_order(
+            reordering, OWNER, benchmark.benchmark_id, [ids[2], ids[0]], ids
+        )
+        await reordering.commit()
+        await saving.rollback()
+
+    async with factory() as check:
+        rows = (
+            await check.execute(
+                sa.select(CustomBenchmarkTask.ordinal, CustomBenchmarkTask.task_id)
+                .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+                .order_by(CustomBenchmarkTask.ordinal)
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [(0, ids[2]), (1, ids[0])]

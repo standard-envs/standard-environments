@@ -365,3 +365,16 @@ async def test_each_tag_is_at_most_128_characters(client, users) -> None:
         headers=as_user(OWNER),
     )
     assert refused.status_code == 422, refused.text
+
+
+async def test_a_reorder_names_at_most_100_000_tasks(client, users) -> None:
+    """Code review, PR 575: the order arrays had no bound; 100,000 sits far above
+    any real benchmark (the largest import is about 12,000) and refuses abuse."""
+    created = await _create(client, {**BODY, "name": "bounded order"})
+    ids = [str(uuid4()) for _ in range(100_001)]
+    refused = await client.put(
+        f"/custom-benchmarks/{created['benchmark_id']}/tasks",
+        json={"task_ids": ids, "expected_task_ids": []},
+        headers=as_user(OWNER),
+    )
+    assert refused.status_code == 422, refused.text[:300]
