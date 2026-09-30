@@ -21,7 +21,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.db.tables import EndpointModel, JobGatewayRoute, ModelEndpoint
 from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.relay_slots import (
     RELAY_LIVE,
@@ -55,7 +55,9 @@ from ge_core.models.self_hosted import (
     PortRange,
     ServerKind,
     address_is_public,
+    alias_fits,
     gateway_alias,
+    legacy_gateway_alias,
     validate_public_base_url,
 )
 from ge_core.ports.model_gateway import (
@@ -374,7 +376,8 @@ async def _detach(
 ) -> None:
     """Drop the gateway deployment; raises when the gateway keeps it."""
     if proxy is not None:
-        await proxy.delete_model(row.gateway_alias)
+        for name in _deployment_names(row):
+            await proxy.delete_model(name)
     elif row.gateway_detached_at is None:
         raise EndpointRefused(
             "the platform gateway is not configured; its deployments cannot be "
@@ -383,6 +386,82 @@ async def _detach(
     if row.disappeared_at is None:
         row.disappeared_at = now
     row.gateway_detached_at = now
+
+
+def _deployment_names(row: EndpointModel) -> tuple[str, ...]:
+    """Every gateway name the row keeps registered: its alias, then a legacy one."""
+    legacy = row.legacy_gateway_alias
+    return (row.gateway_alias, legacy) if legacy else (row.gateway_alias,)
+
+
+async def _aliases_taken(session: AsyncSession, endpoint_id: UUID) -> set[str]:
+    """Names any row holds under this endpoint's 8-hex prefix, which can collide."""
+    prefix = f"sh-{endpoint_id.hex[:8]}-"
+    rows = await session.execute(
+        sa.select(
+            EndpointModel.gateway_alias, EndpointModel.legacy_gateway_alias
+        ).where(
+            sa.or_(
+                EndpointModel.gateway_alias.startswith(prefix),
+                EndpointModel.legacy_gateway_alias.startswith(prefix),
+            )
+        )
+    )
+    return {name for pair in rows.all() for name in pair if name}
+
+
+async def _aliases_held(session: AsyncSession, names: set[str]) -> set[str]:
+    """Names an unreleased job route still reaches; its key is scoped to them."""
+    if not names:
+        return set()
+    rows = await session.execute(
+        sa.select(JobGatewayRoute.model, JobGatewayRoute.judge_model).where(
+            JobGatewayRoute.released_at.is_(None),
+            sa.or_(
+                JobGatewayRoute.model.in_(names),
+                JobGatewayRoute.judge_model.in_(names),
+            ),
+        )
+    )
+    return {name for pair in rows.all() for name in pair if name in names}
+
+
+@dataclass
+class _Rename:
+    row: EndpointModel
+    alias: str
+    legacy: str | None
+    #: Names to delete once the new alias is registered.
+    retire: list[str]
+
+
+def _realias(
+    row: EndpointModel, taken: set[str], held: set[str], *, build_changed: bool
+) -> _Rename | None:
+    """Move a row whose name no longer fits its build; a legacy name stays
+    registered for the same build, and a name a running job holds waits."""
+    before = _Rename(row, row.gateway_alias, row.legacy_gateway_alias, [])
+    legacy = row.legacy_gateway_alias
+    if legacy and build_changed and legacy not in held:
+        before.retire.append(legacy)
+        row.legacy_gateway_alias = None
+    quant = row.effective_quantization
+    if alias_fits(row.gateway_alias, row.endpoint_id, row.model_id, quant) or (
+        row.gateway_alias in held
+    ):
+        return before if before.retire else None
+    old = row.gateway_alias
+    row.gateway_alias = gateway_alias(row.endpoint_id, row.model_id, quant, taken=taken)
+    taken.add(row.gateway_alias)
+    if (
+        not build_changed
+        and row.legacy_gateway_alias is None
+        and old == legacy_gateway_alias(row.endpoint_id, row.model_id)
+    ):
+        row.legacy_gateway_alias = old
+    else:
+        before.retire.append(old)
+    return before
 
 
 async def destroy_endpoint_secrets(store: SecretStore, endpoint: ModelEndpoint) -> None:
@@ -886,6 +965,13 @@ async def refresh_endpoint(
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
     seen: set[str] = set()
+    # Queried before any new row is added, so autoflush never sees an unnamed row.
+    taken = await _aliases_taken(session, endpoint.endpoint_id)
+    held = await _aliases_held(
+        session,
+        {name for row in existing.values() for name in _deployment_names(row)},
+    )
+    renames: list[_Rename] = []
     upstream_key = target.api_key if isinstance(target, ProbeTarget) else None
     rows: list[EndpointModel] = []
     # Rows whose served facts or gateway state changed; the rest are already
@@ -900,9 +986,15 @@ async def refresh_endpoint(
                 endpoint_id=endpoint.endpoint_id,
                 model_id=probed.model_id,
                 display_name=probed.display_name,
-                gateway_alias=gateway_alias(endpoint.endpoint_id, probed.model_id),
+                gateway_alias=gateway_alias(
+                    endpoint.endpoint_id,
+                    probed.model_id,
+                    probed.quantization,
+                    taken=taken,
+                ),
                 seen_at=now,
             )
+            taken.add(row.gateway_alias)
             session.add(row)
             endpoint.models.append(row)
         supports_tools = (
@@ -926,6 +1018,7 @@ async def refresh_endpoint(
             else row.context_length
         )
         loaded = probed.loaded if probed.loaded is not None else row.loaded
+        quant_before = row.effective_quantization
         model_format = probed.model_format or row.model_format
         quantization = probed.quantization or row.quantization
         if (
@@ -1011,6 +1104,17 @@ async def refresh_endpoint(
         row.parallel_slots = parallel_slots
         row.speculative_decoding = speculative_decoding
         row.server_build = server_build
+        if existed:
+            rename = _realias(
+                row,
+                taken,
+                held,
+                build_changed=row.effective_quantization != quant_before,
+            )
+            if rename is not None:
+                renames.append(rename)
+                if row not in changed_rows:
+                    changed_rows.append(row)
         row.seen_at = now
         row.disappeared_at = None
         # Without a gateway there is no deployment to detach later.
@@ -1040,6 +1144,18 @@ async def refresh_endpoint(
                 row.disappeared_at = now
             else:
                 endpoint.models.remove(row)
+        unregistered = {id(row) for row in refused + unconfirmed}
+        for rename in renames:
+            if id(rename.row) in unregistered:
+                # The old names are still the registered ones; keep them.
+                rename.row.gateway_alias = rename.alias
+                rename.row.legacy_gateway_alias = rename.legacy
+                continue
+            for name in rename.retire:
+                try:
+                    await _within(deadline, proxy.delete_model(name))
+                except (LiteLlmProxyError, TimeoutError) as exc:
+                    logger.warning("gateway kept renamed %s: %s", name, exc)
     for model_id, row in existing.items():
         if model_id in seen:
             continue
@@ -1080,19 +1196,20 @@ async def _register_models(
 
     async def one(row: EndpointModel) -> None:
         async with gate:
-            await _within(
-                deadline,
-                proxy.add_model(
-                    ModelRegistration(
-                        alias=row.gateway_alias,
-                        upstream_model=f"openai/{row.model_id}",
-                        api_base=f"{target.base_url}/v1",
-                        api_key=SecretStr(upstream_key) if upstream_key else None,
-                        user_id=endpoint.user_id,
-                        endpoint_id=endpoint.endpoint_id,
-                    )
-                ),
-            )
+            for name in _deployment_names(row):
+                await _within(
+                    deadline,
+                    proxy.add_model(
+                        ModelRegistration(
+                            alias=name,
+                            upstream_model=f"openai/{row.model_id}",
+                            api_base=f"{target.base_url}/v1",
+                            api_key=SecretStr(upstream_key) if upstream_key else None,
+                            user_id=endpoint.user_id,
+                            endpoint_id=endpoint.endpoint_id,
+                        )
+                    ),
+                )
 
     outcomes = await asyncio.gather(*(one(row) for row in rows), return_exceptions=True)
     refused: list[EndpointModel] = []
@@ -1277,7 +1394,10 @@ async def owned_alias_facts(
         sa.select(EndpointModel, ModelEndpoint)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
         .where(
-            EndpointModel.gateway_alias.in_(wanted),
+            sa.or_(
+                EndpointModel.gateway_alias.in_(wanted),
+                EndpointModel.legacy_gateway_alias.in_(wanted),
+            ),
             EndpointModel.disappeared_at.is_(None),
             ModelEndpoint.user_id == user_id,
             ModelEndpoint.revoked_at.is_(None),
@@ -1287,9 +1407,10 @@ async def owned_alias_facts(
         query = query.where(ModelEndpoint.status == EndpointStatus.CONNECTED)
     rows = await session.execute(query)
     now = datetime.now(UTC)
+    # Keyed by the name asked for: a frozen route may name a row's legacy alias.
     return {
-        model.gateway_alias: SelfHostedAliasFacts(
-            alias=model.gateway_alias,
+        name: SelfHostedAliasFacts(
+            alias=name,
             endpoint_id=endpoint.endpoint_id,
             endpoint_label=endpoint.label,
             judge_certified=model.judge_certified_at is not None,
@@ -1302,6 +1423,8 @@ async def owned_alias_facts(
         )
         for model, endpoint in rows.all()
         if not require_live or endpoint_is_live(endpoint, now)
+        for name in _deployment_names(model)
+        if name in wanted
     }
 
 

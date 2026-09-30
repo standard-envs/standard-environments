@@ -57,10 +57,12 @@ LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
 STUDIO_LANE_REFRESH_SECONDS = 30
 
 #: A job's self-hosted aliases live on job_gateway_routes (model, judge_model);
-#: either can name an endpoint this job's trials run against.
+#: either can name a row by its alias or by the legacy name it keeps registered.
 _ALIAS_MATCH = sa.or_(
     EndpointModel.gateway_alias == JobGatewayRoute.model,
     EndpointModel.gateway_alias == JobGatewayRoute.judge_model,
+    EndpointModel.legacy_gateway_alias == JobGatewayRoute.model,
+    EndpointModel.legacy_gateway_alias == JobGatewayRoute.judge_model,
 )
 
 

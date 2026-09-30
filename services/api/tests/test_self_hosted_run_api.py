@@ -1087,3 +1087,42 @@ async def test_retry_readmission_still_refuses_an_unloaded_llamacpp_route(
     )
 
     assert reason == "load the model on studio-box before launching"
+
+
+async def test_a_retry_of_a_legacy_alias_run_still_resolves(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    from ge_core.models.self_hosted import legacy_gateway_alias
+
+    endpoint = await _connected_endpoint(client, api_app)
+    endpoint_id = UUID(endpoint["endpoint_id"])
+    # A `publisher/model` id: its legacy name carries the digest.
+    model_id = next(m["model_id"] for m in endpoint["models"] if "/" in m["model_id"])
+    legacy = legacy_gateway_alias(endpoint_id, model_id)
+    # A row named before the quant scheme, and a finished run frozen on that name.
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(
+            EndpointModel.endpoint_id == endpoint_id,
+            EndpointModel.model_id == model_id,
+        )
+        .values(gateway_alias=legacy)
+    )
+    await session.commit()
+    source = await _failed_self_hosted_job(client, session, task, legacy)
+    source.gateway_route.released_at = datetime.now(UTC)
+    await session.commit()
+
+    headers = as_user("dev-contributor")
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    moved = next(m for m in refreshed.json()["models"] if m["model_id"] == model_id)
+    assert moved["gateway_alias"] != legacy
+
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+    route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    # The frozen string is kept; the gateway still registers the legacy name.
+    assert route is not None and route.model == legacy

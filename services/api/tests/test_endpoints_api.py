@@ -629,7 +629,7 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
         listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
         # The deployment that did register has its row; the refused one does not.
         assert [m["gateway_alias"] for m in listed.json()["models"]] == registered
-        assert registered and "-qwen-qwen3.8-27b-" in registered[0]
+        assert registered and registered[0].endswith("-qwen-qwen3.8-27b")
     finally:
         api_app.state.services = services
 
@@ -1544,10 +1544,13 @@ async def test_a_studio_endpoint_reads_quant_and_a_declaration_fills_the_rest(
     refreshed = await client.post(
         f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
     )
-    kept = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
+    bare_id = "lmstudio-community/Muse-Glimmer-30B-GGUF"
+    kept = next(m for m in refreshed.json()["models"] if m["model_id"] == bare_id)
     assert (
         kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
     )
+    # The next refresh names the declared build in the alias.
+    assert kept["gateway_alias"] == f"{alias}-q4-k-m"
 
     # A probe that does describe the build wins over the declaration.
     described_now = json.loads(json.dumps(UNSLOTH_STUDIO_MODELS))
@@ -1559,10 +1562,12 @@ async def test_a_studio_endpoint_reads_quant_and_a_declaration_fills_the_rest(
     refreshed = await client.post(
         f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
     )
-    probed = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
+    probed = next(m for m in refreshed.json()["models"] if m["model_id"] == bare_id)
     assert (
         probed["quantization"] == "Q5_K_M" and probed["quantization_source"] == "probed"
     )
+    assert probed["gateway_alias"] == f"{alias}-q5-k-m"
+    alias = probed["gateway_alias"]
 
     # Another user cannot declare on this endpoint; an unknown alias is 404.
     foreign = await client.patch(
@@ -3263,3 +3268,349 @@ async def test_dated_and_undated_candidates_share_one_rotation(
     )
     assert second.last_probe_at is not None
     assert datetime.now(UTC) - second.last_probe_at < timedelta(minutes=1)
+
+
+# -- alias carries the quant (self-hosted alias quant plan) -------------------
+
+STUDIO_FIXTURES = (
+    Path(__file__).parents[3] / "packages" / "ge-core" / "tests" / "fixtures"
+)
+# Recorded from Studio 2026.9.4 on 2026-09-15 (test_self_hosted_probe
+# UNSLOTH_STUDIO_MODELS); only the bearer token was removed.
+RECORDED_STUDIO_MODELS: dict[str, Any] = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "object": "model",
+            "created": 1789496797,
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "quant": "UD-IQ1_M",
+            "display_name": "Qwen3.8-Flash-Next-GGUF",
+        },
+        {
+            "id": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
+            "object": "model",
+            "created": 1789496797,
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "display_name": "Qwen3.8-27B-MLX-4bit",
+        },
+    ]
+}
+QWEN = "unsloth/Qwen3.8-Flash-Next-GGUF"
+
+
+def _recorded_status(name: str) -> dict[str, Any]:
+    return json.loads((STUDIO_FIXTURES / "studio_control" / name).read_text())
+
+
+def _studio_server(models: dict[str, Any], status: str = "v1_status_idle.json"):
+    return FakeServer(
+        {
+            ("GET", "/v1/status"): (200, _recorded_status(status)),
+            ("GET", "/v1/models"): (200, models),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+
+
+def _with_quant(quant: str, *, models: dict[str, Any] | None = None) -> dict:
+    changed = json.loads(json.dumps(models or RECORDED_STUDIO_MODELS))
+    changed["data"][0]["quant"] = quant
+    return changed
+
+
+async def _studio_endpoint(client, api_app, headers, models=None) -> str:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = _studio_server(models or RECORDED_STUDIO_MODELS)
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth Studio",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "sk-unsloth-" + "0" * 32,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["endpoint"]["endpoint_id"]
+
+
+async def _refresh_models(client, endpoint_id, headers) -> dict[str, dict]:
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    return {model["model_id"]: model for model in refreshed.json()["models"]}
+
+
+def _serve(api_app, models: dict[str, Any]) -> None:
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, models)
+
+
+def _expected(endpoint_id: str, model_id: str, quant: str | None, **kw) -> str:
+    from ge_core.models.self_hosted import gateway_alias
+
+    return gateway_alias(UUID(endpoint_id), model_id, quant, **kw)
+
+
+def _registered(seen, alias: str) -> list[int]:
+    return [
+        index
+        for index, (path, body) in enumerate(seen)
+        if path in {"/model/new", "/model/update"} and body.get("model_name") == alias
+    ]
+
+
+def _deleted(seen, alias: str) -> list[int]:
+    return [
+        index
+        for index, (path, body) in enumerate(seen)
+        if path == "/model/delete" and body.get("id") == alias
+    ]
+
+
+async def _running_job_on(session, alias: str, users) -> UUID:
+    """An admitted job's route as `PlatformGatewayIntent.route_row` writes it."""
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from ge_api.db.tables import JobGatewayRoute, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status=RunStatus.RUNNING,
+            environment="gcpbatch",
+            submitted_by=users["contributor"],
+            harbor_job_config={
+                "n_attempts": 1,
+                "agents": [{"name": "goose", "model_name": f"openai/{alias}"}],
+            },
+            max_attempts=3,
+            workflow_run_id=f"test-run-{job_id}",
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.example",
+                key_alias=f"ge-job-{job_id}",
+                model=alias,
+                model_quantization="UD-IQ1_M",
+                protocol="openai_compatible",
+                max_budget_usd=Decimal("1.0"),
+                secret_ref=f"secret://gateway/{job_id}",
+            ),
+        )
+    )
+    await session.commit()
+    return job_id
+
+
+async def test_a_new_studio_model_gets_a_quant_alias(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    models = await _refresh_models(client, endpoint_id, headers)
+    prefix = f"sh-{endpoint_id.replace('-', '')[:8]}"
+    assert models[QWEN]["gateway_alias"] == (
+        f"{prefix}-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m"
+    )
+    mlx = models["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
+    assert mlx["gateway_alias"] == f"{prefix}-lmstudio-community-qwen3.8-27b-mlx-4bit"
+
+
+async def test_a_build_change_re_aliases_the_row_and_moves_the_gateway_deployment(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    old = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    relay_services.clear()
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    moved = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert moved["gateway_alias"] == _expected(endpoint_id, QWEN, "UD-Q4_K_XL")
+    assert moved["quantization"] == "UD-Q4_K_XL"
+    added, deleted = (
+        _registered(relay_services, moved["gateway_alias"]),
+        _deleted(relay_services, old),
+    )
+    assert added and deleted and max(added) < min(deleted)
+
+
+async def test_a_build_change_waits_while_a_running_job_holds_the_old_alias(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    old = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    job_id = await _running_job_on(session, old, users)
+    relay_services.clear()
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    held = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    # The running job's key is scoped to the old name; renaming would cut it off.
+    assert held["gateway_alias"] == old and held["quantization"] == "UD-Q4_K_XL"
+    assert not _deleted(relay_services, old)
+
+    route = await session.get(JobGatewayRoute, job_id)
+    assert route is not None
+    route.released_at = datetime.now(UTC)
+    await session.commit()
+    released = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert released["gateway_alias"] == _expected(endpoint_id, QWEN, "UD-Q4_K_XL")
+    assert _deleted(relay_services, old)
+
+
+async def test_reloading_the_previous_variant_restores_its_alias(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    first = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    other = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    _serve(api_app, RECORDED_STUDIO_MODELS)
+    back = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    assert other != first and back == first
+
+
+async def test_a_declared_quant_re_aliases_on_the_next_refresh(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    # The recorded row with `quant` absent, as Studio sends for an unresolved build.
+    bare = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    del bare["data"][0]["quant"]
+    endpoint_id = await _studio_endpoint(client, api_app, headers, models=bare)
+    alias = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    assert alias == _expected(endpoint_id, QWEN, None)
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "ud-iq1_m"},
+        headers=headers,
+    )
+    assert declared.status_code == 200, declared.text
+    renamed = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert renamed["gateway_alias"] == _expected(endpoint_id, QWEN, "UD-IQ1_M")
+    assert renamed["quantization_source"] == "declared"
+
+
+async def test_a_readable_alias_held_by_another_endpoint_gets_a_digest(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    await _refresh_models(client, endpoint_id, headers)
+    wanted = _expected(endpoint_id, QWEN, "UD-Q4_K_XL")
+    # Another endpoint whose 8-hex prefix collides already holds that name.
+    other = ModelEndpoint(
+        user_id=users["contributor"],
+        label="collider",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://other.example.com",
+        status=EndpointStatus.CONNECTED,
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        EndpointModel(
+            endpoint_id=other.endpoint_id,
+            model_id=QWEN,
+            display_name="collider",
+            gateway_alias=wanted,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    moved = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert moved["gateway_alias"] != wanted
+    assert moved["gateway_alias"] == _expected(
+        endpoint_id, QWEN, "UD-Q4_K_XL", taken={wanted}
+    )
+
+
+async def test_a_freed_base_does_not_rename_a_row_whose_build_did_not_change(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    # Two ids that slug alike, shaped as the recorded catalog row.
+    twins = json.loads(json.dumps(RECORDED_STUDIO_MODELS))
+    upper = dict(twins["data"][0], id="Unsloth/Qwen3.8-Flash-Next-GGUF")
+    twins["data"] = [upper, twins["data"][0]]
+    endpoint_id = await _studio_endpoint(client, api_app, headers, models=twins)
+    first = await _refresh_models(client, endpoint_id, headers)
+    holder, twin = first[upper["id"]]["gateway_alias"], first[QWEN]["gateway_alias"]
+    assert twin.startswith(f"{holder}-")
+    moved_build = json.loads(json.dumps(twins))
+    moved_build["data"][0]["quant"] = "UD-Q4_K_XL"
+    _serve(api_app, moved_build)
+    second = await _refresh_models(client, endpoint_id, headers)
+    third = await _refresh_models(client, endpoint_id, headers)
+    assert second[upper["id"]]["gateway_alias"] != holder
+    # The twin's build never changed, so it keeps its name though the base freed.
+    assert second[QWEN]["gateway_alias"] == twin == third[QWEN]["gateway_alias"]
+
+
+async def _make_legacy(session, endpoint_id: str, *, certified: bool) -> str:
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import EndpointModel
+    from ge_core.models.self_hosted import legacy_gateway_alias
+
+    legacy = legacy_gateway_alias(UUID(endpoint_id), QWEN)
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    row.gateway_alias = legacy
+    row.judge_certified_at = datetime.now(UTC) if certified else None
+    await session.commit()
+    return legacy
+
+
+async def test_a_legacy_row_moves_to_the_quant_alias_and_keeps_its_old_name_registered(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session
+) -> None:
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    await _refresh_models(client, endpoint_id, headers)
+    legacy = await _make_legacy(session, endpoint_id, certified=True)
+    assert legacy.endswith("-bf0e9c66")
+    relay_services.clear()
+    moved = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert moved["gateway_alias"] == _expected(endpoint_id, QWEN, "UD-IQ1_M")
+    assert moved["judge_certified"] is True
+    assert _registered(relay_services, moved["gateway_alias"])
+    assert not _deleted(relay_services, legacy)
+    session.expire_all()
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None and row.legacy_gateway_alias == legacy
+
+
+async def test_revoke_deletes_both_names(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session
+) -> None:
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    await _refresh_models(client, endpoint_id, headers)
+    legacy = await _make_legacy(session, endpoint_id, certified=False)
+    current = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    assert current["gateway_alias"] != legacy
+    relay_services.clear()
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200, revoked.text
+    assert _deleted(relay_services, legacy)
+    assert _deleted(relay_services, current["gateway_alias"])
