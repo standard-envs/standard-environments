@@ -63,6 +63,7 @@ export function ForkDialog({
   const [choice, setChoice] = useState<Choice>("none");
   const [benchmarkId, setBenchmarkId] = useState("");
   const [fields, setFields] = useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
+  const [formError, setFormError] = useState<string>();
   const resolveRef = useRef(resolveTasks);
   const dialogRef = useRef<HTMLElement>(null);
 
@@ -122,8 +123,13 @@ export function ForkDialog({
       );
       setStatus({ kind: "done", progress });
     } catch (error) {
-      if (error instanceof ForkChunkError) setStatus({ kind: "failed", error });
-      else throw error;
+      if (!(error instanceof ForkChunkError)) throw error;
+      // A definite refusal before anything landed goes back to the form, so the
+      // user can fix the benchmark target instead of retrying it unchanged.
+      if (error.refused && error.progress.forks.length === 0 && !error.progress.benchmark) {
+        setFormError(error.message);
+        setStatus({ kind: "choosing" });
+      } else setStatus({ kind: "failed", error });
     } finally {
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(devUserId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks", devUserId] });
@@ -133,6 +139,7 @@ export function ForkDialog({
   /** Forks every candidate once the chosen destination is ready. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setFormError(undefined);
     if (ready) void run(candidates.map((task) => task.id));
   }
 
@@ -239,6 +246,11 @@ export function ForkDialog({
               <div className="rounded border border-border-soft p-3">
                 <CustomBenchmarkFieldsEditor value={fields} onChange={setFields} />
               </div>
+            ) : null}
+            {formError ? (
+              <p role="alert" className="font-mono text-[11.5px] text-danger">
+                {formError}
+              </p>
             ) : null}
             <div>
               <Button type="submit" variant="primary" disabled={!ready}>

@@ -1,0 +1,87 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { type ReactNode, useState } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import type { CustomBenchmarkFields, TaxonomyRegistry } from "@/data/custom-benchmarks-client";
+
+import {
+  CustomBenchmarkFieldsEditor,
+  EMPTY_BENCHMARK_FIELDS,
+  benchmarkFieldsReady,
+} from "./custom-benchmark-form";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const REGISTRY: TaxonomyRegistry = {
+  version: "v2",
+  axes: [
+    {
+      axis: "domain",
+      maxSelections: 3,
+      requiresPrimary: true,
+      terms: [{ key: "software", label: "Software" }],
+    },
+    {
+      axis: "capability",
+      maxSelections: 5,
+      requiresPrimary: true,
+      terms: [{ key: "coding", label: "Coding" }],
+    },
+    // An axis the API has no field for yet must not block every new benchmark.
+    {
+      axis: "modality",
+      maxSelections: 2,
+      requiresPrimary: true,
+      terms: [{ key: "text", label: "Text" }],
+    },
+  ],
+};
+
+it("is ready once every axis the API carries has its primary", () => {
+  const fields: CustomBenchmarkFields = {
+    ...EMPTY_BENCHMARK_FIELDS,
+    name: "Tuning set",
+    domainKeys: ["software"],
+    capabilityKeys: ["coding"],
+  };
+  expect(benchmarkFieldsReady(fields, REGISTRY)).toBe(true);
+  expect(benchmarkFieldsReady({ ...fields, capabilityKeys: [] }, REGISTRY)).toBe(false);
+});
+
+function Editor({ onChange }: { onChange: (fields: CustomBenchmarkFields) => void }) {
+  const [value, setValue] = useState(EMPTY_BENCHMARK_FIELDS);
+  return (
+    <CustomBenchmarkFieldsEditor
+      value={value}
+      onChange={(next) => {
+        setValue(next);
+        onChange(next);
+      }}
+    />
+  );
+}
+
+it("keeps the comma while tags are typed", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ version: "v1", axes: [] }))),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper: Wrapper });
+
+  const tags = screen.getByRole("textbox", { name: "tags" });
+  await userEvent.setup().type(tags, "alpha, beta");
+
+  expect(tags).toHaveValue("alpha, beta");
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ tags: ["alpha", "beta"] }),
+  );
+});

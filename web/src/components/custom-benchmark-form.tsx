@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useId } from "react";
+import { type FormEvent, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type {
@@ -34,7 +34,8 @@ const AXIS_LABELS: Readonly<Record<string, string | undefined>> = {
   environment: "Environment",
 };
 
-/** Name set and every axis that needs a primary has one. */
+/** Name set and every axis the API carries that needs a primary has one.
+ * An axis with no field here is not sent, and the server checks only these three. */
 export function benchmarkFieldsReady(
   fields: CustomBenchmarkFields,
   registry: TaxonomyRegistry | undefined,
@@ -42,8 +43,17 @@ export function benchmarkFieldsReady(
   if (!registry || fields.name.trim() === "") return false;
   return registry.axes.every((axis) => {
     const field = AXIS_FIELDS[axis.axis];
-    return !axis.requiresPrimary || (field !== undefined && fields[field].length > 0);
+    return field === undefined || !axis.requiresPrimary || fields[field].length > 0;
   });
+}
+
+/** Comma-separated text to tags: trimmed, blanks dropped, at most 20. */
+function parseTags(text: string): readonly string[] {
+  return text
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+    .slice(0, 20);
 }
 
 /** One taxonomy axis: its chosen terms, the first marked primary, and a picker for more. */
@@ -138,6 +148,12 @@ export function CustomBenchmarkFieldsEditor({
   disabled?: boolean;
 }) {
   const registry = useTaxonomyRegistry();
+  // The raw text keeps a trailing comma while typing; a prefill or reset replaces it.
+  const [tagText, setTagText] = useState(value.tags.join(", "));
+  const typedTags = parseTags(tagText);
+  if (typedTags.join("\u0000") !== value.tags.join("\u0000")) {
+    setTagText(value.tags.join(", "));
+  }
   return (
     <div className="grid gap-3">
       <label className="grid gap-1 text-[11.5px]">
@@ -185,19 +201,13 @@ export function CustomBenchmarkFieldsEditor({
         <span className="section-label">tags</span>
         <input
           className="input"
-          value={value.tags.join(", ")}
+          value={tagText}
           placeholder="comma separated"
           disabled={disabled}
-          onChange={(event) =>
-            onChange({
-              ...value,
-              tags: event.target.value
-                .split(",")
-                .map((tag) => tag.trim())
-                .filter(Boolean)
-                .slice(0, 20),
-            })
-          }
+          onChange={(event) => {
+            setTagText(event.target.value);
+            onChange({ ...value, tags: parseTags(event.target.value) });
+          }}
         />
       </label>
       <p className="font-mono text-[11px] text-faint">

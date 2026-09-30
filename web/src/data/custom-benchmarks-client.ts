@@ -155,14 +155,24 @@ function fieldsBody(fields: CustomBenchmarkFields) {
   };
 }
 
-/** The caller's own custom benchmarks; nobody else's are ever returned. */
+const benchmarkPageWireSchema = z.object({
+  items: z.array(benchmarkWireSchema),
+  total: z.number().int().nonnegative(),
+});
+
+/** Every one of the caller's live benchmarks, read page by page; nobody else's ever appear. */
 export async function fetchCustomBenchmarks(
   signal?: AbortSignal,
 ): Promise<readonly CustomBenchmark[]> {
-  return z
-    .array(benchmarkWireSchema)
-    .parse(await benchmarkJson("/custom-benchmarks", { signal }))
-    .map(benchmarkFromWire);
+  const benchmarks: CustomBenchmark[] = [];
+  for (;;) {
+    const params = new URLSearchParams({ limit: "200", offset: String(benchmarks.length) });
+    const page = benchmarkPageWireSchema.parse(
+      await benchmarkJson(`/custom-benchmarks?${params}`, { signal }),
+    );
+    benchmarks.push(...page.items.map(benchmarkFromWire));
+    if (page.items.length === 0 || benchmarks.length >= page.total) return benchmarks;
+  }
 }
 
 /** One of the caller's custom benchmarks; another owner's id reads as 404. */
@@ -334,7 +344,7 @@ export interface ForkProgress {
 
 /**
  * A chunk failed; `progress` holds what earlier chunks committed, `remaining` starts at it.
- * `refused` is false when no answer arrived, so the chunk may have committed.
+ * `refused` is true only for a 4xx; with no answer or a 5xx the chunk may have committed.
  */
 export class ForkChunkError extends Error {
   readonly refused: boolean;
@@ -347,7 +357,8 @@ export class ForkChunkError extends Error {
   ) {
     super(cause.message);
     this.name = "ForkChunkError";
-    this.refused = cause instanceof CustomBenchmarkRequestError;
+    this.refused =
+      cause instanceof CustomBenchmarkRequestError && cause.status >= 400 && cause.status < 500;
   }
 }
 

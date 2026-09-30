@@ -4,6 +4,7 @@ import {
   CustomBenchmarkRequestError,
   ForkChunkError,
   fetchCustomBenchmarkMembers,
+  fetchCustomBenchmarks,
   fetchTaxonomyRegistry,
   forkInChunks,
   prefillTaxonomy,
@@ -314,4 +315,36 @@ it("marks a chunk whose outcome is unknown so it is never blindly retried", asyn
     (error: unknown) => error as ForkChunkError,
   );
   expect((refused as ForkChunkError).refused).toBe(true);
+});
+
+it("treats a 5xx fork answer as unknown, since the chunk may have committed", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json(502, { detail: "bad gateway" })));
+
+  const failed = await forkInChunks([taskId(1)], { kind: "none" }).catch(
+    (error: unknown) => error as ForkChunkError,
+  );
+  expect(failed).toBeInstanceOf(ForkChunkError);
+  expect((failed as ForkChunkError).refused).toBe(false);
+});
+
+it("reads every page of my benchmarks", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      json(200, { items: [benchmarkWire(1)], total: 2, limit: 1, offset: 0 }),
+    )
+    .mockResolvedValueOnce(
+      json(200, {
+        items: [{ ...benchmarkWire(2), benchmark_id: "5d0c1e2f-0000-4000-8000-00000000c0df" }],
+        total: 2,
+        limit: 1,
+        offset: 1,
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const benchmarks = await fetchCustomBenchmarks();
+  expect(benchmarks.map((benchmark) => benchmark.taskCount)).toEqual([1, 2]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain("offset=1");
 });

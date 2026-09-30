@@ -114,12 +114,15 @@ function json(status: number, body: unknown): Response {
 function server({
   benchmarks = [] as unknown[],
   failForkCall,
-}: { benchmarks?: unknown[]; failForkCall?: number } = {}) {
+  takenName,
+}: { benchmarks?: unknown[]; failForkCall?: number; takenName?: string } = {}) {
   let forkCalls = 0;
   let members = 0;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
-    if (url === apiUrl("/custom-benchmarks")) return json(200, benchmarks);
+    if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
+      return json(200, { items: benchmarks, total: benchmarks.length, limit: 200, offset: 0 });
+    }
     if (url === apiUrl("/forks")) {
       forkCalls += 1;
       if (forkCalls === failForkCall) {
@@ -130,6 +133,10 @@ function server({
         benchmark_id?: string;
         new_benchmark?: unknown;
       };
+      const named = body.new_benchmark as { name?: string } | undefined;
+      if (takenName && named?.name === takenName) {
+        return json(409, { detail: "you already have a benchmark with that name" });
+      }
       members += body.task_ids.length;
       return json(201, {
         forks: body.task_ids.map(forkWire),
@@ -285,4 +292,25 @@ it("offers no retry when a chunk's outcome is unknown", async () => {
   );
   expect(screen.queryByRole("button", { name: "Retry remaining" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open My tasks" })).toHaveAttribute("href", "/tasks");
+});
+
+it("returns to the form, fields kept, when the server refuses the new benchmark", async () => {
+  server({ takenName: "Taken" });
+  const user = userEvent.setup();
+  renderDialog([candidate(7)]);
+
+  await user.click(await screen.findByRole("radio", { name: "New benchmark" }));
+  await user.type(await screen.findByRole("textbox", { name: "name" }), "Taken");
+  await screen.findByRole("list", { name: "Domain selections" });
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "you already have a benchmark with that name",
+  );
+  const name = screen.getByRole("textbox", { name: "name" });
+  expect(name).toHaveValue("Taken");
+  await user.clear(name);
+  await user.type(name, "Fresh");
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
 });
