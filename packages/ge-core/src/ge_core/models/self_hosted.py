@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -21,7 +22,9 @@ __all__ = [
     "PortRange",
     "ServerKind",
     "address_is_public",
+    "alias_fits",
     "gateway_alias",
+    "legacy_gateway_alias",
     "validate_public_base_url",
 ]
 
@@ -70,26 +73,74 @@ DEFAULT_LOCAL_PORTS = MappingProxyType(
 )
 
 _SLUG_JUNK = re.compile(r"[^a-z0-9.-]+")
-_SLUG_MAX = 50
+_LEGACY_SLUG_MAX = 50
+#: The alias pattern admits 61 characters after `sh-<ep8>-`; 9 stay free for a digest.
+_TAIL_MAX = 61
+_DIGEST_TAIL = 9
 
 
-def gateway_alias(endpoint_id: UUID, model_id: str) -> str:
-    """Slash-free LiteLLM ``model_name`` (Codex keeps only the last slash
-    segment); ids that normalise to one slug get a digest suffix."""
+def _slug(text: str) -> str:
+    slug = _SLUG_JUNK.sub("-", text.casefold()).strip("-.")
+    return re.sub(r"-{2,}", "-", slug)
+
+
+def _readable_alias(endpoint_id: UUID, model_id: str, quantization: str | None) -> str:
     if not model_id or not model_id.isascii():
         raise ValueError("model id must be nonempty ASCII")
-    lowered = model_id.casefold()
-    slug = _SLUG_JUNK.sub("-", lowered).strip("-.")
-    slug = re.sub(r"-{2,}", "-", slug)[:_SLUG_MAX].rstrip("-.")
+    slug = _slug(model_id)
+    quant = _slug(quantization) if quantization else ""
+    if quant and slug.endswith(f"-{quant}"):
+        slug = slug[: -len(quant) - 1]
+    budget = _TAIL_MAX - _DIGEST_TAIL - (len(quant) + 1 if quant else 0)
+    slug = slug[: max(budget, 0)].rstrip("-.")
+    if not slug or not slug[0].isalnum():
+        slug = "model"
+    tail = f"{slug}-{quant}" if quant else slug
+    return f"sh-{endpoint_id.hex[:8]}-{tail}"
+
+
+def _digest(model_id: str, quantization: str | None) -> str:
+    key = f"{model_id}\0{quantization or ''}".encode()
+    return hashlib.sha256(key).hexdigest()[:8]
+
+
+def gateway_alias(
+    endpoint_id: UUID,
+    model_id: str,
+    quantization: str | None = None,
+    *,
+    taken: Collection[str] = (),
+) -> str:
+    """Slash-free LiteLLM ``model_name`` naming the model and its build; a digest
+    is added only when another row already holds the readable name."""
+    base = _readable_alias(endpoint_id, model_id, quantization)
+    alias = f"{base}-{_digest(model_id, quantization)}" if base in taken else base
+    if alias in taken:
+        raise ValueError(f"derived alias {alias!r} is already taken")
+    if not is_self_hosted_alias(alias):
+        raise ValueError(f"derived alias {alias!r} fails the reviewed shape")
+    return alias
+
+
+def alias_fits(
+    alias: str, endpoint_id: UUID, model_id: str, quantization: str | None
+) -> bool:
+    """Whether *alias* is what `gateway_alias` gives this model and build."""
+    base = _readable_alias(endpoint_id, model_id, quantization)
+    return alias in (base, f"{base}-{_digest(model_id, quantization)}")
+
+
+def legacy_gateway_alias(endpoint_id: UUID, model_id: str) -> str:
+    """The pre-quant derivation, kept to recognise rows named before it changed."""
+    if not model_id or not model_id.isascii():
+        raise ValueError("model id must be nonempty ASCII")
+    slug = _slug(model_id)[:_LEGACY_SLUG_MAX].rstrip("-.")
     if not slug or not slug[0].isalnum():
         slug = "model"
     if slug != model_id:
         digest = hashlib.sha256(model_id.encode("utf-8")).hexdigest()[:8]
         slug = f"{slug}-{digest}"
-    alias = f"sh-{endpoint_id.hex[:8]}-{slug}"
-    if not is_self_hosted_alias(alias):
-        raise ValueError(f"derived alias {alias!r} fails the reviewed shape")
-    return alias
+    return f"sh-{endpoint_id.hex[:8]}-{slug}"
 
 
 @dataclass(frozen=True)

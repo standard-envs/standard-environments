@@ -1835,6 +1835,7 @@ def canonical_importer(
     session: AsyncSession,
     users: dict[str, str],
     canonical_storage: ObjectStorage,
+    tmp_path: Path,
 ) -> HarborDatasetImporter:
     """The real M1 importer wired to the real M2 publisher.
 
@@ -1849,6 +1850,8 @@ def canonical_importer(
             session, users["admin"], storage=canonical_storage
         ),
         limits=ImportLimits(),
+        # Under tmp_path, so a test that makes cleanup fail leaves nothing behind.
+        snapshot_parent=tmp_path,
     )
 
 

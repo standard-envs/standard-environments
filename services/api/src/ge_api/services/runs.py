@@ -48,13 +48,19 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     Job,
+    JobGatewayRoute,
     JobSubmission,
     RunGroupAttemptExecution,
     Task,
     Trial,
     TrialReward,
 )
-from ge_api.schemas import EvaluationConfigurationRead, JobEnvSelectors, RunRead
+from ge_api.schemas import (
+    EvaluationConfigurationRead,
+    JobEnvSelectors,
+    RunRead,
+    SelfHostedReasoningRead,
+)
 from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
@@ -68,6 +74,7 @@ from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
+from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -120,6 +127,8 @@ class RunRow:
     reasoning_efforts: tuple[str, ...]
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
+    model_quantization: str | None = None
+    model_reasoning: SelfHostedReasoningRead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,6 +364,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         agents=agents,
         models=models,
         reasoning_efforts=list(row.reasoning_efforts),
+        model_quantization=row.model_quantization,
+        model_reasoning=row.model_reasoning,
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
@@ -749,6 +760,7 @@ async def _hydrate_run_rows(
         observed_efforts,
     ) = await _trial_evidence_by_job(session, job_ids)
     replacements = await _replacements_by_job(session, job_ids)
+    self_hosted = await _self_hosted_models_by_job(session, job_ids)
     return [
         RunRow(
             job=row.job,
@@ -776,9 +788,36 @@ async def _hydrate_run_rows(
                 if row.job.job_id in replacements
                 else None
             ),
+            model_quantization=self_hosted.get(row.job.job_id, (None, None))[0],
+            model_reasoning=self_hosted.get(row.job.job_id, (None, None))[1],
         )
         for row in fetched
     ]
+
+
+async def _self_hosted_models_by_job(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, tuple[str | None, SelfHostedReasoningRead]]:
+    """The quant and reasoning each self-hosted job froze on its gateway route."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            JobGatewayRoute.job_id,
+            JobGatewayRoute.model,
+            JobGatewayRoute.model_quantization,
+            JobGatewayRoute.model_supports_reasoning,
+            JobGatewayRoute.model_default_reasoning_effort,
+        ).where(JobGatewayRoute.job_id.in_(job_ids))
+    )
+    return {
+        job_id: (
+            quantization,
+            SelfHostedReasoningRead(supports=supports, default_effort=default),
+        )
+        for job_id, model, quantization, supports, default in rows.all()
+        if is_self_hosted_alias(model)
+    }
 
 
 async def _trial_evidence_by_job(

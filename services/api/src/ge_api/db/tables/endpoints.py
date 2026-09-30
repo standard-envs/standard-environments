@@ -7,6 +7,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
@@ -131,6 +132,20 @@ class EndpointModel(Base):
             name="gateway_alias_shape",
         ),
         sa.CheckConstraint(
+            "legacy_gateway_alias IS NULL OR "
+            f"legacy_gateway_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}'",
+            name="legacy_gateway_alias_shape",
+        ),
+        sa.CheckConstraint(
+            "reasoning_efforts IS NULL OR cardinality(reasoning_efforts) <= 16",
+            name="reasoning_efforts_bounded",
+        ),
+        sa.CheckConstraint(
+            "default_reasoning_effort IS NULL OR "
+            "length(default_reasoning_effort) BETWEEN 1 AND 100",
+            name="default_reasoning_effort_bounded",
+        ),
+        sa.CheckConstraint(
             "context_length IS NULL OR context_length > 0",
             name="context_length_positive",
         ),
@@ -165,10 +180,15 @@ class EndpointModel(Base):
     model_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     display_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     gateway_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    #: The pre-quant name a moved row keeps registered, so frozen routes resolve.
+    legacy_gateway_alias: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     #: Capability flags are tri-state: the generic ``/v1/models`` says nothing.
     supports_tools: Mapped[bool | None] = mapped_column(sa.Boolean)
     supports_vision: Mapped[bool | None] = mapped_column(sa.Boolean)
     supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
+    #: Effort tiers the server states; null is unknown, empty is none stated.
+    reasoning_efforts: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    default_reasoning_effort: Mapped[str | None] = mapped_column(sa.Text)
     context_length: Mapped[int | None] = mapped_column(sa.Integer)
     loaded: Mapped[bool | None] = mapped_column(sa.Boolean)
     #: Reproducibility facts advertised by the server; paths are never retained.

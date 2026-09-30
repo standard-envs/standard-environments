@@ -148,7 +148,12 @@ export function capabilityChips(model: EndpointModel): readonly CapabilityChip[]
   }
   if (model.supportsTools) chips.push({ label: "tools", tone: "model" });
   if (model.supportsVision) chips.push({ label: "vision", tone: "model" });
-  if (model.supportsReasoning) chips.push({ label: "reasoning", tone: "model" });
+  if (model.supportsReasoning) {
+    const tiers = model.reasoningEfforts?.length
+      ? `: ${model.reasoningEfforts.join(" · ")}`
+      : "";
+    chips.push({ label: `reasoning${tiers}`, tone: "model" });
+  }
   if (model.contextLength) {
     chips.push({ label: `${model.contextLength.toLocaleString()} ctx`, tone: "neutral" });
   }

@@ -33,7 +33,9 @@ from ge_core.models.self_hosted import (
     DEFAULT_LOCAL_PORTS,
     PortRange,
     ServerKind,
+    alias_fits,
     gateway_alias,
+    legacy_gateway_alias,
     validate_public_base_url,
 )
 from ge_core.relay.connector_config import (
@@ -63,12 +65,89 @@ def test_alias_is_deterministic_and_distinct_per_model_id() -> None:
     assert gateway_alias(ENDPOINT, "gpt-oss:20b") == gateway_alias(
         ENDPOINT, "gpt-oss:20b"
     )
-    assert gateway_alias(ENDPOINT, "a/b") != gateway_alias(ENDPOINT, "a:b")
-    assert gateway_alias(ENDPOINT, "a/b") != gateway_alias(ENDPOINT, "a-b")
+    # Distinctness is decided against the aliases other rows already hold.
+    first = gateway_alias(ENDPOINT, "a/b")
+    second = gateway_alias(ENDPOINT, "a:b", taken={first})
+    third = gateway_alias(ENDPOINT, "a-b", taken={first, second})
+    assert len({first, second, third}) == 3
+    assert all(is_self_hosted_alias(alias) for alias in (first, second, third))
 
 
 def test_alias_without_junk_carries_no_digest_suffix() -> None:
     assert gateway_alias(ENDPOINT, "llama-3.1") == "sh-1a2b3c4d-llama-3.1"
+
+
+def test_alias_carries_the_quantization_instead_of_a_digest() -> None:
+    # The recorded Studio catalog row (test_self_hosted_probe UNSLOTH_STUDIO_MODELS).
+    endpoint = UUID("a08ef901-0000-4000-8000-000000000000")
+    assert (
+        gateway_alias(endpoint, "unsloth/Qwen3.8-Flash-Next-GGUF", "UD-IQ1_M")
+        == "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m"
+    )
+
+
+def test_alias_without_a_quant_is_the_bare_slug() -> None:
+    assert gateway_alias(ENDPOINT, "gpt-oss:20b") == "sh-1a2b3c4d-gpt-oss-20b"
+
+
+def test_alias_digest_only_when_the_readable_alias_is_taken() -> None:
+    base = gateway_alias(ENDPOINT, "Model-A", "Q4_K_M")
+    assert base == "sh-1a2b3c4d-model-a-q4-k-m"
+    other = gateway_alias(ENDPOINT, "model-a", "Q4_K_M", taken={base})
+    assert other.startswith(f"{base}-") and len(other.rsplit("-", 1)[1]) == 8
+    assert is_self_hosted_alias(other)
+    # Ids that slug alike still separate once the first holds the base.
+    one = gateway_alias(ENDPOINT, "a@ _b")
+    two = gateway_alias(ENDPOINT, "a_@/@b", taken={one})
+    assert one == "sh-1a2b3c4d-a-b" and two != one
+    with pytest.raises(ValueError):
+        gateway_alias(ENDPOINT, "a_@/@b", taken={one, two})
+
+
+def test_alias_does_not_repeat_a_quant_already_in_the_id() -> None:
+    assert (
+        gateway_alias(ENDPOINT, "qwen/qwen3.8-27b@q4_k_m", "Q4_K_M")
+        == "sh-1a2b3c4d-qwen-qwen3.8-27b-q4-k-m"
+    )
+
+
+def test_alias_keeps_the_quant_when_the_id_is_long() -> None:
+    model_id = "publisher/" + "x" * 200
+    alias = gateway_alias(ENDPOINT, model_id, "UD-Q4_K_XL")
+    assert alias.endswith("-ud-q4-k-xl") and is_self_hosted_alias(alias)
+    digested = gateway_alias(ENDPOINT, model_id, "UD-Q4_K_XL", taken={alias})
+    assert digested.startswith(f"{alias}-") and is_self_hosted_alias(digested)
+    assert len(digested) <= len("sh-1a2b3c4d-") + 61
+
+
+def test_legacy_alias_derivation_is_unchanged() -> None:
+    assert (
+        legacy_gateway_alias(
+            UUID("a08ef901-0000-4000-8000-000000000000"),
+            "unsloth/Qwen3.8-Flash-Next-GGUF",
+        )
+        == "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    )
+    assert (
+        legacy_gateway_alias(
+            UUID("695e164a-0000-4000-8000-000000000000"), "qwen/qwen3.8-27b"
+        )
+        == "sh-695e164a-qwen-qwen3.8-27b-401ffb2c"
+    )
+
+
+def test_an_alias_fits_its_model_and_quant_with_or_without_its_digest() -> None:
+    base = gateway_alias(ENDPOINT, "model-a", "Q4_K_M")
+    held = gateway_alias(ENDPOINT, "model-a", "Q4_K_M", taken={base})
+    assert alias_fits(base, ENDPOINT, "model-a", "Q4_K_M")
+    assert alias_fits(held, ENDPOINT, "model-a", "Q4_K_M")
+    assert not alias_fits(base, ENDPOINT, "model-a", "Q8_0")
+    # A legacy digest never fits; a junk-free id kept one name under both schemes.
+    legacy = legacy_gateway_alias(ENDPOINT, "Model/A")
+    assert not alias_fits(legacy, ENDPOINT, "Model/A", None)
+    assert alias_fits(
+        legacy_gateway_alias(ENDPOINT, "model-a"), ENDPOINT, "model-a", None
+    )
 
 
 def test_alias_refuses_empty_or_non_ascii_ids() -> None:
@@ -286,8 +365,10 @@ def test_relay_settings_carry_the_pinned_ca_bundle_path() -> None:
 
 def test_alias_separates_ids_that_differ_only_by_case() -> None:
     endpoint = UUID("1a2b3c4d-1111-2222-3333-444444444444")
-    assert gateway_alias(endpoint, "Qwen/x") != gateway_alias(endpoint, "qwen/x")
-    assert gateway_alias(endpoint, "Model-A") != gateway_alias(endpoint, "model-a")
+    upper = gateway_alias(endpoint, "Qwen/x")
+    assert gateway_alias(endpoint, "qwen/x", taken={upper}) != upper
+    upper = gateway_alias(endpoint, "Model-A")
+    assert gateway_alias(endpoint, "model-a", taken={upper}) != upper
 
 
 @pytest.mark.parametrize(
@@ -313,9 +394,11 @@ def test_public_url_policy_accepts_bracketed_ipv6_literals() -> None:
 def test_alias_digest_separates_ids_that_slug_alike() -> None:
     endpoint = UUID("0123456789abcdef0123456789abcdef")
     one = gateway_alias(endpoint, "a@ _b")
-    two = gateway_alias(endpoint, "a_@/@b")
+    two = gateway_alias(endpoint, "a_@/@b", taken={one})
     assert one != two
-    assert one.startswith("sh-01234567-a-b-") and two.startswith("sh-01234567-a-b-")
-    assert len(one.rsplit("-", 1)[1]) == 8
-    longest = gateway_alias(endpoint, "x" * 200)
+    assert one == "sh-01234567-a-b" and two.startswith("sh-01234567-a-b-")
+    assert len(two.rsplit("-", 1)[1]) == 8
+    longest = gateway_alias(
+        endpoint, "x" * 200, taken={gateway_alias(endpoint, "x" * 200)}
+    )
     assert len(longest) <= len("sh-01234567-") + 61

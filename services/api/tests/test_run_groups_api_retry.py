@@ -1,0 +1,1873 @@
+"""Public run-group submission and read contracts (Ticket 154)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import (
+    USER,
+    _benchmark,
+    _ready_local_docker,  # noqa: F401 - autouse
+    _replacement_config,
+    _request,
+    _request_with_retry,
+    _retry_policy,
+    _retry_state,
+    _RetryGatewayLifecycle,
+)
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import (
+    Job,
+    JobGatewayRoute,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptRetryRequest,
+    RunGroupAttemptSlot,
+    RunGroupSampleOrdinal,
+    Trial,
+    User,
+)
+from ge_api.deps import get_session
+from ge_api.services.run_group_retries import (
+    AttemptRetryPolicy,
+    AutomaticRetryBatchResult,
+    RunGroupRetryPending,
+    create_run_group_attempt_replacement,
+    read_run_group_attempt_execution_history,
+    schedule_automatic_run_group_retries,
+)
+from ge_api.services.run_groups import (
+    RunGroupNotFound,
+    RunGroupRefused,
+    cancel_run_group,
+    read_run_group_attempt_slots,
+)
+from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import (
+    SystemErrorKind,
+)
+
+
+async def test_operator_retry_conceals_another_principals_group(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-private"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-private-other",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user("dev-lab"),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_operator_retry_selects_a_model_failure(client, session, users) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-model-failure"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "model_execution"
+    source.failure_retryable = False
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-model-failure-1",
+            # Principal, 2026-09-18: "models are non deterministic one fail today
+            # might be one that passes in 5 mins" -- a model failure is retryable.
+            "reason_codes": ["platform_failure"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert (body["affected_count"], body["created_count"]) == (4, 4)
+    assert len(body["replacement_job_ids"]) == 4
+
+
+async def test_operator_retry_selects_only_requested_retryable_reasons(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        # 194: max_retries=0 is an explicit choice here (the exhausted
+        # precondition this test needs), not the platform default anymore.
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="operator-retry-filter",
+            max_retries=0,
+            spend_ceiling="0",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for source_id, reason in zip(
+        source_ids,
+        ["bundle_unavailable", "gateway_transport", "rate_limit"],
+        strict=True,
+    ):
+        source = await session.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = reason
+        source.failure_retryable = True
+    automatic = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert automatic == AutomaticRetryBatchResult(12, 0, 12, 0)
+
+    sandbox = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-filter-sandbox",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+    provider = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-filter-provider",
+            "reason_codes": ["transient_provider_5xx"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+    rate_limit = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-filter-rate-limit",
+            "reason_codes": ["rate_limit"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert sandbox.status_code == 202, sandbox.text
+    assert provider.status_code == 202, provider.text
+    assert sandbox.json()["affected_count"] == 4
+    assert sandbox.json()["created_count"] == 4
+    assert provider.json()["affected_count"] == 4
+    assert provider.json()["created_count"] == 4
+    assert rate_limit.status_code == 202, rate_limit.text
+    assert rate_limit.json()["affected_count"] == 4
+    assert rate_limit.json()["created_count"] == 4
+    assert set(sandbox.json()["replacement_job_ids"]).isdisjoint(
+        provider.json()["replacement_job_ids"]
+    )
+    assert set(rate_limit.json()["replacement_job_ids"]).isdisjoint(
+        sandbox.json()["replacement_job_ids"] + provider.json()["replacement_job_ids"]
+    )
+
+
+async def test_concurrent_operator_retry_replay_returns_one_replacement_set(
+    api_app, isolated_engine
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as setup_client:
+            created = await setup_client.post(
+                "/run-groups",
+                json=_request(dataset_id, tasks, key="operator-retry-race"),
+                headers=as_user(USER),
+            )
+        assert created.status_code == 202, created.text
+        async with factory.begin() as evidence:
+            source = await evidence.get(
+                JobSubmission, UUID(created.json()["children"][0]["job_id"])
+            )
+            assert source is not None
+            source.status = RunStatus.FAILED
+            source.terminal_status = RunStatus.FAILED
+            source.failure_stage = "agent"
+            source.failure_reason = "bundle_unavailable"
+            source.failure_retryable = True
+        request = {
+            "idempotency_key": "operator-retry-race-1",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        }
+        path = f"/run-groups/{created.json()['group_id']}/retry"
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as one,
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as two,
+        ):
+            first, second = await asyncio.gather(
+                one.post(path, json=request, headers=as_user(USER)),
+                two.post(path, json=request, headers=as_user(USER)),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert sorted([first.json()["replayed"], second.json()["replayed"]]) == [
+        False,
+        True,
+    ]
+    assert {**first.json(), "replayed": False} == {
+        **second.json(),
+        "replayed": False,
+    }
+
+
+async def test_cancelled_failed_group_does_not_automatically_retry(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id,
+        tasks,
+        key="cancelled-failed-auto-retry",
+        max_retries=1,
+        spend_ceiling="1",
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(source)
+    assert source.cancel_requested_at is not None
+    assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
+async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-gateway")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {
+        "max_retries": 1,
+        "spend_ceiling_usd": "0",
+    }
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias=f"ge-job-{source_id}",
+        model="openrouter/example/model",
+        protocol="openai_compatible",
+        max_budget_usd=1.0,
+        token_id="predecessor-token",
+        secret_ref=f"secret://gateway/{source_id}",
+    )
+    lifecycle = _RetryGatewayLifecycle()
+    # 461: the replacement takes the submitter's cap as set now, not the frozen 1.0.
+    limit = await client.put(
+        "/settings/spend-limit",
+        json={"max_spend_per_run_usd": 4},
+        headers=as_user(USER),
+    )
+    assert limit.status_code == 200, limit.text
+
+    result = await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=10,
+        gateway_route_lifecycle=lifecycle,
+    )
+
+    assert result.created == 1
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None
+    route = await session.get(JobGatewayRoute, current.job_id)
+    assert route is not None
+    assert route.key_alias == f"ge-job-{current.job_id}"
+    assert route.secret_ref == lifecycle.secret_ref(current.job_id)
+    assert route.token_id is None
+    assert route.model == "openrouter/example/model"
+    assert route.protocol == "openai_compatible"
+    assert route.max_budget_usd == 4.0
+
+
+async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-self-hosted")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    # The endpoint that served this alias is gone (revoked, silent, or unlisted).
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias=f"ge-job-{source_id}",
+        model="sh-deadbeef-gone",
+        protocol="openai_compatible",
+        max_budget_usd=1.0,
+        token_id="predecessor-token",
+        secret_ref=f"secret://gateway/{source_id}",
+    )
+
+    result = await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=10,
+        gateway_route_lifecycle=_RetryGatewayLifecycle(),
+    )
+
+    assert (result.created, result.refused) == (0, 1)
+    refused = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.automatic_retry_decision == "replacement_refused"
+        )
+    )
+    assert refused is not None
+    assert refused.automatic_retry_error == (
+        "self-hosted model is no longer served by one of your connected endpoints"
+    )
+    assert await session.scalar(sa.select(JobGatewayRoute.job_id)) == source_id
+
+
+async def test_refused_automatic_candidate_does_not_block_a_sibling(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="automatic-retry-isolation")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {
+        "max_retries": 1,
+        "spend_ceiling_usd": "0",
+    }
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_ids = [UUID(child["job_id"]) for child in response.json()["children"]]
+    sources = [await session.get(JobSubmission, job_id) for job_id in source_ids]
+    assert all(source is not None for source in sources)
+    for source in sources:
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+    assert sources[0] is not None
+    sources[0].harbor_job_config = {"agents": [], "n_attempts": 1}
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.refused) == (2, 1, 1)
+    decisions = set(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                RunGroupAttemptExecution.attempt_number == 0
+            )
+        )
+    )
+    assert decisions == {"scheduled", "replacement_refused"}
+    refused = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.automatic_retry_decision == "replacement_refused"
+        )
+    )
+    assert refused is not None
+    assert refused.automatic_retry_error == (
+        "retry source has no frozen spend denominator"
+    )
+
+
+async def test_automatic_retry_ignores_model_execution_failure(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-model-failure")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {
+        "max_retries": 1,
+        "spend_ceiling_usd": "1",
+    }
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "agent_execution"
+    source.failure_retryable = True
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert result.evaluated == 0
+    execution = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == source_id
+        )
+    )
+    assert execution is not None
+    assert execution.automatic_retry_decision is None
+
+
+async def test_automatic_retry_refuses_a_source_with_retained_trials(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-retained-trial")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    run["automatic_retry"] = {
+        "max_retries": 1,
+        "spend_ceiling_usd": "1",
+    }
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    session.add(Job(job_id=source_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=source_id,
+            trial_name="retained-success",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.refused) == (2, 0, 2)
+    decisions = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                RunGroupAttemptExecution.job_id == source_id
+            )
+        )
+    )
+    assert decisions == ("replacement_refused", "replacement_refused")
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.job_id != source_id)
+        )
+        == 0
+    )
+
+
+async def test_automatic_retry_rolls_back_a_partially_affordable_source(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-atomic-budget")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    run["automatic_retry"] = {
+        "max_retries": 1,
+        "spend_ceiling_usd": "0.7",
+    }
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.estimated_usd = 1.2
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.exhausted) == (2, 0, 2)
+    current_ids = set(
+        await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
+    )
+    assert current_ids == {source_id}
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
+async def test_automatic_retry_defers_when_a_source_slot_is_locked(
+    api_app, isolated_engine
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as independent_client:
+            request = _request(dataset_id, tasks, key="automatic-retry-slot-lock")
+            run = request["run"]
+            assert isinstance(run, dict)
+            run["n_attempts"] = 2
+            run["automatic_retry"] = {
+                "max_retries": 1,
+                "spend_ceiling_usd": "1",
+            }
+            created = await independent_client.post(
+                "/run-groups", json=request, headers=as_user(USER)
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+
+    async with factory() as blocker, blocker.begin():
+        locked = await blocker.scalar(
+            sa.select(RunGroupAttemptCurrentExecution)
+            .where(RunGroupAttemptCurrentExecution.job_id == source_id)
+            .limit(1)
+            .with_for_update()
+        )
+        assert locked is not None
+        async with factory.begin() as retry:
+            result = await schedule_automatic_run_group_retries(
+                retry, now=datetime.now(UTC), limit=10
+            )
+
+    assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
+    async with factory() as check:
+        current_ids = set(
+            await check.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
+        )
+        decisions = set(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision)
+            )
+        )
+        assert current_ids == {source_id}
+        assert decisions == {None}
+        assert (
+            await check.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+            == 1
+        )
+
+
+@pytest.mark.parametrize("competing_path", ["manual", "cancel"])
+async def test_automatic_retry_defers_to_group_serialized_competing_paths(
+    api_app, isolated_engine, competing_path
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as independent_client:
+            created = await independent_client.post(
+                "/run-groups",
+                json=_request_with_retry(
+                    dataset_id,
+                    tasks,
+                    key=f"automatic-retry-{competing_path}-lock",
+                    max_retries=1,
+                    spend_ceiling="1",
+                ),
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    async with factory() as competitor:
+        group = await competitor.scalar(
+            sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+        )
+        assert group is not None
+        async with factory.begin() as retry:
+            result = await asyncio.wait_for(
+                schedule_automatic_run_group_retries(
+                    retry, now=datetime.now(UTC), limit=10
+                ),
+                timeout=1,
+            )
+        assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
+        if competing_path == "manual":
+            slot = await competitor.scalar(
+                sa.select(RunGroupAttemptSlot).where(
+                    RunGroupAttemptSlot.group_id == group_id
+                )
+            )
+            assert slot is not None
+            await create_run_group_attempt_replacement(
+                competitor,
+                slot.slot_id,
+                principal,
+                idempotency_key="competing-manual-retry",
+                policy=_retry_policy(1, "1"),
+                now=datetime.now(UTC),
+            )
+            await competitor.commit()
+        else:
+            await cancel_run_group(competitor, group_id, principal)
+
+
+async def test_submission_seeds_every_logical_attempt_slot_with_initial_lineage(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="slot-matrix")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["agents"] = ["nop", "oracle"]
+    run["n_attempts"] = 3
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slots = await read_run_group_attempt_slots(
+        session,
+        group_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+    )
+    expected_keys = [
+        (task.task_id, target_ordinal, sample_ordinal)
+        for task in tasks
+        for target_ordinal in range(2)
+        for sample_ordinal in range(3)
+    ]
+    assert [
+        (slot.task_id, slot.target_ordinal, slot.sample_ordinal) for slot in slots
+    ] == expected_keys
+    child_jobs = {
+        UUID(child["task_id"]): UUID(child["job_id"])
+        for child in response.json()["children"]
+    }
+    assert all(slot.initial_job_id == child_jobs[slot.task_id] for slot in slots)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupSampleOrdinal)
+        )
+        == 3
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupAttemptSlot)
+        )
+        == 12
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupAttemptInitialJob)
+        )
+        == 12
+    )
+
+
+async def test_logical_attempt_history_starts_with_one_authoritative_execution(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="initial-authority"),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .order_by(RunGroupAttemptSlot.slot_id)
+        .limit(1)
+    )
+    assert slot is not None
+
+    history = await read_run_group_attempt_execution_history(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+    )
+
+    assert len(history) == 1
+    assert history[0].attempt_number == 0
+    assert history[0].job_id == UUID(response.json()["children"][0]["job_id"])
+    assert history[0].predecessor_job_id is None
+    assert history[0].is_current is True
+
+
+async def test_duplicate_retry_request_reuses_one_replacement_and_advances_authority(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    response = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="replacement-lineage",
+            max_retries=3,
+            spend_ceiling="1.25",
+        ),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .order_by(RunGroupAttemptSlot.slot_id)
+        .limit(1)
+    )
+    assert slot is not None
+    source_job_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_job_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    with pytest.raises(
+        RunGroupRetryPending, match="terminal failure classification is still pending"
+    ):
+        await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            idempotency_key="pending-failure-classification",
+            policy=_retry_policy(3, "1.25"),
+            now=datetime.now(UTC),
+        )
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    now = datetime.now(UTC)
+    next_attempt_at = now + timedelta(seconds=10)
+    first = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="retry-request-1",
+        policy=_retry_policy(3, "1.25"),
+        now=now,
+    )
+    replay = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="retry-request-1",
+        policy=_retry_policy(3, "1.250"),
+        now=now + timedelta(minutes=5),
+    )
+    replacement = await session.get(JobSubmission, first.execution.job_id)
+    assert replacement is not None
+    assert replacement.kind == "harbor_run"
+    assert replacement.max_attempts == source.max_attempts
+    assert replacement.retry_of_trial_id is None
+    assert replacement.harbor_job_config == _replacement_config(
+        source, slot.target_ordinal
+    )
+    assert first.replayed is False
+    assert replay.execution == first.execution
+    assert replay.replayed is True
+    retry_request = await session.scalar(
+        sa.select(RunGroupAttemptRetryRequest).where(
+            RunGroupAttemptRetryRequest.replacement_job_id == replacement.job_id
+        )
+    )
+    assert retry_request is not None
+    assert retry_request.replacement_attempt_number == 1
+    assert retry_request.replacement_job_id == replacement.job_id
+
+    history = await read_run_group_attempt_execution_history(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+    )
+    assert [(row.attempt_number, row.job_id, row.is_current) for row in history] == [
+        (0, source.job_id, False),
+        (1, replacement.job_id, True),
+    ]
+    assert history[1].predecessor_job_id == source.job_id
+    assert history[1].reason_code is SystemErrorKind.SANDBOX_STARTUP_LOSS
+    assert history[1].next_attempt_at == next_attempt_at
+
+
+async def test_two_slots_covered_by_one_initial_job_can_each_be_replaced(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="sibling-slot-retries",
+            max_retries=2,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+            .limit(2)
+        )
+    )
+    assert source is not None and len(slots) == 2
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    now = datetime.now(UTC)
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    replacements = []
+    for ordinal, slot in enumerate(slots):
+        if ordinal == 1:
+            with pytest.raises(
+                RunGroupRefused, match="differs from submitted group authority"
+            ):
+                await create_run_group_attempt_replacement(
+                    session,
+                    slot.slot_id,
+                    principal,
+                    idempotency_key="sibling-slot-policy-drift",
+                    policy=_retry_policy(2, "6.00"),
+                    now=now,
+                )
+        result = await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            principal,
+            idempotency_key=f"sibling-slot-{ordinal}",
+            policy=_retry_policy(2, "5.00"),
+            now=now,
+        )
+        replacements.append(result.execution.job_id)
+
+    assert len(set(replacements)) == 2
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroupAttemptExecution)
+            .where(RunGroupAttemptExecution.predecessor_job_id == source.job_id)
+        )
+        == 2
+    )
+
+
+async def test_partial_slot_retry_preserves_one_stable_task_child(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="partial-slot-retry-child",
+            max_retries=2,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    completed = await session.get(
+        JobSubmission, UUID(created.json()["children"][1]["job_id"])
+    )
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(
+            RunGroupAttemptSlot.group_id == group_id,
+            RunGroupAttemptSlot.task_id == tasks[0].task_id,
+        )
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and completed is not None and slot is not None
+    completed.status = RunStatus.SUCCEEDED
+    completed.terminal_status = RunStatus.SUCCEEDED
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="partial-slot-retry-child-1",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, result.execution.job_id)
+    assert replacement is not None
+    await session.commit()
+
+    pending = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    assert pending.status_code == 200, pending.text
+    assert len(pending.json()["children"]) == pending.json()["selected_task_count"] == 2
+    task_child = next(
+        child
+        for child in pending.json()["children"]
+        if child["task_id"] == str(tasks[0].task_id)
+    )
+    assert task_child == {
+        "task_id": str(tasks[0].task_id),
+        "job_id": str(source_id),
+        # Two current executions (the source's other slot and the replacement).
+        "current_job_id": None,
+        "status": "pending",
+        "stage": None,
+        "phase": None,
+        "error": None,
+    }
+    assert pending.json()["progress"]["terminal_count"] == 1
+
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    terminal = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    assert terminal.status_code == 200, terminal.text
+    task_child = next(
+        child
+        for child in terminal.json()["children"]
+        if child["task_id"] == str(tasks[0].task_id)
+    )
+    assert task_child == {
+        "task_id": str(tasks[0].task_id),
+        "job_id": str(source_id),
+        "current_job_id": None,
+        "status": "failed",
+        "stage": None,
+        "phase": None,
+        "error": None,
+    }
+    assert terminal.json()["progress"]["terminal_count"] == 2
+
+
+async def test_retry_idempotency_rejects_a_different_stable_intent(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="retry-intent-group",
+            max_retries=2,
+            spend_ceiling="3.00",
+        ),
+        headers=as_user(USER),
+    )
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+            .limit(2)
+        )
+    )
+    assert source is not None and len(slots) == 2
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    now = datetime.now(UTC)
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    await create_run_group_attempt_replacement(
+        session,
+        slots[0].slot_id,
+        principal,
+        idempotency_key="stable-retry-intent",
+        policy=_retry_policy(2, "3.00"),
+        now=now,
+    )
+
+    with pytest.raises(
+        RunGroupRefused, match="idempotency key belongs to another retry intent"
+    ):
+        await create_run_group_attempt_replacement(
+            session,
+            slots[1].slot_id,
+            principal,
+            idempotency_key="stable-retry-intent",
+            policy=_retry_policy(2, "3.00"),
+            now=now,
+        )
+    for max_retries, ceiling in ((3, Decimal("3.00")), (2, Decimal("4.00"))):
+        with pytest.raises(
+            RunGroupRefused, match="differs from submitted group authority"
+        ):
+            await create_run_group_attempt_replacement(
+                session,
+                slots[0].slot_id,
+                principal,
+                idempotency_key="stable-retry-intent",
+                policy=AttemptRetryPolicy(max_retries, ceiling),
+                now=now,
+            )
+
+
+async def test_retry_refuses_when_the_next_slot_estimate_exceeds_the_spend_ceiling(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="retry-spend-ceiling",
+            max_retries=2,
+            spend_ceiling="0.50",
+        ),
+        headers=as_user(USER),
+    )
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot).where(
+            RunGroupAttemptSlot.group_id == UUID(created.json()["group_id"])
+        )
+    )
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert slot is not None and source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.estimated_usd = 4.0
+
+    with pytest.raises(RunGroupRefused, match="spend ceiling is exhausted"):
+        await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            idempotency_key="over-budget-retry",
+            policy=_retry_policy(2, "0.50"),
+            now=datetime.now(UTC),
+        )
+    session.add(
+        Job(
+            job_id=source.job_id,
+            n_total_trials=4,
+            n_completed_trials=0,
+            n_errored_trials=4,
+            cost_usd=0.25,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+    source.estimated_usd = 1.2
+    # 194: the launch's own $0.25 is the baseline, not retry spend, so a $0.30
+    # slot fits under $0.50 of extra authority and is created.
+    await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="within-extra-authority-retry",
+        policy=_retry_policy(2, "0.50"),
+        now=datetime.now(UTC),
+    )
+    current = await session.scalar(
+        sa.select(RunGroupAttemptCurrentExecution).where(
+            RunGroupAttemptCurrentExecution.slot_id == slot.slot_id
+        )
+    )
+    assert current is not None and current.job_id != source.job_id
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.FAILED
+    replacement.terminal_status = RunStatus.FAILED
+    replacement.failure_stage = "agent"
+    replacement.failure_reason = "runner_transport"
+    replacement.failure_retryable = True
+    replacement.estimated_usd = 0.3
+    # Retry spend does count: $0.30 retained + $0.30 next exceeds the $0.50 extra.
+    with pytest.raises(RunGroupRefused, match="spend ceiling is exhausted"):
+        await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            idempotency_key="cumulative-over-budget-retry",
+            policy=_retry_policy(2, "0.50"),
+            now=datetime.now(UTC) + timedelta(seconds=1),
+        )
+
+
+async def test_retry_spend_ceiling_reserves_queued_replacement_commitments(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="queued-retry-commitments")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    run["automatic_retry"] = {
+        "max_retries": 2,
+        "spend_ceiling_usd": "1.00",
+    }
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+        )
+    )
+    assert source is not None and len(slots) == 2
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.estimated_usd = 1.2
+    session.add(
+        Job(
+            job_id=source.job_id,
+            n_total_trials=2,
+            n_completed_trials=0,
+            n_errored_trials=2,
+            cost_usd=0.0,
+            harbor_payload={},
+        )
+    )
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    now = datetime.now(UTC)
+
+    first = await create_run_group_attempt_replacement(
+        session,
+        slots[0].slot_id,
+        principal,
+        idempotency_key="queued-retry-commitment-1",
+        policy=_retry_policy(2, "1.00"),
+        now=now,
+    )
+
+    assert first.replayed is False
+    first_replacement = await session.get(JobSubmission, first.execution.job_id)
+    assert first_replacement is not None
+    assert first_replacement.status is RunStatus.PENDING
+    assert first_replacement.estimated_usd == pytest.approx(0.6)
+    with pytest.raises(RunGroupRefused, match="spend ceiling is exhausted"):
+        await create_run_group_attempt_replacement(
+            session,
+            slots[1].slot_id,
+            principal,
+            idempotency_key="queued-retry-commitment-2",
+            policy=_retry_policy(2, "1.00"),
+            now=now,
+        )
+
+
+async def test_retry_lineage_is_owner_scoped_and_admin_readable(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-authorization"),
+        headers=as_user(USER),
+    )
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot).where(
+            RunGroupAttemptSlot.group_id == UUID(created.json()["group_id"])
+        )
+    )
+    assert slot is not None
+    outsider = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+    with pytest.raises(RunGroupNotFound, match="no run-group attempt slot"):
+        await read_run_group_attempt_execution_history(session, slot.slot_id, outsider)
+    with pytest.raises(RunGroupNotFound, match="no run-group attempt slot"):
+        await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            outsider,
+            idempotency_key="hidden-retry",
+            policy=_retry_policy(2, "3.00"),
+            now=datetime.now(UTC),
+        )
+    admin_history = await read_run_group_attempt_execution_history(
+        session,
+        slot.slot_id,
+        Principal(user_id="dev-admin", role=Role.ADMIN),
+    )
+    assert len(admin_history) == 1
+
+
+async def test_group_lineage_route_pages_in_logical_coordinate_order(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="public-lineage-page",
+            max_retries=2,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+        )
+    )
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert len(slots) == 4 and source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement = await create_run_group_attempt_replacement(
+        session,
+        slots[1].slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="public-lineage-replacement",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime.now(UTC),
+    )
+
+    first_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=3",
+        headers=as_user(USER),
+    )
+    cursor = first_page.json()["next_cursor"]
+    assert cursor is not None
+    second_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=3&cursor={cursor}",
+        headers=as_user(USER),
+    )
+
+    assert first_page.status_code == 200, first_page.text
+    assert second_page.status_code == 200, second_page.text
+    assert first_page.json()["total"] == 5
+    assert first_page.json()["limit"] == 3
+    assert second_page.json()["total"] == 5
+    assert second_page.json()["next_cursor"] is None
+    combined = first_page.json()["items"] + second_page.json()["items"]
+    assert [
+        (
+            row["task_ordinal"],
+            row["target_ordinal"],
+            row["sample_ordinal"],
+            row["attempt_number"],
+        )
+        for row in combined
+    ] == [
+        (0, 0, 0, 0),
+        (0, 0, 1, 0),
+        (0, 0, 1, 1),
+        (0, 0, 2, 0),
+        (0, 0, 3, 0),
+    ]
+    assert combined[1]["job_id"] == str(source.job_id)
+    assert combined[1]["status"] == "failed"
+    assert combined[1]["is_current"] is False
+    assert combined[2]["job_id"] == str(replacement.execution.job_id)
+    assert combined[2]["predecessor_job_id"] == str(source.job_id)
+    assert combined[2]["reason_code"] == "sandbox_startup_loss"
+    assert combined[2]["is_current"] is True
+
+
+async def test_group_lineage_projects_server_owned_automatic_retry_state(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-lineage-retry-state"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    pending = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    assert pending.status_code == 200, pending.text
+    assert {item["automatic_retry_state"] for item in pending.json()["items"]} == {
+        "pending"
+    }
+
+    source.failure_retryable = False
+    await session.flush()
+    not_applicable = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert not_applicable.status_code == 200, not_applicable.text
+    assert {
+        item["automatic_retry_state"] for item in not_applicable.json()["items"]
+    } == {"not_applicable"}
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    evaluated = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert evaluated.status_code == 200, evaluated.text
+    assert {item["automatic_retry_state"] for item in evaluated.json()["items"]} == {
+        "evaluated"
+    }
+
+    source.failure_retryable = True
+    await session.flush()
+    eligible = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert eligible.status_code == 200, eligible.text
+    assert {item["failure_reason"] for item in eligible.json()["items"]} == {
+        "runner_transport"
+    }
+    assert {item["operator_retry_reason"] for item in eligible.json()["items"]} == {
+        "sandbox_startup_loss"
+    }
+
+
+async def test_group_retry_state_projects_bounded_current_slot_counts(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-retry-state-summary"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+
+    active = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert active.status_code == 200, active.text
+    assert _retry_state(active) == {
+        "active_count": 4,
+        "pending_count": 0,
+        "retryable_count": 0,
+        "unavailable_count": 0,
+        "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
+    }
+
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+    pending = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert _retry_state(pending) == {
+        "active_count": 0,
+        "pending_count": 4,
+        "retryable_count": 0,
+        "unavailable_count": 0,
+        "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
+    }
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    retryable = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert _retry_state(retryable) == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 4,
+        "unavailable_count": 0,
+        "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
+    }
+
+    # 445 reverses 182 here: a failure the registry will not retry is still the
+    # operator's to rerun, a model's own failure included; only a cancel is final.
+    source.failure_retryable = False
+    await session.flush()
+    narrowed = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert _retry_state(narrowed) == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 4,
+        "unavailable_count": 0,
+        "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
+    }
+
+    source.failure_reason = "agent_execution"
+    await session.flush()
+    model_failure = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert model_failure.json()["retryable_count"] == 4
+
+    source.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+    unavailable = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert _retry_state(unavailable) == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 0,
+        "unavailable_count": 4,
+        "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
+    }
+    hidden = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")
+    )
+    assert hidden.status_code == 404
+
+
+async def test_group_lineage_cursor_ignores_an_earlier_intervening_retry(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="public-lineage-stable-cursor",
+            max_retries=2,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+        )
+    )
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert len(slots) == 4 and source is not None
+
+    first_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=2",
+        headers=as_user(USER),
+    )
+    assert first_page.status_code == 200, first_page.text
+    original_first_ids = [row["slot_id"] for row in first_page.json()["items"]]
+    cursor = first_page.json()["next_cursor"]
+    assert cursor is not None
+
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await create_run_group_attempt_replacement(
+        session,
+        slots[0].slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="earlier-intervening-replacement",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime.now(UTC),
+    )
+
+    second_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=2&cursor={cursor}",
+        headers=as_user(USER),
+    )
+    assert second_page.status_code == 200, second_page.text
+    traversed_ids = original_first_ids + [
+        row["slot_id"] for row in second_page.json()["items"]
+    ]
+    assert traversed_ids == [str(slot.slot_id) for slot in slots]
+
+
+async def test_group_lineage_route_is_owner_scoped_and_admin_readable(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-lineage-authorization"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+
+    outsider = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user("dev-reviewer")
+    )
+    admin = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user("dev-admin")
+    )
+
+    assert outsider.status_code == 404
+    assert admin.status_code == 200, admin.text
+    assert admin.json()["total"] == 4
+
+
+async def test_concurrent_retry_replay_creates_one_physical_replacement(
+    api_app, isolated_engine
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as independent_client:
+            created = await independent_client.post(
+                "/run-groups",
+                json=_request_with_retry(
+                    dataset_id,
+                    tasks,
+                    key="concurrent-retry-group",
+                    max_retries=2,
+                    spend_ceiling="3.00",
+                ),
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    group_id = UUID(created.json()["group_id"])
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        slot = await seed.scalar(
+            sa.select(RunGroupAttemptSlot).where(
+                RunGroupAttemptSlot.group_id == group_id
+            )
+        )
+        assert source is not None and slot is not None
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+        slot_id = slot.slot_id
+
+    now = datetime.now(UTC)
+
+    async def create():
+        async with factory.begin() as db:
+            return await create_run_group_attempt_replacement(
+                db,
+                slot_id,
+                Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                idempotency_key="same-concurrent-retry",
+                policy=_retry_policy(2, "3.00"),
+                now=now,
+            )
+
+    first, second = await asyncio.gather(create(), create())
+
+    assert first.execution.job_id == second.execution.job_id
+    assert {first.replayed, second.replayed} == {False, True}
+    async with factory() as check:
+        assert (
+            await check.scalar(
+                sa.select(sa.func.count())
+                .select_from(RunGroupAttemptExecution)
+                .where(RunGroupAttemptExecution.predecessor_job_id == source_id)
+            )
+            == 1
+        )
+    first_replacement_id = first.execution.job_id
+    async with factory.begin() as seed:
+        replacement = await seed.get(JobSubmission, first_replacement_id)
+        assert replacement is not None
+        replacement.status = RunStatus.FAILED
+        replacement.terminal_status = RunStatus.FAILED
+        replacement.failure_stage = "agent"
+        replacement.failure_reason = "runner_transport"
+        replacement.failure_retryable = True
+
+    async def create_with_key(key: str):
+        async with factory.begin() as db:
+            return await create_run_group_attempt_replacement(
+                db,
+                slot_id,
+                Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                idempotency_key=key,
+                policy=_retry_policy(2, "3.00"),
+                now=now,
+            )
+
+    raced = await asyncio.gather(
+        create_with_key("different-concurrent-retry-a"),
+        create_with_key("different-concurrent-retry-b"),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(outcome, RunGroupRefused) for outcome in raced) == 1
+    assert sum(not isinstance(outcome, Exception) for outcome in raced) == 1
+    async with factory() as check:
+        assert (
+            await check.scalar(
+                sa.select(sa.func.count())
+                .select_from(RunGroupAttemptExecution)
+                .where(
+                    RunGroupAttemptExecution.predecessor_job_id == first_replacement_id
+                )
+            )
+            == 1
+        )

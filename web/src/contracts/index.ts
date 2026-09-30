@@ -221,6 +221,9 @@ export interface EndpointModel {
   readonly supportsTools: boolean | null;
   readonly supportsVision: boolean | null;
   readonly supportsReasoning: boolean | null;
+  /** Effort tiers the server stated; `null` when it never said. */
+  readonly reasoningEfforts?: readonly string[] | null;
+  readonly defaultReasoningEffort?: string | null;
   readonly contextLength: number | null;
   readonly loaded: boolean | null;
   readonly modelFormat: string | null;
@@ -499,46 +502,65 @@ export interface HarnessRouting {
   readonly evidenceError?: string;
 }
 
-/** One runnable vault credential that can run an agent natively, with the
- *  catalog its credential path derives (a choice the caller makes, never a guess). */
-export interface AgentCredentialChoice {
+/** One runnable vault credential that can run an agent natively (a choice the
+ *  caller makes, never a guess). */
+export interface AgentCredentialOption {
   readonly credentialId: string;
   readonly kind: CredentialKind;
   readonly source: CredentialSource;
   readonly label: string;
   readonly preferred: boolean;
-  readonly modelCatalog: AgentModelCatalog;
   /** The launcher's pre-filled "max concurrent trials" suggestion; set only
    *  when `source` is "byo_oauth" (a subscription's own rate limiter caps it). */
   readonly defaultMaxConcurrency?: number;
 }
 
-export interface AgentRosterEntry {
+/** A credential option with the catalog its credential path derives. */
+export interface AgentCredentialChoice extends AgentCredentialOption {
+  readonly modelCatalog: AgentModelCatalog;
+}
+
+/** What the roster list says of an agent: its final state and credential
+ *  identity, with no model data (`AgentRosterEntry` adds that once picked). */
+export interface AgentVerdict {
   readonly name: string;
   readonly state: "available" | "unavailable";
-  /** A picker list row: `state` and `reason` are final, but every model list is
-   *  empty until `fetchAgentModels` reads this agent in full. */
-  readonly modelsDeferred?: boolean;
   readonly credentialProvider?: CredentialProvider;
   readonly credentialKinds: readonly CredentialKind[];
   readonly satisfyingCredentialId?: string;
   readonly satisfyingCredentialSource?: CredentialSource;
   /** Every runnable native credential; `credentialChoiceRequired` means none is
    *  preferred and the contributor picks one before a native run can start. */
-  readonly credentialChoices?: readonly AgentCredentialChoice[];
+  readonly credentialChoices?: readonly AgentCredentialOption[];
   readonly credentialChoiceRequired?: boolean;
   /** Runnable credentials the server left off `credentialChoices` (per-agent cap). */
   readonly credentialChoiceOverflow?: number;
   /** The pinned agent's user-facing tunables from Harbor's own declarations;
    *  the launcher renders one control per row (launch-options layer 3). */
   readonly launchOptions?: readonly LaunchOption[];
-  /** Present only while version picking is on and the installer honors a pick. */
-  readonly harnessVersions?: HarnessVersions;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;
-  readonly modelCatalog: AgentModelCatalog;
   readonly routing: HarnessRouting;
+}
+
+/** A list row this bundle could not read (a newer API's shape); shown, never run. */
+export interface UnreadableAgent {
+  readonly name: string;
+  readonly error: string;
+}
+
+export interface AgentVerdictList {
+  readonly verdicts: readonly AgentVerdict[];
+  readonly unreadable: readonly UnreadableAgent[];
+}
+
+/** One agent read in full: the verdict plus every model list a pick needs. */
+export interface AgentRosterEntry extends AgentVerdict {
+  readonly credentialChoices?: readonly AgentCredentialChoice[];
+  /** Present only while version picking is on and the installer honors a pick. */
+  readonly harnessVersions?: HarnessVersions;
+  readonly modelCatalog: AgentModelCatalog;
   /** Current OpenRouter catalog routed through the proven platform gateway. */
   readonly gatewayModels?: AgentModelCatalog;
   /** The caller's connected self-hosted models this harness can run through the

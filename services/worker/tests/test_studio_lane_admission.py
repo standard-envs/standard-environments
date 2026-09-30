@@ -533,3 +533,23 @@ async def test_a_malformed_running_config_fails_closed_to_the_full_ceiling(
 
     assert admission.blocked_job_ids == [pending.job_id]
     assert admission.reservations == {}
+
+
+async def test_admission_matches_a_route_frozen_on_the_legacy_alias(
+    session, users
+) -> None:
+    """A row renamed to the quant scheme keeps its pre-quant name registered;
+    a job whose route froze that name still reaches the row's lanes."""
+    alias = "sh-00000120-model-ud-iq1-m"
+    legacy = "sh-00000120-model-bf0e9c66"
+    _endpoint_row, model = await _endpoint(
+        session, users, label="studio-legacy", alias=alias, parallel_slots=2
+    )
+    model.legacy_gateway_alias = legacy
+    job = _job(status=RunStatus.PENDING, alias=legacy)
+    session.add(job)
+    await session.flush()
+
+    admission = await studio_admission_for_tick(session)
+
+    assert admission.reservations.get(job.job_id) == 1

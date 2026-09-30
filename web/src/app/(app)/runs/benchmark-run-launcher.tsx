@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import {
   JudgeControls,
+  pickedRowRefusal,
   resolveRunTargetRefusal,
   useDelistedTargetConfirmation,
   useJudgeSetup,
@@ -164,8 +165,12 @@ function BenchmarkRunLauncherIntent({
   // The picker's live listings ride the roster (424, Codex r6); memoised so
   // the delisted-target lookup sees one roster per refresh (Codex r7).
   const roster = useMemo(
-    () => rosterWithListings(agents.data ?? [], credentialListings),
-    [agents.data, credentialListings],
+    () => rosterWithListings([...agents.rows.values()], credentialListings),
+    [agents.rows, credentialListings],
+  );
+  const pickerRows = useMemo(
+    () => new Map(roster.map((agent) => [agent.name, agent])),
+    [roster],
   );
   // 488: a target built before the roster could name its credential reads with
   // the roster's satisfying one, so the selector's listing discovery sees it too.
@@ -233,6 +238,7 @@ function BenchmarkRunLauncherIntent({
   // A comparison's caps are its total; the server splits them across versions.
   const comparedVersions = siblingRunGroups(targets).length;
   const refusal =
+    pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
     (targets.length === 0 ? [targets] : siblingRunGroups(targets))
       .map((group) =>
@@ -651,7 +657,10 @@ function BenchmarkRunLauncherIntent({
         className="mb-3 grid max-w-3xl gap-3"
       >
         <AgentSelector
-          agents={roster}
+          agents={agents.verdicts}
+          rows={pickerRows}
+          rowErrors={agents.rowErrors}
+          unreadable={agents.unreadable}
           targets={targets}
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || isSubmitting}

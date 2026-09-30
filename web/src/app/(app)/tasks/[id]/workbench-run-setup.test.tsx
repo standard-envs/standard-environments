@@ -8,6 +8,7 @@ import { EmptyRun } from "@/components/run-setup";
 import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 
@@ -91,7 +92,7 @@ describe("workbench run actions", () => {
     const cancel = vi
       .spyOn(api, "cancelRun")
       .mockResolvedValue({ ...pendingJob, status: "cancelled" });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [],
       total: 0,
       limit: 100,
@@ -160,7 +161,7 @@ describe("workbench run actions", () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -220,7 +221,7 @@ describe("run section layout (487)", () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
+    stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
     vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -253,7 +254,8 @@ describe("Codex judge effort", () => {
   it("offers an explicit override while naming the model default", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
@@ -304,7 +306,8 @@ describe("execution lane", () => {
   it("blocks Run while the selected lane is unavailable and says why (PR 248 review)", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="awsbatch"
@@ -332,7 +335,8 @@ describe("execution lane", () => {
   it("blocks Run while lane readiness has not loaded, instead of reading empty as ready (PR 248 r7 PRRT_...tEOD)", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
@@ -363,7 +367,8 @@ describe("execution lane", () => {
   it("blocks Run and surfaces the query error when lane readiness fails to load", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
@@ -392,7 +397,8 @@ describe("execution lane", () => {
   it("blocks Run when a readiness refetch fails, even with a cached ready lane (229d)", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
@@ -422,7 +428,8 @@ describe("execution lane", () => {
     const onPickSandbox = vi.fn();
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
@@ -558,7 +565,8 @@ describe("harness routing", () => {
     view.rerender(
       <EmptyRun
         {...EMPTY_RUN_BASE_PROPS}
-        agents={[agent]}
+        picker={pickerOf([agent])}
+        loadAgentModels={modelsFrom([agent])}
         target={{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }}
         onTargetChange={vi.fn()}
       />,
@@ -789,7 +797,8 @@ function renderEmptyRun({
   return render(
     <EmptyRun
       {...EMPTY_RUN_BASE_PROPS}
-      agents={agents}
+      picker={pickerOf(agents)}
+      loadAgentModels={modelsFrom(agents)}
       agentsLoading={agentsLoading}
       agentsError={agentsError}
       target={target}
@@ -808,7 +817,8 @@ describe("gcpbatch boot disk (ticket 415)", () => {
     const onPick = vi.fn();
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="gcpbatch"
@@ -855,7 +865,8 @@ describe("gcpbatch boot disk (ticket 415)", () => {
   it("hides the boot disk size on lanes that size their own storage", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
@@ -897,7 +908,8 @@ describe("gcpbatch boot disk (ticket 415)", () => {
   it("refuses an out-of-range boot disk before the run starts (CodeRabbit, PR 392)", () => {
     render(
       <EmptyRun
-        agents={[]}
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
         sandboxProvider="gcpbatch"

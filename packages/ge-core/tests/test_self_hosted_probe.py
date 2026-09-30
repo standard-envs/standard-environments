@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -769,22 +770,12 @@ UNSLOTH_STUDIO_STATUS_IDLE = {
     "speculative_type": None,
     "llama_cpp_installed_tag": "b10909",
 }
-# The loaded shape follows the schema Studio publishes at /openapi.json
-# (InferenceStatusResponse); a recorded loaded body replaces it when captured.
-UNSLOTH_STUDIO_STATUS_LOADED = {
-    **UNSLOTH_STUDIO_STATUS_IDLE,
-    "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
-    "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
-    "loaded": ["unsloth/Qwen3.8-Flash-Next-GGUF"],
-    "is_gguf": True,
-    "gguf_variant": "UD-IQ1_M",
-    "parallel_slots": 4,
-    "context_length": 128512,
-    "native_context_length": 262144,
-    "supports_tools": True,
-    "supports_reasoning": True,
-    "speculative_type": "dflash",
-}
+# Recorded with the Qwen UD-IQ1_M build loaded (#410, 2026-09-16).
+UNSLOTH_STUDIO_STATUS_LOADED = json.loads(
+    (
+        Path(__file__).parent / "fixtures" / "studio_control" / "v1_status_loaded.json"
+    ).read_text()
+)
 
 
 async def test_unsloth_studio_is_detected_and_reads_quant_and_loaded_per_model() -> (
@@ -828,13 +819,30 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
     gguf = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
     assert gguf.loaded is True
     assert gguf.parallel_slots == 4
-    assert gguf.context_length == 128512
+    assert gguf.context_length == 8192
     assert gguf.training_context_length == 262144
     assert gguf.supports_tools is True and gguf.supports_reasoning is True
     assert gguf.speculative_decoding is True
     assert gguf.server_build == "b10909"
     other = by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
     assert other.loaded is False and other.parallel_slots is None
+
+
+async def test_unsloth_studio_loaded_status_states_its_effort_levels() -> None:
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_LOADED),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    by_id = {model.model_id: model for model in result.models}
+    gguf = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    assert gguf.efforts == ("low", "medium", "high", "xhigh")
+    # Studio states the tiers but no default; none is invented.
+    assert gguf.default_effort is None
+    assert by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"].efforts is None
 
 
 async def test_a_bare_llama_server_is_named_llamacpp_once_props_answers() -> None:

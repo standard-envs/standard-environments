@@ -23,6 +23,8 @@ function model(overrides: Partial<EndpointModel> = {}): EndpointModel {
     supportsTools: null,
     supportsVision: null,
     supportsReasoning: null,
+    reasoningEfforts: null,
+    defaultReasoningEffort: null,
     contextLength: null,
     loaded: null,
     modelFormat: null,
@@ -69,6 +71,17 @@ describe("capabilityChips", () => {
       }),
     ).map((chip) => chip.label);
     expect(chips).toEqual(["tools", "reasoning", "40,553 ctx", "not loaded"]);
+  });
+
+  it("lists the effort tiers the server stated on the reasoning chip", () => {
+    // Studio's recorded /v1/status (v1_status_loaded.json) states four tiers.
+    const chips = capabilityChips(
+      model({
+        supportsReasoning: true,
+        reasoningEfforts: ["low", "medium", "high", "xhigh"],
+      }),
+    ).map((chip) => chip.label);
+    expect(chips).toEqual(["reasoning: low · medium · high · xhigh"]);
   });
 
   it("shows reproducibility metadata reported by a loaded GGUF server", () => {

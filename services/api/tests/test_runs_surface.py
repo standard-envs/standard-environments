@@ -1722,3 +1722,55 @@ async def test_a_live_run_reports_its_sandbox_stage(client, session, users) -> N
     assert _row(page, acquiring)["stage"] == "acquiring_capacity"
     assert _row(page, local)["stage"] == "running"
     assert _row(page, done)["stage"] is None
+
+
+async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
+    client, session: AsyncSession, users
+) -> None:
+    from decimal import Decimal
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    task = await _task(
+        session, name="self-hosted-run", visibility=TaskVisibility.PRIVATE
+    )
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    routes = {
+        alias: ("UD-IQ1_M", True, None),
+        "openrouter/openai/gpt-4.1": (None, None, None),
+    }
+    jobs = {}
+    for model, (quant, supports, default) in routes.items():
+        job = await _run(
+            session,
+            task=task,
+            submitted_by=RUNNER,
+            status=RunStatus.SUCCEEDED,
+            agents=["opencode"],
+            models=[f"openai/{model}" if model == alias else model],
+        )
+        # The route `PlatformGatewayIntent.route_row` writes at submission.
+        session.add(
+            JobGatewayRoute(
+                job_id=job.job_id,
+                gateway_id="https://gateway.example",
+                key_alias=f"ge-job-{job.job_id}",
+                model=model,
+                model_quantization=quant,
+                model_supports_reasoning=supports,
+                model_default_reasoning_effort=default,
+                protocol="openai_compatible",
+                max_budget_usd=Decimal("1.0"),
+                secret_ref=f"secret://gateway/{job.job_id}",
+            )
+        )
+        jobs[model] = job
+    await session.commit()
+
+    page = await _page(client, RUNNER)
+    self_hosted = _row(page, jobs[alias])
+    assert self_hosted["model_quantization"] == "UD-IQ1_M"
+    assert self_hosted["model_reasoning"] == {"supports": True, "default_effort": None}
+    platform = _row(page, jobs["openrouter/openai/gpt-4.1"])
+    assert platform["model_quantization"] is None
+    assert platform["model_reasoning"] is None

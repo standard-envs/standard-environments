@@ -1,6 +1,10 @@
 import Link from "next/link";
 
-import type { EvaluationConfiguration, Run } from "@/data/runs-client";
+import type {
+  EvaluationConfiguration,
+  Run,
+  SelfHostedReasoning,
+} from "@/data/runs-client";
 import { formatDuration } from "@/lib/utils";
 
 function targetLabel(
@@ -21,8 +25,22 @@ function targetLabel(
   return labels.length > 0 ? labels.join(" + ") : null;
 }
 
-function effortLabel(value: string): string {
-  return value === "provider_default" ? "provider default" : value;
+/** A self-hosted model's own server decides its effort; say what it stated. */
+function modelDefaultLabel(reasoning: SelfHostedReasoning): string {
+  if (reasoning.defaultEffort) return `model default: ${reasoning.defaultEffort}`;
+  return reasoning.supports ? "model default (reasoning)" : "model default";
+}
+
+function effortLabel(value: string, reasoning?: SelfHostedReasoning): string {
+  if (value !== "provider_default") return value;
+  return reasoning ? modelDefaultLabel(reasoning) : "provider default";
+}
+
+/** Old self-hosted aliases end in a digest; the frozen quant names the build. */
+function withQuant(model: string | null, quant: string | undefined): string | null {
+  if (!model || !quant) return model;
+  const slug = quant.toLowerCase().replace(/[^a-z0-9.-]+/g, "-");
+  return model.endsWith(`-${slug}`) ? model : `${model} · ${quant}`;
 }
 
 export function runModelLabel(run: Run): string {
@@ -31,7 +49,7 @@ export function runModelLabel(run: Run): string {
     (configuration) => `${configuration.modelProvider}/${configuration.modelName}`,
     (configuration) =>
       `${configuration.modelProvider}/${configuration.modelName}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
-    run.model,
+    withQuant(run.model, run.modelQuantization),
   ) ?? "—";
 }
 
@@ -47,9 +65,11 @@ export function runHarnessLabel(run: Run): string {
 export function runReasoningLabel(run: Run): string {
   const efforts = [
     ...(run.evaluationConfigurations ?? []).map((configuration) =>
-      effortLabel(configuration.reasoningEffort),
+      effortLabel(configuration.reasoningEffort, run.modelReasoning),
     ),
-    ...(run.reasoningEfforts ?? []).map(effortLabel),
+    ...(run.reasoningEfforts ?? []).map((value) =>
+      effortLabel(value, run.modelReasoning),
+    ),
   ];
   return [...new Set(efforts)].join(" + ") || "—";
 }

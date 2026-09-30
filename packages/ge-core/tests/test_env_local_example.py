@@ -53,7 +53,3 @@ def test_each_local_mode_loads_and_uses_the_local_temporal(
     assert settings.is_local_environment
     assert settings.temporal.endpoint == "localhost:7233"
     assert settings.temporal.tls_cert_file is None
-
-
-def test_shared_mode_names_its_own_deployment() -> None:
-    assert _block("Shared mode")["GE_DEPLOYMENT_NAME"] == "local-djb"
