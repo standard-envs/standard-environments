@@ -234,6 +234,7 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
+from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -244,7 +245,12 @@ from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION, TAXONOMY_REGISTRY
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import (
+    TAXONOMY_CLASSIFIER_VERSION,
+    TAXONOMY_REGISTRY,
+    parse_subscription_routes,
+)
 from ge_core.taxonomy_report import (
     TaxonomyReportInvalid,
     taxonomy_report_from_document,
@@ -2383,6 +2389,21 @@ def _taxonomy_provider_cost(
     return cost
 
 
+def _taxonomy_fallback(
+    settings: ApiSettings, client: httpx.AsyncClient, secret: str
+) -> TaxonomyClassifier:
+    # Backfill reuse is by digest across routes on purpose: a paid row stays valid.
+    if settings.taxonomy_fallback_transport == "subscription":
+        return SubscriptionTaxonomyClassifier(
+            routes=parse_subscription_routes(
+                settings.taxonomy_subscription_fallback_routes
+            ),
+            max_concurrency=settings.taxonomy_subscription_max_concurrency,
+            timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
+        )
+    return OpenRouterStructuredTaxonomyClassifier(client, api_key=secret)
+
+
 async def _taxonomy_batch(
     args: argparse.Namespace,
     *,
@@ -2491,9 +2512,7 @@ async def _taxonomy_batch(
                     storage=storage,
                     bundle_root=Path(temporary_bundle_root),
                     primary=OpenRouterJevTaxonomyClassifier(client, api_key=secret),
-                    fallback=OpenRouterStructuredTaxonomyClassifier(
-                        client, api_key=secret
-                    ),
+                    fallback=_taxonomy_fallback(settings, client, secret),
                     apply=args.apply,
                     limit=limit,
                     concurrency=args.concurrency,

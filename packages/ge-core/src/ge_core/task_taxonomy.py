@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -11,12 +12,31 @@ from enum import StrEnum
 OPENROUTER_TAXONOMY_PROVIDER = "openrouter"
 OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
 OPENROUTER_FALLBACK_MODEL = "openai/gpt-5.4-mini"
+#: AGY takes the bare family name plus --effort (bin/agy-model-check; 5 of 5 live aspi
+#: tasks answered on `gemini-3.8-flash --effort low`), so no `-low` slug is needed.
+#: Subscription fallback routes in failover order, `<cli>/<model>[:<effort>]`; the
+#: route that answers is the row's resolved_model.
+SUBSCRIPTION_ROUTES_DEFAULT = "agy/gemini-3.8-flash:low,codex/gpt-6-sol:low"
+_SUBSCRIPTION_ROUTE = re.compile(
+    r"(agy|codex)/[A-Za-z0-9][A-Za-z0-9._-]*(:(low|medium|high))?"
+)
 TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
 TAXONOMY_REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
 #: Floor for a primary's confidence, except a low_confidence_best_guess primary;
 #: settings may only raise it. Secondaries keep their own 0.90 floor.
 TAXONOMY_CONFIDENCE_BAR = 0.75
 TAXONOMY_SECONDARY_CONFIDENCE_BAR = 0.90
+
+
+def is_subscription_route(value: str) -> bool:
+    return _SUBSCRIPTION_ROUTE.fullmatch(value) is not None
+
+
+def parse_subscription_routes(spec: str) -> tuple[str, ...]:
+    routes = tuple(part.strip() for part in spec.split(","))
+    if not all(is_subscription_route(route) for route in routes):
+        raise ValueError(f"invalid taxonomy subscription routes: {spec!r}")
+    return routes
 
 
 class TaxonomyAxis(StrEnum):
@@ -366,6 +386,8 @@ class ClassifierResponse:
     usage: ClassifierUsage | None = None
     credits_exhausted: bool = False
     in_flight_budget: bool = False
+    #: The route that answered, when the classifier picks among several.
+    resolved_model: str | None = None
 
 
 class FallbackReason(StrEnum):
@@ -601,6 +623,9 @@ __all__ = [
     "ClassifierUsage",
     "FallbackReason",
     "OPENROUTER_FALLBACK_MODEL",
+    "SUBSCRIPTION_ROUTES_DEFAULT",
+    "is_subscription_route",
+    "parse_subscription_routes",
     "OPENROUTER_JEV_MODEL",
     "OPENROUTER_TAXONOMY_PROVIDER",
     "PrimaryChoice",
