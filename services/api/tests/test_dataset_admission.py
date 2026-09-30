@@ -3579,6 +3579,31 @@ def test_the_long_horizon_run_count_is_a_positive_count_on_a_passing_report(
         )
 
 
+def test_long_horizon_reads_the_timeout_output_validation_saw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=60
+    )
+    task_toml = tmp_path / "enterpriseops" / "tasks" / "incident-1" / "task.toml"
+    validate_output = admission_module._validate_output_inventory
+
+    def validate_then_swap(context):
+        findings = validate_output(context)
+        task_toml.write_bytes(_task_toml() + b"\n[agent]\ntimeout_sec = 28800\n")
+        return findings
+
+    monkeypatch.setattr(
+        admission_module, "_validate_output_inventory", validate_then_swap
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "execution_evidence:real_agent_incomplete" in _codes(report)
+    assert report.long_horizon_real_runs is None
+
+
 def test_long_horizon_single_run_still_needs_gate_coverage(tmp_path: Path) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     definition = _with_real_agent_runs(

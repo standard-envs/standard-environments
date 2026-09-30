@@ -10,7 +10,7 @@ import re
 import stat
 import tomllib
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -554,6 +554,8 @@ class _ValidationContext:
     conversion_rows: list[_ConversionIndexRow]
     task_identities: set[str]
     long_horizon_real_runs: int | None = None
+    #: `[agent] timeout_sec` per task, from the task.toml bytes output validation read.
+    agent_timeouts: dict[str, float | int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2505,6 +2507,9 @@ def _validate_output_inventory(
                 verifier_inventory_valid = False
             else:
                 verifier_modes.add(verifier_environment_mode(task_document))
+                context.agent_timeouts[task_identity] = _document_agent_timeout(
+                    task_document
+                )
         task_conversion_row = conversion_by_name.get(task_identity)
         tree_findings, resources = _task_tree_resources(
             context,
@@ -2896,18 +2901,7 @@ def _real_agent_task_ids(document: dict[str, object]) -> set[str] | None:
     return None
 
 
-def _agent_timeout_sec(context: _ValidationContext, task_identity: str) -> float | int:
-    directory = _task_directory_map({task_identity})
-    if directory is None:
-        return 0.0
-    task_toml = _read_regular(
-        context.root_fd,
-        context.definition.tasks_path / directory[task_identity] / "task.toml",
-    )
-    try:
-        document = tomllib.loads((task_toml or b"").decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return 0.0
+def _document_agent_timeout(document: dict[str, object]) -> float | int:
     agent = document.get("agent")
     timeout = agent.get("timeout_sec") if isinstance(agent, dict) else None
     # An `inf` timeout counts: an unbounded agent run is long-horizon by definition.
@@ -2921,7 +2915,7 @@ def _is_long_horizon(context: _ValidationContext, task_ids: set[str]) -> bool:
     # review asked for whole-inventory scope (finding shown not to be a defect).
     return bool(task_ids) and all(
         task_id in context.task_identities
-        and _agent_timeout_sec(context, task_id) >= _LONG_HORIZON_AGENT_TIMEOUT_SEC
+        and context.agent_timeouts.get(task_id, 0.0) >= _LONG_HORIZON_AGENT_TIMEOUT_SEC
         for task_id in task_ids
     )
 
