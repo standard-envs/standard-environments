@@ -40,15 +40,27 @@ export function benchmarkFieldsReady(
   fields: CustomBenchmarkFields,
   registry: TaxonomyRegistry | undefined,
 ): boolean {
-  if (!registry || fields.name.trim() === "" || fields.tags.length > MAX_TAGS) return false;
+  if (!registry || fields.name.trim() === "" || tagProblem(fields.tags)) return false;
   return registry.axes.every((axis) => {
     const field = AXIS_FIELDS[axis.axis];
     return field === undefined || !axis.requiresPrimary || fields[field].length > 0;
   });
 }
 
-/** The API's limit on a benchmark's tags. */
+/** The API's limits on a benchmark's tags: how many, and how long each. */
 const MAX_TAGS = 20;
+const MAX_TAG_LENGTH = 128;
+
+/** What stops these tags from saving, in the API's terms, or null when nothing does. */
+function tagProblem(tags: readonly string[]): string | null {
+  if (tags.length > MAX_TAGS) {
+    return `At most ${MAX_TAGS} tags; remove ${tags.length - MAX_TAGS} to save.`;
+  }
+  if (tags.some((tag) => tag.length > MAX_TAG_LENGTH)) {
+    return `Each tag is at most ${MAX_TAG_LENGTH} characters.`;
+  }
+  return null;
+}
 
 /** Comma-separated text to tags: trimmed, blanks dropped, none cut off. */
 function parseTags(text: string): readonly string[] {
@@ -221,9 +233,9 @@ export function CustomBenchmarkFieldsEditor({
           }}
         />
       </label>
-      {value.tags.length > MAX_TAGS ? (
+      {tagProblem(value.tags) ? (
         <p role="alert" className="font-mono text-[11px] text-danger">
-          At most {MAX_TAGS} tags; remove {value.tags.length - MAX_TAGS} to save.
+          {tagProblem(value.tags)}
         </p>
       ) : null}
       <p className="font-mono text-[11px] text-faint">

@@ -340,3 +340,28 @@ it("says the benchmark list failed instead of none yet, and retries it", async (
     expect(screen.getByRole("radio", { name: /Add to one of my benchmarks/ })).toBeEnabled(),
   );
 });
+
+// Code review, PR 576: closing the dialog left a 12k-task resolution paging on.
+it("aborts the task resolution when the dialog closes", async () => {
+  server();
+  let received: AbortSignal | undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ForkDialog
+        devUserId="dev-contributor"
+        count={12000}
+        resolveTasks={(signal) => {
+          received = signal;
+          return new Promise(() => {});
+        }}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(received).toBeDefined());
+  expect(received?.aborted).toBe(false);
+
+  view.unmount();
+  expect(received?.aborted).toBe(true);
+});

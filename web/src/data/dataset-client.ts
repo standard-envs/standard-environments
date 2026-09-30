@@ -870,6 +870,37 @@ export async function fetchCorpusTaskPage(
   };
 }
 
+const publicationTaskPageWireSchema = z.object({
+  items: z.array(z.object({ ordinal: z.number().int(), task: taskReadWireSchema })),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+/** One page of a publication's tasks in its corpus order (membership ordinal). */
+export async function fetchPublicationTaskPage(
+  datasetId: string,
+  window: { readonly limit: number; readonly offset: number },
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
+  const params = new URLSearchParams({
+    limit: String(window.limit),
+    offset: String(window.offset),
+  });
+  const wire = publicationTaskPageWireSchema.parse(
+    await datasetJson(
+      `/datasets/${encodeURIComponent(datasetId)}/tasks?${params.toString()}`,
+      signal,
+    ),
+  );
+  return {
+    items: wire.items.map((item) => corpusTaskFromWire(item.task)),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
 /* ── taxonomy facets ──────────────────────────────────────────────────── */
 
 export type TaxonomyField = "domain" | "category";

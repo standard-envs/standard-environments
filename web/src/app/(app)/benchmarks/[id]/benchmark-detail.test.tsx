@@ -60,7 +60,7 @@ vi.mock("@/components/fork-dialog", async () => {
   return {
     ForkDialog: (props: {
       count: number;
-      resolveTasks: () => Promise<readonly { id: string }[]>;
+      resolveTasks: (signal: AbortSignal) => Promise<readonly { id: string }[]>;
     }) => {
       const [ids, setIds] = useState<readonly string[] | null>(null);
       return (
@@ -69,7 +69,9 @@ vi.mock("@/components/fork-dialog", async () => {
           <button
             type="button"
             onClick={() =>
-              void props.resolveTasks().then((tasks) => setIds(tasks.map((t) => t.id)))
+              void props
+                .resolveTasks(new AbortController().signal)
+                .then((tasks) => setIds(tasks.map((t) => t.id)))
             }
           >
             Resolve
@@ -744,12 +746,19 @@ describe("BenchmarkDetail", () => {
       derived: false,
       truncated: false,
     });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (query: CorpusQuery = {}) => {
+        // /tasks is newest first, the reverse of the publication's corpus order.
+        const page = manyTasksPage(0, query.limit === 500 ? 600 : 50, 600, query.limit);
+        return query.limit === 500
+          ? { ...page, items: [...page.items].reverse().slice(query.offset ?? 0, (query.offset ?? 0) + 500), offset: query.offset ?? 0 }
+          : page;
+      },
+    );
     const load = vi
-      .spyOn(datasetApi, "fetchCorpusTaskPage")
-      .mockImplementation(async (query: CorpusQuery = {}) =>
-        query.limit === 500
-          ? manyTasksPage(query.offset ?? 0, Math.min(500, 600 - (query.offset ?? 0)), 600, 500)
-          : manyTasksPage(0, 50, 600),
+      .spyOn(datasetApi, "fetchPublicationTaskPage")
+      .mockImplementation(async (_datasetId, window) =>
+        manyTasksPage(window.offset, Math.min(500, 600 - window.offset), 600, 500),
       );
     const user = userEvent.setup();
 
@@ -761,10 +770,12 @@ describe("BenchmarkDetail", () => {
     await user.click(screen.getByRole("button", { name: "Resolve" }));
 
     const ids = JSON.parse((await screen.findByTestId("fork-ids")).textContent ?? "[]");
+    // Code review, PR 576: forks follow the publication's corpus order, not /tasks'.
     expect(ids).toHaveLength(600);
+    expect(ids[0]).toBe(task(1).id);
     expect(ids[599]).toBe(task(600).id);
-    expect(load).toHaveBeenCalledWith({ datasetId: APEX_AGENTS_ID, limit: 500, offset: 0 });
-    expect(load).toHaveBeenCalledWith({ datasetId: APEX_AGENTS_ID, limit: 500, offset: 500 });
+    expect(load).toHaveBeenCalledWith(APEX_AGENTS_ID, { limit: 500, offset: 0 }, expect.any(AbortSignal));
+    expect(load).toHaveBeenCalledWith(APEX_AGENTS_ID, { limit: 500, offset: 500 }, expect.any(AbortSignal));
   });
 
   it("offers no Fork to a read-only identity", async () => {

@@ -52,7 +52,7 @@ export function ForkDialog({
 }: {
   devUserId: string;
   count: number;
-  resolveTasks: () => Promise<readonly ForkCandidate[]>;
+  resolveTasks: (signal: AbortSignal) => Promise<readonly ForkCandidate[]>;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -69,8 +69,10 @@ export function ForkDialog({
 
   useEffect(() => {
     let live = true;
+    // Closing the dialog stops a whole-benchmark resolution mid-walk.
+    const controller = new AbortController();
     resolveRef
-      .current()
+      .current(controller.signal)
       .then((tasks) => {
         if (!live) return;
         setCandidates(tasks);
@@ -87,6 +89,7 @@ export function ForkDialog({
       });
     return () => {
       live = false;
+      controller.abort();
     };
   }, []);
 

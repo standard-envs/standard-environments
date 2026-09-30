@@ -155,3 +155,21 @@ it("keeps every typed tag and holds the form past the 20-tag limit", async () =>
     ),
   ).toBe(false);
 });
+
+// Code review, PR 575: each tag is at most 128 characters, so the form says so.
+it("holds the form on a tag past 128 characters", async () => {
+  const wrapper = registryServer();
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper });
+
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "tags" }), "a".repeat(129));
+
+  const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
+  expect(screen.getByText(/at most 128 characters/)).toBeInTheDocument();
+  expect(
+    benchmarkFieldsReady(
+      { ...last, name: "Tuning set", domainKeys: ["software"], capabilityKeys: ["coding"] },
+      REGISTRY,
+    ),
+  ).toBe(false);
+});

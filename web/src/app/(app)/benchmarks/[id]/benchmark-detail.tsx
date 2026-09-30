@@ -12,7 +12,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
-  fetchCorpusTaskPage,
+  fetchPublicationTaskPage,
   knownLicense,
   qualifiedTaskName,
   type CorpusTask,
@@ -54,14 +54,17 @@ const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 const FORK_RESOLVE_PAGE_SIZE = 500;
 
 /** Every task id of one publication, in table order, for a whole-benchmark fork. */
-async function allBenchmarkTasks(datasetId: string): Promise<readonly CorpusTask[]> {
+async function allBenchmarkTasks(
+  datasetId: string,
+  signal: AbortSignal,
+): Promise<readonly CorpusTask[]> {
   const tasks: CorpusTask[] = [];
   for (;;) {
-    const page = await fetchCorpusTaskPage({
+    const page = await fetchPublicationTaskPage(
       datasetId,
-      limit: FORK_RESOLVE_PAGE_SIZE,
-      offset: tasks.length,
-    });
+      { limit: FORK_RESOLVE_PAGE_SIZE, offset: tasks.length },
+      signal,
+    );
     tasks.push(...page.items);
     if (page.items.length === 0 || tasks.length >= page.total) return tasks;
   }
@@ -112,7 +115,7 @@ function BenchmarkDetailForDataset({
   const [view, setView] = useState<View>(initialView);
   const [forking, setForking] = useState<{
     count: number;
-    resolve: () => Promise<readonly ForkCandidate[]>;
+    resolve: (signal: AbortSignal) => Promise<readonly ForkCandidate[]>;
   } | null>(null);
   /* Rows seen on any page, so a subset picked across pages resolves to names. */
   const seenTasks = useRef(new Map<string, CorpusTask>());
@@ -341,7 +344,7 @@ function BenchmarkDetailForDataset({
     setForking({
       count: selectedTaskCount,
       resolve: wholeBenchmarkSelected
-        ? () => allBenchmarkTasks(datasetId)
+        ? (signal: AbortSignal) => allBenchmarkTasks(datasetId, signal)
         : async () =>
             ids.map(
               (id) =>
