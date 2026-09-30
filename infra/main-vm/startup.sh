@@ -60,7 +60,7 @@ systemctl daemon-reload
 systemctl enable ge-web-egress
 systemctl restart ge-web-egress
 
-# Cloudflare's own release package, pinned like the image's cloud-sql-proxy (KTD8).
+# Cloudflare's own release package, pinned by version and sha256 (KTD8).
 if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then
   deb="$(mktemp --suffix=.deb)"
   curl -fsSL --proto '=https' -o "${deb}" \
@@ -78,7 +78,6 @@ mountpoint -q "${DATA_ROOT}" || mount -o discard,defaults "${DATA_DEVICE}" "${DA
 grep -q "${DATA_ROOT}" /etc/fstab \
   || echo "${DATA_DEVICE} ${DATA_ROOT} ext4 discard,defaults,nofail 0 2" >>/etc/fstab
 chown "${RUNTIME_UID}:${RUNTIME_UID}" "${DATA_ROOT}"
-install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0700 /run/ge-cloudsql
 
 # The two env files are whole Secret Manager secrets the operator sets.
 umask 077
@@ -106,6 +105,18 @@ for client in main-api main-worker; do
     mv "${dir}/${file}.new" "${dir}/${file}"
   done
 done
+
+# The ge-awsbatch-worker key (KTD6), for the worker's launches and the API's log reads. A
+# missing version keeps an installed key, as for the tunnel token, so boot goes on.
+install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 /etc/ge/aws
+if secret ge-main-awsbatch-credentials >/etc/ge/aws/credentials.new 2>/dev/null; then
+  chown "${RUNTIME_UID}:${RUNTIME_UID}" /etc/ge/aws/credentials.new
+  chmod 0400 /etc/ge/aws/credentials.new
+  mv /etc/ge/aws/credentials.new /etc/ge/aws/credentials
+else
+  rm -f /etc/ge/aws/credentials.new
+  echo "startup: no readable ge-main-awsbatch-credentials version; AWS Batch keeps its old key" >&2
+fi
 
 gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
 

@@ -1885,6 +1885,33 @@
         "title": "Capability",
         "type": "string"
       },
+      "CapabilityReportRead": {
+        "description": "What this deployment cannot do and why; admin-only, never on `/health/ready`.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentCapabilityRead"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment",
+          "deployment",
+          "capabilities"
+        ],
+        "title": "CapabilityReportRead",
+        "type": "object"
+      },
       "CatalogAppCreate": {
         "description": "A curated application (SPEC 5.3).\n\n`source_repo_url` + `source_commit` are required because we rebuild from\nsource and never promote a contributor-supplied binary. A catalog entry\nthat cannot be reproduced from a pin is not a catalog entry.",
         "properties": {
@@ -4483,6 +4510,46 @@
           "stale"
         ],
         "title": "DeletionSyncRead",
+        "type": "object"
+      },
+      "DeploymentCapabilityRead": {
+        "description": "One capability of this deployment: on, off, or off by design, and why.",
+        "properties": {
+          "enables": {
+            "title": "Enables",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "on",
+              "off",
+              "off_by_design"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "enables",
+          "state"
+        ],
+        "title": "DeploymentCapabilityRead",
         "type": "object"
       },
       "DiscriminationEvidenceRead": {
@@ -19184,6 +19251,28 @@
           }
         },
         "summary": "Health",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/capabilities": {
+      "get": {
+        "description": "The startup capability report recomputed now, plus the harness registry\ncheck the startup log skips; admins only (R10).",
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityReportRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Capabilities",
         "tags": [
           "health"
         ]
