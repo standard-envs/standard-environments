@@ -83,3 +83,56 @@ async def test_without_an_instance_the_url_is_used_as_is() -> None:
 def test_an_instance_with_a_url_missing_the_iam_user_is_refused() -> None:
     with pytest.raises(ValueError, match="IAM user and database"):
         cloud_sql.CloudSqlCreator(INSTANCE, "postgresql+asyncpg://@/ge", RUNTIME_SA)
+
+
+async def test_connect_one_opens_the_instance_in_process_and_stops_its_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeConnector()
+
+    async def create(**kwargs: Any) -> _FakeConnector:
+        return fake
+
+    monkeypatch.setattr(cloud_sql, "create_async_connector", create)
+    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+
+    connection = await cloud_sql.connect_one(
+        RUNTIME_URL,
+        instance=INSTANCE,
+        impersonate=RUNTIME_SA,
+        server_settings={"application_name": "ge-control:host"},
+    )
+
+    assert connection == "connection"
+    assert fake.calls[0][2]["server_settings"] == {
+        "application_name": "ge-control:host"
+    }
+    assert fake.closed
+
+
+async def test_the_share_listener_connects_in_process_when_env_names_an_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (in-process Cloud SQL): LISTEN dialled the host-less URL."""
+    from ge_api.services import task_share_invalidation
+    from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+
+    seen: dict[str, Any] = {}
+
+    async def fake_connect_one(url: str, **kwargs: Any) -> Any:
+        seen.update(kwargs, url=url)
+        raise ConnectionRefusedError("stop after recording")
+
+    monkeypatch.setattr(task_share_invalidation, "connect_one", fake_connect_one)
+    listener = task_share_invalidation.TaskShareAuthorizationListener(
+        RUNTIME_URL,
+        TrialStreamAuthorizationCache(),
+        cloud_sql_instance=INSTANCE,
+        cloud_sql_impersonate=RUNTIME_SA,
+    )
+    assert await listener._connect() is False
+    assert (seen["url"], seen["instance"], seen["impersonate"]) == (
+        RUNTIME_URL,
+        INSTANCE,
+        RUNTIME_SA,
+    )

@@ -131,13 +131,16 @@ def get_sessionmaker(
 async def dispose_engine() -> None:
     """Close the pool. Called on shutdown and between tests."""
     global _engine, _sessionmaker, _cloud_sql
-    if _engine is not None:
-        await _engine.dispose()
-    if _cloud_sql is not None:
-        await _cloud_sql.close()
+    engine, creator = _engine, _cloud_sql
     _engine = None
     _sessionmaker = None
     _cloud_sql = None
+    try:
+        if engine is not None:
+            await engine.dispose()
+    finally:
+        if creator is not None:
+            await creator.close()
 
 
 @asynccontextmanager

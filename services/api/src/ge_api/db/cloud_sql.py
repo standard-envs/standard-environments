@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import asyncpg
 import google.auth
 from google.auth import impersonated_credentials
 from google.cloud.sql.connector import Connector, create_async_connector
@@ -45,7 +46,8 @@ class CloudSqlCreator:
             target_scopes=list(_SCOPES),
         )
 
-    async def __call__(self) -> Any:
+    async def __call__(self, **kwargs: Any) -> Any:
+        """Open one asyncpg connection as the IAM user; `kwargs` go to asyncpg."""
         if self._connector is None:
             # Built on first use so it binds to the event loop that connects.
             self._connector = await create_async_connector(
@@ -57,6 +59,7 @@ class CloudSqlCreator:
             user=self._user,
             db=self._database,
             enable_iam_auth=True,
+            **kwargs,
         )
 
     async def close(self) -> None:
@@ -64,3 +67,21 @@ class CloudSqlCreator:
         if self._connector is not None:
             await self._connector.close_async()
             self._connector = None
+
+
+async def connect_one(
+    database_url: str, *, instance: str = "", impersonate: str = "", **kwargs: Any
+) -> asyncpg.Connection:
+    """One unpooled asyncpg connection (a lease or LISTEN): in-process to Cloud SQL
+    when `instance` is set, else to the URL's own host."""
+    if not instance:
+        dsn = make_url(database_url).set(drivername="postgresql")
+        return await asyncpg.connect(
+            dsn.render_as_string(hide_password=False), **kwargs
+        )
+    creator = CloudSqlCreator(instance, database_url, impersonate)
+    try:
+        return await creator(**kwargs)
+    finally:
+        # The open connection keeps its TLS session; only the refresh task stops.
+        await creator.close()

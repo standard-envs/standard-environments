@@ -89,6 +89,8 @@ async def run() -> None:
                 database.required_database_url(),
                 get_settings().deployment,
                 on_lost=_stop_on,
+                cloud_sql_instance=database.cloud_sql_instance,
+                cloud_sql_impersonate=database.cloud_sql_impersonate,
             )
         # Before any queue is polled: a judge the platform accepts and the verifier
         # cannot run costs a whole trajectory before anything notices (job 3990fc52).
