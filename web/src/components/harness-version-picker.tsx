@@ -1,6 +1,6 @@
 import type { HarnessVersions } from "@/contracts";
 
-/** The optional harness CLI release on one card; empty freezes the newest. */
+/** The optional harness CLI release on one card; untouched, it shows and freezes the newest. */
 export function HarnessVersionPicker({
   harness,
   index,
@@ -28,12 +28,9 @@ export function HarnessVersionPicker({
           id={id}
           aria-label={`${harness} version`}
           className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
-          value={value ?? ""}
-          onChange={(event) => onChange(event.target.value || undefined)}
+          value={value ?? versions.newestVersion ?? versions.versions[0]}
+          onChange={(event) => onChange(event.target.value)}
         >
-          <option value="">
-            {`Newest (${versions.newestVersion})`}
-          </option>
           {versions.versions.map((version) => (
             <option key={version} value={version}>
               {version}
