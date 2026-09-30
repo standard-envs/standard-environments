@@ -435,6 +435,25 @@ class _Rename:
     retire: list[str]
 
 
+async def _track_kept(
+    proxy: LiteLlmProxyClient, rename: _Rename, kept: list[str], deadline: float | None
+) -> None:
+    """A retired name the gateway kept stays on the row so revoke deletes it; with
+    no slot free the rename is undone and the next refresh repeats it."""
+    row = rename.row
+    if not kept:
+        return
+    if len(kept) == 1 and row.legacy_gateway_alias is None:
+        row.legacy_gateway_alias = kept[0]
+        return
+    new = row.gateway_alias
+    row.gateway_alias, row.legacy_gateway_alias = rename.alias, rename.legacy
+    try:
+        await _within(deadline, proxy.delete_model(new))
+    except (LiteLlmProxyError, TimeoutError) as exc:
+        logger.warning("gateway kept %s after an undone rename: %s", new, exc)
+
+
 def _realias(
     row: EndpointModel, taken: set[str], held: set[str], *, build_changed: bool
 ) -> _Rename | None:
@@ -1168,11 +1187,14 @@ async def refresh_endpoint(
                 rename.row.gateway_alias = rename.alias
                 rename.row.legacy_gateway_alias = rename.legacy
                 continue
+            kept = []
             for name in rename.retire:
                 try:
                     await _within(deadline, proxy.delete_model(name))
                 except (LiteLlmProxyError, TimeoutError) as exc:
                     logger.warning("gateway kept renamed %s: %s", name, exc)
+                    kept.append(name)
+            await _track_kept(proxy, rename, kept, deadline)
     for model_id, row in existing.items():
         if model_id in seen:
             continue

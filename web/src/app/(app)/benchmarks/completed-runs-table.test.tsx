@@ -64,4 +64,27 @@ describe("runReasoningLabel", () => {
     // A non-self-hosted run keeps the provider wording.
     expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("provider default");
   });
+
+  it("labels a resolved configuration's effort the same way as the run's", () => {
+    // Review: the configuration read "provider default" beside "model default: high".
+    const configuration = {
+      digest: "sha256:" + "a".repeat(64),
+      modelProvider: "openai",
+      modelName: LEGACY,
+      modelQuantization: "UD-IQ1_M",
+      harness: "opencode",
+      harnessVersion: "1.0.0",
+      reasoningEffort: "provider_default",
+      agentOptions: {},
+      judge: { backend: "none", model: "", effort: "", modelQuantization: null },
+    } as unknown as NonNullable<Run["evaluationConfigurations"]>[number];
+    expect(
+      runReasoningLabel(
+        run({
+          modelReasoning: { supports: true, defaultEffort: "high" },
+          evaluationConfigurations: [configuration],
+        }),
+      ),
+    ).toBe("model default: high");
+  });
 });

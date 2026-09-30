@@ -3600,6 +3600,97 @@ async def test_a_legacy_row_moves_to_the_quant_alias_and_keeps_its_old_name_regi
     assert row is not None and row.legacy_gateway_alias == legacy
 
 
+async def test_a_refused_new_alias_keeps_the_old_names_and_deletes_nothing(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session,
+    monkeypatch,
+) -> None:  # fmt: skip
+    """Review: the rename rollback had no test; a refused registration leaves the
+    row on the names the gateway still holds."""
+    from ge_api.db.tables import EndpointModel
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    old = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    new = _expected(endpoint_id, QWEN, "UD-Q4_K_XL")
+    add = LiteLlmProxyClient.add_model
+
+    async def refuse_new(self, registration):
+        if registration.payload()["model_name"] == new:
+            raise LiteLlmProxyError("db")
+        return await add(self, registration)
+
+    monkeypatch.setattr(LiteLlmProxyClient, "add_model", refuse_new)
+    relay_services.clear()
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
+
+    session.expire_all()
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None and row.gateway_alias == old
+    assert not _deleted(relay_services, old)
+
+
+async def test_a_retired_name_the_gateway_keeps_stays_on_the_row_for_revoke(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session,
+    monkeypatch,
+) -> None:  # fmt: skip
+    """Review: a failed delete of the retired name only logged, leaving a gateway
+    deployment with the user's upstream key that no row or revoke named."""
+    from ge_api.db.tables import EndpointModel
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    old = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    delete = LiteLlmProxyClient.delete_model
+
+    async def keep_old(self, alias):
+        if alias == old:
+            raise LiteLlmProxyError("timeout")
+        return await delete(self, alias)
+
+    monkeypatch.setattr(LiteLlmProxyClient, "delete_model", keep_old)
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    moved = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+
+    assert moved["gateway_alias"] == _expected(endpoint_id, QWEN, "UD-Q4_K_XL")
+    session.expire_all()
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None and row.legacy_gateway_alias == old
+
+
+async def test_two_kept_names_undo_the_rename_and_retire_the_new_one(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session,
+    monkeypatch,
+) -> None:  # fmt: skip
+    from ge_api.db.tables import EndpointModel
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    await _refresh_models(client, endpoint_id, headers)
+    legacy = await _make_legacy(session, endpoint_id, certified=True)
+    quant = (await _refresh_models(client, endpoint_id, headers))[QWEN]["gateway_alias"]
+    delete = LiteLlmProxyClient.delete_model
+
+    async def keep_both(self, alias):
+        if alias in {legacy, quant}:
+            raise LiteLlmProxyError("timeout")
+        return await delete(self, alias)
+
+    monkeypatch.setattr(LiteLlmProxyClient, "delete_model", keep_both)
+    relay_services.clear()
+    _serve(api_app, _with_quant("UD-Q4_K_XL"))
+    await _refresh_models(client, endpoint_id, headers)
+
+    session.expire_all()
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    assert (row.gateway_alias, row.legacy_gateway_alias) == (quant, legacy)
+    assert _deleted(relay_services, _expected(endpoint_id, QWEN, "UD-Q4_K_XL"))
+
+
 async def test_revoke_deletes_both_names(
     client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session
 ) -> None:

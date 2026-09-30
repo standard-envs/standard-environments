@@ -67,7 +67,7 @@ export function runHarnessLabel(run: Run): string {
 export function runReasoningLabel(run: Run): string {
   const efforts = [
     ...(run.evaluationConfigurations ?? []).map((configuration) =>
-      effortLabel(configuration.reasoningEffort),
+      effortLabel(configuration.reasoningEffort, run.modelReasoning),
     ),
     ...(run.reasoningEfforts ?? []).map((value) =>
       effortLabel(value, run.modelReasoning),
