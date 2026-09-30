@@ -1,12 +1,13 @@
 """Cross-suite isolation for process-wide and destructive test resources."""
 
+# isort: off
+# First, so litellm's load_dotenv() is disarmed before anything imports litellm.
+from ge_core.pytest_isolation import LIVE_MARKERS as _LIVE_MARKERS
+from ge_core.pytest_isolation import isolated_data_dir  # noqa: F401
+
+# isort: on
 import ast
 import os
-
-# litellm's DEV-mode import runs load_dotenv(), which from a worktree reaches the
-# parent checkout's .env; only Settings may read .env (see ge_worker.live_cost).
-os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 import re
 import signal
 
@@ -23,7 +24,6 @@ from ge_core.harbor.provider_liveness import (
 )
 
 _WORKER_SUFFIX_ENV = "GE_TEST_WORKER_SUFFIX"
-_LIVE_MARKERS = frozenset(("docker", "harbor", "apex", "gcs", "live"))
 _DOTENV_DEFAULTS = pytest.StashKey[dict]()
 
 

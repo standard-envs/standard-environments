@@ -64,11 +64,13 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialRolesConflict,
     CredentialUnusable,
+    collect_orphaned_secrets,
     live_secrets,
     lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_gateway_api_key,
     resolve_job_credentials,
+    settings_secret_refs,
 )
 from ge_api.services.dataset_images import (
     ImageLiveness,
@@ -82,10 +84,9 @@ from ge_api.services.gate import (
 from ge_api.services.job_log_redaction import (
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
-    load_job_log_redaction_credential_ids,
     load_job_log_redaction_materials,
     purge_revoked_job_log_contexts,
-    record_job_log_redaction_context,
+    refuse_revoked_credentials,
 )
 from ge_api.services.job_logs import (
     LOCAL_SHIP_LANES,
@@ -190,14 +191,14 @@ from ge_core.ports.runner import (
     RunStatus,
     RuntimeState,
 )
-from ge_core.ports.secrets import SecretNotFound
+from ge_core.ports.secrets import EnumerableSecretStore, SecretNotFound
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     agent_failure_is_retryable,
     grading_failure_is_retryable,
     retryable_per_policy,
 )
-from ge_core.scrubber import Scrubber, has_credential_shape
+from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 from ge_worker.image_build import (
@@ -250,6 +251,8 @@ _SHIP_DEADLINE_SECONDS = 600.0
 #: At most one bundle cache sweep per this many seconds; each walks the whole cache.
 _BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+#: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
+SECRET_GC_BATCH = 500
 #: From the claim: the group's intent follows a regional inspection capped at 5 s;
 #: after this a reservation with none (a refused group) acquires alone.
 _AWS_INTENT_WAIT_SECONDS = 10.0
@@ -1393,7 +1396,7 @@ class JobService:
         # Harbor's inputs on a filesystem it can see (D12).
         try:
             if job.attempts == 1:
-                # Seal the prelaunch baseline before preparation can fail and retry.
+                # Mark the run before preparation can fail and retry.
                 await self._capture_log_redaction_context(
                     session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
                 )
@@ -3425,87 +3428,13 @@ class JobService:
                 type(exc).__name__,
             )
 
-    async def _log_redaction_source_job_id(
-        self, session: AsyncSession, job: JobSubmission
-    ) -> UUID | None:
-        """Resolve retained-output lineage from platform rows, never a path alone."""
-        if job.retry_of_trial_id is not None:
-            trial = await session.get(Trial, job.retry_of_trial_id)
-            source = (
-                await session.get(JobSubmission, trial.job_id)
-                if trial is not None and trial.job_id is not None
-                else None
-            )
-            return (
-                source.job_id
-                if source is not None and source.submitted_by == job.submitted_by
-                else None
-            )
-        sources = job.harbor_job_config.get("source_jobs")
-        if (
-            job.retained_output_ref is None
-            or not isinstance(sources, list)
-            or sources
-            != [{"action": "regrade", "type": "cas", "path": job.retained_output_ref}]
-        ):
-            return None
-        from ge_api.db.tables.run_groups import RunGroupAttemptExecution
-
-        return await session.scalar(
-            sa.select(JobSubmission.job_id)
-            .join(
-                RunGroupAttemptExecution,
-                RunGroupAttemptExecution.predecessor_job_id == JobSubmission.job_id,
-            )
-            .where(
-                RunGroupAttemptExecution.job_id == job.job_id,
-                RunGroupAttemptExecution.attempt_number > 0,
-                JobSubmission.retained_output_ref == job.retained_output_ref,
-                JobSubmission.task_id == job.task_id,
-                JobSubmission.submitted_by == job.submitted_by,
-            )
-        )
-
     async def _capture_log_redaction_context(
         self, session: AsyncSession, job: JobSubmission, spec: JobSpec
     ) -> None:
-        """Retain the exact injected masking values before any runner can launch."""
+        """Before any runner can launch: refuse a revoked injected credential and mark
+        the run scrubbed on read (patterns plus vault material); no key copy is kept."""
         await lock_secret_registry(session)
-        materials: list[str] = []
         credential_ids: set[UUID] = set()
-        diagnostics_unavailable = False
-        if job.attempts > 1:
-            try:
-                previous = await load_job_log_redaction_materials(
-                    session, self._services.secrets, job.job_id
-                )
-            except JobLogRedactionUncertified:
-                diagnostics_unavailable = True
-            else:
-                diagnostics_unavailable = previous is None
-        if job.retry_of_trial_id is not None or job.harbor_job_config.get(
-            "source_jobs"
-        ):
-            source_job_id = await self._log_redaction_source_job_id(session, job)
-            if source_job_id is None:
-                diagnostics_unavailable = True
-            else:
-                try:
-                    inherited = await load_job_log_redaction_materials(
-                        session, self._services.secrets, source_job_id
-                    )
-                except JobLogRedactionUncertified:
-                    diagnostics_unavailable = True
-                else:
-                    if inherited is None:
-                        diagnostics_unavailable = True
-                    else:
-                        materials.extend(inherited)
-                        credential_ids.update(
-                            await load_job_log_redaction_credential_ids(
-                                session, source_job_id
-                            )
-                        )
         for role, credential in (
             (CredentialRole.AGENT, spec.credential),
             (CredentialRole.JUDGE, spec.judge_credential),
@@ -3518,23 +3447,9 @@ class JobService:
                 )
                 if credential_id is not None:
                     credential_ids.add(credential_id)
-                materials.extend(
-                    value
-                    for value in credential.env.values()
-                    if has_credential_shape(value)
-                )
-        if spec.gateway_runtime is not None:
-            materials.append(spec.gateway_runtime.key)
-        if spec.litellm_key and has_credential_shape(spec.litellm_key):
-            materials.append(spec.litellm_key)
-        await record_job_log_redaction_context(
-            session,
-            self._services.secrets,
-            job.job_id,
-            materials,
-            diagnostics_unavailable=diagnostics_unavailable,
-            credential_ids=tuple(credential_ids),
-        )
+        await refuse_revoked_credentials(session, credential_ids)
+        job.log_redaction_by_pattern = True
+        await session.flush()
 
     async def _live_preview_scrubber(
         self, session: AsyncSession, job: JobSubmission
@@ -3589,9 +3504,8 @@ class JobService:
             )
         except JobLogRedactionUncertified:
             return None
-        # No capture row means no credentials: the worker records a capture before
-        # every launch, and both scrubbers return before this read for a job without
-        # credentials, so an empty list here is complete, not a missing capture.
+        # No capture row: a run launched before 2026-09-29 without credentials, or
+        # a later run, which keeps no copy and is scrubbed from the vault and patterns.
         return captured or []
 
     def _track_preview_task(self, job_id: UUID, task: asyncio.Task[None]) -> None:
@@ -4280,6 +4194,23 @@ class JobService:
             )
             await session.commit()
             return purged
+
+    async def collect_orphaned_secrets(self) -> int:
+        """One bounded pass of the vault orphan sweep; the next tick takes the rest."""
+        store = self._services.secrets
+        if not isinstance(store, EnumerableSecretStore):
+            return 0
+        async with self._sessionmaker() as session:
+            swept = await collect_orphaned_secrets(
+                session,
+                store,
+                keep=settings_secret_refs(self._services.settings),
+                limit=SECRET_GC_BATCH,
+            )
+            await session.commit()
+        if swept:
+            logger.info("secret gc deleted %d unreferenced vault objects", len(swept))
+        return len(swept)
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:

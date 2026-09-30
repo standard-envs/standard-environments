@@ -72,12 +72,14 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
+from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
 from ge_core.config import get_settings
 from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as DatasetPipelineContract,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
 from .dataset_workflow import (
@@ -433,6 +435,29 @@ class DatasetActivities:
         self._taxonomy_primary = taxonomy_primary
         self._taxonomy_fallback = taxonomy_fallback
         self._taxonomy_limiter: InFlightLimiter | None = None
+        self._taxonomy_subscription: SubscriptionTaxonomyClassifier | None = None
+
+    def _taxonomy_fallback_route(
+        self, client: httpx.AsyncClient, secret: str, limiter: InFlightLimiter
+    ) -> TaxonomyClassifier:
+        # Subscription mode builds no OpenRouter fallback, so only Jev can spend.
+        settings = self._settings
+        if settings.taxonomy_fallback_transport == "openrouter":
+            return OpenRouterStructuredTaxonomyClassifier(
+                client,
+                api_key=secret,
+                limiter=limiter,
+                max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
+            )
+        if self._taxonomy_subscription is None:
+            self._taxonomy_subscription = SubscriptionTaxonomyClassifier(
+                routes=parse_subscription_routes(
+                    settings.taxonomy_subscription_fallback_routes
+                ),
+                max_concurrency=settings.taxonomy_subscription_max_concurrency,
+                timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
+            )
+        return self._taxonomy_subscription
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
         try:
@@ -876,6 +901,9 @@ class DatasetActivities:
                                 self._settings.taxonomy_openrouter_max_in_flight
                             )
                         limiter = self._taxonomy_limiter
+                        fallback = self._taxonomy_fallback_route(
+                            client, secret, limiter
+                        )
                         report = await build_report(
                             context.envelope_root,
                             manifest,
@@ -885,12 +913,7 @@ class DatasetActivities:
                                 limiter=limiter,
                                 max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
                             ),
-                            OpenRouterStructuredTaxonomyClassifier(
-                                client,
-                                api_key=secret,
-                                limiter=limiter,
-                                max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
-                            ),
+                            fallback,
                             resume=resume,
                             checkpoint=checkpoint,
                             reset_checkpoint=reset_checkpoint,

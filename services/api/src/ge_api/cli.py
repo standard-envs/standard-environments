@@ -124,6 +124,7 @@ from ge_api.services.credentials import (
     credential_health,
     list_credentials,
     migrate_secret_store,
+    settings_secret_refs,
 )
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
@@ -234,6 +235,7 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
     OpenRouterStructuredTaxonomyClassifier,
 )
+from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -244,7 +246,12 @@ from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION, TAXONOMY_REGISTRY
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import (
+    TAXONOMY_CLASSIFIER_VERSION,
+    TAXONOMY_REGISTRY,
+    parse_subscription_routes,
+)
 from ge_core.taxonomy_report import (
     TaxonomyReportInvalid,
     taxonomy_report_from_document,
@@ -312,6 +319,16 @@ def _positive_decimal(value: str) -> Decimal:
         raise argparse.ArgumentTypeError(f"{value!r} is not a decimal") from None
     if not parsed.is_finite() or parsed <= 0:
         raise argparse.ArgumentTypeError("must be a finite positive decimal")
+    return parsed
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
     return parsed
 
 
@@ -1169,6 +1186,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Report what would be deleted without deleting it.",
+    )
+    cred_gc.add_argument(
+        "--limit",
+        type=_non_negative_int,
+        default=None,
+        help="Delete at most this many per run; the registry lock blocks launches.",
     )
 
     cred_migrate = credentials_sub.add_parser(
@@ -2383,6 +2406,21 @@ def _taxonomy_provider_cost(
     return cost
 
 
+def _taxonomy_fallback(
+    settings: ApiSettings, client: httpx.AsyncClient, secret: str
+) -> TaxonomyClassifier:
+    # Backfill reuse is by digest across routes on purpose: a paid row stays valid.
+    if settings.taxonomy_fallback_transport == "subscription":
+        return SubscriptionTaxonomyClassifier(
+            routes=parse_subscription_routes(
+                settings.taxonomy_subscription_fallback_routes
+            ),
+            max_concurrency=settings.taxonomy_subscription_max_concurrency,
+            timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
+        )
+    return OpenRouterStructuredTaxonomyClassifier(client, api_key=secret)
+
+
 async def _taxonomy_batch(
     args: argparse.Namespace,
     *,
@@ -2491,9 +2529,7 @@ async def _taxonomy_batch(
                     storage=storage,
                     bundle_root=Path(temporary_bundle_root),
                     primary=OpenRouterJevTaxonomyClassifier(client, api_key=secret),
-                    fallback=OpenRouterStructuredTaxonomyClassifier(
-                        client, api_key=secret
-                    ),
+                    fallback=_taxonomy_fallback(settings, client, secret),
                     apply=args.apply,
                     limit=limit,
                     concurrency=args.concurrency,
@@ -4326,10 +4362,13 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     """Sweep orphaned secret material. Prints references, never values."""
     settings = get_settings()
     store = build_secret_store(settings)
-    keep = {ref for ref in (settings.gcpbatch.worker_credential_ref,) if ref}
     async with session_scope() as session:
         orphaned = await collect_orphaned_secrets(
-            session, store, keep=keep, dry_run=args.dry_run
+            session,
+            store,
+            keep=settings_secret_refs(settings),
+            dry_run=args.dry_run,
+            limit=args.limit,
         )
     verb = "would delete" if args.dry_run else "deleted"
     print(f"secret store      {settings.secrets.backend.value}")

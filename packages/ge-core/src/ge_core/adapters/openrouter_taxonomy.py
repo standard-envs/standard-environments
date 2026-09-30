@@ -15,6 +15,12 @@ from types import TracebackType
 
 import httpx
 
+from ge_core.structured_taxonomy import (
+    normalize_structured_taxonomy_output,
+    structured_taxonomy_evidence,
+    structured_taxonomy_instruction,
+    structured_taxonomy_schema,
+)
 from ge_core.task_taxonomy import (
     OPENROUTER_FALLBACK_MODEL,
     OPENROUTER_JEV_MODEL,
@@ -490,46 +496,6 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         return tuple(decisions)
 
 
-def _scores_schema(registry: TaxonomyRegistry, axis: TaxonomyAxis) -> dict[str, object]:
-    keys = [term.key for term in registry.terms_for(axis)]
-    return {
-        "type": "object",
-        "properties": {
-            key: {"type": "number", "minimum": 0, "maximum": 1} for key in keys
-        },
-        "required": keys,
-        "additionalProperties": False,
-    }
-
-
-def _fallback_schema(registry: TaxonomyRegistry) -> dict[str, object]:
-    properties: dict[str, object] = {}
-    for axis in registry.axes:
-        axis_properties: dict[str, object] = {"scores": _scores_schema(registry, axis)}
-        required = ["scores"]
-        if registry.policy_for(axis).requires_primary:
-            axis_properties.update(
-                primary_key={
-                    "type": "string",
-                    "enum": [term.key for term in registry.terms_for(axis)],
-                },
-                primary_confidence={"type": "number", "minimum": 0, "maximum": 1},
-            )
-            required.extend(("primary_key", "primary_confidence"))
-        properties[axis.value] = {
-            "type": "object",
-            "properties": axis_properties,
-            "required": required,
-            "additionalProperties": False,
-        }
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": [axis.value for axis in registry.axes],
-        "additionalProperties": False,
-    }
-
-
 class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
     """Classify with a chat model constrained to the closed registry schema."""
 
@@ -563,29 +529,18 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         )
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
-        definitions = {
-            axis.value: {
-                term.key: term.definition for term in self._registry.terms_for(axis)
-            }
-            for axis in self._registry.axes
-        }
         user_content = json.dumps(
-            {"evidence": _build_state(evidence)["record"], "definitions": definitions},
+            structured_taxonomy_evidence(evidence, registry=self._registry),
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
         )
-        primary_axes = ", ".join(axis.value for axis in _primary_axes(self._registry))
         return {
             "model": self._model,
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "Classify the benchmark task using only the supplied closed "
-                        "taxonomy. Return every label's probability, plus one primary "
-                        f"for each required axis: {primary_axes}."
-                    ),
+                    "content": structured_taxonomy_instruction(self._registry),
                 },
                 {"role": "user", "content": user_content},
             ],
@@ -594,7 +549,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
                 "json_schema": {
                     "name": "benchmark_taxonomy",
                     "strict": True,
-                    "schema": _fallback_schema(self._registry),
+                    "schema": structured_taxonomy_schema(self._registry),
                 },
             },
             "temperature": 0,
@@ -602,48 +557,20 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             "usage": {"include": True},
         }
 
-    def _parse_axis(
-        self, output: Mapping[str, object], axis: TaxonomyAxis
-    ) -> AxisDecision:
-        value = _mapping(output.get(axis.value))
-        required = {"scores"}
-        policy = self._registry.policy_for(axis)
-        if policy.requires_primary:
-            required.update(("primary_key", "primary_confidence"))
-        _exact_keys(value, required)
-        scores = _mapping(value["scores"])
-        expected = {term.key for term in self._registry.terms_for(axis)}
-        _exact_keys(scores, expected)
-        parsed_scores = {key: _probability(score) for key, score in scores.items()}
-        primary: PrimaryChoice | None = None
-        if policy.requires_primary:
-            primary_key = value["primary_key"]
-            if not isinstance(primary_key, str) or primary_key not in expected:
-                raise _SchemaFailure
-            primary = PrimaryChoice(
-                primary_key, _probability(value["primary_confidence"])
-            )
-        secondary = tuple(
-            SecondaryScore(term.key, parsed_scores[term.key])
-            for term in self._registry.terms_for(axis)
-            if primary is None or term.key != primary.key
-        )
-        return AxisDecision(axis, primary=primary, secondary=secondary)
-
     def _parse(self, payload: Mapping[str, object]) -> tuple[AxisDecision, ...]:
         choices = payload.get("choices")
         if not isinstance(choices, list) or len(choices) != 1:
             raise _SchemaFailure
         message = _mapping(_mapping(choices[0]).get("message"))
         content = message.get("content")
-        if not isinstance(content, str) or len(content.encode()) > _MAX_RESPONSE_BODY:
+        if not isinstance(content, str):
             raise _SchemaFailure
         try:
-            output = _mapping(json.loads(content))
-        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            return normalize_structured_taxonomy_output(
+                content, registry=self._registry
+            )
+        except ValueError as exc:
             raise _SchemaFailure from exc
-        _exact_keys(output, {axis.value for axis in self._registry.axes})
-        return tuple(self._parse_axis(output, axis) for axis in self._registry.axes)
 
 
 __all__ = [

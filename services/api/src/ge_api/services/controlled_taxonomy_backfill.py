@@ -820,6 +820,7 @@ async def backfill_controlled_taxonomy(
                 1,
                 False,
             )
+        # A transport failure here is an unresolved row, re-selected by the retry mode.
         fallback_response = await fallback.classify(candidate.evidence)
         if (
             fallback_response.error is ClassificationError.RATE_LIMIT
