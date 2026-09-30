@@ -1,3 +1,5 @@
+import { DEFAULT_APP_PATH } from "./app-path";
+
 export function workosEnabled(): boolean {
   const backend = process.env.GE_IDENTITY__BACKEND ?? "dev_header";
   if (backend !== "dev_header" && backend !== "oidc") {
@@ -31,10 +33,10 @@ export function authConfiguration() {
 }
 
 export function safeReturnPath(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\r\n]/.test(value)) return "/tasks";
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\r\n]/.test(value)) return DEFAULT_APP_PATH;
   const parsed = new URL(value, "https://ge.invalid");
   return parsed.origin === "https://ge.invalid" && !parsed.pathname.startsWith("/auth/")
-    ? `${parsed.pathname}${parsed.search}` : "/tasks";
+    ? `${parsed.pathname}${parsed.search}` : DEFAULT_APP_PATH;
 }
 
 export function signInHref(returnTo: string): string {
