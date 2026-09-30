@@ -1,0 +1,188 @@
+"""Where each hidden control is turned on: one row per deployment switch (rule 5).
+The env templates are tested against these rows, and the API logs a row that is off."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Literal
+
+Scope = Literal["core", "api", "worker"]
+
+#: The settings class each scope names, by its environment prefix.
+ENV_PREFIXES: Mapping[Scope, str] = {
+    "core": "GE_",
+    "api": "GE_API_",
+    "worker": "GE_WORKER_",
+}
+
+
+class SwitchIntent(StrEnum):
+    """Which deployments set a switch."""
+
+    REQUIRED = "required"
+    PROD_ONLY = "prod-only"
+    DEV_ONLY = "dev-only"
+    OFF = "off"
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentSwitch:
+    """One setting a deployment sets to turn a control on, and where it is on."""
+
+    scope: Scope
+    #: Dotted path within the scope's settings, e.g. `runner.allowed_lanes`.
+    field: str
+    #: What the switch turns on, in plain words for the startup log.
+    enables: str
+    intent: SwitchIntent
+    reason: str | None = None
+    #: The exact template value, when it is not a secret or an estate identifier.
+    prod_value: str | None = None
+    #: How the value reads as on; None keeps the row out of the capability report.
+    on: Callable[[Any], bool] | None = bool
+
+    def __post_init__(self) -> None:
+        """Refuse a row that is off somewhere without saying why."""
+        if self.intent is not SwitchIntent.REQUIRED and not (self.reason or "").strip():
+            raise ValueError(f"{self.env} is {self.intent.value} and must say why")
+
+    @property
+    def env(self) -> str:
+        """The environment variable: the scope's prefix, nested with `__`."""
+        return ENV_PREFIXES[self.scope] + "__".join(
+            part.upper() for part in self.field.split(".")
+        )
+
+    def value(self, settings: Any) -> Any:
+        """This row's field, read from its scope's settings object."""
+        value = settings
+        for part in self.field.split("."):
+            value = getattr(value, part)
+        return value
+
+    def expected_on(self, *, local: bool) -> bool:
+        """Whether a local (laptop) or hosted deployment should have it on."""
+        if self.intent is SwitchIntent.REQUIRED:
+            return True
+        return self.intent is (
+            SwitchIntent.DEV_ONLY if local else SwitchIntent.PROD_ONLY
+        )
+
+
+def _estate_ready(estate: Any) -> bool:
+    """An AWS estate is on only when nothing it needs is missing."""
+    return not estate.missing()
+
+
+_R = SwitchIntent.REQUIRED
+
+DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
+    DeploymentSwitch(
+        "core",
+        "harness_versions_enabled",
+        "the harness Version picker and launch-time version freeze",
+        _R,
+        prod_value="true",
+    ),
+    DeploymentSwitch(
+        "core",
+        "cheaperinference_byok_enabled",
+        "BYOK discovery, custody and route activation",
+        _R,
+        prod_value="true",
+    ),
+    DeploymentSwitch("core", "awsbatch", "the AWS Batch lane", _R, on=_estate_ready),
+    DeploymentSwitch(
+        "core",
+        "gcpbatch.reserve_first",
+        "reserve-then-run placement on GCP Batch",
+        _R,
+        prod_value="true",
+    ),
+    DeploymentSwitch(
+        "api",
+        "image_liveness_check",
+        "the submit-time image liveness probe",
+        _R,
+        prod_value="true",
+    ),
+    DeploymentSwitch(
+        "worker",
+        "max_launches_per_tick",
+        "how many jobs one worker tick may launch",
+        _R,
+        prod_value="50",
+        on=None,
+    ),
+    DeploymentSwitch(
+        "core",
+        "runner.allowed_lanes",
+        "the lanes this deployment launches trials on",
+        SwitchIntent.PROD_ONLY,
+        reason="dev leaves it unset so every lane runs, docker included; "
+        "the VM runs no trial itself",
+        prod_value='["gcpbatch","awsbatch"]',
+        on=None,
+    ),
+    DeploymentSwitch(
+        "api",
+        "image_liveness_via_dataset_queue",
+        "image liveness probes on beast's dataset worker",
+        SwitchIntent.PROD_ONLY,
+        reason="the VM has no docker and no ssh to beast; dev probes over ssh",
+        prod_value="true",
+    ),
+    DeploymentSwitch(
+        "api",
+        "image_build_host",
+        "dataset image builds and probes over ssh",
+        SwitchIntent.DEV_ONLY,
+        reason="an ssh build host; the VM probes through beast's dataset worker",
+    ),
+    DeploymentSwitch(
+        "api",
+        "dataset_catalog_root",
+        "the local dataset catalog checkout",
+        SwitchIntent.DEV_ONLY,
+        reason="the catalog checkout lives on beast; the VM never reads it",
+        on=None,
+    ),
+    DeploymentSwitch(
+        "core",
+        "deployment_name",
+        "which job rows this stack owns",
+        SwitchIntent.DEV_ONLY,
+        reason="names a laptop's own job rows; prod's deployment is its environment",
+        on=None,
+    ),
+    DeploymentSwitch(
+        "core",
+        "temporal.dataset_auto_publish_images",
+        "automatic dataset image publication",
+        SwitchIntent.OFF,
+        reason="off until image builds are isolated (ticket 175)",
+    ),
+    DeploymentSwitch(
+        "core",
+        "gcpbatch.require_task_runtime_metadata",
+        "refusing tasks without indexed runtime facts",
+        SwitchIntent.OFF,
+        reason="a temporary compatibility gate, on in no deployment",
+    ),
+    DeploymentSwitch(
+        "api",
+        "database_echo",
+        "SQL echo",
+        SwitchIntent.OFF,
+        reason="debug output, never deployed",
+    ),
+)
+
+__all__ = [
+    "DEPLOYMENT_SWITCHES",
+    "ENV_PREFIXES",
+    "DeploymentSwitch",
+    "SwitchIntent",
+]

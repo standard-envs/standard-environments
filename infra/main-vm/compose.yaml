@@ -15,10 +15,14 @@ x-control-plane: &control-plane
   env_file: /etc/ge/control-plane.env
   volumes:
     - /mnt/ge-data:/data
-    - /run/ge-cloudsql:/cloudsql
+
+# Each client opens Cloud SQL in-process with IAM login (#583); no proxy or socket.
+x-database: &database
+  GE_API_CLOUD_SQL_INSTANCE: ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
 
 # Each process presents its own certificate (KTD3); startup.sh places the pairs.
 x-temporal: &temporal
+  <<: *database
   GE_TEMPORAL__ENDPOINT: ${GE_TEMPORAL_ENDPOINT:?set in deploy.env}
   GE_TEMPORAL__NAMESPACE: ge-dev
   GE_TEMPORAL__TLS_SERVER_NAME: ge-temporal
@@ -26,39 +30,34 @@ x-temporal: &temporal
   GE_TEMPORAL__TLS_CERT_FILE: /etc/ge/temporal/client.pem
   GE_TEMPORAL__TLS_KEY_FILE: /etc/ge/temporal/client-key.pem
 
-services:
-  cloud-sql-proxy:
-    <<: *control-plane
-    command:
-      - cloud-sql-proxy
-      - --unix-socket=/cloudsql
-      - --auto-iam-authn
-      - ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
+# The worker launches AWS jobs and the API reads their logs, both as ge-awsbatch-worker.
+x-aws: &aws
+  <<: *temporal
+  AWS_SHARED_CREDENTIALS_FILE: /etc/ge/aws/credentials
 
+services:
   api:
     <<: *control-plane
-    depends_on: [cloud-sql-proxy]
-    environment: *temporal
+    environment: *aws
     volumes:
       - /mnt/ge-data:/data
-      - /run/ge-cloudsql:/cloudsql
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
+      - /etc/ge/aws:/etc/ge/aws:ro
     command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
 
   worker:
     <<: *control-plane
-    depends_on: [cloud-sql-proxy]
-    environment: *temporal
+    environment: *aws
     volumes:
       - /mnt/ge-data:/data
-      - /run/ge-cloudsql:/cloudsql
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
+      - /etc/ge/aws:/etc/ge/aws:ro
     command: [python, -m, ge_worker.main]
 
   # A failed pass logs and waits for the next; People shows the sync as stale.
   identity-sync:
     <<: *control-plane
-    depends_on: [cloud-sql-proxy]
+    environment: *database
     entrypoint: [sh, -c]
     command:
       - >-
