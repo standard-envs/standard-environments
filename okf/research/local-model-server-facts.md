@@ -13,16 +13,16 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-09-16T00:07:54Z"
+timestamp: "2026-09-30T12:35:08Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
   - "packages/ge-core/tests/test_self_hosted_probe.py"
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-16T00:07:54Z"
-  method: "studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
+  by: "sh-alias-quant"
+  at: "2026-09-30T12:35:08Z"
+  method: "Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -86,12 +86,19 @@ kind `unsloth_studio`.
 | Route | Safe facts observed | Platform use |
 |------|---------------------|--------------|
 | `GET /v1/models` | Every cached model with `loaded`, `quant` (`UD-IQ1_M`, `Q4_K_M`, absent for MLX builds), `display_name`, and `task` for speech models | Primary catalog; `quant` fills `quantization`, speech rows are dropped |
-| `GET /v1/status` | `active_model`, `model_identifier`, `loaded`, `is_gguf`, `gguf_variant`, `parallel_slots`, `context_length`, `native_context_length`, `supports_tools`, `supports_reasoning`, `speculative_type`, `llama_cpp_installed_tag` | Enriches the loaded row only; empty when nothing is loaded |
+| `GET /v1/status` | `active_model`, `model_identifier`, `loaded`, `is_gguf`, `gguf_variant`, `parallel_slots`, `context_length`, `native_context_length`, `supports_tools`, `supports_reasoning`, `reasoning_style`, `reasoning_effort_levels`, `reasoning_always_on`, `speculative_type`, `llama_cpp_installed_tag` | Enriches the loaded row only; empty when nothing is loaded. `reasoning_effort_levels` fills the row's `reasoning_efforts` |
 | `GET /api/hub/cached-gguf` | `repo_id`, `format_variant`, `runtime`, `size_bytes` (with local cache paths) | Not read; the probe never retains paths |
 | `GET /props`, `/slots` | Not served by the Studio backend (401/404) | llama.cpp enrichment applies to the runtime port only |
 | `POST /v1/load` | `{model_path, max_seq_length, n_parallel, gguf_variant, cache_type_kv, speculative_type, gpu_memory_mode, llama_extra_args, force_cancel_active, load_request_id}` in; loaded `context_length`, `native_context_length`, `parallel_slots`, `status`, `model`, `display_name` out | Fires in a background task; the platform never awaits it inline |
 | `POST /v1/unload` | `{model_path, force_cancel_active}` in; `{status, model}` out, or `422` naming the missing field | Followed by the same `refresh_endpoint` probe as a manual refresh |
 | `GET /v1/load-progress` | `{phase, bytes_loaded, bytes_total, fraction}`; `phase: null` and zeroed bytes when idle | Polled by the launcher; combined with the process-local job state |
+
+The loaded body recorded on 2026-09-16 (`v1_status_loaded.json`, the Qwen
+`UD-IQ1_M` build) states `reasoning_effort_levels: ["low","medium","high","xhigh"]`
+and no default effort field; the chat template defaults to `xhigh`, but the
+platform reads no template, so the row's `default_reasoning_effort` stays null.
+An idle status states `[]` with no active model, and `/v1/models` carries no
+reasoning field, so an idle model keeps its last stated tiers.
 
 Load blocks server-side until the model is resident: a 30 second client
 timeout fired on a large model, 240 seconds succeeded. `max_seq_length: 0`

@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-16T00:33:14Z"
+timestamp: "2026-09-30T12:35:08Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,9 +18,9 @@ sources:
   - "services/api/src/ge_api/routers/endpoints.py"
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-16T00:33:14Z"
-  method: "studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
+  by: "sh-alias-quant"
+  at: "2026-09-30T12:35:08Z"
+  method: "Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -116,6 +116,12 @@ context and build for the model that is loaded, so load it before you press
    with a warning but is unavailable in run selectors. Refresh after loading
    the intended build. Each accepted run records the selected quantization;
    retries refuse to proceed if the same alias now resolves to another build.
+   The run alias names the build, for example
+   `sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m`: loading another
+   variant renames the alias on the next refresh (after any running job on
+   the old one finishes), and loading the first variant again brings its
+   alias back. When the server states effort tiers (Unsloth Studio, for the
+   loaded model), the reasoning chip lists them.
 
 ## Option B: public HTTPS URL
 
