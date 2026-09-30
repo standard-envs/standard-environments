@@ -103,7 +103,9 @@ def _restore_signal_handlers():
     its SIGINT forwarding on the xdist worker for the next test file."""
     signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
     saved = {signum: signal.getsignal(signum) for signum in signals}
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     yield
     for signum, handler in saved.items():
         if handler is not None:
             signal.signal(signum, handler)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
