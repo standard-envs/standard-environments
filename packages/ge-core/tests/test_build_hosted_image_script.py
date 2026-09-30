@@ -306,6 +306,30 @@ def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
     )
 
 
+def test_the_control_plane_image_installs_and_checks_every_pinned_cli(
+    tmp_path: Path,
+) -> None:
+    """The pinned CLIs install in their own layer above the wheel block, from the
+    staged row list, naming no CLI: a new row needs no Dockerfile edit."""
+    from ge_core.pinned_clis import PINNED_CLIS
+
+    script = _load()
+
+    script._stage_clis(tmp_path)
+
+    staged = tmp_path / "clis" / "packages" / "ge-core" / "src" / "ge_core"
+    assert (staged / "pinned_clis.py").is_file()
+    assert (staged / "pinned_clis.toml").is_file()
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
+    block = dockerfile[dockerfile.index("COPY clis/") : dockerfile.index("COPY stage")]
+    assert "pinned_clis.py install" in block
+    assert "pinned_clis.py check" in block and "--home-base" in block
+    assert "/stage" not in block
+    assert not [row.name for row in PINNED_CLIS if row.name in block]
+
+
 def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

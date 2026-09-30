@@ -265,6 +265,7 @@ def _release(beast: dict[str, object], commit: str) -> subprocess.CompletedProce
 def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
     beast: dict[str, object],
 ) -> None:
+    """A first release syncs, installs and checks the pinned CLIs, then restarts."""
     root: Path = beast["root"]  # type: ignore[assignment]
     first = beast["commits"][0]  # type: ignore[index]
 
@@ -276,8 +277,18 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
     assert (worktree / ".env").resolve() == (root / "checkout" / ".env").resolve()
     calls = (root / "tools.log").read_text().splitlines()
     assert calls[0] == f"uv sync --frozen --quiet @ {worktree}"
-    assert calls[1].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
-    assert [call for call in calls if " restart " in call] == calls[1:2]
+    # The pinned CLIs the unit's PATH names are installed and checked before restart.
+    pinned = "uv run --frozen python -m ge_core.pinned_clis"
+    assert calls[1].startswith(
+        f"{pinned} install --dest .ge-data/tools/clis/bin --cache "
+    )
+    assert calls[1].endswith(f" @ {worktree}")
+    assert calls[2] == (
+        f"{pinned} check --bindir .ge-data/tools/clis/bin"
+        f" --home-base .ge-data/secrets/cli-homes @ {worktree}"
+    )
+    assert calls[3].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
+    assert [call for call in calls if " restart " in call] == calls[3:4]
 
 
 def test_a_later_release_moves_the_worktree_and_leaves_the_dev_checkout(

@@ -201,6 +201,11 @@ directory `/app`, where the API's registry finds it: without it no harness count
 gateway-proven and the roster shows most harnesses unavailable. Editing that ledger on
 `main` rebuilds and releases the image like a code change.
 
+It also carries the pinned `codex` and `agy` in `/usr/local/bin`, root-owned so they
+never self-update. `build_hosted_image.py` stages `ge_core/pinned_clis.toml` and its
+stdlib installer, and the image installs and version-checks every row in its own
+cached layer above the wheels. A CLI bump is a row edit and a rebuild.
+
 Then set it by hand (the Deploy workflow calls the same script):
 
 ```
@@ -392,7 +397,10 @@ It reaches the hosted server over the tailnet with its own `beast-orchestrator` 
 with OIDC identity, because a `local` stack refuses the hosted endpoint and a deployed one
 refuses `dev_header`. It also sets `GE_API_TAXONOMY_FALLBACK_TRANSPORT=subscription`, so
 taxonomy classification falls back to the `agy` then `codex` CLIs logged in on beast and
-Jev is the only paid call; the unit sets `PATH` to reach both from `~/.local/bin`. Then install the user unit:
+Jev is the only paid call. `release.sh` installs both at their pinned versions into the
+release worktree's `.ge-data/tools/clis/bin`, the unit puts that directory first on
+`PATH` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, and the logins stay in beast's own
+`~/.gemini` and `~/.codex`. Then install the user unit:
 
 ```
 install -D -m 0644 infra/beast/ge-dataset-orchestrator.service ~/.config/systemd/user/

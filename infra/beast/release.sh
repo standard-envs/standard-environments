@@ -20,6 +20,10 @@ fi
 # A worktree made by hand may lack .env; one written there is kept.
 [[ -e "${worktree}/.env" || -L "${worktree}/.env" ]] || ln -s "${checkout}/.env" "${worktree}/.env"
 (cd "${worktree}" && uv sync --frozen --quiet)
+# The pinned agy and codex the unit's PATH names (ge_core/pinned_clis.toml).
+(cd "${worktree}" \
+  && uv run --frozen python -m ge_core.pinned_clis install --dest .ge-data/tools/clis/bin --cache "${HOME}/.cache/ge/clis" \
+  && uv run --frozen python -m ge_core.pinned_clis check --bindir .ge-data/tools/clis/bin --home-base .ge-data/secrets/cli-homes)
 # The Actions runner is a system service with no login session; lingering keeps the bus here.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 unit=ge-dataset-orchestrator

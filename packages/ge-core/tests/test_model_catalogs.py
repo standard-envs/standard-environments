@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
+import os
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -52,6 +54,36 @@ class _CompletedProcess:
         self.returncode = -9
 
 
+#: Every CLI home in these tests lives under pytest's basetemp, never the OS default.
+_ROOT: list[Path] = []
+
+
+@pytest.fixture(autouse=True)
+def _declared_cli_home_root(tmp_path: Path) -> None:
+    """This test's declared CLI home root, as production passes `cli_home_root`."""
+    _ROOT[:] = [tmp_path / "cli-homes"]
+
+
+def _declared_root() -> Path:
+    """This test's declared CLI home root."""
+    return _ROOT[0]
+
+
+@functools.cache
+def _seeded_ref():
+    """The Antigravity credential the recorded-output agy tests list with."""
+    return _agy_ref("vault/agy-recorded")
+
+
+def _seeded_agy() -> AgyCliCatalog:
+    """agy with a vault holding `_seeded_ref()`'s token and this test's home root."""
+    return AgyCliCatalog(
+        MODEL_PROVIDERS["agy"],
+        _VaultStore({_seeded_ref().secret_ref: _agy_token("recorded")}),
+        home_root=_declared_root(),
+    )
+
+
 async def test_codex_catalog_reports_the_models_default_effort(monkeypatch) -> None:
     payload = {
         "models": [
@@ -75,9 +107,9 @@ async def test_codex_catalog_reports_the_models_default_effort(monkeypatch) -> N
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
-    )
+    catalog = await CodexCliCatalog(
+        MODEL_PROVIDERS["codex"], home_root=_declared_root()
+    ).list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
 
     assert catalog.models[0].default_effort == "low"
     assert catalog.models[0].efforts == ("low", "ultra")
@@ -115,9 +147,9 @@ async def test_one_unknown_codex_default_does_not_hide_the_other_models(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
-    )
+    catalog = await CodexCliCatalog(
+        MODEL_PROVIDERS["codex"], home_root=_declared_root()
+    ).list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
 
     assert catalog.freshness is CatalogFreshness.FRESH
     assert [model.provider_model_id for model in catalog.models] == [
@@ -139,8 +171,8 @@ async def test_agy_catalog_parses_the_measured_fixture(monkeypatch) -> None:
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.FRESH
@@ -182,8 +214,8 @@ async def test_agy_catalog_contains_the_new_tier_not_the_retired_one(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     slugs = {model.provider_model_id for model in catalog.models}
@@ -198,8 +230,8 @@ async def test_agy_catalog_reports_a_nonzero_exit_as_unavailable(monkeypatch) ->
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -213,8 +245,8 @@ async def test_agy_catalog_reports_a_malformed_line_as_unavailable(monkeypatch) 
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -228,8 +260,8 @@ async def test_agy_catalog_reports_a_missing_binary_as_unavailable(monkeypatch) 
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -245,8 +277,8 @@ async def test_agy_catalog_reports_an_unspawnable_binary_as_unavailable(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -266,8 +298,8 @@ async def test_agy_catalog_refuses_a_catalog_past_the_row_ceiling(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -283,8 +315,8 @@ async def test_agy_catalog_reports_oversized_output_as_too_large(monkeypatch) ->
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -298,8 +330,8 @@ async def test_agy_catalog_refuses_a_duplicate_slug(monkeypatch) -> None:
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
@@ -332,8 +364,8 @@ async def test_agy_catalog_reports_a_timeout_as_unavailable(monkeypatch) -> None
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
     monkeypatch.setattr(AgyCliCatalog, "TIMEOUT_SECONDS", 0)
 
-    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
-        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    catalog = await _seeded_agy().list_models(
+        _seeded_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
     await spawned.wait()
@@ -604,7 +636,7 @@ async def test_cli_refresh_during_an_in_flight_enumeration_forces_a_refetch() ->
     calls = 0
 
     class _Slow(_CachedCliCatalog):
-        async def _enumerate(self) -> ModelCatalog:
+        async def _enumerate(self, secret: str | None) -> ModelCatalog:
             nonlocal calls
             calls += 1
             await release.wait()
@@ -724,6 +756,9 @@ async def test_codex_api_catalog_lists_the_api_models_with_cli_tiers(
         MODEL_PROVIDERS["codex"],
         _SecretStore(),
         transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        cli_catalog=CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ),
     )
 
     result = await catalog.list_models(
@@ -764,6 +799,9 @@ async def test_codex_api_catalog_falls_back_to_the_cli_without_an_api_key(
         MODEL_PROVIDERS["codex"],
         _SecretStore(),
         transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        cli_catalog=CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ),
     )
 
     result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
@@ -790,6 +828,9 @@ async def test_codex_api_catalog_admits_codex_prefixed_api_models(monkeypatch) -
         _SecretStore(),
         transport=httpx.AsyncClient(
             transport=httpx.MockTransport(lambda r: httpx.Response(200, content=api))
+        ),
+        cli_catalog=CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
         ),
     )
 
@@ -846,9 +887,9 @@ async def test_cancelling_codex_catalog_kills_and_reaps_process(monkeypatch) -> 
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
     task = asyncio.create_task(
-        CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
-            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
-        )
+        CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ).list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await spawned.wait()
     await asyncio.sleep(0)
@@ -899,6 +940,9 @@ async def test_codex_api_catalog_ignores_the_operator_key_for_an_oauth_caller(
         _SecretStore(),
         transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         platform_key="sk-operator",
+        cli_catalog=CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ),
     )
 
     result = await catalog.list_models(
@@ -921,6 +965,9 @@ async def test_codex_api_catalog_keeps_a_rejected_key_unavailable(monkeypatch) -
         transport=httpx.AsyncClient(
             transport=httpx.MockTransport(lambda r: httpx.Response(401, content=b"{}"))
         ),
+        cli_catalog=CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ),
     )
 
     result = await catalog.list_models(
@@ -941,7 +988,12 @@ async def test_codex_composite_never_counts_the_operator_key_as_platform_coverag
     from ge_core.models.credential import CredentialProvider
 
     composite = CodexModelsCatalog(
-        MODEL_PROVIDERS["codex"], _SecretStore(), platform_key="sk-operator"
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        platform_key="sk-operator",
+        cli_catalog=CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ),
     )
     assert composite.has_platform_key is False
 
@@ -993,9 +1045,9 @@ async def test_reaping_codex_drains_pipes_the_cancelled_readers_left_full(
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
     task = asyncio.create_task(
-        CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
-            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
-        )
+        CodexCliCatalog(
+            MODEL_PROVIDERS["codex"], home_root=_declared_root()
+        ).list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await spawned.wait()
     await asyncio.sleep(0)
@@ -1023,3 +1075,449 @@ def test_every_provider_model_list_refreshes_on_one_window() -> None:
         timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
         == direct_openrouter_gateway._FRESH
     )
+
+
+# --- Per-call CLI homes (parity lane C, 2026-09-30) ---------------------------
+
+_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+#: agy 1.2.14's stderr with no usable sign-in, recorded from the pinned binary.
+_AGY_SIGNIN_STDERR = (
+    _FIXTURES / "agy-models-signin-required-1.2.14.stderr"
+).read_bytes()
+#: `codex debug models` from the pinned 0.159.2 in an empty home: its bundled list.
+_CODEX_BUNDLED = (_FIXTURES / "codex-debug-models-0.159.2-bundled.json").read_bytes()
+
+
+def _agy_token(tag: str) -> str:
+    """A vault secret shaped like agy's token file (the blob the vault stores
+    verbatim; `reject_wrong_antigravity_token`), with fake values."""
+    return json.dumps(
+        {
+            "token": {
+                "access_token": f"fake-access-{tag}",
+                "token_type": "Bearer",
+                "refresh_token": f"fake-refresh-{tag}",
+                "expiry": "2026-09-30T20:00:00Z",
+            },
+            "auth_method": "fake",
+            "id_token": f"fake.id.{tag}",
+        }
+    )
+
+
+def _agy_ref(secret_ref: str = "vault/agy-1"):
+    """An Antigravity subscription credential ref, as `credential_ref` builds it."""
+    from uuid import uuid4
+
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+        credential_source_for,
+    )
+    from ge_core.ports.model_gateway import ModelCredentialRef
+
+    return ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="dev-admin",
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret_ref=secret_ref,
+        health=CredentialHealth.VALID,
+        source=credential_source_for(CredentialKind.OAUTH_SUBSCRIPTION),
+    )
+
+
+class _VaultStore:
+    """An in-memory vault: known refs resolve, anything else is SecretNotFound."""
+
+    def __init__(self, secrets: dict[str, str]) -> None:
+        """Hold `secrets`, keyed by secret ref."""
+        self._secrets = secrets
+
+    async def get(self, ref: str) -> str:
+        """The secret for `ref`, or `SecretNotFound`."""
+        from ge_core.ports.secrets import SecretNotFound
+
+        if ref not in self._secrets:
+            raise SecretNotFound(ref)
+        return self._secrets[ref]
+
+
+def _seen_home(kwargs: dict) -> dict:
+    """What a spawned CLI would find: its home, the mode, and every file in it."""
+    home = Path(kwargs["env"]["HOME"])
+    return {
+        "home": home,
+        "mode": home.stat().st_mode & 0o777,
+        "files": {
+            str(p.relative_to(home)): (p.read_text(), p.stat().st_mode & 0o777)
+            for p in home.rglob("*")
+            if p.is_file()
+        },
+        "env": dict(kwargs["env"]),
+        "kwargs": kwargs,
+    }
+
+
+async def test_agy_runs_in_a_fresh_0700_home_holding_only_the_callers_token(
+    monkeypatch, tmp_path
+) -> None:
+    """agy sees a 0700 home under the declared root holding only the caller's token."""
+    ref, secret = _agy_ref(), _agy_token("one")
+    root = tmp_path / "cli-homes"
+    seen: list[dict] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        assert args == ("agy", "models")
+        seen.append(_seen_home(kwargs))
+        return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setenv("GE_FAKE_SECRET", "never-forwarded")
+    monkeypatch.setenv("AGY_AUTH_JSON_PATH", "/somebody/else")
+
+    catalog = await AgyCliCatalog(
+        MODEL_PROVIDERS["agy"], _VaultStore({ref.secret_ref: secret}), home_root=root
+    ).list_models(ref, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    (call,) = seen
+    assert call["home"].parent == root
+    assert call["mode"] == 0o700
+    assert call["files"] == {
+        ".gemini/antigravity-cli/antigravity-oauth-token": (secret, 0o600)
+    }
+    assert call["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
+    assert "GE_FAKE_SECRET" not in call["env"]
+    assert "AGY_AUTH_JSON_PATH" not in call["env"]
+    assert call["kwargs"]["start_new_session"] is True
+    assert not call["home"].exists()
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert catalog.credential_id == ref.credential_id
+
+
+def _hanging_process():
+    """A child that never exits on its own; `kill` is what ends it."""
+
+    class Process:
+        """A child that never exits on its own until killed."""
+
+        def __init__(self) -> None:
+            """Start alive, unkilled."""
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.killed = False
+
+        def kill(self) -> None:
+            """Record the kill and let `wait` return."""
+            self.killed = True
+            self.returncode = -9
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+
+        async def wait(self) -> int:
+            """Block until killed, then report the exit code."""
+            while self.returncode is None:
+                await asyncio.sleep(0.01)
+            return self.returncode
+
+    return Process()
+
+
+async def test_agy_home_is_removed_after_a_timeout(monkeypatch, tmp_path) -> None:
+    """A timed-out agy is killed and its home, token included, is removed."""
+    ref = _agy_ref()
+    process = _hanging_process()
+    homes: list[Path] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        homes.append(Path(kwargs["env"]["HOME"]))
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(AgyCliCatalog, "TIMEOUT_SECONDS", 0)
+
+    catalog = await AgyCliCatalog(
+        MODEL_PROVIDERS["agy"],
+        _VaultStore({ref.secret_ref: _agy_token("one")}),
+        home_root=tmp_path / "cli-homes",
+    ).list_models(ref, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+    assert process.killed
+    assert homes and not homes[0].exists()
+
+
+async def test_agy_home_is_removed_when_the_enumeration_is_cancelled(
+    monkeypatch, tmp_path
+) -> None:
+    """A cancelled listing kills agy and removes its home before re-raising."""
+    ref = _agy_ref()
+    process = _hanging_process()
+    spawned = asyncio.Event()
+    homes: list[Path] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        homes.append(Path(kwargs["env"]["HOME"]))
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    catalog = AgyCliCatalog(
+        MODEL_PROVIDERS["agy"],
+        _VaultStore({ref.secret_ref: _agy_token("one")}),
+        home_root=tmp_path / "cli-homes",
+    )
+    task = asyncio.create_task(
+        catalog.list_models(ref, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await spawned.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.killed
+    assert not homes[0].exists()
+
+
+async def test_two_credentials_never_share_an_agy_cache_entry(
+    monkeypatch, tmp_path
+) -> None:
+    """Each credential lists with its own token and caches under its own key."""
+    first, second = _agy_ref("vault/agy-1"), _agy_ref("vault/agy-2")
+    store = _VaultStore(
+        {first.secret_ref: _agy_token("one"), second.secret_ref: _agy_token("two")}
+    )
+    tokens: list[str] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        (token,) = _seen_home(kwargs)["files"].values()
+        tokens.append(json.loads(token[0])["token"]["access_token"])
+        return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    catalog = AgyCliCatalog(
+        MODEL_PROVIDERS["agy"], store, home_root=tmp_path / "cli-homes"
+    )
+    fresh = FreshnessRequirement.DISPLAY_ALLOW_STALE
+
+    one = await catalog.list_models(first, fresh)
+    two = await catalog.list_models(second, fresh)
+    again = await catalog.list_models(first, fresh)
+
+    assert tokens == ["fake-access-one", "fake-access-two"]
+    assert (one.credential_id, two.credential_id) == (
+        first.credential_id,
+        second.credential_id,
+    )
+    assert again.credential_id == first.credential_id
+
+
+async def test_agy_without_a_credential_is_unusable_and_never_spawns(
+    monkeypatch,
+) -> None:
+    """No credential means no agy process, never a host login."""
+
+    async def spawn(*args, **kwargs):  # pragma: no cover - must not run
+        """Stand in for the spawn; reaching it fails the test."""
+        raise AssertionError("no credential, no agy process")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+async def test_agy_with_a_missing_secret_is_unusable(monkeypatch, tmp_path) -> None:
+    """A ref whose vault material is gone is unusable, and agy never runs."""
+
+    async def spawn(*args, **kwargs):  # pragma: no cover - must not run
+        """Stand in for the spawn; reaching it fails the test."""
+        raise AssertionError("no secret, no agy process")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(
+        MODEL_PROVIDERS["agy"], _VaultStore({}), home_root=tmp_path / "cli-homes"
+    ).list_models(_agy_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+async def test_agy_sign_in_refusal_reads_credential_unusable(
+    monkeypatch, tmp_path
+) -> None:
+    """agy's measured sign-in refusal blames the credential, not the CLI."""
+    ref = _agy_ref()
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        return _CompletedProcess(b"", stderr=_AGY_SIGNIN_STDERR, returncode=1)
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(
+        MODEL_PROVIDERS["agy"],
+        _VaultStore({ref.secret_ref: _agy_token("one")}),
+        home_root=tmp_path / "cli-homes",
+    ).list_models(ref, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+async def test_codex_lists_from_an_empty_home_without_the_host_login(
+    monkeypatch, tmp_path
+) -> None:
+    """codex runs signed out in an empty home and lists its pinned bundled catalog."""
+    root = tmp_path / "cli-homes"
+    seen: list[dict] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        assert args == ("codex", "debug", "models")
+        seen.append(_seen_home(kwargs))
+        return _CompletedProcess(_CODEX_BUNDLED)
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setenv("CODEX_HOME", "/Users/somebody/.codex")
+    monkeypatch.setenv("GE_FAKE_SECRET", "never-forwarded")
+
+    catalog = await CodexCliCatalog(
+        MODEL_PROVIDERS["codex"], home_root=root
+    ).list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    (call,) = seen
+    assert call["home"].parent == root and call["files"] == {}
+    assert "CODEX_HOME" not in call["env"] and "GE_FAKE_SECRET" not in call["env"]
+    assert not call["home"].exists()
+    assert [model.provider_model_id for model in catalog.models] == [
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.5",
+    ]
+
+
+async def test_cli_homes_are_created_under_the_declared_root_only(
+    monkeypatch, tmp_path
+) -> None:
+    """A CLI home never falls back to the OS temp directory."""
+    import tempfile
+
+    def no_os_default() -> str:
+        """Fail if anything asks the OS for its temp directory."""
+        raise AssertionError("a CLI home never falls back to the OS temp directory")
+
+    homes: list[Path] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        homes.append(Path(kwargs["env"]["HOME"]))
+        return _CompletedProcess(_CODEX_BUNDLED)
+
+    monkeypatch.setattr(tempfile, "gettempdir", no_os_default)
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    root = tmp_path / "declared"
+
+    await CodexCliCatalog(MODEL_PROVIDERS["codex"], home_root=root).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert [home.parent for home in homes] == [root]
+
+
+async def test_building_the_service_sweeps_leftover_cli_homes_and_binds_them(
+    monkeypatch, tmp_path
+) -> None:
+    """The builder clears dead processes' homes and binds the root to every CLI list."""
+    import os
+    import time
+
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+
+    root = tmp_path / "cli-homes"
+    stale, sibling = root / "ge-cli-dead", root / "keep"
+    (stale / ".gemini").mkdir(parents=True)
+    (stale / ".gemini" / "token").write_text("left by a killed process")
+    sibling.mkdir()
+    old = time.time() - 3600
+    os.utime(stale, (old, old))
+    ref = _agy_ref()
+    homes: list[Path] = []
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        homes.append(Path(kwargs["env"]["HOME"]))
+        if args[0] == "agy":
+            return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
+        return _CompletedProcess(_CODEX_BUNDLED)
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=_VaultStore({ref.secret_ref: _agy_token("one")}),
+        cli_home_root=root,
+    )
+    agy = await service.catalog("agy", credential=ref)
+    codex = await service.catalog("codex")
+
+    assert not stale.exists() and sibling.exists()
+    assert agy.freshness is CatalogFreshness.FRESH
+    assert codex.freshness is CatalogFreshness.FRESH
+    assert [home.parent for home in homes] == [root, root]
+
+
+def _alive(pid: int) -> bool:
+    """Whether `pid` still names a live process."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(
+    ("script", "timeout"),
+    [
+        # The leader exits but its child keeps stdout open, so the read times out.
+        ('sleep 97 & echo $! > "{pid}"; echo "{{}}"', 1),
+        # The leader exits normally and its detached child outlives it.
+        ('sleep 97 >/dev/null 2>&1 & echo $! > "{pid}"; echo "{{}}"', 10),
+    ],
+    ids=["timeout", "normal-exit"],
+)
+async def test_no_cli_descendant_outlives_its_home(
+    monkeypatch, tmp_path, script: str, timeout: int
+) -> None:
+    """Review finding: the whole process group dies with the call, leader and all."""
+    pid_file = tmp_path / "descendant.pid"
+    monkeypatch.setattr(CodexCliCatalog, "TIMEOUT_SECONDS", timeout)
+    catalog = CodexCliCatalog(
+        MODEL_PROVIDERS["codex"], home_root=tmp_path / "cli-homes"
+    )
+    # Keep codex's pinned row (bound from ARGV when built); run a real tree instead.
+    catalog.ARGV = ("/bin/sh", "-c", script.format(pid=pid_file))
+
+    await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    descendant = int(pid_file.read_text())
+    for _ in range(50):
+        if not _alive(descendant):
+            break
+        await asyncio.sleep(0.05)
+    assert not _alive(descendant)
+    assert list((tmp_path / "cli-homes").iterdir()) == []

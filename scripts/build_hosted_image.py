@@ -85,6 +85,17 @@ def _stage_control_plane(context: Path) -> None:
     )
     _stage_app(context)
     _stage_runner_code(context)
+    _stage_clis(context)
+
+
+def _stage_clis(context: Path) -> None:
+    """The pinned CLI rows and their stdlib installer, which the image runs before
+    ge-core is installed so the CLI layer caches across code-only releases."""
+    _archive(
+        context / "clis",
+        "packages/ge-core/src/ge_core/pinned_clis.py",
+        "packages/ge-core/src/ge_core/pinned_clis.toml",
+    )
 
 
 def _stage_app(context: Path) -> None:

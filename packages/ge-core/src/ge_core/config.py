@@ -833,6 +833,12 @@ class Settings(BaseSettings):
         return self.runner.work_dir or self.data_dir / "runs"
 
     @property
+    def cli_home_root(self) -> Path:
+        """Where each vendor CLI call gets its own home; they hold sign-in material,
+        so they live with the secrets and never in the OS temp directory."""
+        return self.secrets_root / "cli-homes"
+
+    @property
     def bundle_root(self) -> Path:
         """Where bundles are materialised for a runner to read.
 

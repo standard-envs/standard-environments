@@ -371,6 +371,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 access_mode=AccessMode.SUBSCRIPTION_CLI,
                 credential_provider=CredentialProvider.ANTIGRAVITY,
                 credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
+                #: `agy models` runs signed in as the caller's own vault token, never
+                #: a login the host happens to hold (2026-09-30).
+                catalog_credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
