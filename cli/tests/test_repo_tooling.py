@@ -1816,7 +1816,6 @@ def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
     assert missing == [], f"Critical implementation lacks OKF coverage: {missing}"
 
 
-
 def test_review_receipt_reads_the_report_a_prose_summary_follows(
     tmp_path: Path,
 ) -> None:
