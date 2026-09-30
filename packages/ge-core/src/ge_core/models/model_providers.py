@@ -341,8 +341,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_values=CODEX_MODEL_EFFORTS,
                 effort_agent_kwarg="reasoning_effort",
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
-                #: The account's API key lists the models for every codex
-                #: credential, the OAuth subscription included (2026-09-14).
+                #: An API key lists `/v1/models`; a subscription lists what its
+                #: CLI serves (`codex debug models`), never the key's (2026-09-30).
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
             ),
             ModelProvider(

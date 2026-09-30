@@ -36,6 +36,7 @@ from ge_core.models.credential import (
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.meter import SpendCeiling, SpendRefused
 from ge_core.ports.model_gateway import (
+    MODEL_LIST_REFRESH_SECONDS,
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
@@ -58,7 +59,7 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 _MAX_BODY = 2 * 1024 * 1024
-_FRESH = timedelta(seconds=300)
+_FRESH = timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
 _STALE = timedelta(seconds=1800)
 #: Above OpenRouter's real catalog size (low thousands as of 2026, ticket 169).
 #: A breach fails the whole response closed rather than silently truncating.
