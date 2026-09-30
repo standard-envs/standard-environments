@@ -127,6 +127,8 @@ PHASE_LABEL = "ge-phase"
 SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 #: The retryable terminal reason for a spent placement budget (R21, KTD11).
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
+#: A phase's Batch job ended FAILED (the VM task exited non-zero).
+BATCH_JOB_FAILED = "batch_job_failed"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -2596,10 +2598,18 @@ class GcpBatchRunner:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if view.state == FAILED:
             detail = await self._error_detail(typed) or view.last_description()
+            if typed.cancel_requested:
+                return await self._terminal(
+                    typed,
+                    RunStatus.CANCELLED,
+                    f"batch {typed.phase.value} job failed: {detail}",
+                )
+            # The failed phase is the stage: a crashed grader regrades retained output.
             return await self._terminal(
                 typed,
-                RunStatus.CANCELLED if typed.cancel_requested else RunStatus.FAILED,
+                RunStatus.FAILED,
                 f"batch {typed.phase.value} job failed: {detail}",
+                failure=(typed.phase.value, BATCH_JOB_FAILED, False),
             )
         if view.state != SUCCEEDED:
             return await self._terminal(
