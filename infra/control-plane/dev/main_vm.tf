@@ -34,6 +34,16 @@ resource "google_secret_manager_secret" "main_vm_tunnel_token" {
   depends_on = [google_project_service.required]
 }
 
+# The ge-awsbatch-worker key dev keeps in ~/.aws (KTD6); startup.sh mounts it for api and worker.
+resource "google_secret_manager_secret" "main_vm_awsbatch" {
+  for_each  = local.main_vm
+  secret_id = "ge-main-awsbatch-credentials"
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_secret_manager_secret" "temporal_client" {
   for_each  = local.temporal_client_secrets
   secret_id = each.value
@@ -47,6 +57,7 @@ resource "google_secret_manager_secret_iam_member" "main_vm_reads" {
   for_each = merge(
     { for name, secret in google_secret_manager_secret.main_vm_env : "env-${name}" => secret.id },
     { for name, secret in google_secret_manager_secret.main_vm_tunnel_token : "tunnel" => secret.id },
+    { for name, secret in google_secret_manager_secret.main_vm_awsbatch : "awsbatch" => secret.id },
     { for name, secret in google_secret_manager_secret.temporal_client : "temporal-${name}" => secret.id },
     var.main_vm_enabled ? { temporal-ca = "projects/${var.project_id}/secrets/${module.temporal_server.tls_secret_prefix}-ca-cert" } : {},
   )
@@ -75,6 +86,15 @@ resource "google_storage_bucket_iam_member" "main_vm_cas" {
 resource "google_service_account_iam_member" "main_vm_signs_urls" {
   for_each           = local.main_vm
   service_account_id = "projects/${var.project_id}/serviceAccounts/ge-poc-storage@${var.project_id}.iam.gserviceaccount.com"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = local.runtime_sa_member
+}
+
+# The worker mints the AWS phases' central-registry pull token from keyless ambient
+# credentials; on the VM that is the runtime account (aws_batch/registry_credentials.py).
+resource "google_service_account_iam_member" "main_vm_mints_registry_pulls" {
+  for_each           = local.main_vm
+  service_account_id = "projects/${var.project_id}/serviceAccounts/ge-registry-puller@${var.project_id}.iam.gserviceaccount.com"
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = local.runtime_sa_member
 }
