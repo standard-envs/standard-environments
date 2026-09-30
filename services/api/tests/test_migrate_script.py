@@ -214,3 +214,84 @@ def test_an_in_process_runtime_url_still_finds_the_migrator(tmp_path):
     )
     assert source == "running migrator proxy"
     assert url.startswith("postgresql+asyncpg://ge-dev-migrator%40proj.iam@/ge")
+
+
+def test_the_resolver_reads_the_configured_instance_itself(monkeypatch, tmp_path):
+    """Codex (PR 583): migrations_report called the resolver without the instance,
+    so `migrate:status` never looked for the migrator behind a host-less URL."""
+    from ge_api.settings import get_api_settings
+
+    migrate = _load()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", INSTANCE)
+    get_api_settings.cache_clear()
+    try:
+        in_process = "postgresql+asyncpg://ge-dev-runtime%40proj.iam@/ge"
+        url, source = migrate.choose_database_url(
+            {}, PS_LINES, in_process, dev_dir=tmp_path
+        )
+        assert source == "running migrator proxy"
+        local = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x"
+        assert migrate.choose_database_url({}, PS_LINES, local, dev_dir=tmp_path) == (
+            local,
+            "GE_API_DATABASE_URL",
+        )
+    finally:
+        get_api_settings.cache_clear()
+
+
+def test_a_host_less_url_without_an_instance_is_migrated_as_written(
+    monkeypatch, tmp_path, capsys
+):
+    """Codex (PR 583): a local Unix-socket URL was refused as if it were Cloud SQL."""
+    from ge_api.settings import get_api_settings
+
+    class ReachedPreflight(Exception):
+        """The script got past the Cloud SQL refusal to its privilege check."""
+
+    def preflight(url: str):
+        """Stop at the privilege check instead of connecting."""
+        raise ReachedPreflight(url)
+
+    migrate = _load()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(migrate.MIGRATOR_URL_ENV, raising=False)
+    monkeypatch.delenv("GE_API_CLOUD_SQL_INSTANCE", raising=False)
+    monkeypatch.setenv("GE_API_DATABASE_URL", "postgresql+asyncpg://m@/ge")
+    monkeypatch.setattr(migrate, "_process_lines", lambda: [])
+    monkeypatch.setattr(migrate, "schema_access", preflight)
+    get_api_settings.cache_clear()
+    try:
+        with pytest.raises(ReachedPreflight):
+            migrate.main()
+        out = capsys.readouterr().out
+        assert "migrating local socket/ge (GE_API_DATABASE_URL)" in out
+    finally:
+        get_api_settings.cache_clear()
+
+
+def test_an_explicit_migrator_url_is_not_read_as_cloud_sql(monkeypatch, tmp_path):
+    """Codex (PR 586): with an instance configured, a host-less GE_MIGRATE_DATABASE_URL
+    was refused as the runtime URL; only the runtime URL may be read as Cloud SQL."""
+    from ge_api.settings import get_api_settings
+
+    class ReachedPreflight(Exception):
+        """The script got past the Cloud SQL refusal to its privilege check."""
+
+    def preflight(url: str):
+        """Stop at the privilege check instead of connecting."""
+        raise ReachedPreflight(url)
+
+    migrate = _load()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", INSTANCE)
+    monkeypatch.setenv(
+        migrate.MIGRATOR_URL_ENV, "postgresql+asyncpg://m@/ge_test_local"
+    )
+    monkeypatch.setattr(migrate, "schema_access", preflight)
+    get_api_settings.cache_clear()
+    try:
+        with pytest.raises(ReachedPreflight):
+            migrate.main()
+    finally:
+        get_api_settings.cache_clear()
