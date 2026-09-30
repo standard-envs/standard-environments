@@ -6,7 +6,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import CustomBenchmarkTask, Task
+from ge_api.db.tables import CustomBenchmarkTask, Task, TaskTaxonomyTerm
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -284,3 +284,73 @@ async def test_a_saved_version_keeps_only_the_images_it_still_references(
     )
     assert kept in mapping
     assert missing == ["acme/dropped:1"]
+
+
+async def test_a_saved_version_resolves_its_declared_domain(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: the mint stored the extracted candidate object, not the
+    registry's label, so any fork declaring a domain could not be saved."""
+    term = TaskTaxonomyTerm(
+        kind="domain", normalized_key="finance", canonical_label="Finance"
+    )
+    session.add(term)
+    await session.flush()
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    opened = await client.post(
+        f"/tasks/{forked['task']['task_id']}/drafts", headers=as_user(OWNER)
+    )
+    draft = opened.json()
+    toml = await client.get(
+        f"/drafts/{draft['draft_id']}/files/task.toml", headers=as_user(OWNER)
+    )
+    assert toml.status_code == 200, toml.text
+    content = toml.json()["content"]
+    declared = f'domain = "{term.normalized_key}"\n'
+    content = (
+        content.replace("[metadata]\n", "[metadata]\n" + declared, 1)
+        if "[metadata]\n" in content
+        else content + "\n[metadata]\n" + declared
+    )
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/task.toml",
+        json={
+            "content": content,
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert written.status_code == 200, written.text
+
+    saved = await _save(client, written.json())
+    assert saved.status_code == 201, saved.text
+    new = await session.get(Task, saved.json()["task_id"])
+    assert new is not None
+    assert new.domain == term.canonical_label
+
+
+async def test_a_revision_under_review_is_sealed_from_a_private_save(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: saving a submitted revision minted its task first, so
+    the reviewer's approval of that same revision could no longer seal it."""
+    from uuid import UUID
+
+    from ge_api.db.tables import Submission
+    from ge_core.models.review import SubmissionTarget
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Up for review.\n")
+    session.add(
+        Submission(
+            draft_revision_id=UUID(draft["current"]["revision_id"]),
+            contributor_id=OWNER,
+            target=SubmissionTarget.REVIEW_ONLY,
+            state=ReviewState.SUBMITTED,
+        )
+    )
+    await session.flush()
+
+    sealed = await _save(client, draft)
+    assert sealed.status_code == 409, sealed.text
+    assert "sealed" in sealed.json()["detail"]

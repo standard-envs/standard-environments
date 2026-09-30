@@ -410,6 +410,9 @@ async def fork_for_user(
         forks: list[Task] = []
         for task_id in task_ids:
             parent = parents[task_id]
+            # Reviewed (2026-09-30): the org is the user id, a uuid4 string from
+            # identity.py (dev ids are slugs), so it always fits the identifier
+            # charset; My tasks uses the same default org for a new draft.
             name = await _free_fork_name(session, principal.user_id, parent.name)
             try:
                 fork = (

@@ -58,6 +58,7 @@ from ge_api.services.submission_eligibility import (
     SubmissionEligibilityError,
     evaluate_submission_eligibility,
 )
+from ge_api.services.task_taxonomy import ExtractedTaxonomy, resolve_taxonomy
 from ge_core.bundle import parse_view
 from ge_core.models.review import (
     ALLOWED_TRANSITIONS,
@@ -504,6 +505,14 @@ async def mint_task_from_revision(
         )
     )
     visibility = base_task.visibility if base_task else TaskVisibility.PRIVATE
+    # The same resolution ingest applies: registry labels, never raw candidates.
+    taxonomy = await resolve_taxonomy(
+        session,
+        ExtractedTaxonomy(domain=metadata.domain, category=metadata.category),
+        catalog_dataset_id=None,
+        source_task_id=metadata.qualified_name,
+        persist=False,
+    )
     task = Task(
         org=draft.org,
         name=draft.name,
@@ -524,7 +533,8 @@ async def mint_task_from_revision(
         contributor_id=draft.contributor_id,
         title=metadata.title,
         summary=metadata.summary,
-        domain=metadata.domain,
+        domain=taxonomy.domain,
+        category=taxonomy.category,
         difficulty=metadata.difficulty,
         tags=metadata.tags,
         profile_version=metadata.profile_version,

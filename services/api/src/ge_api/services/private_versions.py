@@ -9,12 +9,16 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, Task, TaskDraft
-from ge_api.services.authoring import AuthoringConflict, AuthoringNotFound
+from ge_api.services.authoring import (
+    AuthoringConflict,
+    AuthoringNotFound,
+    _require_editable_revision,
+)
 
 # Reviewed (2026-09-30): the save records the same gate row an ingest does, so it
 # calls that writer rather than a copy; services here share underscored helpers
 # across modules (ingest and cli_run_artifacts import results._read_trial_results).
-from ge_api.services.bundles import _write_gate
+from ge_api.services.bundles import _write_gate, lock_task_identity
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.forks import inherit_image_bindings
 from ge_api.services.review import IllegalTransition, mint_task_from_revision
@@ -44,7 +48,9 @@ async def save_private_version(
     base_task_id = draft.base_task_id
     if base_task_id is None:
         raise AuthoringConflict("a new task is published through review")
-    # Task before draft, as authoring's `_draft_row` locks, so the two never deadlock.
+    # Identity, then task, then draft: ingest takes the identity lock before it
+    # supersedes a row, and authoring's `_draft_row` locks task before draft.
+    await lock_task_identity(session, draft.org, draft.name)
     base = await session.scalar(
         sa.select(Task)
         .where(Task.task_id == base_task_id)
@@ -65,6 +71,8 @@ async def save_private_version(
             "draft changed since it was read; reload before saving",
             current_revision_id=draft.current_revision_id,
         )
+    # A revision under review belongs to that review; its approval mints it.
+    await _require_editable_revision(session, draft.current_revision_id)
     if (
         base is None
         or base.contributor_id != principal.user_id

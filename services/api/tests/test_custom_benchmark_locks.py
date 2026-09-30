@@ -13,8 +13,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Task, TaskDraft, User
-from ge_api.services.authoring import AuthoringConflict, create_or_resume_draft
-from ge_api.services.bundles import ingest_bundle
+from ge_api.services.authoring import (
+    AuthoringConflict,
+    create_or_resume_draft,
+    write_draft_file,
+)
+from ge_api.services.bundles import ingest_bundle, lock_task_identity
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_forks,
@@ -197,3 +201,72 @@ async def test_a_fork_waits_for_a_share_revocation_and_then_sees_it(
                 with suppress(asyncio.CancelledError):
                     await fork
             await forking.rollback()
+
+
+async def test_a_private_save_takes_the_identity_lock_before_the_task_lock(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: an ingest holds the identity lock and then updates the
+    base row, so a save holding that row while it waits on the identity deadlocks."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        task = (
+            await ingest_bundle(
+                seed,
+                bundle_storage,
+                OWNER,
+                write_bundle(tmp_path / "fork", name=f"{OWNER.user_id}/identity-save"),
+                layered=True,
+            )
+        ).task
+        task.visibility = TaskVisibility.PRIVATE
+        draft = await create_or_resume_draft(seed, bundle_storage, OWNER, task.task_id)
+        draft = await write_draft_file(
+            seed,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "instruction.md",
+            "An edit worth saving.\n",
+            expected_revision=draft.current_revision_id,
+        )
+        await seed.commit()
+
+    async with factory() as ingesting, factory() as saving, factory() as observer:
+        await lock_task_identity(ingesting, task.org, task.name)
+        saving_pid = await saving.scalar(sa.text("SELECT pg_backend_pid()"))
+        save = asyncio.create_task(
+            save_private_version(
+                saving,
+                bundle_storage,
+                OWNER,
+                draft.draft_id,
+                expected_revision_id=draft.current_revision_id,
+            )
+        )
+        try:
+            for _ in range(200):
+                waiting = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=saving_pid)
+                )
+                if waiting == "Lock":
+                    break
+                await asyncio.sleep(0.01)
+            assert waiting == "Lock", "the save never waited on the identity lock"
+            await ingesting.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            await ingesting.execute(
+                sa.select(Task).where(Task.task_id == task.task_id).with_for_update()
+            )
+            await ingesting.rollback()
+            with suppress(AuthoringConflict):
+                await save
+        finally:
+            if not save.done():
+                save.cancel()
+                with suppress(asyncio.CancelledError, DBAPIError):
+                    await save
+            await saving.rollback()
