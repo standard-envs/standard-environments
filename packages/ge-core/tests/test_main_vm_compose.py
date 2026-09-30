@@ -36,8 +36,8 @@ def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> 
 
 
 def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:
+    """Only the app's own containers run; Cloud SQL is opened in-process (#583)."""
     assert set(_services()) == {
-        "cloud-sql-proxy",
         "api",
         "worker",
         "identity-sync",
@@ -143,3 +143,23 @@ def test_startup_writes_the_aws_key_for_the_runtime_uid_only() -> None:
     assert "chmod 0400 /etc/ge/aws/credentials.new" in body
     assert "mv /etc/ge/aws/credentials.new /etc/ge/aws/credentials" in body
     assert "else" in body and "rm -f /etc/ge/aws/credentials.new" in body
+
+
+def test_every_database_client_opens_cloud_sql_in_process() -> None:
+    """No proxy socket: each client gets the release's instance and logs in itself."""
+    services = _services()
+    for name in ("api", "worker", "identity-sync"):
+        service = services[name]
+        assert service["environment"]["GE_API_CLOUD_SQL_INSTANCE"] == (
+            "${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}"
+        )
+        assert not any("cloudsql" in volume for volume in service.get("volumes", []))
+        assert "cloud-sql-proxy" not in service.get("depends_on", [])
+
+
+def test_neither_the_image_nor_startup_carries_the_proxy() -> None:
+    """The proxy binary and its socket directory went with the sidecar."""
+    dockerfile = (ROOT / "images" / "control-plane" / "Dockerfile").read_text()
+    startup = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    assert "cloud-sql-proxy" not in dockerfile.lower()
+    assert "/run/ge-cloudsql" not in startup

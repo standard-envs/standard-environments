@@ -60,7 +60,7 @@ systemctl daemon-reload
 systemctl enable ge-web-egress
 systemctl restart ge-web-egress
 
-# Cloudflare's own release package, pinned like the image's cloud-sql-proxy (KTD8).
+# Cloudflare's own release package, pinned by version and sha256 (KTD8).
 if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then
   deb="$(mktemp --suffix=.deb)"
   curl -fsSL --proto '=https' -o "${deb}" \
@@ -78,7 +78,6 @@ mountpoint -q "${DATA_ROOT}" || mount -o discard,defaults "${DATA_DEVICE}" "${DA
 grep -q "${DATA_ROOT}" /etc/fstab \
   || echo "${DATA_DEVICE} ${DATA_ROOT} ext4 discard,defaults,nofail 0 2" >>/etc/fstab
 chown "${RUNTIME_UID}:${RUNTIME_UID}" "${DATA_ROOT}"
-install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0700 /run/ge-cloudsql
 
 # The two env files are whole Secret Manager secrets the operator sets.
 umask 077
