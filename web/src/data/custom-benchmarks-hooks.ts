@@ -1,0 +1,61 @@
+import { useQuery } from "@tanstack/react-query";
+
+import {
+  fetchCustomBenchmark,
+  fetchCustomBenchmarkMembers,
+  fetchCustomBenchmarks,
+  fetchTaxonomyRegistry,
+  type CustomBenchmarkMember,
+} from "./custom-benchmarks-client";
+
+export const customBenchmarkKeys = {
+  all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
+  list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
+  detail: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId] as const,
+  members: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
+  taxonomy: () => ["custom-benchmarks", "taxonomy"] as const,
+};
+
+export function useTaxonomyRegistry() {
+  return useQuery({
+    queryKey: customBenchmarkKeys.taxonomy(),
+    queryFn: ({ signal }) => fetchTaxonomyRegistry(signal),
+    staleTime: Infinity,
+  });
+}
+
+export function useCustomBenchmarks(devUserId: string, enabled = true) {
+  return useQuery({
+    queryKey: customBenchmarkKeys.list(devUserId),
+    queryFn: ({ signal }) => fetchCustomBenchmarks(signal),
+    enabled,
+  });
+}
+
+export function useCustomBenchmark(devUserId: string, benchmarkId: string) {
+  return useQuery({
+    queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),
+    queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
+  });
+}
+
+/** Every member, paged through: saving an order posts the full list. */
+export function useCustomBenchmarkMembers(devUserId: string, benchmarkId: string) {
+  return useQuery({
+    queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
+    queryFn: async ({ signal }) => {
+      const members: CustomBenchmarkMember[] = [];
+      for (;;) {
+        const page = await fetchCustomBenchmarkMembers(
+          benchmarkId,
+          { offset: members.length },
+          signal,
+        );
+        members.push(...page.items);
+        if (page.items.length === 0 || members.length >= page.total) return members;
+      }
+    },
+  });
+}

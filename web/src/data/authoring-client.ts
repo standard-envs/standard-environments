@@ -811,27 +811,6 @@ export async function fetchDraftList(
   }));
 }
 
-export async function createOrResumeForkDraft(
-  taskId: string,
-  name: string,
-  signal?: AbortSignal,
-): Promise<ForkDraftResult> {
-  const wire = draftDetailWireSchema.parse(
-    await authoringJson(`/tasks/${taskId}/fork`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-      signal,
-    }),
-  );
-  return {
-    draftId: wire.draft_id,
-    revisionId: wire.current.revision_id,
-    org: wire.org,
-    name: wire.name,
-  };
-}
-
 export async function createNewDraft(
   org: string,
   name: string,

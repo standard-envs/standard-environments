@@ -7,7 +7,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { StateChip } from "@/components/state-chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { Identity } from "@/contracts";
-import { createNewDraft, createOrResumeForkDraft } from "@/data/authoring-client";
+import { createNewDraft } from "@/data/authoring-client";
 import { useDraftList, useTaskList } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -33,12 +33,7 @@ function IdentityTasksPage({
 }) {
   const router = useRouter();
   const [offset, setOffset] = useState(0);
-  const [forkTaskId, setForkTaskId] = useState<string>();
-  const [forkName, setForkName] = useState("");
-  const [forkDraftId, setForkDraftId] = useState<string>();
-  const [forkError, setForkError] = useState<string>();
-  const [isForking, setIsForking] = useState(false);
-  const forkController = useRef<AbortController | undefined>(undefined);
+  const [forkOffset, setForkOffset] = useState(0);
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
   const { data, error, isPending } = useTaskList(identity.userId, offset, 50, {
@@ -48,7 +43,12 @@ function IdentityTasksPage({
   /* Drafts are private authoring state, never Task rows -- the task listing
      cannot surface them, so they arrive from their own endpoint. */
   const drafts = useDraftList(identity.userId);
-  const forkTask = data?.items.find((task) => task.id === forkTaskId);
+  /* Forks keep their parent's benchmark provenance, so they list apart. */
+  const forks = useTaskList(identity.userId, forkOffset, 50, {
+    contributorId: identity.userId,
+    provenance: "benchmark_reference",
+    visibility: "private",
+  });
   const [isCreating, setIsCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createOrg, setCreateOrg] = useState(identity.userId);
@@ -56,7 +56,6 @@ function IdentityTasksPage({
   const [createError, setCreateError] = useState<string>();
   const createController = useRef<AbortController | undefined>(undefined);
 
-  useEffect(() => () => forkController.current?.abort(), []);
   useEffect(() => () => createController.current?.abort(), []);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
@@ -84,35 +83,6 @@ function IdentityTasksPage({
       );
     } finally {
       if (!controller.signal.aborted) setIsCreating(false);
-    }
-  }
-
-  async function submitFork(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!forkTask || isForking) return;
-    const controller = new AbortController();
-    forkController.current?.abort();
-    forkController.current = controller;
-    setIsForking(true);
-    setForkError(undefined);
-    setForkDraftId(undefined);
-    try {
-      const result = await createOrResumeForkDraft(
-        forkTask.id,
-        forkName,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      setForkDraftId(result.draftId);
-      router.push(`/tasks/drafts/${result.draftId}`);
-    } catch (forkRequestError) {
-      setForkError(
-        forkRequestError instanceof Error
-          ? forkRequestError.message
-          : "Fork request failed",
-      );
-    } finally {
-      if (!controller.signal.aborted) setIsForking(false);
     }
   }
 
@@ -224,6 +194,57 @@ function IdentityTasksPage({
         </section>
       ) : null}
 
+      {forks.data && forks.data.total > 0 ? (
+        <section aria-label="Forks" className="surface-card mb-4 overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+            <span className="section-label">Forks</span>
+            <span className="font-mono text-[10.5px] text-faint">
+              {forks.data.total} private
+            </span>
+          </div>
+          <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
+            {forks.data.items.map((task) => (
+              <li key={task.id}>
+                <Link
+                  href={`/tasks/${task.id}`}
+                  className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
+                >
+                  <span className="font-mono text-[12px] text-faint">{task.org}/</span>
+                  <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
+                  <span className="ml-2 font-mono text-[10.5px] text-faint">
+                    v{task.version} · {formatRelative(task.updatedAt)}
+                  </span>
+                  <div className="mt-0.5 truncate text-[12px] text-muted">{task.title}</div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {forks.data.total > forks.data.items.length ? (
+            <nav
+              aria-label="Fork pages"
+              className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
+            >
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={forks.data.offset === 0}
+                onClick={() => setForkOffset(Math.max(0, forks.data.offset - forks.data.limit))}
+              >
+                Previous forks
+              </button>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={forks.data.offset + forks.data.items.length >= forks.data.total}
+                onClick={() => setForkOffset(forks.data.offset + forks.data.limit)}
+              >
+                Next forks
+              </button>
+            </nav>
+          ) : null}
+        </section>
+      ) : null}
+
       {isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : error ? (
@@ -232,7 +253,7 @@ function IdentityTasksPage({
         </p>
       ) : data?.items.length === 0 ? (
         <p className="surface-card p-5 font-mono text-[11.5px] text-faint">
-          You haven&apos;t authored any tasks yet. Create one, or clone a task
+          You haven&apos;t authored any tasks yet. Create one, or fork a task
           from a <Link href="/benchmarks" className="underline">benchmark</Link>.
         </p>
       ) : (
@@ -309,35 +330,9 @@ function IdentityTasksPage({
                   </td>
                   {capabilities.canWrite ? (
                     <td className="px-3.5 py-2.5">
-                      {task.provenance === "benchmark_reference" ? (
-                        // Author attribution is for user-authored or
-                        // user-cloned work, same principle as the status
-                        // chip. An imported benchmark task was never forked
-                        // by anyone at this org — the "author" is the
-                        // benchmark it was published from, named by the
-                        // task's own `org` column (`GET /tasks` carries no
-                        // dataset linkage per row, so this is the org tag
-                        // the ingest actually gave the task -- it can differ
-                        // from a publication's own `org`, e.g. gair's
-                        // agencybench import tags its tasks `agencybench`).
-                        <span className="font-mono text-[11.5px] text-muted">
-                          {task.org}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="button-secondary"
-                          aria-label={`Fork ${task.org}/${task.name}`}
-                          onClick={() => {
-                            setForkTaskId(task.id);
-                            setForkName(`${task.name}-fork`);
-                            setForkDraftId(undefined);
-                            setForkError(undefined);
-                          }}
-                        >
-                          Fork
-                        </button>
-                      )}
+                      <span className="font-mono text-[11.5px] text-muted">
+                        {task.org}
+                      </span>
                     </td>
                   ) : null}
                 </tr>
@@ -366,44 +361,6 @@ function IdentityTasksPage({
                 Next page
               </button>
             </nav>
-          ) : null}
-          {forkTask ? (
-            <form
-              className="m-3.5 grid max-w-md gap-2 rounded border border-border p-3"
-              onSubmit={submitFork}
-            >
-              <p className="font-mono text-[11px] text-muted">
-                Forking {forkTask.org}/{forkTask.name}
-              </p>
-              <label className="grid gap-1 font-mono text-[11px] text-faint">
-                Fork name
-                <input
-                  className="rounded border border-border bg-elev px-2 py-1.5 text-foreground"
-                  value={forkName}
-                  minLength={1}
-                  maxLength={128}
-                  required
-                  onChange={(event) => setForkName(event.target.value)}
-                />
-              </label>
-              <button
-                type="submit"
-                className="button-primary justify-self-start"
-                disabled={isForking}
-              >
-                {isForking ? "Creating fork…" : "Create fork"}
-              </button>
-              {forkDraftId ? (
-                <p className="font-mono text-[11px] text-ok">
-                  Draft created: <code>{forkDraftId}</code>
-                </p>
-              ) : null}
-              {forkError ? (
-                <p role="alert" className="font-mono text-[11px] text-danger">
-                  {forkError}
-                </p>
-              ) : null}
-            </form>
           ) : null}
         </div>
       )}

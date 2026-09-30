@@ -1,0 +1,315 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+
+import {
+  EMPTY_BENCHMARK_FIELDS,
+  CustomBenchmarkFieldsEditor,
+  benchmarkFieldsReady,
+} from "@/components/custom-benchmark-form";
+import { Button } from "@/components/ui/button";
+import {
+  ForkChunkError,
+  forkInChunks,
+  prefillTaxonomy,
+  type CustomBenchmarkFields,
+  type ForkProgress,
+  type ForkTarget,
+} from "@/data/custom-benchmarks-client";
+import {
+  customBenchmarkKeys,
+  useCustomBenchmarks,
+  useTaxonomyRegistry,
+} from "@/data/custom-benchmarks-hooks";
+import type { CorpusTask } from "@/data/dataset-client";
+
+export type ForkCandidate = Pick<
+  CorpusTask,
+  "id" | "org" | "name" | "title" | "primaryDomainKey" | "primaryCapabilityKey"
+>;
+
+type Choice = "none" | "existing" | "new";
+
+type Status =
+  | { readonly kind: "resolving" }
+  | { readonly kind: "resolve-failed"; readonly message: string }
+  | { readonly kind: "choosing" }
+  | { readonly kind: "forking"; readonly progress: ForkProgress }
+  | { readonly kind: "failed"; readonly error: ForkChunkError }
+  | { readonly kind: "done"; readonly progress: ForkProgress };
+
+/**
+ * Forks the chosen tasks into private runnable copies, optionally into one of
+ * the caller's benchmarks; `resolveTasks` lets a whole-benchmark pick page ids in.
+ */
+export function ForkDialog({
+  devUserId,
+  count,
+  resolveTasks,
+  onClose,
+}: {
+  devUserId: string;
+  count: number;
+  resolveTasks: () => Promise<readonly ForkCandidate[]>;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const benchmarks = useCustomBenchmarks(devUserId);
+  const registry = useTaxonomyRegistry();
+  const [status, setStatus] = useState<Status>({ kind: "resolving" });
+  const [candidates, setCandidates] = useState<readonly ForkCandidate[]>([]);
+  const [choice, setChoice] = useState<Choice>("none");
+  const [benchmarkId, setBenchmarkId] = useState("");
+  const [fields, setFields] = useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
+  const resolveRef = useRef(resolveTasks);
+  const dialogRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    resolveRef
+      .current()
+      .then((tasks) => {
+        if (!live) return;
+        setCandidates(tasks);
+        setFields((current) => ({ ...current, ...prefillTaxonomy(tasks) }));
+        setStatus({ kind: "choosing" });
+      })
+      .catch((error: unknown) => {
+        if (live) {
+          setStatus({
+            kind: "resolve-failed",
+            message: error instanceof Error ? error.message : "Could not load the tasks",
+          });
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
+
+  const busy = status.kind === "forking";
+  const total = candidates.length;
+  const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null) ?? [];
+  const ready =
+    status.kind === "choosing" &&
+    total > 0 &&
+    (choice === "none" ||
+      (choice === "existing" && benchmarkId !== "") ||
+      (choice === "new" && benchmarkFieldsReady(fields, registry.data)));
+
+  function target(): ForkTarget {
+    if (choice === "existing") return { kind: "existing", benchmarkId };
+    if (choice === "new") return { kind: "new", fields };
+    return { kind: "none" };
+  }
+
+  async function run(ids: readonly string[], prior?: ForkProgress) {
+    setStatus({ kind: "forking", progress: prior ?? { forks: [], benchmark: null } });
+    try {
+      const progress = await forkInChunks(
+        ids,
+        target(),
+        (next) => setStatus({ kind: "forking", progress: next }),
+        prior,
+      );
+      setStatus({ kind: "done", progress });
+    } catch (error) {
+      if (error instanceof ForkChunkError) setStatus({ kind: "failed", error });
+      else throw error;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(devUserId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", devUserId] });
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (ready) void run(candidates.map((task) => task.id));
+  }
+
+  const progress =
+    status.kind === "forking" || status.kind === "done"
+      ? status.progress
+      : status.kind === "failed"
+        ? status.error.progress
+        : null;
+  const failedTasks =
+    status.kind === "failed"
+      ? candidates.filter((task) => status.error.message.includes(task.id))
+      : [];
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Fork tasks"
+      aria-modal="true"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <section
+        ref={dialogRef}
+        tabIndex={-1}
+        className="max-h-[85vh] w-full max-w-xl overflow-auto border border-border bg-panel p-5 shadow-xl outline-none"
+      >
+        <div className="mb-3 flex items-center gap-3">
+          <h2 className="text-[15px] font-semibold">
+            Fork {count} {count === 1 ? "task" : "tasks"}
+          </h2>
+          <div className="flex-1" />
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Close
+          </Button>
+        </div>
+        <p className="mb-4 font-mono text-[11px] text-muted">
+          A fork is a private, runnable copy under your name. Nothing private is reviewed.
+        </p>
+
+        {status.kind === "resolving" ? (
+          <p className="font-mono text-[11.5px] text-faint">loading tasks…</p>
+        ) : status.kind === "resolve-failed" ? (
+          <p role="alert" className="font-mono text-[11.5px] text-danger">
+            {status.message}
+          </p>
+        ) : status.kind === "choosing" ? (
+          <form className="grid gap-3" onSubmit={submit}>
+            <fieldset className="grid gap-2">
+              <legend className="section-label mb-1">Add to a benchmark?</legend>
+              <label className="flex items-center gap-2 text-[12.5px]">
+                <input
+                  type="radio"
+                  name="fork-target"
+                  checked={choice === "none"}
+                  onChange={() => setChoice("none")}
+                />
+                Fork only
+              </label>
+              <label className="flex items-center gap-2 text-[12.5px]">
+                <input
+                  type="radio"
+                  name="fork-target"
+                  checked={choice === "existing"}
+                  disabled={liveBenchmarks.length === 0}
+                  onChange={() => setChoice("existing")}
+                />
+                Add to one of my benchmarks
+                {liveBenchmarks.length === 0 ? (
+                  <span className="font-mono text-[10.5px] text-faint">(none yet)</span>
+                ) : null}
+              </label>
+              {choice === "existing" ? (
+                <select
+                  aria-label="Benchmark"
+                  className="input ml-6 max-w-xs"
+                  value={benchmarkId}
+                  onChange={(event) => setBenchmarkId(event.target.value)}
+                >
+                  <option value="">Choose a benchmark…</option>
+                  {liveBenchmarks.map((item) => (
+                    <option key={item.benchmarkId} value={item.benchmarkId}>
+                      {item.name} · {item.taskCount}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <label className="flex items-center gap-2 text-[12.5px]">
+                <input
+                  type="radio"
+                  name="fork-target"
+                  checked={choice === "new"}
+                  onChange={() => setChoice("new")}
+                />
+                New benchmark
+              </label>
+            </fieldset>
+            {choice === "new" ? (
+              <div className="rounded border border-border-soft p-3">
+                <CustomBenchmarkFieldsEditor value={fields} onChange={setFields} />
+              </div>
+            ) : null}
+            <div>
+              <Button type="submit" variant="primary" disabled={!ready}>
+                Fork {total} {total === 1 ? "task" : "tasks"}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        {progress && status.kind !== "choosing" ? (
+          <div className="grid gap-2">
+            <p role="status" className="font-mono text-[11.5px]">
+              {progress.forks.length} of {total} forked
+              {status.kind === "forking" ? "…" : "."}
+            </p>
+            {status.kind === "failed" && !status.error.refused ? (
+              <>
+                <p role="alert" className="font-mono text-[11.5px] text-danger">
+                  The server may have forked these tasks before the connection dropped;
+                  check My tasks before forking them again. ({status.error.message})
+                </p>
+                <Link href="/tasks" className="font-mono text-[11.5px] underline">
+                  Open My tasks
+                </Link>
+              </>
+            ) : status.kind === "failed" ? (
+              <>
+                <p role="alert" className="font-mono text-[11.5px] text-danger">
+                  {failedTasks.length > 0
+                    ? `Could not fork ${failedTasks
+                        .map((task) => `${task.org}/${task.name}`)
+                        .join(", ")}: `
+                    : ""}
+                  {status.error.message}
+                </p>
+                <div>
+                  <Button
+                    onClick={() => void run(status.error.remaining, status.error.progress)}
+                  >
+                    Retry remaining
+                  </Button>
+                </div>
+              </>
+            ) : null}
+            {status.kind === "done" || status.kind === "failed" ? (
+              <ResultLink progress={progress} />
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function ResultLink({ progress }: { progress: ForkProgress }) {
+  const className = "font-mono text-[11.5px] underline";
+  if (progress.benchmark) {
+    return (
+      <Link href={`/benchmarks/custom/${progress.benchmark.benchmarkId}`} className={className}>
+        Open {progress.benchmark.name}
+      </Link>
+    );
+  }
+  const [only] = progress.forks;
+  if (progress.forks.length === 1 && only) {
+    return (
+      <Link href={`/tasks/${only.id}`} className={className}>
+        Open {only.org}/{only.name}
+      </Link>
+    );
+  }
+  return progress.forks.length > 0 ? (
+    <Link href="/tasks" className={className}>
+      Open My tasks
+    </Link>
+  ) : null;
+}

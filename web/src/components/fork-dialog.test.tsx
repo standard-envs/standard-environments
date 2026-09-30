@@ -1,0 +1,288 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { apiUrl } from "@/data/test-support";
+
+import { ForkDialog, type ForkCandidate } from "./fork-dialog";
+
+const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function taskId(index: number): string {
+  return `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`;
+}
+
+function candidate(index: number, domain: string | null = "software"): ForkCandidate {
+  return {
+    id: taskId(index),
+    org: "acme",
+    name: `task-${index}`,
+    title: `Task ${index}`,
+    primaryDomainKey: domain,
+    primaryCapabilityKey: domain ? "coding" : null,
+  };
+}
+
+function forkWire(id: string) {
+  return {
+    task_id: id,
+    org: "dev-contributor",
+    name: `task-${Number(id.slice(-12))}-fork`,
+    version: 1,
+    digest: DIGEST,
+    archive_digest: DIGEST,
+    state: "accepted",
+    provenance: "benchmark_reference",
+    visibility: "private",
+    contributor_id: "dev-contributor",
+    forked_from_digest: DIGEST,
+    title: "Fork",
+    summary: null,
+    domain: null,
+    category: null,
+    domains: [],
+    capabilities: [],
+    environments: [],
+    difficulty: null,
+    tags: [],
+    profile_version: null,
+    task_format_version: null,
+    has_structured_prompt: false,
+    has_golden_trajectory: false,
+    app_slugs: [],
+    created_at: "2026-09-30T12:00:00Z",
+    superseded_by_task_id: null,
+  };
+}
+
+function benchmarkWire(taskCount: number, name = "Tuning set") {
+  return {
+    benchmark_id: BENCHMARK_ID,
+    owner_id: "dev-contributor",
+    name,
+    description: "",
+    visibility: "private",
+    domain_keys: ["software"],
+    capability_keys: ["coding"],
+    environment_keys: [],
+    taxonomy_version: "v1",
+    tags: [],
+    task_count: taskCount,
+    archived_at: null,
+    created_at: "2026-09-30T12:00:00Z",
+    updated_at: "2026-09-30T12:00:00Z",
+  };
+}
+
+const TAXONOMY = {
+  version: "v1",
+  axes: [
+    {
+      axis: "domain",
+      max_selections: 3,
+      requires_primary: true,
+      terms: [
+        { key: "software", label: "Software", definition: "" },
+        { key: "finance", label: "Finance", definition: "" },
+      ],
+    },
+    {
+      axis: "capability",
+      max_selections: 5,
+      requires_primary: true,
+      terms: [{ key: "coding", label: "Coding", definition: "" }],
+    },
+    { axis: "environment", max_selections: 3, requires_primary: false, terms: [] },
+  ],
+};
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** A server with the taxonomy, the caller's benchmarks, and `POST /forks`. */
+function server({
+  benchmarks = [] as unknown[],
+  failForkCall,
+}: { benchmarks?: unknown[]; failForkCall?: number } = {}) {
+  let forkCalls = 0;
+  let members = 0;
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
+    if (url === apiUrl("/custom-benchmarks")) return json(200, benchmarks);
+    if (url === apiUrl("/forks")) {
+      forkCalls += 1;
+      if (forkCalls === failForkCall) {
+        return json(404, { detail: `no visible task ${taskId(30)}` });
+      }
+      const body = JSON.parse(init?.body as string) as {
+        task_ids: string[];
+        benchmark_id?: string;
+        new_benchmark?: unknown;
+      };
+      members += body.task_ids.length;
+      return json(201, {
+        forks: body.task_ids.map(forkWire),
+        benchmark:
+          body.benchmark_id || body.new_benchmark ? benchmarkWire(members) : null,
+      });
+    }
+    return json(404, { detail: `unexpected ${url}` });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function forkBodies(fetchMock: ReturnType<typeof server>) {
+  return fetchMock.mock.calls
+    .filter(([url]) => url === apiUrl("/forks"))
+    .map(([, init]) => JSON.parse(init?.body as string) as Record<string, unknown>);
+}
+
+function renderDialog(candidates: readonly ForkCandidate[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onClose = vi.fn();
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  render(
+    <ForkDialog
+      devUserId="dev-contributor"
+      count={candidates.length}
+      resolveTasks={async () => candidates}
+      onClose={onClose}
+    />,
+    { wrapper: Wrapper },
+  );
+  return { onClose };
+}
+
+it("forks one task with no benchmark and links to the fork", async () => {
+  const fetchMock = server();
+  const user = userEvent.setup();
+  renderDialog([candidate(7)]);
+
+  await user.click(await screen.findByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
+  expect(forkBodies(fetchMock)).toEqual([{ task_ids: [taskId(7)] }]);
+  expect(screen.getByRole("link", { name: "Open dev-contributor/task-7-fork" })).toHaveAttribute(
+    "href",
+    `/tasks/${taskId(7)}`,
+  );
+});
+
+it("creates a prefilled benchmark on the first chunk and fills it in order", async () => {
+  const fetchMock = server();
+  const user = userEvent.setup();
+  const candidates = Array.from({ length: 60 }, (_, index) =>
+    candidate(index + 1, index < 25 ? "finance" : "software"),
+  );
+  renderDialog(candidates);
+
+  await user.click(await screen.findByRole("radio", { name: "New benchmark" }));
+  const domains = await screen.findByRole("list", { name: "Domain selections" });
+  expect(within(domains).getByText(/Software/)).toBeInTheDocument();
+  expect(within(domains).getByText(/primary/)).toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: "name" }), "Tuning set");
+  await user.click(screen.getByRole("button", { name: "Fork 60 tasks" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("60 of 60 forked.");
+  const bodies = forkBodies(fetchMock);
+  expect(bodies.map((body) => (body.task_ids as string[]).length)).toEqual([25, 25, 10]);
+  expect(bodies[0]).toMatchObject({
+    new_benchmark: {
+      name: "Tuning set",
+      domain_keys: ["software"],
+      capability_keys: ["coding"],
+    },
+  });
+  expect(bodies[1]).toEqual({
+    task_ids: candidates.slice(25, 50).map((task) => task.id),
+    benchmark_id: BENCHMARK_ID,
+  });
+  expect(bodies[2]).toMatchObject({ benchmark_id: BENCHMARK_ID });
+  expect(screen.getByRole("link", { name: "Open Tuning set" })).toHaveAttribute(
+    "href",
+    `/benchmarks/custom/${BENCHMARK_ID}`,
+  );
+});
+
+it("stops on a failed chunk, names the task, and retries the rest", async () => {
+  const fetchMock = server({ benchmarks: [benchmarkWire(0)], failForkCall: 2 });
+  const user = userEvent.setup();
+  const candidates = Array.from({ length: 60 }, (_, index) => candidate(index + 1));
+  renderDialog(candidates);
+
+  await user.click(await screen.findByRole("radio", { name: "Add to one of my benchmarks" }));
+  await user.selectOptions(
+    await screen.findByRole("combobox", { name: "Benchmark" }),
+    BENCHMARK_ID,
+  );
+  await user.click(screen.getByRole("button", { name: "Fork 60 tasks" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    `Could not fork acme/task-30: no visible task ${taskId(30)}`,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("25 of 60 forked.");
+  expect(forkBodies(fetchMock)).toHaveLength(2);
+  expect(screen.getByRole("link", { name: "Open Tuning set" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Retry remaining" }));
+
+  expect(await screen.findByText("60 of 60 forked.")).toBeInTheDocument();
+  const retried = forkBodies(fetchMock).slice(2);
+  expect(retried.map((body) => (body.task_ids as string[])[0])).toEqual([
+    taskId(26),
+    taskId(51),
+  ]);
+  for (const body of retried) expect(body).toMatchObject({ benchmark_id: BENCHMARK_ID });
+});
+
+it("will not create a benchmark without a primary domain", async () => {
+  server();
+  const user = userEvent.setup();
+  renderDialog([candidate(1, null)]);
+
+  await user.click(await screen.findByRole("radio", { name: "New benchmark" }));
+  await user.type(await screen.findByRole("textbox", { name: "name" }), "Empty");
+  await screen.findByRole("list", { name: "Domain selections" });
+
+  expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeDisabled();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add domain" }), "finance");
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Add capability" }),
+    "coding",
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeEnabled(),
+  );
+});
+
+it("offers no retry when a chunk's outcome is unknown", async () => {
+  const fetchMock = server();
+  const answer = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    url === apiUrl("/forks") ? Promise.reject(new TypeError("Failed to fetch")) : answer(url, init),
+  );
+  const user = userEvent.setup();
+  renderDialog([candidate(1)]);
+
+  await user.click(await screen.findByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The server may have forked these tasks",
+  );
+  expect(screen.queryByRole("button", { name: "Retry remaining" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open My tasks" })).toHaveAttribute("href", "/tasks");
+});

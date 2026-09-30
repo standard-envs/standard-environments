@@ -82,13 +82,21 @@ describe("queryKeys", () => {
       50,
       "",
       "",
+      "",
     ]);
     expect(
       queryKeys.taskList("u1", 0, 50, {
         contributorId: "u1",
         provenance: "contributed",
       }),
-    ).toEqual(["tasks", "u1", 0, 50, "u1", "contributed"]);
+    ).toEqual(["tasks", "u1", 0, 50, "u1", "contributed", ""]);
+    expect(
+      queryKeys.taskList("u1", 0, 50, {
+        contributorId: "u1",
+        provenance: "benchmark_reference",
+        visibility: "private",
+      }),
+    ).toEqual(["tasks", "u1", 0, 50, "u1", "benchmark_reference", "private"]);
     expect(queryKeys.task("t1")).toEqual(["task", "t1"]);
     expect(queryKeys.criteria("t1")).toEqual(["task", "t1", "criteria"]);
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);
@@ -1477,8 +1485,8 @@ describe("useTaskList", () => {
       ],
       currentOffset: 0,
       cachedTaskPages: [
-        ["tasks", "dev-contributor", 0, 1, "", ""],
-        ["tasks", "dev-contributor", 1, 1, "", ""],
+        ["tasks", "dev-contributor", 0, 1, "", "", ""],
+        ["tasks", "dev-contributor", 1, 1, "", "", ""],
       ],
     });
   });

@@ -54,6 +54,33 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
   };
 });
 
+/* The dialog has its own suite; here it only shows what the page handed it. */
+vi.mock("@/components/fork-dialog", async () => {
+  const { useState } = await import("react");
+  return {
+    ForkDialog: (props: {
+      count: number;
+      resolveTasks: () => Promise<readonly { id: string }[]>;
+    }) => {
+      const [ids, setIds] = useState<readonly string[] | null>(null);
+      return (
+        <section role="dialog" aria-label="Fork tasks">
+          <span>fork count {props.count}</span>
+          <button
+            type="button"
+            onClick={() =>
+              void props.resolveTasks().then((tasks) => setIds(tasks.map((t) => t.id)))
+            }
+          >
+            Resolve
+          </button>
+          {ids ? <pre data-testid="fork-ids">{JSON.stringify(ids)}</pre> : null}
+        </section>
+      );
+    },
+  };
+});
+
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 
@@ -689,6 +716,69 @@ describe("BenchmarkDetail", () => {
     });
     expect(header).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeDisabled();
+  });
+
+  it("forks one row from its own Fork button", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 3, 3),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Fork apex-agents/apex-2" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Fork tasks" });
+    expect(dialog).toHaveTextContent("fork count 1");
+    await user.click(within(dialog).getByRole("button", { name: "Resolve" }));
+    expect(await screen.findByTestId("fork-ids")).toHaveTextContent(
+      JSON.stringify([task(2).id]),
+    );
+  });
+
+  it("forks a whole benchmark by paging every task id in", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockImplementation(async (query: CorpusQuery = {}) =>
+        query.limit === 500
+          ? manyTasksPage(query.offset ?? 0, Math.min(500, 600 - (query.offset ?? 0)), 600, 500)
+          : manyTasksPage(0, 50, 600),
+      );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await waitFor(() => selectionButton("Select entire benchmark (600 tasks)")),
+    );
+    await user.click(selectionButton("Fork selected (600)"));
+    await user.click(screen.getByRole("button", { name: "Resolve" }));
+
+    const ids = JSON.parse((await screen.findByTestId("fork-ids")).textContent ?? "[]");
+    expect(ids).toHaveLength(600);
+    expect(ids[599]).toBe(task(600).id);
+    expect(load).toHaveBeenCalledWith({ datasetId: APEX_AGENTS_ID, limit: 500, offset: 0 });
+    expect(load).toHaveBeenCalledWith({ datasetId: APEX_AGENTS_ID, limit: 500, offset: 500 });
+  });
+
+  it("offers no Fork to a read-only identity", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 3, 3),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+
+    expect(screen.queryByRole("button", { name: /^Fork/ })).not.toBeInTheDocument();
   });
 
   it("lets Clear selection turn off whole-benchmark mode and re-enable the page controls", async () => {

@@ -331,6 +331,23 @@ describe("fetchTaskList", () => {
     }
   });
 
+  it("asks for exactly the caller's private forks", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(taskPageWire()), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.fetchTaskList(0, 50, undefined, {
+      contributorId: "dev-contributor",
+      provenance: "benchmark_reference",
+      visibility: "private",
+    });
+
+    expect(String(fetch.mock.calls[0]?.[0])).toContain(
+      "/tasks?offset=0&limit=50&contributor_id=dev-contributor&provenance=benchmark_reference&visibility=private",
+    );
+  });
+
   it("loads the visible task page over HTTP without fixture fallback", async () => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const payload = taskPageWire({ task_id: taskId });

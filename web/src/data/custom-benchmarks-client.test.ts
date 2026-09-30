@@ -1,0 +1,301 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  CustomBenchmarkRequestError,
+  ForkChunkError,
+  fetchCustomBenchmarkMembers,
+  fetchTaxonomyRegistry,
+  forkInChunks,
+  prefillTaxonomy,
+  setCustomBenchmarkOrder,
+  type CustomBenchmarkFields,
+} from "./custom-benchmarks-client";
+import { apiUrl } from "./test-support";
+
+const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function taskId(index: number): string {
+  return `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`;
+}
+
+/** `TaskRead` as `POST /forks` and the member route return it. */
+function taskWire(index: number, overrides: Record<string, unknown> = {}) {
+  return {
+    task_id: taskId(index),
+    org: "dev-contributor",
+    name: `task-${index}-fork`,
+    version: 1,
+    digest: DIGEST,
+    archive_digest: DIGEST,
+    state: "accepted",
+    provenance: "benchmark_reference",
+    visibility: "private",
+    contributor_id: "dev-contributor",
+    forked_from_digest: DIGEST,
+    title: `Task ${index}`,
+    summary: null,
+    domain: null,
+    category: null,
+    domains: [
+      { key: "software_computing", label: "Software", primary: true, confidence: 1 },
+    ],
+    capabilities: [],
+    environments: [],
+    difficulty: null,
+    tags: [],
+    profile_version: null,
+    task_format_version: null,
+    has_structured_prompt: false,
+    has_golden_trajectory: false,
+    app_slugs: [],
+    created_at: "2026-09-30T12:00:00Z",
+    superseded_by_task_id: null,
+    author_run_status: null,
+    ...overrides,
+  };
+}
+
+function benchmarkWire(taskCount: number) {
+  return {
+    benchmark_id: BENCHMARK_ID,
+    owner_id: "dev-contributor",
+    name: "Tuning set",
+    description: "",
+    visibility: "private",
+    domain_keys: ["software_computing"],
+    capability_keys: ["coding_software_maintenance"],
+    environment_keys: [],
+    taxonomy_version: "v1",
+    tags: [],
+    task_count: taskCount,
+    archived_at: null,
+    created_at: "2026-09-30T12:00:00Z",
+    updated_at: "2026-09-30T12:00:00Z",
+  };
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** Answers each `POST /forks` with forks of the ids it was sent. */
+function forkServer(options: { failOnCall?: number; withBenchmark?: boolean } = {}) {
+  let calls = 0;
+  let members = 0;
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    calls += 1;
+    if (calls === options.failOnCall) {
+      return json(409, { detail: "the fork of acme/widget was refused" });
+    }
+    const body = JSON.parse(init.body as string) as { task_ids: string[] };
+    members += body.task_ids.length;
+    return json(201, {
+      forks: body.task_ids.map((id) => taskWire(Number(id.slice(-12)))),
+      benchmark: options.withBenchmark ? benchmarkWire(members) : null,
+    });
+  });
+}
+
+const NEW_FIELDS: CustomBenchmarkFields = {
+  name: "Tuning set",
+  description: "",
+  domainKeys: ["software_computing"],
+  capabilityKeys: ["coding_software_maintenance"],
+  environmentKeys: [],
+  tags: [],
+};
+
+function sentBodies(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls.map(
+    ([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>,
+  );
+}
+
+it("forks 60 tasks in 25, 25, 10, creating the benchmark only once", async () => {
+  const fetchMock = forkServer({ withBenchmark: true });
+  vi.stubGlobal("fetch", fetchMock);
+  const ids = Array.from({ length: 60 }, (_, index) => taskId(index + 1));
+  const seen: number[] = [];
+
+  const result = await forkInChunks(ids, { kind: "new", fields: NEW_FIELDS }, (progress) =>
+    seen.push(progress.forks.length),
+  );
+
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    apiUrl("/forks"),
+    apiUrl("/forks"),
+    apiUrl("/forks"),
+  ]);
+  const bodies = sentBodies(fetchMock);
+  expect(bodies.map((body) => (body.task_ids as string[]).length)).toEqual([25, 25, 10]);
+  expect(bodies.flatMap((body) => body.task_ids as string[])).toEqual(ids);
+  expect(bodies[0]).toMatchObject({ new_benchmark: { name: "Tuning set" } });
+  expect(bodies[0]).not.toHaveProperty("benchmark_id");
+  for (const later of bodies.slice(1)) {
+    expect(later).toMatchObject({ benchmark_id: BENCHMARK_ID });
+    expect(later).not.toHaveProperty("new_benchmark");
+  }
+  expect(seen).toEqual([25, 50, 60]);
+  expect(result.forks).toHaveLength(60);
+  expect(result.benchmark?.taskCount).toBe(60);
+});
+
+it("stops at a failed chunk and resumes it against the same benchmark", async () => {
+  const fetchMock = forkServer({ withBenchmark: true, failOnCall: 2 });
+  vi.stubGlobal("fetch", fetchMock);
+  const ids = Array.from({ length: 60 }, (_, index) => taskId(index + 1));
+
+  const failure = await forkInChunks(ids, { kind: "new", fields: NEW_FIELDS }).catch(
+    (error: unknown) => error,
+  );
+
+  expect(failure).toBeInstanceOf(ForkChunkError);
+  const chunkError = failure as ForkChunkError;
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(chunkError.message).toBe("the fork of acme/widget was refused");
+  expect(chunkError.progress.forks).toHaveLength(25);
+  expect(chunkError.remaining).toEqual(ids.slice(25));
+  expect(chunkError.failedChunk).toEqual(ids.slice(25, 50));
+
+  const resumed = await forkInChunks(
+    chunkError.remaining,
+    { kind: "new", fields: NEW_FIELDS },
+    undefined,
+    chunkError.progress,
+  );
+  const retried = sentBodies(fetchMock).slice(2);
+  expect(retried.map((body) => (body.task_ids as string[]).length)).toEqual([25, 10]);
+  for (const body of retried) {
+    expect(body).toMatchObject({ benchmark_id: BENCHMARK_ID });
+    expect(body).not.toHaveProperty("new_benchmark");
+  }
+  expect(resumed.forks).toHaveLength(60);
+});
+
+it("sends a fork-only request with no benchmark field", async () => {
+  const fetchMock = forkServer();
+  vi.stubGlobal("fetch", fetchMock);
+
+  const result = await forkInChunks([taskId(7)], { kind: "none" });
+
+  expect(sentBodies(fetchMock)).toEqual([{ task_ids: [taskId(7)] }]);
+  expect(result.benchmark).toBeNull();
+  expect(result.forks[0]).toMatchObject({
+    id: taskId(7),
+    primaryDomainKey: "software_computing",
+    primaryCapabilityKey: null,
+  });
+});
+
+it("prefills the most frequent primary, ties going to the earliest row", () => {
+  expect(
+    prefillTaxonomy([
+      { primaryDomainKey: "finance", primaryCapabilityKey: "research" },
+      { primaryDomainKey: "software", primaryCapabilityKey: null },
+      { primaryDomainKey: "software", primaryCapabilityKey: "coding" },
+      { primaryDomainKey: "finance", primaryCapabilityKey: null },
+    ]),
+  ).toEqual({ domainKeys: ["finance"], capabilityKeys: ["research"] });
+  expect(
+    prefillTaxonomy([
+      { primaryDomainKey: null, primaryCapabilityKey: null },
+      { primaryDomainKey: "software", primaryCapabilityKey: "coding" },
+      { primaryDomainKey: "software", primaryCapabilityKey: "coding" },
+    ]),
+  ).toEqual({ domainKeys: ["software"], capabilityKeys: ["coding"] });
+  expect(prefillTaxonomy([{ primaryDomainKey: null }])).toEqual({
+    domainKeys: [],
+    capabilityKeys: [],
+  });
+});
+
+it("reads the registry and surfaces a validation error's message", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(200, {
+          version: "v1",
+          axes: [
+            {
+              axis: "domain",
+              max_selections: 3,
+              requires_primary: true,
+              terms: [{ key: "finance", label: "Finance", definition: "Money." }],
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        json(422, { detail: [{ msg: "domain_keys allows at most 3" }] }),
+      ),
+  );
+
+  await expect(fetchTaxonomyRegistry()).resolves.toEqual({
+    version: "v1",
+    axes: [
+      {
+        axis: "domain",
+        maxSelections: 3,
+        requiresPrimary: true,
+        terms: [{ key: "finance", label: "Finance" }],
+      },
+    ],
+  });
+  const failure = await setCustomBenchmarkOrder(BENCHMARK_ID, [], []).catch(
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(CustomBenchmarkRequestError);
+  expect((failure as Error).message).toBe("domain_keys allows at most 3");
+});
+
+it("reads members in order with their run counts", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    json(200, {
+      items: [
+        { ordinal: 0, run_count: 2, task: taskWire(1) },
+        { ordinal: 1, run_count: 0, task: taskWire(2) },
+      ],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const page = await fetchCustomBenchmarkMembers(BENCHMARK_ID);
+
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+    apiUrl(`/custom-benchmarks/${BENCHMARK_ID}/tasks?limit=500&offset=0`),
+  );
+  expect(page.items.map((item) => [item.ordinal, item.runCount, item.task.id])).toEqual([
+    [0, 2, taskId(1)],
+    [1, 0, taskId(2)],
+  ]);
+});
+
+it("marks a chunk whose outcome is unknown so it is never blindly retried", async () => {
+  const fetchMock = forkServer({ withBenchmark: true });
+  fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const lost = await forkInChunks([taskId(1)], { kind: "new", fields: NEW_FIELDS }).catch(
+    (error: unknown) => error as ForkChunkError,
+  );
+  expect((lost as ForkChunkError).refused).toBe(false);
+
+  vi.stubGlobal("fetch", forkServer({ failOnCall: 1 }));
+  const refused = await forkInChunks([taskId(1)], { kind: "none" }).catch(
+    (error: unknown) => error as ForkChunkError,
+  );
+  expect((refused as ForkChunkError).refused).toBe(true);
+});

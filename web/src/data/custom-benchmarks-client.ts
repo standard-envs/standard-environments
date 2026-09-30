@@ -1,0 +1,416 @@
+import { z } from "zod";
+
+import { API_BASE_URL } from "@/lib/api-base";
+
+import { taskReadWireSchema } from "./client";
+import { corpusTaskFromWire, type CorpusTask } from "./dataset-client";
+
+/** Tasks per `POST /forks`; the server caps a request at 50. */
+export const FORK_CHUNK_SIZE = 25;
+
+export class CustomBenchmarkRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "CustomBenchmarkRequestError";
+  }
+}
+
+function errorDetail(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const { detail } = payload;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) =>
+          item && typeof item === "object" && "msg" in item ? String(item.msg) : "",
+        )
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join("; ");
+    }
+  }
+  return `Custom benchmark request failed with HTTP ${status}`;
+}
+
+async function benchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    ...init,
+    headers: init?.body
+      ? { "content-type": "application/json", ...init.headers }
+      : init?.headers,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new CustomBenchmarkRequestError(
+      errorDetail(payload, response.status),
+      response.status,
+    );
+  }
+  return payload;
+}
+
+/* ── taxonomy registry ─────────────────────────────────────────────────── */
+
+const taxonomyWireSchema = z.object({
+  version: z.string(),
+  axes: z.array(
+    z.object({
+      axis: z.string(),
+      max_selections: z.number().int().positive(),
+      requires_primary: z.boolean(),
+      terms: z.array(
+        z.object({ key: z.string(), label: z.string(), definition: z.string() }),
+      ),
+    }),
+  ),
+});
+
+export interface TaxonomyAxis {
+  readonly axis: string;
+  readonly maxSelections: number;
+  readonly requiresPrimary: boolean;
+  readonly terms: readonly { readonly key: string; readonly label: string }[];
+}
+
+export interface TaxonomyRegistry {
+  readonly version: string;
+  readonly axes: readonly TaxonomyAxis[];
+}
+
+export async function fetchTaxonomyRegistry(
+  signal?: AbortSignal,
+): Promise<TaxonomyRegistry> {
+  const wire = taxonomyWireSchema.parse(
+    await benchmarkJson("/custom-benchmarks/taxonomy", { signal }),
+  );
+  return {
+    version: wire.version,
+    axes: wire.axes.map((axis) => ({
+      axis: axis.axis,
+      maxSelections: axis.max_selections,
+      requiresPrimary: axis.requires_primary,
+      terms: axis.terms.map(({ key, label }) => ({ key, label })),
+    })),
+  };
+}
+
+/* ── benchmarks ────────────────────────────────────────────────────────── */
+
+const benchmarkWireSchema = z.object({
+  benchmark_id: z.string().uuid(),
+  owner_id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  visibility: z.enum(["private", "public"]),
+  domain_keys: z.array(z.string()),
+  capability_keys: z.array(z.string()),
+  environment_keys: z.array(z.string()),
+  taxonomy_version: z.string(),
+  tags: z.array(z.string()),
+  task_count: z.number().int().nonnegative(),
+  archived_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+export interface CustomBenchmarkFields {
+  readonly name: string;
+  readonly description: string;
+  readonly domainKeys: readonly string[];
+  readonly capabilityKeys: readonly string[];
+  readonly environmentKeys: readonly string[];
+  readonly tags: readonly string[];
+}
+
+export interface CustomBenchmark extends CustomBenchmarkFields {
+  readonly benchmarkId: string;
+  readonly ownerId: string;
+  readonly visibility: "private" | "public";
+  readonly taxonomyVersion: string;
+  readonly taskCount: number;
+  readonly archivedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): CustomBenchmark {
+  return {
+    benchmarkId: wire.benchmark_id,
+    ownerId: wire.owner_id,
+    name: wire.name,
+    description: wire.description,
+    visibility: wire.visibility,
+    domainKeys: wire.domain_keys,
+    capabilityKeys: wire.capability_keys,
+    environmentKeys: wire.environment_keys,
+    taxonomyVersion: wire.taxonomy_version,
+    tags: wire.tags,
+    taskCount: wire.task_count,
+    archivedAt: wire.archived_at,
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+  };
+}
+
+function fieldsBody(fields: CustomBenchmarkFields) {
+  return {
+    name: fields.name,
+    description: fields.description,
+    domain_keys: fields.domainKeys,
+    capability_keys: fields.capabilityKeys,
+    environment_keys: fields.environmentKeys,
+    tags: fields.tags,
+  };
+}
+
+export async function fetchCustomBenchmarks(
+  signal?: AbortSignal,
+): Promise<readonly CustomBenchmark[]> {
+  return z
+    .array(benchmarkWireSchema)
+    .parse(await benchmarkJson("/custom-benchmarks", { signal }))
+    .map(benchmarkFromWire);
+}
+
+export async function fetchCustomBenchmark(
+  benchmarkId: string,
+  signal?: AbortSignal,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await benchmarkJson(`/custom-benchmarks/${benchmarkId}`, { signal }),
+    ),
+  );
+}
+
+export async function createCustomBenchmark(
+  fields: CustomBenchmarkFields,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await benchmarkJson("/custom-benchmarks", {
+        method: "POST",
+        body: JSON.stringify(fieldsBody(fields)),
+      }),
+    ),
+  );
+}
+
+export async function updateCustomBenchmark(
+  benchmarkId: string,
+  fields: CustomBenchmarkFields,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await benchmarkJson(`/custom-benchmarks/${benchmarkId}`, {
+        method: "PATCH",
+        body: JSON.stringify(fieldsBody(fields)),
+      }),
+    ),
+  );
+}
+
+export async function archiveCustomBenchmark(
+  benchmarkId: string,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await benchmarkJson(`/custom-benchmarks/${benchmarkId}/archive`, {
+        method: "POST",
+      }),
+    ),
+  );
+}
+
+/* ── members ───────────────────────────────────────────────────────────── */
+
+const memberPageWireSchema = z.object({
+  items: z.array(
+    z.object({
+      ordinal: z.number().int().nonnegative(),
+      run_count: z.number().int().nonnegative(),
+      task: taskReadWireSchema,
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
+
+export interface CustomBenchmarkMember {
+  readonly ordinal: number;
+  readonly runCount: number;
+  readonly task: CorpusTask;
+}
+
+export interface CustomBenchmarkMemberPage {
+  readonly items: readonly CustomBenchmarkMember[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export async function fetchCustomBenchmarkMembers(
+  benchmarkId: string,
+  page: { readonly limit?: number; readonly offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<CustomBenchmarkMemberPage> {
+  const params = new URLSearchParams({
+    limit: String(page.limit ?? 500),
+    offset: String(page.offset ?? 0),
+  });
+  const wire = memberPageWireSchema.parse(
+    await benchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks?${params}`, {
+      signal,
+    }),
+  );
+  return {
+    items: wire.items.map((item) => ({
+      ordinal: item.ordinal,
+      runCount: item.run_count,
+      task: corpusTaskFromWire(item.task),
+    })),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
+/**
+ * Posts the whole list in its new order; a member left out is removed. The
+ * server refuses (409) when its members are no longer `expectedTaskIds`.
+ */
+export async function setCustomBenchmarkOrder(
+  benchmarkId: string,
+  taskIds: readonly string[],
+  expectedTaskIds: readonly string[],
+): Promise<void> {
+  await benchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks`, {
+    method: "PUT",
+    body: JSON.stringify({ task_ids: taskIds, expected_task_ids: expectedTaskIds }),
+  });
+}
+
+/* ── forks ─────────────────────────────────────────────────────────────── */
+
+const forkResultWireSchema = z.object({
+  forks: z.array(taskReadWireSchema),
+  benchmark: benchmarkWireSchema.nullable(),
+});
+
+export type ForkTarget =
+  | { readonly kind: "none" }
+  | { readonly kind: "existing"; readonly benchmarkId: string }
+  | { readonly kind: "new"; readonly fields: CustomBenchmarkFields };
+
+export interface ForkResult {
+  readonly forks: readonly CorpusTask[];
+  readonly benchmark: CustomBenchmark | null;
+}
+
+export async function forkTasks(
+  taskIds: readonly string[],
+  target: ForkTarget,
+): Promise<ForkResult> {
+  const wire = forkResultWireSchema.parse(
+    await benchmarkJson("/forks", {
+      method: "POST",
+      body: JSON.stringify({
+        task_ids: taskIds,
+        ...(target.kind === "existing" ? { benchmark_id: target.benchmarkId } : {}),
+        ...(target.kind === "new" ? { new_benchmark: fieldsBody(target.fields) } : {}),
+      }),
+    }),
+  );
+  return {
+    forks: wire.forks.map(corpusTaskFromWire),
+    benchmark: wire.benchmark ? benchmarkFromWire(wire.benchmark) : null,
+  };
+}
+
+export interface ForkProgress {
+  readonly forks: readonly CorpusTask[];
+  readonly benchmark: CustomBenchmark | null;
+}
+
+/**
+ * A chunk failed; `progress` holds what earlier chunks committed, `remaining` starts at it.
+ * `refused` is false when no answer arrived, so the chunk may have committed.
+ */
+export class ForkChunkError extends Error {
+  readonly refused: boolean;
+
+  constructor(
+    readonly cause: Error,
+    readonly progress: ForkProgress,
+    readonly remaining: readonly string[],
+    readonly failedChunk: readonly string[],
+  ) {
+    super(cause.message);
+    this.name = "ForkChunkError";
+    this.refused = cause instanceof CustomBenchmarkRequestError;
+  }
+}
+
+/**
+ * Forks in sequential chunks. Only the first chunk may create a benchmark;
+ * every later chunk targets the id it returned, so a retry never makes two.
+ */
+export async function forkInChunks(
+  taskIds: readonly string[],
+  target: ForkTarget,
+  onProgress: (progress: ForkProgress) => void = () => undefined,
+  prior: ForkProgress = { forks: [], benchmark: null },
+): Promise<ForkProgress> {
+  let progress = prior;
+  for (let start = 0; start < taskIds.length; start += FORK_CHUNK_SIZE) {
+    const chunk = taskIds.slice(start, start + FORK_CHUNK_SIZE);
+    const chunkTarget: ForkTarget = progress.benchmark
+      ? { kind: "existing", benchmarkId: progress.benchmark.benchmarkId }
+      : target;
+    try {
+      const result = await forkTasks(chunk, chunkTarget);
+      progress = {
+        forks: [...progress.forks, ...result.forks],
+        benchmark: result.benchmark ?? progress.benchmark,
+      };
+    } catch (error) {
+      throw new ForkChunkError(
+        error instanceof Error ? error : new Error(String(error)),
+        progress,
+        taskIds.slice(start),
+        chunk,
+      );
+    }
+    onProgress(progress);
+  }
+  return progress;
+}
+
+/* ── prefill ───────────────────────────────────────────────────────────── */
+
+function mostFrequent(keys: readonly (string | null | undefined)[]): string | null {
+  const counts = new Map<string, number>();
+  for (const key of keys) if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  let best: string | null = null;
+  // Map keeps first-seen order, so a strict `>` breaks ties by table order.
+  for (const [key, count] of counts) {
+    if (best === null || count > (counts.get(best) ?? 0)) best = key;
+  }
+  return best;
+}
+
+/** The most frequent primary domain and capability, ties to the earliest row. */
+export function prefillTaxonomy(
+  tasks: readonly Pick<CorpusTask, "primaryDomainKey" | "primaryCapabilityKey">[],
+): { readonly domainKeys: string[]; readonly capabilityKeys: string[] } {
+  const domain = mostFrequent(tasks.map((task) => task.primaryDomainKey));
+  const capability = mostFrequent(tasks.map((task) => task.primaryCapabilityKey));
+  return {
+    domainKeys: domain ? [domain] : [],
+    capabilityKeys: capability ? [capability] : [],
+  };
+}

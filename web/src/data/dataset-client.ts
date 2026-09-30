@@ -781,6 +781,9 @@ export interface CorpusTask {
   readonly appSlugs: readonly string[];
   readonly createdAt: string;
   readonly provenance: TaskProvenance;
+  /** Registry keys of the primary domain and capability, when classified. */
+  readonly primaryDomainKey?: string | null;
+  readonly primaryCapabilityKey?: string | null;
 }
 
 export interface CorpusTaskPage {
@@ -800,7 +803,7 @@ export interface CorpusQuery {
   readonly offset?: number;
 }
 
-function corpusTaskFromWire(
+export function corpusTaskFromWire(
   wire: z.infer<typeof taskReadWireSchema>,
 ): CorpusTask {
   return {
@@ -818,6 +821,9 @@ function corpusTaskFromWire(
     appSlugs: wire.app_slugs,
     createdAt: wire.created_at,
     provenance: wire.provenance,
+    primaryDomainKey: wire.domains.find((term) => term.primary)?.key ?? null,
+    primaryCapabilityKey:
+      wire.capabilities.find((term) => term.primary)?.key ?? null,
   };
 }
 
