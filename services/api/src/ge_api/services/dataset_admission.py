@@ -2507,6 +2507,8 @@ def _validate_output_inventory(
                 verifier_inventory_valid = False
             else:
                 verifier_modes.add(verifier_environment_mode(task_document))
+                # Same read and trust as verifier_modes above: a catalog writer racing
+                # validation can forge either, and the builder sets this value anyway.
                 context.agent_timeouts[task_identity] = _document_agent_timeout(
                     task_document
                 )
