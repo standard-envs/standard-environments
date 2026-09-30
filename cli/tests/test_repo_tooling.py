@@ -1550,6 +1550,7 @@ def _fenced_review_receipt(
     status: str | None = "complete",
     findings: tuple[dict, ...] = (),
     fence: str = "```json",
+    around: tuple[str, str] = ("", ""),
 ) -> str:
     """The receipt ce-code-review 3.22.4 wrote for 410c892c6: one result event whose
     `result` is a fenced report with a prose `scope` and no `head_sha`."""
@@ -1567,7 +1568,9 @@ def _fenced_review_receipt(
             "subtype": "success",
             "is_error": False,
             "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 28}},
-            "result": f"{fence}\n{text}\n```" if fence else text,
+            "result": around[0]
+            + (f"{fence}\n{text}\n```" if fence else text)
+            + around[1],
         }
     )
 
@@ -1605,6 +1608,48 @@ def test_review_receipt_binds_a_prose_scope_report_to_the_commit_it_is_named_for
 
     assert module.reviewed_head(receipt, main) == (reviewed, "")
     assert module.refusal(review, reviewed, main) is None
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        ("", "\n\n\U0001f5e3\ufe0f Review done, nothing to fix."),
+        ("Here is the review:\n\n", ""),
+        ("Done.\n", "\n```\nnot json\n```\nSee above."),
+    ],
+    ids=["trailing-voice-line", "leading-prose", "later-non-json-fence"],
+)
+def test_review_receipt_finds_the_fenced_report_among_prose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, around: tuple[str, str]
+) -> None:
+    """The LifeOS output format leaks into `claude -p`: prose can surround the fence."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    receipt = tmp_path / f"{reviewed[:9]}.json"
+    receipt.write_text(_fenced_review_receipt(around=around))
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
+
+
+def test_review_receipt_takes_the_last_fenced_block_that_sets_a_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status-less snippet after the report is skipped; a later status decides."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    receipt = tmp_path / f"{reviewed[:9]}.json"
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+    done = _fenced_review_receipt(around=("", '\n```json\n{"note": "x"}\n```'))
+    redone = _fenced_review_receipt("failed", around=("```json\n{}\n```\n", ""))
+    receipt.write_text(done)
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    first = json.loads(_fenced_review_receipt())["result"]
+    later = json.loads(_fenced_review_receipt("failed"))["result"]
+    event = json.loads(done) | {"result": f"{first}\n{later}"}
+    receipt.write_text(json.dumps(event))
+    assert "did not complete" in module.reviewed_head(receipt, main)[1]
+    receipt.write_text(redone)
+    assert "did not complete" in module.reviewed_head(receipt, main)[1]
 
 
 def test_review_receipt_named_commit_must_be_in_the_push_and_ahead_of_main(
