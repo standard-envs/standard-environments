@@ -29,7 +29,7 @@ function livePick(
   return pick && entry?.harnessVersions?.versions.length ? pick : undefined;
 }
 
-/** The release a card runs: its pick, else the newest the launch freezes. */
+/** The release a card shows and runs: its pick, else the newest the picker loaded. */
 export function resolvedHarnessVersion(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
@@ -37,7 +37,7 @@ export function resolvedHarnessVersion(
   const pick = livePick(roster, target);
   if (pick) return pick;
   const entry = roster.find((candidate) => candidate.name === target.harness);
-  return entry?.harnessVersions?.newestVersion ?? undefined;
+  return entry?.harnessVersions?.newestVersion ?? entry?.harnessVersions?.versions[0];
 }
 
 /** Refuse two cards that would run the same harness, route, model and release. */
@@ -88,15 +88,16 @@ export function siblingDuplicateRefusal(
   return null;
 }
 
-/** A group's explicit live picks; a card left on "newest" is frozen by the server. */
+/** Each card's shown release as a pin, untouched ones included, so a catalog sync
+ *  between render and launch cannot run a release the picker never showed. */
 export function harnessVersionsFor(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
 ): Record<string, string> {
   return Object.fromEntries(
     targets.flatMap((target) => {
-      const pick = livePick(roster, target);
-      return pick ? [[target.harness, pick]] : [];
+      const version = resolvedHarnessVersion(roster, target);
+      return version ? [[target.harness, version]] : [];
     }),
   );
 }
@@ -118,7 +119,7 @@ export function carryHarnessVersions(
   });
 }
 
-/** The same card on a different release; no version means "newest at launch". */
+/** The same card on a different release; no version shows the newest the picker loaded. */
 export function withHarnessVersion(
   target: RunTargetSelection,
   version: string | undefined,

@@ -108,14 +108,22 @@ describe("siblingDuplicateRefusal", () => {
 });
 
 describe("harnessVersionsFor", () => {
-  it("maps only the group's explicit picks", () => {
+  it("maps a pick, and nothing for a harness the roster cannot version", () => {
     expect(
       harnessVersionsFor(roster, [
         target("codex", { harnessVersion: "0.155.0" }),
         target("claude-code"),
       ]),
     ).toEqual({ codex: "0.155.0" });
-    expect(harnessVersionsFor(roster, [target("codex")])).toEqual({});
+  });
+
+  it("pins the release an untouched card shows, so a catalog sync cannot swap it (Codex, PR 584)", () => {
+    expect(harnessVersionsFor(roster, [target("codex")])).toEqual({ codex: "0.156.1" });
+    const noNewest = {
+      name: "codex",
+      harnessVersions: { versions: ["0.156.1"], newestVersion: null, syncedAt: null },
+    } as unknown as AgentRosterEntry;
+    expect(harnessVersionsFor([noNewest], [target("codex")])).toEqual({ codex: "0.156.1" });
   });
 
   it("drops a pick the roster cannot version at all (Codex, PR 491 r4)", () => {

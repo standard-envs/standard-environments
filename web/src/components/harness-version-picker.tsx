@@ -1,6 +1,6 @@
 import type { HarnessVersions } from "@/contracts";
 
-/** The optional harness CLI release on one card; untouched, it shows and freezes the newest. */
+/** The harness CLI release on one card; untouched, it shows the newest, which the launch pins. */
 export function HarnessVersionPicker({
   harness,
   index,
