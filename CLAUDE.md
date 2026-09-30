@@ -5,7 +5,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Code
 
 1. Match the surrounding code's naming, idiom and comment density.
-2. No comment or docstring body over 2 lines, except a note of up to 4 lines where a review finding was shown invalid, saying why the code stands.
+2. Every function, method and class gets a docstring (the limit caps length, never a reason to skip one), and no comment or docstring body runs over 2 lines, except a note of up to 4 lines where a review finding was shown invalid, saying why the code stands.
 3. State a fact once: add a row to the existing registry instead of another special case.
 4. If the next provider, CLI or grader would need a code edit, derive it from data the system already carries.
 5. Default to the narrowest, backwards-compatible value, and ship new controls hidden.
