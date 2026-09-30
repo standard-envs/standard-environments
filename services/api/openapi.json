@@ -23475,6 +23475,24 @@
             }
           },
           {
+            "description": "true: only forks (a forked_from_digest); false: none",
+            "in": "query",
+            "name": "forked",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: only forks (a forked_from_digest); false: none",
+              "title": "Forked"
+            }
+          },
+          {
             "in": "query",
             "name": "profile_version",
             "required": false,

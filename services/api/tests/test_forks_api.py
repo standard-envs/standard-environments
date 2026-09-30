@@ -12,7 +12,7 @@ from ge_api.services.bundles import ingest_bundle
 from ge_api.services.forks import _free_fork_name
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 FORKER = "dev-contributor"
@@ -266,3 +266,31 @@ async def test_the_next_free_fork_name_costs_one_query(
         sa.event.remove(engine, "before_cursor_execute", count)
     assert name == "widget-fork-6"
     assert len(statements) == 1
+
+
+async def test_my_forks_list_by_lineage_whatever_their_visibility(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 576: listing forks as `visibility=private` lost a fork once
+    its author shared it; lineage keeps it and leaves out my imported tasks."""
+    parent = await _parent(session, bundle_storage, tmp_path, "widget")
+    parent.provenance = TaskProvenance.BENCHMARK_REFERENCE
+    parent.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    forked = await _fork(client, [parent.task_id])
+    fork = await session.get(Task, forked.json()["forks"][0]["task_id"])
+    assert fork is not None
+    fork.visibility = TaskVisibility.SHARED
+    await session.flush()
+
+    listed = await client.get(
+        "/tasks",
+        params={
+            "contributor_id": FORKER,
+            "provenance": "benchmark_reference",
+            "forked": "true",
+        },
+        headers=as_user(FORKER),
+    )
+    assert listed.status_code == 200, listed.text
+    assert [item["task_id"] for item in listed.json()["items"]] == [str(fork.task_id)]

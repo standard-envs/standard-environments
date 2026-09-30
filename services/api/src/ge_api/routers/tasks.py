@@ -118,6 +118,10 @@ async def list_tasks(
         list[str] | None, Query(description="Repeatable; ANDed")
     ] = None,
     contributor_id: Annotated[str | None, Query()] = None,
+    forked: Annotated[
+        bool | None,
+        Query(description="true: only forks (a forked_from_digest); false: none"),
+    ] = None,
     profile_version: Annotated[str | None, Query()] = None,
     has_golden_trajectory: Annotated[bool | None, Query()] = None,
     include_superseded: Annotated[bool, Query()] = False,
@@ -187,6 +191,13 @@ async def list_tasks(
         conditions.append(Task.app_slugs.contains(app_slug))
     if contributor_id:
         conditions.append(Task.contributor_id == contributor_id)
+    if forked is not None:
+        # Lineage, not visibility: a fork stays a fork when its author shares it.
+        conditions.append(
+            Task.forked_from_digest.is_not(None)
+            if forked
+            else Task.forked_from_digest.is_(None)
+        )
     if profile_version:
         conditions.append(Task.profile_version == profile_version)
     if has_golden_trajectory is not None:
