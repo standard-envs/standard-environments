@@ -623,7 +623,11 @@ def build_admission_report(
             {"path": path, "digest": digest} for path, digest in license_evidence
         ]
     if long_horizon_real_runs is not None:
-        if decision != "pass" or long_horizon_real_runs < 1:
+        if (
+            decision != "pass"
+            or type(long_horizon_real_runs) is not int
+            or long_horizon_real_runs < 1
+        ):
             raise ValueError("long-horizon run count belongs to a passing report")
         document["long_horizon_real_runs"] = long_horizon_real_runs
     report_bytes = _canonical_report_bytes(document)
