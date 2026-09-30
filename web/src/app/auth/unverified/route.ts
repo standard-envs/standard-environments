@@ -1,6 +1,7 @@
 import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
 
+import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
 import { verifiedIdentity } from "@/lib/auth-session";
 
@@ -16,7 +17,7 @@ export async function GET() {
   const session = await withAuth();
   if (!session.user || !session.accessToken) return redirectTo("/auth/sign-in");
   // Re-checked here so a link to this route cannot sign out an account GE still verifies.
-  if (await verifiedIdentity(session) !== null) return redirectTo("/tasks");
+  if (await verifiedIdentity(session) !== null) return redirectTo(DEFAULT_APP_PATH);
   const signedOut = "/auth/signed-out?reason=unverified";
   await signOut({ returnTo: `${authConfiguration().origin}${signedOut}` });
   return redirectTo(signedOut);

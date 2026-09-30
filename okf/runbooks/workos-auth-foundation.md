@@ -25,6 +25,10 @@ sources:
   - resource: "web/src/app/auth/unverified/route.ts"
   - resource: "web/src/app/(app)/layout.tsx"
   - resource: "web/src/proxy.ts"
+  - resource: "web/src/lib/app-path.ts"
+  - resource: "web/src/app/page.tsx"
+  - resource: "web/src/app/auth/callback/route.ts"
+  - resource: "web/src/components/app-shell.tsx"
   - resource: "web/src/lib/auth-config.ts"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -136,7 +140,12 @@ Protected app layouts load account identity from `/identity/current` through a
 server-held access token. Every app page needs a session (since 2026-09-30; visitors
 no longer browse benchmarks): a missing session redirects to GE's sign-in page
 (`/auth/sign-in`), which says access is by invitation and continues to `/auth/start`,
-the route handler that starts PKCE, and the root goes to `/tasks`, which does the same.
+the route handler that starts PKCE. The root redirects to `/benchmarks`, whose
+layout requires the same sign-in.
+The coming-soon page links to `/auth/sign-in` without a return path. The sign-in
+default, callback fallback, verified-account recovery and app logo all use
+`DEFAULT_APP_PATH` (`/benchmarks`), including locally. A valid explicit local
+return path keeps its pathname and query; a missing or rejected path uses Benchmarks.
 Page rendering does not write cookies. When GE answers `/identity/current` with 401
 for a WorkOS session, the layout redirects to `/auth/unverified`, a route handler that
 re-checks the account and only then calls AuthKit's `signOut`, returning to

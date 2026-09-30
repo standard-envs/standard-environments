@@ -5,8 +5,11 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from ge_okf.graph import (
     KnowledgeGraphBuilder,
+    _write_output,
     build_knowledge_graph,
     export_all,
     export_graph_report,
@@ -239,6 +242,16 @@ def test_graph_export_jsonl(sample_populated_kb: Path, tmp_path: Path):
     assert header["type"] == "graph_header"
 
 
+def test_write_output_streams_an_iterable_of_chunks_instead_of_one_string(
+    tmp_path: Path,
+):
+    path = tmp_path / "streamed.txt"
+    _write_output(path, (chunk for chunk in ["first\n", "second\n", "third\n"]))
+
+    assert path.read_text(encoding="utf-8") == "first\nsecond\nthird\n"
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
 def test_graph_marks_expired_concepts_stale_at_extraction_time(tmp_path: Path):
     okf_dir = tmp_path / "okf"
     okf_dir.mkdir()
@@ -292,6 +305,42 @@ def test_graph_export_markdown_report(sample_populated_kb: Path, tmp_path: Path)
     assert "# OKF Structural Knowledge Graph Report" in md_content
     assert "Graph Metrics Overview" in md_content
     assert "Top Hub Concepts" in md_content
+
+
+@pytest.mark.parametrize(
+    "name", ["graph.json", "graph.jsonl", "graph.graphml", "GRAPH_REPORT.md"]
+)
+def test_export_replaces_a_symlinked_output_instead_of_writing_through_it(
+    sample_populated_kb: Path, tmp_path: Path, name: str
+):
+    out_dir = tmp_path / "okf_out"
+    out_dir.mkdir()
+    target = tmp_path / "outside.env"
+    target.write_text("SECRET=keep\n", encoding="utf-8")
+    (out_dir / name).symlink_to(target)
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+
+    export_all(kg, out_dir, format="all", workspace_root=tmp_path)
+
+    assert target.read_text(encoding="utf-8") == "SECRET=keep\n"
+    assert not (out_dir / name).is_symlink()
+    assert (out_dir / name).stat().st_size > 0
+    assert not list(out_dir.glob(".*.tmp"))
+
+
+def test_export_all_refuses_a_symlinked_output_directory(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    real_dir = tmp_path / "okf_real"
+    real_dir.mkdir()
+    out_dir = tmp_path / "okf_out"
+    out_dir.symlink_to(real_dir)
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+
+    with pytest.raises(ValueError, match="symlink"):
+        export_all(kg, out_dir, format="all", workspace_root=tmp_path)
+
+    assert not any(real_dir.iterdir())
 
 
 def test_export_all_helper(sample_populated_kb: Path, tmp_path: Path):
