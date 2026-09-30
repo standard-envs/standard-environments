@@ -1855,3 +1855,26 @@ def test_review_receipt_never_trades_a_final_json_report_for_an_earlier_one(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and "did not complete" in refused
+
+
+def test_review_receipt_refuses_a_later_fallback_report_without_status(
+    tmp_path: Path,
+) -> None:
+    """Codex: under a prose result, a later report missing `status` was skipped and
+    an older complete one cleared the push."""
+    complete = json.loads(_review_receipt(HEAD, BASE, prose_after="Done."))
+    later = {"verdict": "Ready to merge", "scope": {"base": BASE, "head_sha": HEAD}}
+    complete.insert(
+        -1,
+        {
+            "type": "assistant",
+            "parent_tool_use_id": None,
+            "message": {"content": [{"type": "text", "text": json.dumps(later)}]},
+        },
+    )
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(complete))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "did not complete" in refused

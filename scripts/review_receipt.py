@@ -57,8 +57,8 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
 
 
 def _report(final: dict, events: list) -> dict | None:
-    """The result's JSON report, else the session's own last one: a review can end
-    on a prose summary after emitting it. A subagent's message never counts."""
+    """The result's JSON report, else the session's own latest JSON message: a review
+    can end on a prose summary after emitting it. A subagent's message never counts."""
     try:
         stated = json.loads(str(final.get("result") or ""))
     except ValueError:
@@ -79,7 +79,7 @@ def _report(final: dict, events: list) -> dict | None:
             report = json.loads(text)
         except ValueError:
             continue
-        if isinstance(report, dict) and "status" in report:
+        if isinstance(report, dict):
             return report
     return None
 
