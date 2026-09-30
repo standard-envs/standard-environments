@@ -1894,3 +1894,108 @@ def test_review_receipt_refuses_a_later_fallback_report_without_status(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and "did not complete" in refused
+
+
+def _run_graph_hook(
+    tmp_path: Path, hook: str, *args: str, okf: bool = True, okf_link: bool = False
+) -> str:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    if okf_link:
+        (tmp_path / "elsewhere").mkdir()
+        (repo / "okf").symlink_to(tmp_path / "elsewhere")
+    elif okf:
+        (repo / "okf").mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv.log"
+    (bin_dir / "uv").write_text(f'#!/bin/sh\necho "$PWD $*" >> {log}\n')
+    (bin_dir / "uv").chmod(0o755)
+    hooks = Path(__file__).parents[2] / ".githooks"
+    subprocess.run(
+        [str(hooks / hook), *args],
+        cwd=repo,
+        check=True,
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+    for _ in range(50):  # the rebuild runs in the background
+        if log.exists():
+            return log.read_text()
+        time.sleep(0.1)
+    return ""
+
+
+@pytest.mark.parametrize(
+    ("hook", "args"),
+    [
+        ("post-merge", ("0",)),
+        ("post-checkout", ("a", "b", "1")),
+        ("post-checkout", ("a", "b", "0")),
+        ("post-rewrite", ("rebase",)),
+        ("post-commit", ()),
+        ("post-applypatch", ()),
+    ],
+)
+def test_a_pull_checkout_or_rebase_rebuilds_the_ignored_okf_graph(
+    tmp_path: Path, hook: str, args: tuple[str, ...]
+) -> None:
+    """The graph exports are git-ignored (PR 558); nobody regenerates them by hand,
+    so the shared hooks rebuild each checkout's copy after its notes change."""
+    ran = _run_graph_hook(tmp_path, hook, *args)
+
+    # Codex: the tool runs from the hooks' own checkout, never the checked-out branch.
+    hooks_checkout = Path(__file__).parents[2]
+    repo = (tmp_path / "repo").resolve()
+    assert ran.split()[1:] == [
+        "run", "--project", str(hooks_checkout), "ge-okf", "graph",
+        f"{repo}/okf", "-o", f"{repo}/okf", "--format", "all",
+    ]  # fmt: skip
+
+
+def test_a_repo_without_okf_rebuilds_nothing(tmp_path: Path) -> None:
+    assert _run_graph_hook(tmp_path, "post-merge", "0", okf=False) == ""
+
+
+def test_a_symlinked_okf_directory_rebuilds_nothing(tmp_path: Path) -> None:
+    """Codex security: a branch's symlinked okf/ aims the exports outside the repo."""
+    assert (
+        _run_graph_hook(tmp_path, "post-checkout", "a", "b", "1", okf_link=True) == ""
+    )
+
+
+def test_overlapping_graph_refreshes_run_one_at_a_time_and_the_last_runs(
+    tmp_path: Path,
+) -> None:
+    """Codex: two refreshes finishing together wrote the same exports at once."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "okf").mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv.log"
+    (bin_dir / "uv").write_text(
+        f"#!/bin/sh\necho start >> {log}\nsleep 0.5\necho end >> {log}\n"
+    )
+    (bin_dir / "uv").chmod(0o755)
+    hook = Path(__file__).parents[2] / ".githooks" / "post-merge"
+    env = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    for _ in range(3):
+        subprocess.run([str(hook), "0"], cwd=repo, check=True, env=env)
+    for _ in range(60):
+        lock = repo / ".git" / "okf-graph.lock"
+        if log.exists() and not lock.exists() and log.read_text().endswith("end\n"):
+            break
+        time.sleep(0.1)
+
+    runs = log.read_text().split()
+    assert runs == ["start", "end"] * (len(runs) // 2) and 1 <= len(runs) // 2 <= 3
+
+
+def test_install_hooks_points_every_worktree_at_this_checkout() -> None:
+    """Codex: a relative hooksPath read each branch's own .githooks, so a branch cut
+    before a hook existed lost it and the tool ran from the branch."""
+    makefile = (Path(__file__).parents[2] / "Makefile").read_text()
+
+    assert 'git config core.hooksPath "$(CURDIR)/.githooks"' in makefile

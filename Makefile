@@ -37,11 +37,11 @@ contracts:
 
 install-hooks:
 	@existing="$$(git config --get core.hooksPath || true)"; \
-		test -z "$$existing" -o "$$existing" = ".githooks" || { \
+		test -z "$$existing" -o "$$existing" = ".githooks" -o "$$existing" = "$(CURDIR)/.githooks" || { \
 			echo "refusing to replace existing core.hooksPath=$$existing" >&2; \
 			exit 1; \
 		}
-	git config core.hooksPath .githooks
+	git config core.hooksPath "$(CURDIR)/.githooks"
 	@echo "installed .githooks/pre-push (runs the impacted verification surface)"
 
 test: test-py test-web
