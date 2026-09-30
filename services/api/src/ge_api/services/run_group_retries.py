@@ -491,7 +491,12 @@ async def read_run_group_operator_retry_state(
     )
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
     failed = JobSubmission.status == RunStatus.FAILED
-    uncancelled = sa.and_(failed, JobSubmission.cancel_requested_at.is_(None))
+    # A cancelled group retries nothing, including trials it let finish.
+    uncancelled = (
+        sa.and_(failed, JobSubmission.cancel_requested_at.is_(None))
+        if group.cancel_requested_at is None
+        else sa.false()
+    )
     pending = sa.and_(
         uncancelled,
         _retained_retryable_clause(),
@@ -1176,6 +1181,8 @@ async def _create_run_group_attempt_replacement(
         if execution is None:
             raise RunGroupRefused("retry request replacement lineage is incomplete")
         return AttemptReplacementResult(_execution_read(execution, current), True)
+    if group.cancel_requested_at is not None:
+        raise RunGroupRefused("the run group was cancelled")
     source = await session.scalar(
         sa.select(JobSubmission)
         .where(JobSubmission.job_id == current.job_id)

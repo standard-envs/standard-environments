@@ -1943,10 +1943,10 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
     ]
 
 
-async def test_run_group_cancel_marks_every_nonterminal_child_once_and_keeps_evidence(
+async def test_run_group_cancel_stops_unstarted_children_and_lets_running_ones_grade(
     client, session, users
 ) -> None:
-    dataset_id, tasks = await _benchmark(session, count=3)
+    dataset_id, tasks = await _benchmark(session, count=5)
     created = await client.post(
         "/run-groups",
         json=_request(dataset_id, tasks, key="cancel-group"),
@@ -1954,14 +1954,24 @@ async def test_run_group_cancel_marks_every_nonterminal_child_once_and_keeps_evi
     )
     assert created.status_code == 202, created.text
     child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
-    for job_id, status_ in zip(
+    # Queued; claimed but not launched; launched (harbor_process writes its pid);
+    # failed (a cancel stops its retries); succeeded.
+    for job_id, status_, external_ref in zip(
         child_ids,
-        (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.SUCCEEDED),
+        (
+            RunStatus.PENDING,
+            RunStatus.RUNNING,
+            RunStatus.RUNNING,
+            RunStatus.FAILED,
+            RunStatus.SUCCEEDED,
+        ),
+        (None, None, "48213", "48214", "48215"),
         strict=True,
     ):
         submission = await session.get(JobSubmission, job_id)
         assert submission is not None
         submission.status = status_
+        submission.external_ref = external_ref
     session.add(
         Job(
             job_id=child_ids[-1],
@@ -1972,20 +1982,30 @@ async def test_run_group_cancel_marks_every_nonterminal_child_once_and_keeps_evi
         )
     )
     await session.commit()
-    path = f"/run-groups/{created.json()['group_id']}/cancel"
+    group_id = UUID(created.json()["group_id"])
+    path = f"/run-groups/{group_id}/cancel"
 
     first = await client.post(path, headers=as_user(USER))
     assert first.status_code == 202, first.text
     first_markers = []
     for job_id in child_ids:
-        await session.refresh(await session.get(JobSubmission, job_id))
         submission = await session.get(JobSubmission, job_id)
         assert submission is not None
+        await session.refresh(submission)
         first_markers.append(submission.cancel_requested_at)
-    assert first_markers[0] is not None
-    assert first_markers[1] is not None
-    assert first_markers[2] is None
+    queued, claimed, launched, failed, succeeded = first_markers
+    assert queued is not None
+    assert claimed is not None
+    assert launched is None
+    assert failed is not None
+    assert succeeded is None
     assert await session.get(Job, child_ids[-1]) is not None
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    await session.refresh(group)
+    cancelled_at = group.cancel_requested_at
+    assert cancelled_at is not None
+    assert first.json()["cancel_requested_at"] is not None
 
     second = await client.post(path, headers=as_user(USER))
     assert second.status_code == 202, second.text
@@ -1996,9 +2016,13 @@ async def test_run_group_cancel_marks_every_nonterminal_child_once_and_keeps_evi
         await session.refresh(submission)
         second_markers.append(submission.cancel_requested_at)
     assert second_markers == first_markers
+    await session.refresh(group)
+    assert group.cancel_requested_at == cancelled_at
     assert [child["status"] for child in second.json()["children"]] == [
         "pending",
         "running",
+        "running",
+        "failed",
         "succeeded",
     ]
 

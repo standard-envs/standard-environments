@@ -323,6 +323,55 @@ async def test_cancelled_failed_group_does_not_automatically_retry(
     )
 
 
+async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fails(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id,
+        tasks,
+        key="cancel-then-running-fails",
+        max_retries=1,
+        spend_ceiling="1",
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    # Launched: harbor_process writes its pid, so the cancel lets it finish.
+    source.status = RunStatus.RUNNING
+    source.external_ref = "48213"
+    await session.flush()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(source)
+    assert source.cancel_requested_at is None
+
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert result.created == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 0
+
+
 async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
     client, session, users
 ) -> None:

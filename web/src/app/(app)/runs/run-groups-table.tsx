@@ -474,11 +474,20 @@ function GroupRow({
                 )}
               </section>
             )}
-            {hasNonterminalChild ? (
+            {group.cancelRequestedAt ? (
+              <span role="status" aria-label="Cancellation" className="text-warn">
+                {hasNonterminalChild
+                  ? `cancelling — queued trials stopped; ${group.progress.runningCount} running ${
+                      group.progress.runningCount === 1 ? "trial" : "trials"
+                    } finishing and grading`
+                  : "cancelled — queued trials stopped; launched trials finished and graded"}
+              </span>
+            ) : hasNonterminalChild ? (
               <button
                 type="button"
                 disabled={cancellation.isPending}
                 onClick={() => cancellation.mutate()}
+                title="Stops queued trials; running trials finish and grade."
                 className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
               >
                 {cancellation.isPending ? "Cancelling…" : "Cancel group"}

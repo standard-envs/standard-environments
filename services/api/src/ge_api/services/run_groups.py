@@ -1146,11 +1146,15 @@ async def cancel_run_group(
         )
     )
     requested_at = datetime.now(UTC)
+    group.cancel_requested_at = group.cancel_requested_at or requested_at
     for job in jobs:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
         )
-        if job.status not in _TERMINAL or failed:
+        # A launched trial (it has a runtime handle) finishes and grades; the
+        # group's own timestamp keeps it from being retried if it fails.
+        unstarted = job.status not in _TERMINAL and job.external_ref is None
+        if unstarted or failed:
             job.cancel_requested_at = job.cancel_requested_at or requested_at
     await session.commit()
     return await read_run_group(session, group_id, principal)
@@ -1671,6 +1675,7 @@ async def _run_group_reads(
             planned_trial_count=group.planned_trial_count,
             submitted_by=group.submitted_by,
             created_at=group.created_at,
+            cancel_requested_at=group.cancel_requested_at,
             environment=group.environment,
             parallelism=group.parallelism,
             max_concurrency=group.max_concurrency,

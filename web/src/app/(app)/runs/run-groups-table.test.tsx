@@ -1608,6 +1608,49 @@ it("cancels a nonterminal group, disables the action, and refreshes group state"
   });
 });
 
+it("says a cancelled group's launched trials are finishing, and offers no second cancel", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          cancel_requested_at: "2026-09-30T16:00:00Z",
+          progress: { ...groupWire().progress, running_count: 1 },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByRole("status", { name: "Cancellation" })).toHaveTextContent(
+    "cancelling — queued trials stopped; 1 running trial finishing and grading",
+  );
+  expect(screen.queryByRole("button", { name: "Cancel group" })).toBeNull();
+});
+
+it("says a cancelled group finished once no trial is left running", async () => {
+  const done = groupWire({ cancel_requested_at: "2026-09-30T16:00:00Z" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse({
+        ...done,
+        children: done.children.map((child) => ({ ...child, status: "succeeded" })),
+        progress: { ...done.progress, running_count: 0 },
+      }),
+    ),
+  );
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByRole("status", { name: "Cancellation" })).toHaveTextContent(
+    "cancelled — queued trials stopped; launched trials finished and graded",
+  );
+});
+
 it("states the concurrency cap in task units next to the trial cap (Codex, PR 433)", async () => {
   vi.stubGlobal(
     "fetch",
