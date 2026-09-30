@@ -1,7 +1,10 @@
-"""A run group's membership read holds the benchmark until its transaction ends."""
+"""Locks the custom-benchmark paths take, checked on real committed connections."""
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -9,14 +12,21 @@ import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Task, User
+from ge_api.db.tables import Task, TaskDraft, User
+from ge_api.services.authoring import AuthoringConflict, create_or_resume_draft
+from ge_api.services.bundles import ingest_bundle
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_forks,
     create_custom_benchmark,
     set_member_order,
 )
+from ge_api.services.forks import ForkSourceMissing, fork_for_user
+from ge_api.services.private_versions import save_private_version
 from ge_api.services.run_groups import _select_custom_tasks
+from ge_api.services.visibility import grant_share, revoke_share
+from ge_api.testing import write_bundle
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="lock-owner", role=Role.CONTRIBUTOR)
@@ -70,3 +80,120 @@ async def test_membership_cannot_change_under_a_comparison_being_prepared(
             )
         await reordering.rollback()
         await preparing.rollback()
+
+
+async def test_a_private_save_takes_the_task_lock_before_the_draft_lock(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: an authoring edit locks Task then TaskDraft, so a save
+    holding the draft while it waits on the task would deadlock against it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        task = (
+            await ingest_bundle(
+                seed,
+                bundle_storage,
+                OWNER,
+                write_bundle(tmp_path / "fork", name=f"{OWNER.user_id}/lock-save"),
+                layered=True,
+            )
+        ).task
+        task.visibility = TaskVisibility.PRIVATE
+        draft = await create_or_resume_draft(seed, bundle_storage, OWNER, task.task_id)
+        await seed.commit()
+
+    async with factory() as editing, factory() as saving, factory() as observer:
+        await editing.execute(
+            sa.select(Task).where(Task.task_id == task.task_id).with_for_update()
+        )
+        saving_pid = await saving.scalar(sa.text("SELECT pg_backend_pid()"))
+        save = asyncio.create_task(
+            save_private_version(
+                saving,
+                bundle_storage,
+                OWNER,
+                draft.draft_id,
+                expected_revision_id=draft.current_revision_id,
+            )
+        )
+        try:
+            for _ in range(200):
+                waiting = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=saving_pid)
+                )
+                if waiting == "Lock":
+                    break
+                await asyncio.sleep(0.01)
+            assert waiting == "Lock", "the save never waited on the task row"
+            await editing.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            await editing.execute(
+                sa.select(TaskDraft)
+                .where(TaskDraft.draft_id == draft.draft_id)
+                .with_for_update()
+            )
+            await editing.rollback()
+            with suppress(AuthoringConflict):
+                await save
+        finally:
+            if not save.done():
+                save.cancel()
+                with suppress(asyncio.CancelledError, DBAPIError):
+                    await save
+            await saving.rollback()
+
+
+async def test_a_fork_waits_for_a_share_revocation_and_then_sees_it(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: visibility read without a lock let a fork copy a task
+    whose share was being revoked, as authoring's fork path already prevents."""
+    stranger = Principal(user_id="lock-stranger", role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        for user in (OWNER, stranger):
+            seed.add(
+                User(user_id=user.user_id, role=Role.CONTRIBUTOR, display_name="L")
+            )
+        await seed.flush()
+        task = (
+            await ingest_bundle(
+                seed,
+                bundle_storage,
+                OWNER,
+                write_bundle(tmp_path / "shared", name=f"{OWNER.user_id}/shared"),
+                layered=True,
+            )
+        ).task
+        task.visibility = TaskVisibility.SHARED
+        await grant_share(seed, task, OWNER, stranger.user_id)
+        await seed.commit()
+
+    async with factory() as revoking, factory() as forking, factory() as observer:
+        await revoke_share(revoking, task, OWNER, stranger.user_id)
+        forking_pid = await forking.scalar(sa.text("SELECT pg_backend_pid()"))
+        fork = asyncio.create_task(
+            fork_for_user(forking, bundle_storage, stranger, [task.task_id])
+        )
+        try:
+            for _ in range(200):
+                waiting = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=forking_pid)
+                )
+                if fork.done() or waiting == "Lock":
+                    break
+                await asyncio.sleep(0.01)
+            await revoking.commit()
+            with pytest.raises(ForkSourceMissing):
+                await fork
+        finally:
+            if not fork.done():
+                fork.cancel()
+                with suppress(asyncio.CancelledError):
+                    await fork
+            await forking.rollback()

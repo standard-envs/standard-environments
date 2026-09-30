@@ -92,6 +92,7 @@ _NAME = re.compile(r'^(\s*name\s*=\s*)(["\']).*?\2(\s*(?:#.*)?)$')
 #: re-split the identity in `parse_bundle`. None of those are things a caller
 #: needs, so the charset says no rather than the writer escaping after the fact.
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_UNSAFE_RUN = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class ForkRefused(RuntimeError):
@@ -327,26 +328,35 @@ class ForkBatch:
     benchmark: CustomBenchmark | None
 
 
+def _fork_stem(parent_name: str) -> str:
+    """The parent's name in the fork identifier charset; other runs become a dash."""
+    return _UNSAFE_RUN.sub("-", parent_name).strip("._-") or "task"
+
+
 async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> str:
-    """`<name>-fork`, then `-fork-2` and up, skipping any identity already held."""
-    for attempt in range(1, 1000):
-        suffix = "-fork" if attempt == 1 else f"-fork-{attempt}"
-        candidate = parent_name[: 128 - len(suffix)] + suffix
-        taken = await session.scalar(
-            sa.select(sa.literal(True)).where(
-                sa.or_(
-                    sa.exists().where(Task.org == org, Task.name == candidate),
-                    sa.exists().where(
-                        TaskDraft.org == org,
-                        TaskDraft.name == candidate,
-                        TaskDraft.base_task_id.is_(None),
-                    ),
-                )
+    """`<stem>-fork`, then `-fork-2` and up, past every identity already held.
+    One query reads which candidates are taken, however many are."""
+    stem = _fork_stem(parent_name)
+    candidates = [
+        stem[: 128 - len(suffix)] + suffix
+        for suffix in ("-fork", *(f"-fork-{n}" for n in range(2, 1000)))
+    ]
+    taken = set(
+        await session.scalars(
+            sa.union(
+                sa.select(Task.name).where(Task.org == org, Task.name.in_(candidates)),
+                sa.select(TaskDraft.name).where(
+                    TaskDraft.org == org,
+                    TaskDraft.name.in_(candidates),
+                    TaskDraft.base_task_id.is_(None),
+                ),
             )
         )
-        if not taken:
-            return candidate
-    raise ForkRefused(f"no free fork name for {org}/{parent_name}")
+    )
+    free = next((name for name in candidates if name not in taken), None)
+    if free is None:
+        raise ForkRefused(f"no free fork name for {org}/{parent_name}")
+    return free
 
 
 async def fork_for_user(
@@ -360,13 +370,26 @@ async def fork_for_user(
 ) -> ForkBatch:
     """Fork visible tasks under the caller's org, optionally into a benchmark.
     Each fork keeps its parent's review state and lanes; one call is one savepoint."""
+    # Share-locked in id order before visibility is read: a revocation locks the
+    # task FOR UPDATE, so it lands wholly before this check or waits for the fork.
     parents = {
         task.task_id: task
         for task in await session.scalars(
-            sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
+            sa.select(Task)
+            .where(Task.task_id.in_(task_ids))
+            .order_by(Task.task_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
         )
     }
-    missing = [str(task_id) for task_id in task_ids if task_id not in parents]
+    visible = set(
+        await session.scalars(
+            sa.select(Task.task_id).where(
+                Task.task_id.in_(list(parents)), visible_to(principal)
+            )
+        )
+    )
+    missing = [str(task_id) for task_id in task_ids if task_id not in visible]
     if missing:
         raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
 

@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.forks import _free_fork_name
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -229,3 +230,39 @@ async def test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written(
     assert refused.status_code == 409, refused.text
     assert str(legacy.task_id) in refused.json()["detail"]
     assert await _task_count(session) == before
+
+
+async def test_a_parent_name_outside_the_fork_charset_forks_under_a_slug(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: ingest takes any name after the slash, so a space or
+    colon in it made every automatic fork name fail the identifier check."""
+    parent = await _parent(session, bundle_storage, tmp_path, "my task: v2")
+    response = await _fork(client, [parent.task_id])
+    assert response.status_code == 201, response.text
+    fork = await session.get(Task, response.json()["forks"][0]["task_id"])
+    assert fork is not None
+    await session.refresh(fork)
+    assert fork.name == "my-task-v2-fork"
+
+
+async def test_the_next_free_fork_name_costs_one_query(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: one query per occupied suffix let 999 held names
+    turn a single-task fork into 999 round trips."""
+    for suffix in ["-fork", *(f"-fork-{n}" for n in range(2, 6))]:
+        await _parent(session, bundle_storage, tmp_path, f"widget{suffix}")
+    statements: list[str] = []
+
+    def count(conn, cursor, statement, *args) -> None:
+        statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", count)
+    try:
+        name = await _free_fork_name(session, "acme", "widget")
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count)
+    assert name == "widget-fork-6"
+    assert len(statements) == 1

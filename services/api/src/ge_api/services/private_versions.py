@@ -34,26 +34,37 @@ async def save_private_version(
 ) -> Task:
     """Mints the draft's revision as the next private version.
     The owner's benchmarks holding the old version move to it."""
-    draft = await session.scalar(
-        sa.select(TaskDraft)
-        .where(
-            TaskDraft.draft_id == draft_id,
-            TaskDraft.contributor_id == principal.user_id,
-        )
+    owned = sa.select(TaskDraft).where(
+        TaskDraft.draft_id == draft_id,
+        TaskDraft.contributor_id == principal.user_id,
+    )
+    draft = await session.scalar(owned)
+    if draft is None:
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    base_task_id = draft.base_task_id
+    if base_task_id is None:
+        raise AuthoringConflict("a new task is published through review")
+    # Task before draft, as authoring's `_draft_row` locks, so the two never deadlock.
+    base = await session.scalar(
+        sa.select(Task)
+        .where(Task.task_id == base_task_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    draft = await session.scalar(
+        owned.with_for_update().execution_options(populate_existing=True)
     )
     if draft is None:
         raise AuthoringNotFound(f"no draft {draft_id}")
-    if draft.base_task_id is None:
-        raise AuthoringConflict("a new task is published through review")
+    if draft.base_task_id != base_task_id:
+        raise AuthoringConflict(
+            "draft moved on since it was read; reload before saving"
+        )
     if draft.current_revision_id != expected_revision_id:
         raise AuthoringConflict(
             "draft changed since it was read; reload before saving",
             current_revision_id=draft.current_revision_id,
         )
-    base = await session.scalar(
-        sa.select(Task).where(Task.task_id == draft.base_task_id).with_for_update()
-    )
     if (
         base is None
         or base.contributor_id != principal.user_id
