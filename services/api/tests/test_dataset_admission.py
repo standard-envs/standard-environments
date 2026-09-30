@@ -3468,6 +3468,7 @@ def _with_real_agent_runs(
         (None, 1, False),
         (28800, 0, False),
         (28800, 3, True),
+        (10**400, 1, True),
         (28799.9, 3, True),
     ],
 )

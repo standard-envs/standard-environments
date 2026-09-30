@@ -2892,7 +2892,7 @@ def _real_agent_task_ids(document: dict[str, object]) -> set[str] | None:
     return None
 
 
-def _agent_timeout_sec(context: _ValidationContext, task_identity: str) -> float:
+def _agent_timeout_sec(context: _ValidationContext, task_identity: str) -> float | int:
     directory = _task_directory_map({task_identity})
     if directory is None:
         return 0.0
@@ -2909,7 +2909,7 @@ def _agent_timeout_sec(context: _ValidationContext, task_identity: str) -> float
     # An `inf` timeout counts: an unbounded agent run is long-horizon by definition.
     if isinstance(timeout, bool) or not isinstance(timeout, int | float):
         return 0.0
-    return float(timeout)
+    return timeout
 
 
 def _is_long_horizon(context: _ValidationContext, task_ids: set[str]) -> bool:
