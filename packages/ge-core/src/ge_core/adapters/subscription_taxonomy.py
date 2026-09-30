@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
+from ge_core.pinned_clis import pinned_cli
 from ge_core.structured_taxonomy import (
     normalize_structured_taxonomy_output,
     structured_taxonomy_evidence,
@@ -138,6 +139,8 @@ async def run_process(
 ) -> tuple[int, bytes]:
     """Run one CLI to completion in its own process group, bounded in time and size."""
     env = {key: os.environ[key] for key in _CLI_ENV if key in os.environ}
+    row = pinned_cli(Path(argv[0]).name)
+    env.update(row.env if row is not None else {})  # e.g. agy's auto-update off
     process = await asyncio.create_subprocess_exec(
         *argv,
         cwd=cwd,

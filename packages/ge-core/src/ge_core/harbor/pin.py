@@ -33,12 +33,17 @@ builds is a property of the commit, which the installed distribution reports.
 The drift check follows the same split: version equality cannot detect a fork
 (whose `__version__` still reads `0.21.0`), so the git form is checked against
 PEP 610's `direct_url.json`, which records the commit uv actually resolved.
+
+An image installs a wheel instead, which PEP 610 records only by hash; the build
+manifest (`write_wheel_manifest`) maps that hash back to the commit it was built from.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib.metadata import (
     PackageNotFoundError,
@@ -46,6 +51,7 @@ from importlib.metadata import (
     requires,
     version,
 )
+from pathlib import Path
 from typing import Literal
 
 #: The distribution that declares the pin.
@@ -56,6 +62,11 @@ PINNED_DISTRIBUTIONS = ("harbor", "harbor-rewardkit")
 EXTRA = "harbor"
 _REQUIREMENT_NAME = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 _FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+#: Where every image keeps the manifest of the Harbor wheels it installed.
+WHEEL_MANIFEST_NAME = "harbor-wheels.json"
+WHEEL_MANIFEST_PATH = Path("/opt/ge") / WHEEL_MANIFEST_NAME
+WHEEL_MANIFEST_SCHEMA = 1
 _REQUIREMENT_EXTRAS = (
     r"(?:\s*\[\s*[A-Za-z0-9][A-Za-z0-9_.-]*"
     r"(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9_.-]*)*\s*\])?"
@@ -255,13 +266,32 @@ def pinned_harbor_version() -> str:
         ) from exc
 
 
-def installed_harbor_commit() -> str | None:
-    """The commit uv actually resolved, per PEP 610, or `None` if not a VCS install.
+def write_wheel_manifest(pin: HarborPin, wheels: Iterable[Path], out_dir: Path) -> Path:
+    """Record each wheel built from a git pin, by sha256, in `out_dir`'s manifest;
+    returns its path, which `installed_harbor_commit` reads back by hash."""
+    if pin.kind != "git" or pin.url is None or pin.commit is None:
+        raise PinUnreadable(f"only a git pin has wheels to record, got {pin.identity}")
+    rows = [
+        {
+            "filename": wheel.name,
+            "digest": "sha256:" + hashlib.sha256(wheel.read_bytes()).hexdigest(),
+        }
+        for wheel in sorted(wheels, key=lambda path: path.name)
+    ]
+    manifest = {
+        "schema_version": WHEEL_MANIFEST_SCHEMA,
+        "url": pin.url,
+        "commit": pin.commit,
+        "wheels": rows,
+    }
+    path = out_dir / WHEEL_MANIFEST_NAME
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    return path
 
-    The drift check for a git pin. Version equality cannot do that job: a
-    fork's `harbor.__version__` still reads its upstream base, so comparing
-    versions passes while running an arbitrary tree.
-    """
+
+def installed_harbor_commit() -> str | None:
+    """The commit PEP 610 records for a git install, or the build manifest vouches
+    for by wheel hash; `None` when neither proves one (a fork's version cannot)."""
     try:
         recorded = distribution("harbor").read_text("direct_url.json")
     except PackageNotFoundError as exc:
@@ -269,18 +299,73 @@ def installed_harbor_commit() -> str | None:
     if not recorded:
         return None
     try:
-        vcs_info = json.loads(recorded).get("vcs_info") or {}
+        record = json.loads(recorded)
     except json.JSONDecodeError:
         return None
-    commit = vcs_info.get("commit_id")
-    return commit.lower() if isinstance(commit, str) else None
+    if not isinstance(record, dict):
+        return None
+    commit = (record.get("vcs_info") or {}).get("commit_id")
+    if isinstance(commit, str):
+        return commit.lower()
+    sha256 = _archive_sha256(record.get("archive_info"))
+    return _wheel_manifest_commit(sha256) if sha256 is not None else None
+
+
+def _archive_sha256(archive_info: object) -> str | None:
+    """The sha256 PEP 610 records for an archive install; `None` when there is
+    none or when the `hashes` and legacy `hash` fields name different ones."""
+    if not isinstance(archive_info, dict):
+        return None
+    hashes = archive_info.get("hashes")
+    legacy = archive_info.get("hash")
+    candidates = {
+        digest.lower()
+        for digest in (
+            hashes.get("sha256") if isinstance(hashes, dict) else None,
+            legacy.removeprefix("sha256=")
+            if isinstance(legacy, str) and legacy.startswith("sha256=")
+            else None,
+        )
+        if isinstance(digest, str)
+    }
+    if len(candidates) != 1:
+        return None
+    digest = candidates.pop()
+    return digest if _SHA256.fullmatch(digest) else None
+
+
+def _wheel_manifest_commit(sha256: str) -> str | None:
+    """The commit the image's wheel manifest names for a wheel with this sha256,
+    or `None` when the manifest is absent, malformed or does not list it."""
+    try:
+        manifest = json.loads(WHEEL_MANIFEST_PATH.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != (
+        WHEEL_MANIFEST_SCHEMA
+    ):
+        return None
+    commit, wheels = manifest.get("commit"), manifest.get("wheels")
+    if not isinstance(commit, str) or not _FULL_COMMIT.fullmatch(commit):
+        return None
+    if not isinstance(wheels, list):
+        return None
+    digests = {
+        row["digest"]
+        for row in wheels
+        if isinstance(row, dict) and isinstance(row.get("digest"), str)
+    }
+    return commit if f"sha256:{sha256}" in digests else None
 
 
 __all__ = [
     "PINNED_DISTRIBUTIONS",
+    "WHEEL_MANIFEST_NAME",
+    "WHEEL_MANIFEST_PATH",
     "HarborPin",
     "PinUnreadable",
     "harbor_pin",
     "installed_harbor_commit",
     "pinned_harbor_version",
+    "write_wheel_manifest",
 ]
