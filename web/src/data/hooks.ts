@@ -18,7 +18,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
   AgentRosterEntry,
-  Page,
+  AgentVerdict,
+  UnreadableAgent,
   CredentialDraft,
   CredentialPatch,
   EndpointDraft,
@@ -612,9 +613,7 @@ export function useTaskRuns(
 function agentRosterQuery(devUserId: string) {
   return {
     queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      api.fetchAgentRoster(signal, { deferModels: true }),
-    select: (page: Page<AgentRosterEntry>) => page.items,
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.fetchAgentVerdicts(signal),
   };
 }
 
@@ -622,35 +621,49 @@ export function useAgentRoster(devUserId: string) {
   return useQuery({ ...agentRosterQuery(devUserId), staleTime: 60_000 });
 }
 
-function loadedAgentRows(
-  results: readonly { data?: AgentRosterEntry }[],
-): ReadonlyMap<string, AgentRosterEntry> {
-  return new Map(
-    results.flatMap((result) => (result.data ? [[result.data.name, result.data]] : [])),
-  );
+const NO_VERDICTS: readonly AgentVerdict[] = [];
+const NO_UNREADABLE: readonly UnreadableAgent[] = [];
+
+export interface PickedAgentRows {
+  /** Full rows of picked agents; a row keeps its last data across a failed refetch. */
+  readonly rows: ReadonlyMap<string, AgentRosterEntry>;
+  /** Picked agents whose full read failed with no row to fall back on. */
+  readonly rowErrors: ReadonlyMap<string, Error>;
 }
 
-/** The picker's roster: the deferred list, with each picked agent's full row in
- *  its place. Model lists are read fresh on every pick. */
+/** The picker's roster: the verdict list for options, and each picked agent's
+ *  full row for its card and the launch gate. Model lists are read fresh on every pick. */
 export function usePickerRoster(devUserId: string, pickedNames: readonly string[]) {
   const list = useAgentRoster(devUserId);
   // Only picked agents stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
   const names = useMemo(() => Array.from(new Set(pickedNames)).sort(), [pickedNames]);
-  // A stable `combine` keeps this map's identity until a picked row changes.
-  const loaded = useQueries({
+  // A stable `combine` keeps these maps' identity until a picked row changes.
+  const combine = useCallback(
+    (results: readonly { data?: AgentRosterEntry; error: Error | null }[]): PickedAgentRows => {
+      const rows = new Map<string, AgentRosterEntry>();
+      const rowErrors = new Map<string, Error>();
+      results.forEach((result, index) => {
+        const name = names[index];
+        if (name === undefined) return;
+        if (result.data) rows.set(name, result.data);
+        else if (result.error) rowErrors.set(name, result.error);
+      });
+      return { rows, rowErrors };
+    },
+    [names],
+  );
+  const picked = useQueries({
     queries: names.map((name) => ({
       queryKey: queryKeys.agentModels(devUserId, name),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api.fetchAgentModels(name, signal),
       staleTime: 0,
+      // The pick has just read this row; observing it must not read it again.
+      refetchOnMount: false,
     })),
-    combine: loadedAgentRows,
+    combine,
   });
-  const data = useMemo(
-    () => list.data?.map((agent) => loaded.get(agent.name) ?? agent),
-    [list.data, loaded],
-  );
   const queryClient = useQueryClient();
   const loadAgentModels = useCallback(
     // Always a fresh read (staleTime 0); an in-flight one is shared. The
@@ -664,7 +677,10 @@ export function usePickerRoster(devUserId: string, pickedNames: readonly string[
     [devUserId, queryClient],
   );
   return {
-    data,
+    verdicts: list.data?.verdicts ?? NO_VERDICTS,
+    unreadable: list.data?.unreadable ?? NO_UNREADABLE,
+    rows: picked.rows,
+    rowErrors: picked.rowErrors,
     error: list.error,
     isError: list.isError,
     isFetching: list.isFetching,
@@ -2253,7 +2269,7 @@ export function useVault(
       credentials: credentials.data,
       credentialOptions: credentialOptions.data ?? [],
       endpoints: endpoints.data,
-      ...(loadAgentRoster ? { agentRoster: roster.data ?? [] } : {}),
+      ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
       credentialOptions.data,

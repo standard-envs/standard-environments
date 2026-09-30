@@ -15,6 +15,9 @@ import type {
   AgentCatalogModel,
   AgentModelCatalog,
   AgentRosterEntry,
+  AgentCredentialOption,
+  AgentVerdict,
+  AgentVerdictList,
   CatalogFreshness,
   CatalogUnavailableReason,
   Credential,
@@ -37,6 +40,7 @@ import type {
   TaskSummary,
   Transcript,
   TrialSummary,
+  UnreadableAgent,
 } from "@/contracts";
 
 import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
@@ -364,14 +368,16 @@ const harnessRoutingWireSchema = z.object({
   evidence_freshness: z.enum(["fresh", "stale", "unavailable"]),
   evidence_error: z.string().min(1).nullable(),
 });
-const agentCredentialChoiceWireSchema = z.object({
+const agentCredentialOptionWireSchema = z.object({
   credential_id: z.string().uuid(),
   kind: credentialKindWireSchema,
   source: credentialSourceWireSchema,
   label: z.string().min(1),
   preferred: z.boolean(),
-  model_catalog: agentModelCatalogWireSchema,
   default_max_concurrency: z.number().int().positive().nullable().optional(),
+});
+const agentCredentialChoiceWireSchema = agentCredentialOptionWireSchema.extend({
+  model_catalog: agentModelCatalogWireSchema,
 });
 const launchOptionWireSchema = z.object({
   name: z.string().min(1),
@@ -381,73 +387,63 @@ const launchOptionWireSchema = z.object({
   source: z.enum(["cli_flag", "env_var"]),
   catalog_field: z.string().nullable().optional(),
 });
-const agentRosterWireSchema = z
-  .object({
-    name: z.string().min(1),
-    state: z.enum(["available", "unavailable"]),
-    credential_provider: credentialProviderWireSchema.nullable(),
-    credential_kinds: z.array(credentialKindWireSchema),
-    satisfying_credential_id: z.string().uuid().nullable(),
-    satisfying_credential_source: credentialSourceWireSchema.nullable(),
-    credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
-    credential_choice_required: z.boolean().default(false),
-    credential_choice_overflow: z.number().int().nonnegative().default(0),
-    launch_options: z.array(launchOptionWireSchema).default([]),
-    harness_versions: z
-      .object({
-        versions: z.array(z.string().min(1)),
-        newest_version: z.string().min(1).nullable(),
-        synced_at: z.string().nullable(),
-      })
-      .nullable()
-      .optional(),
-    reason: z.string().min(1).nullable(),
-    model_catalog: agentModelCatalogWireSchema,
-    routing: harnessRoutingWireSchema,
-    gateway_models: agentModelCatalogWireSchema.nullable().optional(),
-    self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
-    model_routes: z
-      .array(
-        z.object({
-          funding_route: z.enum(["platform", "byo_api_key"]),
-          provider: credentialProviderWireSchema.nullable().optional(),
-          credential_id: z.string().uuid().nullable().optional(),
-          credential_label: z.string().min(1).nullable().optional(),
-          gateway: z.literal("litellm"),
-          catalog: agentModelCatalogWireSchema,
-        }),
-      )
-      .default([]),
-  })
-  .superRefine((agent, context) => {
-    if (agent.credential_provider !== "openrouter") return;
-    const catalog = agent.model_catalog;
-    if (
-      catalog.freshness === undefined ||
-      catalog.reason === undefined ||
-      catalog.models === undefined ||
-      catalog.observed_at === undefined ||
-      catalog.fresh_until === undefined ||
-      catalog.stale_until === undefined ||
-      catalog.provider_total === undefined ||
-      catalog.truncated === undefined
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["model_catalog"],
-        message: "OpenRouter requires complete live catalog metadata",
-      });
-    }
-  });
+// The list read's row. Not strict, so the placeholder model keys a deferred
+// read still sends are dropped and no catalog rule can run on a verdict.
+const agentVerdictWireSchema = z.object({
+  name: z.string().min(1),
+  state: z.enum(["available", "unavailable"]),
+  credential_provider: credentialProviderWireSchema.nullable(),
+  credential_kinds: z.array(credentialKindWireSchema),
+  satisfying_credential_id: z.string().uuid().nullable(),
+  satisfying_credential_source: credentialSourceWireSchema.nullable(),
+  credential_choices: z.array(agentCredentialOptionWireSchema).default([]),
+  credential_choice_required: z.boolean().default(false),
+  credential_choice_overflow: z.number().int().nonnegative().default(0),
+  launch_options: z.array(launchOptionWireSchema).default([]),
+  reason: z.string().min(1).nullable(),
+  routing: harnessRoutingWireSchema,
+});
+// The model data only a full read carries; a new lazily loaded field goes here.
+// No OpenRouter metadata refine (review, PR 563): the server serves full OpenRouter
+// rows without it on purpose (two keys, no default: test_agents_roster.py
+// `test_several_openrouter_keys_without_a_default_offer_a_choice`), and only
+// `_live_catalog` writes a catalog with `models`, always with its freshness.
+const agentRosterWireSchema = agentVerdictWireSchema.extend({
+  credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
+  harness_versions: z
+    .object({
+      versions: z.array(z.string().min(1)),
+      newest_version: z.string().min(1).nullable(),
+      synced_at: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  model_catalog: agentModelCatalogWireSchema,
+  gateway_models: agentModelCatalogWireSchema.nullable().optional(),
+  self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
+  model_routes: z
+    .array(
+      z.object({
+        funding_route: z.enum(["platform", "byo_api_key"]),
+        provider: credentialProviderWireSchema.nullable().optional(),
+        credential_id: z.string().uuid().nullable().optional(),
+        credential_label: z.string().min(1).nullable().optional(),
+        gateway: z.literal("litellm"),
+        catalog: agentModelCatalogWireSchema,
+      }),
+    )
+    .default([]),
+});
+// Rows are parsed one by one, so one row a newer API shapes differently costs
+// that agent, never the whole list.
 const agentRosterPageWireSchema = z.object({
-  items: z.array(agentRosterWireSchema),
+  items: z.array(z.unknown()),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
   shared_models: z
     .record(z.string(), z.array(agentCatalogModelWireSchema))
     .default(() => ({})),
-  models_deferred: z.boolean().default(false),
 });
 
 // Not strict: a tab on an older bundle must survive a key a newer API adds (442).
@@ -992,15 +988,21 @@ function modelCatalogFromWire(
   };
 }
 
-/** The picker's list reads with `deferModels` (verdicts only); `agent` reads
- *  that one agent in full, model lists included. */
-export async function fetchAgentRoster(
+function rosterRowName(row: unknown): string | undefined {
+  const name = (row as { name?: unknown } | null)?.name;
+  return typeof name === "string" && name.length > 0 ? name : undefined;
+}
+
+function firstIssue(error: z.ZodError): string {
+  const [issue] = error.issues;
+  return issue ? `${issue.path.join(".") || "row"}: ${issue.message}` : error.message;
+}
+
+/** Every page of `GET /agents` for `query`, rows still unparsed. */
+async function fetchAgentRosterRows(
+  query: URLSearchParams,
   signal?: AbortSignal,
-  { deferModels = false, agent }: { deferModels?: boolean; agent?: string } = {},
-): Promise<Page<AgentRosterEntry>> {
-  const query = new URLSearchParams({ compact_models: "true" });
-  if (deferModels) query.set("defer_models", "true");
-  if (agent) query.set("agent", agent);
+): Promise<{ rows: unknown[]; sharedModels: SharedModels }> {
   const response = await fetch(`${API_BASE_URL}/agents?limit=500&${query}`, {
     method: "GET",
     signal,
@@ -1008,14 +1010,19 @@ export async function fetchAgentRoster(
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
   const wire = agentRosterPageWireSchema.parse(payload);
-  const names = new Set(wire.items.map((agent) => agent.name));
-  if (
-    wire.offset !== 0 ||
-    wire.items.length > wire.total ||
-    names.size !== wire.items.length
-  ) {
-    throw new Error("Agent roster returned an invalid first page.");
-  }
+  const names = new Set<string>();
+  const addNames = (rows: readonly unknown[], duplicate: string) => {
+    for (const row of rows) {
+      const name = rosterRowName(row);
+      if (name === undefined) continue;
+      if (names.has(name)) throw new Error(duplicate);
+      names.add(name);
+    }
+  };
+  const invalidFirstPage = "Agent roster returned an invalid first page.";
+  if (wire.offset !== 0 || wire.items.length > wire.total) throw new Error(invalidFirstPage);
+  addNames(wire.items, invalidFirstPage);
+  let sharedModels = wire.shared_models;
   while (wire.items.length < wire.total) {
     const offset = wire.items.length;
     const nextResponse = await fetch(
@@ -1035,139 +1042,178 @@ export async function fetchAgentRoster(
     ) {
       throw new Error("Agent roster changed during pagination; refresh it.");
     }
-    wire.shared_models = { ...wire.shared_models, ...next.shared_models };
-    for (const agent of next.items) {
-      if (names.has(agent.name))
-        throw new Error("Agent roster contains duplicate names.");
-      names.add(agent.name);
-      wire.items.push(agent);
-    }
+    sharedModels = { ...sharedModels, ...next.shared_models };
+    addNames(next.items, "Agent roster contains duplicate names.");
+    wire.items.push(...next.items);
   }
+  return { rows: wire.items, sharedModels };
+}
+
+/** The picker's list: every agent's verdict, with no model data. A row this
+ *  bundle cannot read is returned as unreadable instead of failing the list. */
+export async function fetchAgentVerdicts(signal?: AbortSignal): Promise<AgentVerdictList> {
+  const query = new URLSearchParams({ compact_models: "true", defer_models: "true" });
+  const { rows } = await fetchAgentRosterRows(query, signal);
+  const verdicts: AgentVerdict[] = [];
+  const unreadable: UnreadableAgent[] = [];
+  rows.forEach((row, index) => {
+    const parsed = agentVerdictWireSchema.safeParse(row);
+    if (parsed.success) verdicts.push(agentVerdictFromWire(parsed.data));
+    else {
+      unreadable.push({
+        name: rosterRowName(row) ?? `row ${index + 1}`,
+        error: firstIssue(parsed.error),
+      });
+    }
+  });
+  return { verdicts, unreadable };
+}
+
+/** One picked agent's full row: its model catalogs, credential choices and routes. */
+export async function fetchAgentModels(
+  name: string,
+  signal?: AbortSignal,
+): Promise<AgentRosterEntry> {
+  const query = new URLSearchParams({ compact_models: "true", agent: name });
+  const { rows, sharedModels } = await fetchAgentRosterRows(query, signal);
+  const [row] = rows;
+  if (rows.length !== 1 || rosterRowName(row) !== name) {
+    throw new Error(`Agent roster returned no row for ${name}.`);
+  }
+  const parsed = agentRosterWireSchema.safeParse(row);
+  if (!parsed.success) {
+    throw new Error(`${name}'s roster row is unreadable (${firstIssue(parsed.error)}).`);
+  }
+  return agentRosterEntryFromWire(parsed.data, sharedModels);
+}
+
+type AgentVerdictWire = z.infer<typeof agentVerdictWireSchema>;
+type AgentRosterWire = z.infer<typeof agentRosterWireSchema>;
+
+function agentCredentialOptionFromWire(
+  choice: z.infer<typeof agentCredentialOptionWireSchema>,
+): AgentCredentialOption {
   return {
-    ...wire,
-    items: wire.items.map((agent) => ({
-      name: agent.name,
-      state: agent.state,
-      ...(wire.models_deferred ? { modelsDeferred: true } : {}),
-      ...(agent.credential_provider
-        ? { credentialProvider: agent.credential_provider }
+    credentialId: choice.credential_id,
+    kind: choice.kind,
+    source: choice.source,
+    label: choice.label,
+    preferred: choice.preferred,
+    ...(choice.default_max_concurrency
+      ? { defaultMaxConcurrency: choice.default_max_concurrency }
+      : {}),
+  };
+}
+
+function agentVerdictFromWire(agent: AgentVerdictWire): AgentVerdict {
+  return {
+    ...agentVerdictFieldsFromWire(agent),
+    ...(agent.credential_choices.length > 0
+      ? { credentialChoices: agent.credential_choices.map(agentCredentialOptionFromWire) }
+      : {}),
+  };
+}
+
+/** Every verdict field but the credential choices, which each read maps its own way. */
+function agentVerdictFieldsFromWire(
+  agent: AgentVerdictWire,
+): Omit<AgentVerdict, "credentialChoices"> {
+  return {
+    name: agent.name,
+    state: agent.state,
+    ...(agent.credential_provider ? { credentialProvider: agent.credential_provider } : {}),
+    credentialKinds: agent.credential_kinds,
+    ...(agent.satisfying_credential_id
+      ? { satisfyingCredentialId: agent.satisfying_credential_id }
+      : {}),
+    ...(agent.satisfying_credential_source
+      ? { satisfyingCredentialSource: agent.satisfying_credential_source }
+      : {}),
+    ...(agent.credential_choice_required ? { credentialChoiceRequired: true } : {}),
+    ...(agent.credential_choice_overflow > 0
+      ? { credentialChoiceOverflow: agent.credential_choice_overflow }
+      : {}),
+    ...(agent.launch_options.length > 0
+      ? {
+          launchOptions: agent.launch_options.map((option) => ({
+            name: option.name,
+            kind: option.kind,
+            choices: option.choices,
+            ...(option.default != null ? { default: option.default } : {}),
+            source: option.source,
+            ...(option.catalog_field ? { catalogField: option.catalog_field } : {}),
+          })),
+        }
+      : {}),
+    ...(agent.reason ? { reason: agent.reason } : {}),
+    routing: {
+      classification: agent.routing.classification,
+      routingMechanism: agent.routing.routing_mechanism,
+      acceptedProviders: agent.routing.accepted_providers,
+      ...(agent.routing.model_name_separator
+        ? { modelNameSeparator: agent.routing.model_name_separator }
         : {}),
-      credentialKinds: agent.credential_kinds,
-      ...(agent.satisfying_credential_id
-        ? { satisfyingCredentialId: agent.satisfying_credential_id }
+      credentialChannel: agent.routing.credential_channel,
+      ...(agent.routing.source_sha256 ? { sourceSha256: agent.routing.source_sha256 } : {}),
+      ...(agent.routing.gateway_blocker
+        ? { gatewayBlocker: agent.routing.gateway_blocker }
         : {}),
-      ...(agent.satisfying_credential_source
-        ? { satisfyingCredentialSource: agent.satisfying_credential_source }
+      gatewaySmokeProven: agent.routing.gateway_smoke_proven,
+      ...(agent.routing.gateway_smoke_model
+        ? { gatewaySmokeModel: agent.routing.gateway_smoke_model }
         : {}),
-      ...(agent.credential_choices.length > 0
-        ? {
-            credentialChoices: agent.credential_choices.map((choice) => ({
-              credentialId: choice.credential_id,
-              kind: choice.kind,
-              source: choice.source,
-              label: choice.label,
-              preferred: choice.preferred,
-              modelCatalog: modelCatalogFromWire(
-                choice.model_catalog,
-                wire.shared_models,
-              ),
-              ...(choice.default_max_concurrency
-                ? { defaultMaxConcurrency: choice.default_max_concurrency }
-                : {}),
-            })),
-          }
+      selfHostedSmokeProven: agent.routing.self_hosted_smoke_proven,
+      ...(agent.routing.self_hosted_smoke_model
+        ? { selfHostedSmokeModel: agent.routing.self_hosted_smoke_model }
         : {}),
-      ...(agent.credential_choice_required
-        ? { credentialChoiceRequired: true }
-        : {}),
-      ...(agent.credential_choice_overflow > 0
-        ? { credentialChoiceOverflow: agent.credential_choice_overflow }
-        : {}),
-      ...(agent.launch_options.length > 0
-        ? {
-            launchOptions: agent.launch_options.map((option) => ({
-              name: option.name,
-              kind: option.kind,
-              choices: option.choices,
-              ...(option.default != null ? { default: option.default } : {}),
-              source: option.source,
-              ...(option.catalog_field
-                ? { catalogField: option.catalog_field }
-                : {}),
-            })),
-          }
-        : {}),
-      ...(agent.harness_versions
-        ? {
-            harnessVersions: {
-              versions: agent.harness_versions.versions,
-              newestVersion: agent.harness_versions.newest_version,
-              syncedAt: agent.harness_versions.synced_at,
-            },
-          }
-        : {}),
-      ...(agent.reason ? { reason: agent.reason } : {}),
-      routing: {
-        classification: agent.routing.classification,
-        routingMechanism: agent.routing.routing_mechanism,
-        acceptedProviders: agent.routing.accepted_providers,
-        ...(agent.routing.model_name_separator
-          ? { modelNameSeparator: agent.routing.model_name_separator }
-          : {}),
-        credentialChannel: agent.routing.credential_channel,
-        ...(agent.routing.source_sha256
-          ? { sourceSha256: agent.routing.source_sha256 }
-          : {}),
-        ...(agent.routing.gateway_blocker
-          ? { gatewayBlocker: agent.routing.gateway_blocker }
-          : {}),
-        gatewaySmokeProven: agent.routing.gateway_smoke_proven,
-        ...(agent.routing.gateway_smoke_model
-          ? { gatewaySmokeModel: agent.routing.gateway_smoke_model }
-          : {}),
-        selfHostedSmokeProven: agent.routing.self_hosted_smoke_proven,
-        ...(agent.routing.self_hosted_smoke_model
-          ? { selfHostedSmokeModel: agent.routing.self_hosted_smoke_model }
-          : {}),
-        evidenceFreshness: agent.routing.evidence_freshness,
-        ...(agent.routing.evidence_error
-          ? { evidenceError: agent.routing.evidence_error }
-          : {}),
-      },
-      modelCatalog: modelCatalogFromWire(agent.model_catalog, wire.shared_models),
-      ...(agent.gateway_models
-        ? {
-            gatewayModels: modelCatalogFromWire(
-              agent.gateway_models,
-              wire.shared_models,
-            ),
-          }
-        : {}),
-      ...(agent.self_hosted_models
-        ? {
-            selfHostedModels: modelCatalogFromWire(
-              agent.self_hosted_models,
-              wire.shared_models,
-            ),
-          }
-        : {}),
-      ...(agent.model_routes.length > 0
-        ? {
-            modelRoutes: agent.model_routes.map((route) => ({
-              fundingRoute: route.funding_route,
-              ...(route.provider ? { provider: route.provider } : {}),
-              ...(route.credential_id
-                ? { credentialId: route.credential_id }
-                : {}),
-              ...(route.credential_label
-                ? { credentialLabel: route.credential_label }
-                : {}),
-              gateway: route.gateway,
-              catalog: modelCatalogFromWire(route.catalog, wire.shared_models),
-            })),
-          }
-        : {}),
-    })),
+      evidenceFreshness: agent.routing.evidence_freshness,
+      ...(agent.routing.evidence_error ? { evidenceError: agent.routing.evidence_error } : {}),
+    },
+  };
+}
+
+function agentRosterEntryFromWire(
+  agent: AgentRosterWire,
+  sharedModels: SharedModels,
+): AgentRosterEntry {
+  return {
+    ...agentVerdictFieldsFromWire(agent),
+    ...(agent.credential_choices.length > 0
+      ? {
+          credentialChoices: agent.credential_choices.map((choice) => ({
+            ...agentCredentialOptionFromWire(choice),
+            modelCatalog: modelCatalogFromWire(choice.model_catalog, sharedModels),
+          })),
+        }
+      : {}),
+    ...(agent.harness_versions
+      ? {
+          harnessVersions: {
+            versions: agent.harness_versions.versions,
+            newestVersion: agent.harness_versions.newest_version,
+            syncedAt: agent.harness_versions.synced_at,
+          },
+        }
+      : {}),
+    modelCatalog: modelCatalogFromWire(agent.model_catalog, sharedModels),
+    ...(agent.gateway_models
+      ? { gatewayModels: modelCatalogFromWire(agent.gateway_models, sharedModels) }
+      : {}),
+    ...(agent.self_hosted_models
+      ? { selfHostedModels: modelCatalogFromWire(agent.self_hosted_models, sharedModels) }
+      : {}),
+    ...(agent.model_routes.length > 0
+      ? {
+          modelRoutes: agent.model_routes.map((route) => ({
+            fundingRoute: route.funding_route,
+            ...(route.provider ? { provider: route.provider } : {}),
+            ...(route.credential_id ? { credentialId: route.credential_id } : {}),
+            ...(route.credential_label ? { credentialLabel: route.credential_label } : {}),
+            gateway: route.gateway,
+            catalog: modelCatalogFromWire(route.catalog, sharedModels),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -1183,19 +1229,6 @@ const openRouterModelSearchWireSchema = z.object({
   fresh_until: z.string().datetime({ offset: true }).nullable().optional(),
   stale_until: z.string().datetime({ offset: true }).nullable().optional(),
 });
-
-/** One picked agent's full row: its model catalogs, credential choices and routes. */
-export async function fetchAgentModels(
-  name: string,
-  signal?: AbortSignal,
-): Promise<AgentRosterEntry> {
-  const page = await fetchAgentRoster(signal, { agent: name });
-  const [agent] = page.items;
-  if (page.items.length !== 1 || agent?.name !== name) {
-    throw new Error(`Agent roster returned no row for ${name}.`);
-  }
-  return agent;
-}
 
 export interface OpenRouterModelSearchResult {
   readonly items: readonly AgentCatalogModel[];

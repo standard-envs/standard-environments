@@ -9,6 +9,9 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as api from "@/data/client";
+import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
+import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
+import { stubAgentRoster } from "@/data/roster.test-support";
 import type { RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 
@@ -281,7 +284,92 @@ const comparisonOf = (count: number) => ({
   groups: Array.from({ length: count }, () => runGroup()),
 });
 
+/** Deferred placeholders as `_deferred_catalog` writes them (services/agents.py). */
+function deferredRow(row: typeof aiderTwoKeysRow) {
+  const placeholder = { state: row.model_catalog.state, choices: [] };
+  return {
+    ...row,
+    model_catalog: placeholder,
+    credential_choices: row.credential_choices.map((choice) => ({
+      ...choice,
+      model_catalog: placeholder,
+    })),
+  };
+}
+
+/** `GET /agents` as the API answers it: the deferred list, or one full row per `agent=`. */
+function serveAgents(list: readonly unknown[], full: readonly { name: string }[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      const query = new URL(url, "http://api.test");
+      if (!query.pathname.endsWith("/agents")) return Response.json({}, { status: 404 });
+      const agent = query.searchParams.get("agent");
+      const items = agent ? full.filter((row) => row.name === agent) : list;
+      return Response.json({
+        items,
+        total: items.length,
+        limit: 500,
+        offset: 0,
+        ...(agent ? {} : { models_deferred: true }),
+      });
+    }),
+  );
+}
+
 describe("BenchmarkRunLauncher", () => {
+  it("lists every readable harness when one served row is unreadable, junie among them", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const future = {
+      ...junieDeferredRow,
+      name: "future-agent",
+      routing: { ...junieDeferredRow.routing, classification: "federated" },
+    };
+    serveAgents([junieDeferredRow, future, deferredRow(aiderTwoKeysRow)], [aiderTwoKeysRow]);
+    await renderLauncher();
+
+    expect(await screen.findByRole("option", { name: /^aider/ })).toBeEnabled();
+    expect(screen.getByRole("option", { name: /^junie/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^future-agent — roster row unreadable/ })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Retry harnesses" })).toBeNull();
+    expect(screen.queryByText(/OpenRouter requires complete live catalog metadata/)).toBeNull();
+  });
+
+  it("offers the credential choice when aider has two OpenRouter keys and no default", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue(
+      aiderTwoKeysRow.credential_choices.map((choice) => ({
+        ...runCredential(),
+        id: choice.credential_id,
+        label: choice.label,
+        fingerprint: `sha256:${choice.credential_id}`,
+        isDefault: false,
+      })),
+    );
+    serveAgents([deferredRow(aiderTwoKeysRow)], [aiderTwoKeysRow]);
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /^aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+
+    const route = await screen.findByRole("combobox", { name: "aider route" });
+    expect(within(route).getByRole("option", { name: "choose a credential…" })).toBeDisabled();
+    expect(within(route).getByRole("option", { name: /key-5/ })).toBeEnabled();
+    expect(within(route).getByRole("option", { name: /key-4/ })).toBeEnabled();
+    expect(screen.queryByText(/OpenRouter requires complete live catalog metadata/)).toBeNull();
+  });
+
   it("keeps the retained gateway canary launchable outside the live proxy list", async () => {
     const gateway = {
       ...rosterEntry(),
@@ -312,7 +400,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [gateway],
       total: 1,
       limit: 100,
@@ -346,7 +434,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -412,7 +500,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -488,7 +576,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -560,7 +648,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         rosterEntry(),
         {
@@ -621,7 +709,7 @@ describe("BenchmarkRunLauncher", () => {
   });
 
   it("sends a controlled subset sorted, as the server canonicalizes it (Codex, PR 491 r7)", async () => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -669,7 +757,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -701,7 +789,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -751,7 +839,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -792,7 +880,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -848,7 +936,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -895,7 +983,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -940,16 +1028,7 @@ describe("BenchmarkRunLauncher", () => {
         syncedAt: "2026-09-23T20:00:00Z",
       },
     };
-    const roster = vi
-      .spyOn(api, "fetchAgentRoster")
-      .mockResolvedValueOnce({ items: [versioned], total: 1, limit: 100, offset: 0 })
-      .mockResolvedValue({
-        // The refreshed roster can no longer version aider, so the pick drops out.
-        items: [{ ...versioned, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
-        total: 1,
-        limit: 100,
-        offset: 0,
-      });
+    const roster = stubAgentRoster({ items: [versioned], total: 1, limit: 100, offset: 0 });
     const submit = vi
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
@@ -970,10 +1049,18 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await screen.findByText(/Failed to fetch/);
 
+    // The refreshed roster can no longer version aider, so the pick drops out.
+    roster.serve({
+      items: [{ ...versioned, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+    });
+    const reads = roster.models.mock.calls.length;
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["agents", "dev-contributor"] });
     });
-    await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(roster.models.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() =>
+      expect(screen.queryByRole("combobox", { name: "aider version" })).toBeNull(),
+    );
     await user.click(screen.getByRole("button", { name: "Retry launch" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
@@ -990,7 +1077,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -1039,7 +1126,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -1083,7 +1170,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1121,7 +1208,7 @@ describe("BenchmarkRunLauncher", () => {
       }),
     );
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
     await renderLauncher(DATASET_ID, "dev-contributor", false);
@@ -1143,7 +1230,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1169,7 +1256,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1261,7 +1348,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1321,7 +1408,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry(), subscriptionRoster],
       total: 2,
       limit: 100,
@@ -1405,7 +1492,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry(), subscriptionRoster],
       total: 2,
       limit: 100,
@@ -1463,7 +1550,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1495,7 +1582,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1540,7 +1627,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     // Only aider on an API key: no roster choice lists the judge credential.
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1611,7 +1698,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry(), subscriptionRoster],
       total: 2,
       limit: 100,
@@ -1692,10 +1779,7 @@ describe("BenchmarkRunLauncher", () => {
       satisfyingCredentialId: undefined,
       satisfyingCredentialSource: undefined,
     };
-    const rosterFetch = vi
-      .spyOn(api, "fetchAgentRoster")
-      .mockResolvedValueOnce({ items: [bare], total: 1, limit: 100, offset: 0 })
-      .mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const rosterFetch = stubAgentRoster({ items: [bare], total: 1, limit: 100, offset: 0 });
     const listing = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
       items: [],
       total: 0,
@@ -1709,10 +1793,12 @@ describe("BenchmarkRunLauncher", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
     expect(listing).not.toHaveBeenCalled();
 
+    rosterFetch.serve({ items: [rosterEntry()] });
+    const reads = rosterFetch.models.mock.calls.length;
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["agents", "dev-contributor"] });
     });
-    await waitFor(() => expect(rosterFetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(rosterFetch.models.mock.calls.length).toBeGreaterThan(reads));
 
     // The refreshed roster names the credential; the selector now discovers its listing.
     await waitFor(() => expect(listing).toHaveBeenCalledWith(CREDENTIAL_ID, expect.anything()));
@@ -1725,7 +1811,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1788,7 +1874,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1836,7 +1922,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1884,7 +1970,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1917,7 +2003,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -1954,7 +2040,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2007,7 +2093,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2048,7 +2134,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2082,7 +2168,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2136,7 +2222,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2177,7 +2263,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2271,7 +2357,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2327,7 +2413,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2377,7 +2463,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2459,7 +2545,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [
         {
           ...rosterEntry(),
@@ -2581,7 +2667,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2650,7 +2736,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2705,7 +2791,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2788,7 +2874,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2885,7 +2971,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -2907,17 +2993,15 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    const roster = vi
-      .spyOn(api, "fetchAgentRoster")
-      .mockRejectedValueOnce(new Error("agent catalog unavailable"))
-      .mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const roster = stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    roster.verdicts.mockRejectedValueOnce(new Error("agent catalog unavailable"));
     const user = userEvent.setup();
     await renderLauncher();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("agent catalog unavailable");
     await user.click(screen.getByRole("button", { name: "Retry harnesses" }));
 
-    await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(roster.verdicts).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("combobox", { name: "Harness" })).toBeEnabled();
   });
 
@@ -2944,7 +3028,7 @@ describe("BenchmarkRunLauncher", () => {
         };
       },
     );
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -3055,7 +3139,7 @@ describe("BenchmarkRunLauncher", () => {
       limit: 500,
       offset: 0,
     });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -3159,7 +3243,7 @@ describe("BenchmarkRunLauncher", () => {
         };
       },
     );
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -3241,7 +3325,7 @@ describe("BenchmarkRunLauncher", () => {
         };
       },
     );
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,
@@ -3266,7 +3350,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     };
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(tasks);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [rosterEntry()],
       total: 1,
       limit: 100,

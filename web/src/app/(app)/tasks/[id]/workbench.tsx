@@ -63,7 +63,7 @@ export function Workbench({
   const lanes = executionLanes.data?.lanes ?? [];
   const {
     run,
-    roster,
+    picker,
     agentsLoading,
     agentsError,
     loadAgentModels,
@@ -421,7 +421,7 @@ export function Workbench({
             />
           ) : (
             <EmptyRun
-              agents={roster}
+              picker={picker}
               agentsLoading={agentsLoading}
               agentsError={agentsError}
               /* The RAW pick, not the validated one: a fresh agent pick has
