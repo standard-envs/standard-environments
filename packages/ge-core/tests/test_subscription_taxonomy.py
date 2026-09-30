@@ -287,3 +287,14 @@ async def test_the_clis_never_inherit_the_workers_secrets(
     assert code == 0
     assert b"GE_API_TAXONOMY_OPENROUTER_API_KEY" not in out
     assert b"PATH" in out
+
+
+async def test_run_process_gives_a_pinned_cli_its_row_settings(tmp_path) -> None:
+    """Review finding: agy must run with auto-update off, or it replaces its pin."""
+    agy = tmp_path / "agy"
+    agy.write_text('#!/bin/sh\necho "auto-update-off=$AGY_CLI_DISABLE_AUTO_UPDATE"\n')
+    agy.chmod(0o755)
+
+    code, out = await run_process([str(agy)], tmp_path, 10)
+
+    assert (code, out.strip()) == (0, b"auto-update-off=1")

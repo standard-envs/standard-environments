@@ -2390,9 +2390,9 @@ _AGY_MODELS_FIXTURE = (
 )
 
 
-def _service_with_fake_agy(rows: list[tuple[str, str]]):
+def _service_with_fake_agy(rows: list[tuple[str, str]], received: list | None = None):
     """The catalog service with agy served by a hermetic fake, not the CLI --
-    fed the real recorded rows, so the assertions stay tied to a measurement."""
+    fed the real recorded rows; `received` collects the credential each call got."""
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.models.model_shapes import agy_model_efforts
     from ge_core.ports.model_gateway import (
@@ -2408,10 +2408,13 @@ def _service_with_fake_agy(rows: list[tuple[str, str]]):
             del provider
 
         async def list_models(self, credential, freshness) -> ModelCatalog:
-            del credential, freshness
+            del freshness
+            if received is not None:
+                received.append(credential)
             return ModelCatalog(
                 provider=row.credential_provider,
-                credential_id=None,
+                # As the real agy source now does: the list is that credential's.
+                credential_id=None if credential is None else credential.credential_id,
                 endpoint="fake agy",
                 freshness=CatalogFreshness.FRESH,
                 models=tuple(
@@ -2468,8 +2471,9 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
             if line.strip()
         )
     ]
+    received: list = []
     api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_agy(
-        fixture_rows
+        fixture_rows, received
     )
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -2477,6 +2481,8 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 200, response.text
+    # agy lists as the caller's own vault credential, never a login on the host.
+    assert received and {str(ref.credential_id) for ref in received} == {credential_id}
     by_name = {entry["name"]: entry for entry in response.json()["items"]}
     agy = by_name["antigravity-cli"]
     assert agy["state"] == "available"
