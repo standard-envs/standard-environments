@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import os
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -1131,9 +1132,11 @@ class _VaultStore:
     """An in-memory vault: known refs resolve, anything else is SecretNotFound."""
 
     def __init__(self, secrets: dict[str, str]) -> None:
+        """Hold `secrets`, keyed by secret ref."""
         self._secrets = secrets
 
     async def get(self, ref: str) -> str:
+        """The secret for `ref`, or `SecretNotFound`."""
         from ge_core.ports.secrets import SecretNotFound
 
         if ref not in self._secrets:
@@ -1166,6 +1169,7 @@ async def test_agy_runs_in_a_fresh_0700_home_holding_only_the_callers_token(
     seen: list[dict] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         assert args == ("agy", "models")
         seen.append(_seen_home(kwargs))
         return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
@@ -1197,19 +1201,24 @@ def _hanging_process():
     """A child that never exits on its own; `kill` is what ends it."""
 
     class Process:
+        """A child that never exits on its own until killed."""
+
         def __init__(self) -> None:
+            """Start alive, unkilled."""
             self.returncode: int | None = None
             self.stdout = asyncio.StreamReader()
             self.stderr = asyncio.StreamReader()
             self.killed = False
 
         def kill(self) -> None:
+            """Record the kill and let `wait` return."""
             self.killed = True
             self.returncode = -9
             self.stdout.feed_eof()
             self.stderr.feed_eof()
 
         async def wait(self) -> int:
+            """Block until killed, then report the exit code."""
             while self.returncode is None:
                 await asyncio.sleep(0.01)
             return self.returncode
@@ -1224,6 +1233,7 @@ async def test_agy_home_is_removed_after_a_timeout(monkeypatch, tmp_path) -> Non
     homes: list[Path] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         homes.append(Path(kwargs["env"]["HOME"]))
         return process
 
@@ -1251,6 +1261,7 @@ async def test_agy_home_is_removed_when_the_enumeration_is_cancelled(
     homes: list[Path] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         homes.append(Path(kwargs["env"]["HOME"]))
         spawned.set()
         return process
@@ -1284,6 +1295,7 @@ async def test_two_credentials_never_share_an_agy_cache_entry(
     tokens: list[str] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         (token,) = _seen_home(kwargs)["files"].values()
         tokens.append(json.loads(token[0])["token"]["access_token"])
         return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
@@ -1312,6 +1324,7 @@ async def test_agy_without_a_credential_is_unusable_and_never_spawns(
     """No credential means no agy process, never a host login."""
 
     async def spawn(*args, **kwargs):  # pragma: no cover - must not run
+        """Stand in for the spawn; reaching it fails the test."""
         raise AssertionError("no credential, no agy process")
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
@@ -1328,6 +1341,7 @@ async def test_agy_with_a_missing_secret_is_unusable(monkeypatch, tmp_path) -> N
     """A ref whose vault material is gone is unusable, and agy never runs."""
 
     async def spawn(*args, **kwargs):  # pragma: no cover - must not run
+        """Stand in for the spawn; reaching it fails the test."""
         raise AssertionError("no secret, no agy process")
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
@@ -1346,6 +1360,7 @@ async def test_agy_sign_in_refusal_reads_credential_unusable(
     ref = _agy_ref()
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         return _CompletedProcess(b"", stderr=_AGY_SIGNIN_STDERR, returncode=1)
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
@@ -1367,6 +1382,7 @@ async def test_codex_lists_from_an_empty_home_without_the_host_login(
     seen: list[dict] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         assert args == ("codex", "debug", "models")
         seen.append(_seen_home(kwargs))
         return _CompletedProcess(_CODEX_BUNDLED)
@@ -1402,11 +1418,13 @@ async def test_cli_homes_are_created_under_the_declared_root_only(
     import tempfile
 
     def no_os_default() -> str:
+        """Fail if anything asks the OS for its temp directory."""
         raise AssertionError("a CLI home never falls back to the OS temp directory")
 
     homes: list[Path] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         homes.append(Path(kwargs["env"]["HOME"]))
         return _CompletedProcess(_CODEX_BUNDLED)
 
@@ -1441,6 +1459,7 @@ async def test_building_the_service_sweeps_leftover_cli_homes_and_binds_them(
     homes: list[Path] = []
 
     async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
         homes.append(Path(kwargs["env"]["HOME"]))
         if args[0] == "agy":
             return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
@@ -1460,3 +1479,45 @@ async def test_building_the_service_sweeps_leftover_cli_homes_and_binds_them(
     assert agy.freshness is CatalogFreshness.FRESH
     assert codex.freshness is CatalogFreshness.FRESH
     assert [home.parent for home in homes] == [root, root]
+
+
+def _alive(pid: int) -> bool:
+    """Whether `pid` still names a live process."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(
+    ("script", "timeout"),
+    [
+        # The leader exits but its child keeps stdout open, so the read times out.
+        ('sleep 97 & echo $! > "{pid}"; echo "{{}}"', 1),
+        # The leader exits normally and its detached child outlives it.
+        ('sleep 97 >/dev/null 2>&1 & echo $! > "{pid}"; echo "{{}}"', 10),
+    ],
+    ids=["timeout", "normal-exit"],
+)
+async def test_no_cli_descendant_outlives_its_home(
+    monkeypatch, tmp_path, script: str, timeout: int
+) -> None:
+    """Review finding: the whole process group dies with the call, leader and all."""
+    pid_file = tmp_path / "descendant.pid"
+    monkeypatch.setattr(CodexCliCatalog, "TIMEOUT_SECONDS", timeout)
+    catalog = CodexCliCatalog(
+        MODEL_PROVIDERS["codex"], home_root=tmp_path / "cli-homes"
+    )
+    # Keep codex's pinned row (bound from ARGV when built); run a real tree instead.
+    catalog.ARGV = ("/bin/sh", "-c", script.format(pid=pid_file))
+
+    await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    descendant = int(pid_file.read_text())
+    for _ in range(50):
+        if not _alive(descendant):
+            break
+        await asyncio.sleep(0.05)
+    assert not _alive(descendant)
+    assert list((tmp_path / "cli-homes").iterdir()) == []

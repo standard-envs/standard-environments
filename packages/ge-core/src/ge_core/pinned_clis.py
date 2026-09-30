@@ -1,8 +1,5 @@
-"""The vendor CLIs the platform runs, pinned in `pinned_clis.toml`, and how each runs.
-
-Stdlib only: the control-plane image runs this file as a script before ge-core is
-installed. `install` and `check` serve the image, beast and `mise run clis`.
-"""
+"""The vendor CLIs pinned in `pinned_clis.toml`, and how each runs; stdlib only, since
+the image runs this as a script (`install`, `check`) before ge-core is installed."""
 
 from __future__ import annotations
 
@@ -241,6 +238,7 @@ def _mkdir_private(path: Path) -> None:
 def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
     """A fresh 0700 home under the declared `root`, holding only `cli`'s sign-in
     file when `secret` is given; the caller removes it."""
+    root = root.resolve()  # HOME and TMPDIR must not depend on the child's cwd
     _mkdir_private(root)
     home = Path(tempfile.mkdtemp(prefix=HOME_PREFIX, dir=root))
     try:
@@ -286,6 +284,7 @@ def sweep_homes(root: Path, *, older_than: float = STALE_HOME_SECONDS) -> None:
 def check(rows: Sequence[PinnedCli], bindir: Path, *, home_base: Path) -> None:
     """Run each `<bindir>/<name> --version` in its own home under `home_base` and
     refuse any binary that does not report its row's version."""
+    bindir = bindir.resolve()  # the binary runs with its fresh home as the cwd
     for row in rows:
         home = make_home(home_base, row)
         try:

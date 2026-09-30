@@ -1020,10 +1020,14 @@ async def test_an_antigravity_credential_lists_its_own_account(
     asked: list[Any] = []
 
     class _Agy:
+        """The agy catalog, answering only per-credential listings."""
+
         async def list_models(self, credential, freshness):  # pragma: no cover
+            """The shared listing; reaching it fails the test."""
             raise AssertionError("the per-credential listing forces its credential")
 
         async def list_account_models(self, credential, freshness) -> ModelCatalog:
+            """One Gemini model for `credential`, recording that it was asked."""
             del freshness
             asked.append(credential)
             return ModelCatalog(

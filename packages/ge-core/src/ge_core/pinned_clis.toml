@@ -1,8 +1,5 @@
-# The vendor CLIs the platform runs, pinned by version and artifact digest.
-# One row per CLI_CATALOG_ADAPTERS key; the control-plane image, beast's release
-# and `mise run clis` all install from this file (ge_core/pinned_clis.py).
-# Digests use the algorithm each vendor publishes: GitHub's asset `digest` for
-# codex, the sha512 in agy's release manifest.
+# One row per CLI_CATALOG_ADAPTERS key, pinned by version and the vendor's own digest;
+# the image, beast's release and `mise run clis` install from here (pinned_clis.py).
 
 [[cli]]
 name = "codex"

@@ -232,6 +232,21 @@ def test_check_refuses_a_binary_that_reports_another_version(
     )
 
 
+def test_check_accepts_relative_paths_as_release_sh_and_mise_pass_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding: `--bindir .ge-data/...` must not resolve against the home."""
+    monkeypatch.chdir(tmp_path)
+    bindir = Path(".ge-data/tools/clis/bin")
+    bindir.mkdir(parents=True)
+    script = bindir / "fakecli"
+    script.write_text('#!/bin/sh\n[ "${HOME#/}" != "$HOME" ] && echo "fakecli 1.0.0"\n')
+    script.chmod(0o755)
+    row = PinnedCli(name="fakecli", version="1.0.0", artifacts={})
+
+    check([row], bindir, home_base=Path(".ge-data/secrets/cli-homes"))
+
+
 def test_a_home_is_private_under_the_declared_root_and_holds_only_the_signin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

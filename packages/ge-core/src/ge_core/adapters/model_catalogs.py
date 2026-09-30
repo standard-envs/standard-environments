@@ -306,6 +306,7 @@ class _CachedCliCatalog:
         if self._cli is None or self._home_root is None:
             raise _NoHomeRoot(f"{self.ENDPOINT}: no declared CLI home root")
         home = make_home(self._home_root, self._cli, secret)
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *self.ARGV,
@@ -333,6 +334,8 @@ class _CachedCliCatalog:
                 await self._reap(proc, tasks, group=True)
                 raise
         finally:
+            if proc is not None:
+                _kill_group(proc)  # a normal exit can leave a detached descendant
             shutil.rmtree(home, ignore_errors=True)
         if proc.returncode != 0:
             refusal = self._cli.signin_refusal
@@ -347,11 +350,9 @@ class _CachedCliCatalog:
     ) -> None:
         """Kill the child (and its session's group when `group`), drain both pipes
         with fresh bounded readers, then reap (Codex, PR 391 r2/r3)."""
+        if group:
+            _kill_group(proc)  # a descendant can hold the pipes after the leader exits
         if proc.returncode is None:
-            pid = getattr(proc, "pid", None)
-            if group and isinstance(pid, int):
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(pid, signal.SIGKILL)
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
         for task in tasks:
@@ -388,6 +389,15 @@ class _CachedCliCatalog:
             if size > self.MAX_OUTPUT_BYTES:
                 raise _OutputTooLarge("CLI output exceeded the size limit")
         return b"".join(chunks)
+
+
+def _kill_group(proc: Any) -> None:
+    """SIGKILL the session group a CLI was started in; its id stays valid while any
+    member lives, so this reaches descendants after the leader has exited."""
+    pid = getattr(proc, "pid", None)
+    if isinstance(pid, int):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
 
 
 class CodexCliCatalog(_CachedCliCatalog):
