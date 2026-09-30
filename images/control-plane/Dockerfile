@@ -21,6 +21,7 @@ COPY stage /stage
 RUN set -eux; \
     pip install --no-cache-dir --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps /stage/*.whl; \
+    install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \
     rm -rf /stage; \
     python -c "import ge_api.main, ge_worker.main, ge_orchestrator.main; print('control plane import ok')"
 

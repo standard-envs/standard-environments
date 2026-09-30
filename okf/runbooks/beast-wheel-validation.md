@@ -15,13 +15,14 @@ sources:
   - "docs/beast-wheel-validation.md"
   - "scripts/validate_beast_wheel.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/parity-wheels"
+  at: "2026-09-30T20:49:26Z"
+  method: "Harbor fork chain (2026-09-30): Purpose and Scope now points at okf/architectures/harbor-fork-chain.md for where production wheels come from; the validator procedure itself was not re-verified. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
   - "okf/schemas/ctrf-test-results.md"
+  - "okf/architectures/harbor-fork-chain.md"
   - "okf/runbooks/worker-loop.md"
 depends_on: []
 implements: []
@@ -34,6 +35,8 @@ supersedes:
 ## Purpose and Scope
 
 This runbook outlines the validation procedure for pre-release Python wheels of `harbor-rewardkit` built on the Beast build server. The validation script (`scripts/validate_beast_wheel.py`) executes an exhaustive series of capability checks, verifying judge registries, structured output schemas, CLI command construction, and live LLM judging.
+
+Production images do not install a validated `dist/` wheel. They build `harbor` and `harbor-rewardkit` from the pinned fork commit at image build time and record them in a wheel manifest, as the [Harbor fork chain](../architectures/harbor-fork-chain.md) describes.
 
 ## Validation Script CLI Usage
 

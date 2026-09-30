@@ -1,0 +1,109 @@
+---
+type: architecture
+title: "Harbor Fork Chain: Pin, Wheels, Install and Proof Identity"
+description: "How the pinned Harbor fork commit travels from ge-core's pyproject through staged wheels into each image, and how a running process proves which commit it installed."
+resource: "packages/ge-core/src/ge_core/harbor/pin.py"
+tags:
+  - architecture
+  - harbor
+  - wheels
+  - pin
+  - smoke-proofs
+timestamp: "2026-09-30T20:49:26Z"
+status: stable
+sources:
+  - "packages/ge-core/pyproject.toml"
+  - "packages/ge-core/src/ge_core/harbor/pin.py"
+  - "scripts/build_batch_runner_image.py"
+  - "scripts/build_hosted_image.py"
+  - "images/batch-runner/Dockerfile"
+  - "images/control-plane/Dockerfile"
+verified:
+  by: "claude/parity-wheels"
+  at: "2026-09-30T20:49:26Z"
+  method: "Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  status: pass
+stale_after: "2027-03-30"
+related:
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/research/wheel-104d81c8-evidence/README.md"
+  - "okf/runbooks/beast-wheel-validation.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Harbor Fork Chain: Pin, Wheels, Install and Proof Identity
+
+## The pin
+
+`packages/ge-core/pyproject.toml` pins `harbor` and `harbor-rewardkit` to one
+commit of the private fork (`git+…@<40-hex sha>`). `harbor_pin()` in
+`ge_core/harbor/pin.py` reads that declaration from ge-core's installed
+metadata, refuses a branch or tag, and refuses entries that name two commits.
+
+## Wheels
+
+The images never resolve the private fork. The fork is private, and a build
+that resolved it would need a GitHub credential. Instead, `stage_harbor_wheels`
+in `scripts/build_batch_runner_image.py` clones the fork on the build host,
+checks that `HEAD` is the pinned commit, builds both wheels, and moves them
+into the stage directory. It then writes `harbor-wheels.json` beside them with
+`write_wheel_manifest`:
+
+```json
+{"schema_version": 1, "url": "<fork>", "commit": "<pin>",
+ "wheels": [{"filename": "harbor-0.22.0-py3-none-any.whl", "digest": "sha256:<hex>"}, …]}
+```
+
+Both image builders call it: `build_batch_runner_image.stage()` for the
+toolchain, and `build_hosted_image._stage_control_plane()` for the control
+plane. Two separate builds at `104d81c8` produced the same `harbor` wheel: the
+digest recorded in
+`okf/research/wheel-104d81c8-evidence/wheel-hashes-104d81c8.json` on 2026-09-11
+equals the hash prod's install recorded on 2026-09-30.
+
+## Two install paths
+
+- **Git install** (the laptop dev stack, beast checkouts). uv installs from
+  the pin, and PEP 610's `direct_url.json` records `vcs_info.commit_id`.
+- **Wheel install** (the control-plane and batch-runner images). pip installs
+  `/stage/*.whl`, and `direct_url.json` records only `archive_info` with the
+  wheel's sha256. Both Dockerfiles copy the manifest out of `/stage` to
+  `/opt/ge/harbor-wheels.json` (`pin.WHEEL_MANIFEST_PATH`) before
+  `rm -rf /stage`. The batch-runner build also fails unless the manifest names
+  the sha256 of the wheel it installed.
+
+## Proof identity
+
+`installed_harbor_commit()` returns `vcs_info.commit_id` for a git install.
+For a wheel install, it returns the manifest's commit when a manifest row
+carries the sha256 pip recorded. It returns `None` when nothing proves a
+commit: no manifest, a hash the manifest does not list, disagreeing hash
+fields, or a malformed manifest. The function reports what was installed. Its
+callers compare that with the pin:
+
+- `harness_registry._current_source()` goes into every smoke proof's
+  `harbor_source`. `_apply_gateway_smoke_proofs` admits a committed proof in
+  `okf/research/gateway-smokes.json` only when that dict matches exactly. A
+  git install and a wheel install at the same commit therefore admit the same
+  proofs.
+- `source_identity._current_harbor_source_pairs()` gates direct-port agents
+  (`begin_direct_port_source`). On an unproven install it raises, so direct
+  ports inside the batch runner need the manifest.
+- `ge doctor` (`_harbor_commit_of` in `cli/src/ge_cli/main.py`) asks the harbor
+  binary's own interpreter through `installed_harbor_commit`. It falls back to
+  `vcs_info` when that interpreter has no ge-core.
+
+## Changing the pin
+
+To change the pin:
+
+1. Edit the two pin lines in `packages/ge-core/pyproject.toml` and run `uv lock`.
+2. Rebuild the control-plane and batch-runner images. Staging records the new
+   commit and hashes itself.
+3. Commit new smoke runs to `okf/research/gateway-smokes.json`.
+
+No code, Dockerfile or committed manifest changes. A new image that installs
+Harbor wheels needs one line that copies the staged manifest to
+`/opt/ge/harbor-wheels.json`.
