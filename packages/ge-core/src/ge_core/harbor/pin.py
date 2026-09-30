@@ -350,7 +350,11 @@ def _wheel_manifest_commit(sha256: str) -> str | None:
         return None
     if not isinstance(wheels, list):
         return None
-    digests = {row.get("digest") for row in wheels if isinstance(row, dict)}
+    digests = {
+        row["digest"]
+        for row in wheels
+        if isinstance(row, dict) and isinstance(row.get("digest"), str)
+    }
     return commit if f"sha256:{sha256}" in digests else None
 
 

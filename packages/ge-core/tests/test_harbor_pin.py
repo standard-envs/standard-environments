@@ -433,6 +433,7 @@ def _manifest_with(path, **changes) -> None:
         "manifest from a later schema",
         "manifest commit is not a full sha",
         "manifest wheels is not a list",
+        "a manifest digest is not a string",
     ],
 )
 def test_an_unproven_wheel_install_reports_no_commit(
@@ -477,6 +478,8 @@ def test_an_unproven_wheel_install_reports_no_commit(
             _manifest_with(path, commit=_SHA[:12])
         elif case == "manifest wheels is not a list":
             _manifest_with(path, wheels={"filename": wheel.name})
+        elif case == "a manifest digest is not a string":
+            _manifest_with(path, wheels=[{"filename": wheel.name, "digest": ["x"]}])
 
     assert pin_module.installed_harbor_commit() is None
 
