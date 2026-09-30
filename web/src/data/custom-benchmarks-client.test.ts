@@ -258,6 +258,22 @@ it("reads the registry and surfaces a validation error's message", async () => {
   expect((failure as Error).message).toBe("domain_keys allows at most 3");
 });
 
+it("reads an error body with the app's shared parser, falling back by subject", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(json(422, { detail: [{ msg: 42 }] })),
+  );
+
+  const failure = await setCustomBenchmarkOrder(BENCHMARK_ID, [], []).catch(
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(CustomBenchmarkRequestError);
+  expect((failure as CustomBenchmarkRequestError).status).toBe(422);
+  expect((failure as Error).message).toBe(
+    "Custom benchmark request failed with HTTP 422",
+  );
+});
+
 it("reads members in order with their run counts", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     json(200, {

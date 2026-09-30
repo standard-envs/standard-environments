@@ -803,6 +803,7 @@ export interface CorpusQuery {
   readonly offset?: number;
 }
 
+/** Maps a task read to a corpus row, including its primary domain and capability keys. */
 export function corpusTaskFromWire(
   wire: z.infer<typeof taskReadWireSchema>,
 ): CorpusTask {

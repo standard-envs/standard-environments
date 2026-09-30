@@ -2,12 +2,13 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
-import { taskReadWireSchema } from "./client";
+import { requestErrorDetail, taskReadWireSchema } from "./client";
 import { corpusTaskFromWire, type CorpusTask } from "./dataset-client";
 
 /** Tasks per `POST /forks`; the server caps a request at 50. */
 export const FORK_CHUNK_SIZE = 25;
 
+/** A refused custom benchmark or fork request, with the server's message and HTTP status. */
 export class CustomBenchmarkRequestError extends Error {
   constructor(
     message: string,
@@ -16,22 +17,6 @@ export class CustomBenchmarkRequestError extends Error {
     super(message);
     this.name = "CustomBenchmarkRequestError";
   }
-}
-
-function errorDetail(payload: unknown, status: number): string {
-  if (payload && typeof payload === "object" && "detail" in payload) {
-    const { detail } = payload;
-    if (typeof detail === "string") return detail;
-    if (Array.isArray(detail)) {
-      const messages = detail
-        .map((item) =>
-          item && typeof item === "object" && "msg" in item ? String(item.msg) : "",
-        )
-        .filter(Boolean);
-      if (messages.length > 0) return messages.join("; ");
-    }
-  }
-  return `Custom benchmark request failed with HTTP ${status}`;
 }
 
 async function benchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
@@ -45,7 +30,7 @@ async function benchmarkJson(path: string, init?: RequestInit): Promise<unknown>
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new CustomBenchmarkRequestError(
-      errorDetail(payload, response.status),
+      requestErrorDetail(payload, response.status, "Custom benchmark"),
       response.status,
     );
   }
@@ -80,6 +65,7 @@ export interface TaxonomyRegistry {
   readonly axes: readonly TaxonomyAxis[];
 }
 
+/** The taxonomy axes and terms a custom benchmark's keys are checked against. */
 export async function fetchTaxonomyRegistry(
   signal?: AbortSignal,
 ): Promise<TaxonomyRegistry> {
@@ -166,6 +152,7 @@ function fieldsBody(fields: CustomBenchmarkFields) {
   };
 }
 
+/** The caller's own custom benchmarks; nobody else's are ever returned. */
 export async function fetchCustomBenchmarks(
   signal?: AbortSignal,
 ): Promise<readonly CustomBenchmark[]> {
@@ -175,6 +162,7 @@ export async function fetchCustomBenchmarks(
     .map(benchmarkFromWire);
 }
 
+/** One of the caller's custom benchmarks; another owner's id reads as 404. */
 export async function fetchCustomBenchmark(
   benchmarkId: string,
   signal?: AbortSignal,
@@ -186,6 +174,7 @@ export async function fetchCustomBenchmark(
   );
 }
 
+/** Creates an empty private benchmark; tasks join it only by being forked into it. */
 export async function createCustomBenchmark(
   fields: CustomBenchmarkFields,
 ): Promise<CustomBenchmark> {
@@ -199,6 +188,7 @@ export async function createCustomBenchmark(
   );
 }
 
+/** Replaces the benchmark's name, description, taxonomy keys and tags. */
 export async function updateCustomBenchmark(
   benchmarkId: string,
   fields: CustomBenchmarkFields,
@@ -213,6 +203,7 @@ export async function updateCustomBenchmark(
   );
 }
 
+/** Archives the benchmark and returns it as the server now reads it. */
 export async function archiveCustomBenchmark(
   benchmarkId: string,
 ): Promise<CustomBenchmark> {
@@ -253,6 +244,7 @@ export interface CustomBenchmarkMemberPage {
   readonly offset: number;
 }
 
+/** One page of the benchmark's members in saved order, each with its graded run count. */
 export async function fetchCustomBenchmarkMembers(
   benchmarkId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
@@ -311,6 +303,7 @@ export interface ForkResult {
   readonly benchmark: CustomBenchmark | null;
 }
 
+/** Forks up to one request's worth of tasks, optionally into an existing or new benchmark. */
 export async function forkTasks(
   taskIds: readonly string[],
   target: ForkTarget,

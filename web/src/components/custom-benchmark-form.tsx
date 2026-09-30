@@ -206,6 +206,7 @@ export function CustomBenchmarkFieldsEditor({
   );
 }
 
+/** Name, description, taxonomy terms picked from the registry, and tags for a custom benchmark. */
 export function CustomBenchmarkForm({
   value,
   onChange,

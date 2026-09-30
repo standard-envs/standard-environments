@@ -18,6 +18,7 @@ export const customBenchmarkKeys = {
   taxonomy: () => ["custom-benchmarks", "taxonomy"] as const,
 };
 
+/** The taxonomy registry, never refetched while cached (it changes only on deploy). */
 export function useTaxonomyRegistry() {
   return useQuery({
     queryKey: customBenchmarkKeys.taxonomy(),
@@ -26,6 +27,7 @@ export function useTaxonomyRegistry() {
   });
 }
 
+/** The caller's custom benchmarks, keyed by user so a sign-in switch refetches. */
 export function useCustomBenchmarks(devUserId: string, enabled = true) {
   return useQuery({
     queryKey: customBenchmarkKeys.list(devUserId),
@@ -34,6 +36,7 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
   });
 }
 
+/** One of the caller's custom benchmarks. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string) {
   return useQuery({
     queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),

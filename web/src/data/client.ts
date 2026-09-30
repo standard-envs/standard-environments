@@ -613,7 +613,8 @@ export function requestErrorDetail(
     | "Credential"
     | "Endpoint"
     | "Gate run"
-    | "Run group",
+    | "Run group"
+    | "Custom benchmark",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
