@@ -896,7 +896,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.codex",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"openai"}),
-            "ea526d03d551363f7b32b31b276892e2453f6e24f207ab9b9135dad9bee27dd0",
+            "252f69ea270d6f5147baafa0630c5d2113a372c05bc9455d53c129555dea1532",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one. Fork f9065e32 strips only that prefix before "
@@ -978,7 +978,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "339cf41a0d5cd2f8ad16b0aba7f2feb955913d53d67c80bf071eeff7f124b02e",
+            "9d288e26022969098d1f8693b2876acf6de159f71330932542cb85bd27fa0570",
             (
                 "`run()` demands a `provider/model` name and discards the prefix, "
                 "so no provider-selectable route is inferred. Harbor v0.22 does "

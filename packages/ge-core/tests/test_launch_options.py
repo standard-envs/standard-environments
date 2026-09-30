@@ -71,6 +71,22 @@ def test_codex_effort_is_an_enum_over_the_provider_vocabulary() -> None:
     assert options["web_search"].choices == ("disabled", "cached", "live")
 
 
+def test_codex_continuation_options_are_declared_but_hidden() -> None:
+    continuation = {
+        "continue_budget_sec",
+        "continue_max_iterations",
+        "continue_min_remaining_sec",
+        "continue_remaining_cmd",
+    }
+    declared = {o.name for o in launch_options_for("codex")}
+    user_facing = {o.name for o in user_facing_launch_options("codex")}
+
+    assert continuation <= declared
+    assert not continuation & user_facing
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options("codex", {"continue_min_remaining_sec": 1800})
+
+
 def test_claude_code_options_come_straight_from_harbor() -> None:
     options = {o.name: o for o in user_facing_launch_options("claude-code")}
 

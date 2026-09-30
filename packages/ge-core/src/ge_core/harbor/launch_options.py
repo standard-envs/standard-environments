@@ -71,13 +71,17 @@ class LaunchOptionPolicy:
         return option.kind in self.allowed_kinds
 
 
-#: Denied by name: command, path, package, and permission shaped flags stay off
-#: until each is reviewed; cost limits wait for the meter rule.
+#: Denied by name until reviewed: command, path, package and permission flags,
+#: cost limits (the meter rule), and codex continue_* (awaits a 20 h trial).
 LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
     denied_names=frozenset(
         {
             "allowed_tools",
             "config_file",
+            "continue_budget_sec",
+            "continue_max_iterations",
+            "continue_min_remaining_sec",
+            "continue_remaining_cmd",
             "cost_limit",
             "disallowed_tools",
             "guidelines_filename",
