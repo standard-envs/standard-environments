@@ -847,6 +847,7 @@ class RunGroupSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
+        """Refuses a request naming both sources or neither."""
         require_one_task_source(self.dataset_id, self.custom_benchmark_id)
         return self
 
@@ -874,6 +875,7 @@ class RunGroupComparisonSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
+        """Refuses a request naming both sources or neither."""
         require_one_task_source(self.dataset_id, self.custom_benchmark_id)
         return self
 
@@ -1613,6 +1615,7 @@ class ForkRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_target(self) -> ForkRequest:
+        """Refuses a repeated task id, or both an existing and a new benchmark."""
         if len(set(self.task_ids)) != len(self.task_ids):
             raise ValueError("a task may appear only once")
         if self.benchmark_id is not None and self.new_benchmark is not None:

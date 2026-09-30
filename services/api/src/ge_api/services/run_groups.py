@@ -467,6 +467,8 @@ async def _select_custom_tasks(
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
 ) -> tuple[str, tuple[SelectedTask, ...], int]:
+    """The live benchmark's whole-membership digest, the selected members, and the
+    member count; a selection naming a non-member is refused."""
     try:
         benchmark = await load_owned(session, principal, benchmark_id)
         require_live(benchmark)

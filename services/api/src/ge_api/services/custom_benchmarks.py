@@ -97,6 +97,7 @@ def validate_fields(fields: BenchmarkFields) -> BenchmarkFields:
 
 
 async def _flush_named(session: AsyncSession) -> None:
+    """Flushes in a savepoint, turning a taken live name into a conflict."""
     try:
         async with session.begin_nested():
             await session.flush()
@@ -158,6 +159,7 @@ def require_live(benchmark: CustomBenchmark) -> None:
 
 
 def _task_count() -> sa.ScalarSelect[int]:
+    """A correlated count of a benchmark's members, for list queries."""
     return (
         sa.select(sa.func.count())
         .where(CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id)
@@ -231,6 +233,7 @@ async def archive_custom_benchmark(
 async def _rewrite_members(
     session: AsyncSession, benchmark_id: UUID, tasks: Sequence[tuple[UUID, str]]
 ) -> None:
+    """Replaces the benchmark's members with these tasks, ordinals from 0."""
     await session.execute(
         sa.delete(CustomBenchmarkTask).where(
             CustomBenchmarkTask.benchmark_id == benchmark_id
