@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  type AgentVerdict,
   ComparisonGateRunError,
   type ModelEndpoint,
   type Page,
@@ -978,9 +979,9 @@ describe("useAgentRoster", () => {
     // Identity travels through the bridge cookie, not this call's arguments
     // (403); the test simulates the server's per-identity answer directly.
     let identity = "dev-contributor";
-    const roster = vi.spyOn(api, "fetchAgentRoster").mockImplementation(
+    const roster = vi.spyOn(api, "fetchAgentVerdicts").mockImplementation(
       async () => ({
-        items: [
+        verdicts: [
           {
             name: identity === "dev-contributor" ? "codex" : "claude-code",
             state: "available",
@@ -991,12 +992,9 @@ describe("useAgentRoster", () => {
               credentialChannel: "undetermined",
               evidenceFreshness: "unavailable",
             },
-            modelCatalog: { state: "runtime_default", choices: [] },
-          },
+          } as unknown as AgentVerdict,
         ],
-        total: 1,
-        limit: 50,
-        offset: 0,
+        unreadable: [],
       }),
     );
     const { client, Wrapper } = wrapper({ gcTime: Infinity });
@@ -1006,20 +1004,20 @@ describe("useAgentRoster", () => {
     );
 
     await waitFor(() =>
-      expect(mounted.result.current.data?.[0]?.name).toBe("codex"),
+      expect(mounted.result.current.data?.verdicts[0]?.name).toBe("codex"),
     );
     identity = "dev-reviewer";
     mounted.rerender({ devUserId: "dev-reviewer" });
     await waitFor(() =>
-      expect(mounted.result.current.data?.[0]?.name).toBe("claude-code"),
+      expect(mounted.result.current.data?.verdicts[0]?.name).toBe("claude-code"),
     );
 
     expect(roster.mock.calls.length).toBe(2);
     expect(
       client.getQueryData(queryKeys.agents("dev-contributor")),
-    ).toMatchObject({ items: [{ name: "codex" }] });
+    ).toMatchObject({ verdicts: [{ name: "codex" }] });
     expect(client.getQueryData(queryKeys.agents("dev-reviewer"))).toMatchObject({
-      items: [{ name: "claude-code" }],
+      verdicts: [{ name: "claude-code" }],
     });
   });
 });
@@ -1029,12 +1027,7 @@ describe("useVault", () => {
   // options. Unmocked it reaches real `fetch` and the test hangs rather than
   // failing, which reads like a deadlock in the hook under test.
   beforeEach(() => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [],
-      total: 0,
-      limit: 50,
-      offset: 0,
-    });
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
   });
 
   it("isolates credential metadata by identity and aborts the old request", async () => {
@@ -1360,13 +1353,12 @@ describe("useVault", () => {
   it("supplies the roster only when asked, so the settings page pays for it and the launcher does not", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
-    const roster = vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
+    const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [
         {
           name: "goose",
           state: "available",
           credentialKinds: [],
-          modelCatalog: { state: "gateway_proven", choices: [] },
           routing: {
             classification: "shared-routing",
             acceptedProviders: [],
@@ -1376,9 +1368,7 @@ describe("useVault", () => {
           },
         },
       ],
-      total: 1,
-      limit: 500,
-      offset: 0,
+      unreadable: [],
     });
     const { Wrapper } = wrapper({ gcTime: Infinity });
 
@@ -3674,16 +3664,16 @@ describe("usePickerRoster", () => {
     modelCatalog: { state: "credential_derived" as const, choices },
   });
 
-  it("puts a picked agent's full row over its deferred one and reads it fresh on every pick", async () => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        { ...row("codex"), modelsDeferred: true },
-        { ...row("aider"), modelsDeferred: true },
-      ],
-      total: 2,
-      limit: 500,
-      offset: 0,
-    } as unknown as Page<never>);
+  const verdict = (name: string) =>
+    Object.fromEntries(
+      Object.entries(row(name)).filter(([key]) => key !== "modelCatalog"),
+    ) as unknown as AgentVerdict;
+
+  it("keeps the verdict list apart from each picked agent's full row, read fresh on every pick", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex"), verdict("aider")],
+      unreadable: [],
+    });
     const models = vi
       .spyOn(api, "fetchAgentModels")
       .mockResolvedValue(row("codex", ["openai/gpt-5.6-sol"]) as never);
@@ -3693,8 +3683,9 @@ describe("usePickerRoster", () => {
         usePickerRoster("dev-contributor", picked),
       { wrapper: Wrapper, initialProps: { picked: [] as readonly string[] } },
     );
-    await waitFor(() => expect(mounted.result.current.data).toHaveLength(2));
+    await waitFor(() => expect(mounted.result.current.verdicts).toHaveLength(2));
     expect(models).not.toHaveBeenCalled();
+    expect(mounted.result.current.rows.size).toBe(0);
 
     let loaded: unknown;
     await act(async () => {
@@ -3704,16 +3695,12 @@ describe("usePickerRoster", () => {
     mounted.rerender({ picked: ["codex"] });
 
     await waitFor(() =>
-      expect(mounted.result.current.data?.[0]).toMatchObject({
-        name: "codex",
+      expect(mounted.result.current.rows.get("codex")).toMatchObject({
         modelCatalog: { choices: ["openai/gpt-5.6-sol"] },
       }),
     );
-    expect(mounted.result.current.data?.[0]).not.toHaveProperty("modelsDeferred");
-    expect(mounted.result.current.data?.[1]).toMatchObject({
-      name: "aider",
-      modelsDeferred: true,
-    });
+    expect([...mounted.result.current.rows.keys()]).toEqual(["codex"]);
+    expect(mounted.result.current.verdicts[0]).not.toHaveProperty("modelCatalog");
     expect(models.mock.calls.map(([name]) => name)).not.toContain("aider");
 
     const before = models.mock.calls.length;
@@ -3723,13 +3710,33 @@ describe("usePickerRoster", () => {
     expect(models.mock.calls.length).toBeGreaterThan(before);
   });
 
+  it("reports a picked agent whose full read failed and never hands its verdict to the gate", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    vi.spyOn(api, "fetchAgentModels").mockRejectedValue(
+      new Error("codex's roster row is unreadable (routing.classification: Invalid option)."),
+    );
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", ["codex"]), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() =>
+      expect(mounted.result.current.rowErrors.get("codex")?.message).toMatch(
+        /codex's roster row is unreadable/,
+      ),
+    );
+    expect(mounted.result.current.rows.has("codex")).toBe(false);
+    expect(mounted.result.current.verdicts.map((agent) => agent.name)).toEqual(["codex"]);
+  });
+
   it("stops re-reading an agent once it is no longer picked (CodeRabbit, PR 554)", async () => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [{ ...row("codex"), modelsDeferred: true }],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    } as unknown as Page<never>);
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
     const models = vi
       .spyOn(api, "fetchAgentModels")
       .mockResolvedValue(row("codex", ["openai/gpt-5.6-sol"]) as never);

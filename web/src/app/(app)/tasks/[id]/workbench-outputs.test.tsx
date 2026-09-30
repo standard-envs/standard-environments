@@ -16,6 +16,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { GradeReport, Task, Transcript } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import { stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import { queryKeys } from "@/data/hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
@@ -184,7 +185,7 @@ async function renderActiveWorkbench(options: {
     .mockResolvedValue({ ...JOB, ...options.job });
   vi.spyOn(api, "fetchTranscript").mockResolvedValue(TRANSCRIPT);
   vi.spyOn(api, "fetchGrade").mockResolvedValue(GRADE);
-  vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+  stubAgentRoster({
     items: [],
     total: 0,
     limit: 100,

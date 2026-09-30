@@ -6,6 +6,8 @@ import { z } from "zod";
 import { PRESETS } from "@/lib/identity-store";
 import type { Page, TaskSummary } from "@/contracts";
 
+import aiderTwoKeysRowJson from "./__fixtures__/aider-two-openrouter-keys-row.json";
+import junieDeferredRowJson from "./__fixtures__/junie-deferred-row.json";
 import * as fixtures from "./fixtures";
 import { apiUrl } from "./test-support";
 
@@ -573,6 +575,18 @@ describe("fetchCriteria / fetchTrials", () => {
   });
 });
 
+/** Answers `GET /agents` as the API does: the whole page for the list read,
+ *  and a one-row page for `agent=<name>`. */
+function servePerAgent(body: { items: readonly Record<string, unknown>[] } & Record<string, unknown>) {
+  const fetch = vi.fn(async (url: string) => {
+    const agent = new URL(url, "http://api.test").searchParams.get("agent");
+    const items = agent ? body.items.filter((row) => row.name === agent) : body.items;
+    return Response.json({ ...body, items, total: items.length, offset: 0 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
 function agentRosterWire(name: string) {
   return {
     name,
@@ -601,7 +615,7 @@ function agentRosterWire(name: string) {
   };
 }
 
-describe("fetchAgentRoster", () => {
+describe("fetchAgentModels", () => {
   it("maps credential-scoped BYOK routes without exposing a deployment alias", async () => {
     const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
     const row = {
@@ -651,7 +665,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const item = (await client.fetchAgentRoster()).items[0];
+    const item = await client.fetchAgentModels("goose");
     expect(item.modelRoutes).toEqual([
       {
         fundingRoute: "byo_api_key",
@@ -704,17 +718,10 @@ describe("fetchAgentRoster", () => {
       },
       { ...base, name: "antigravity-cli", harness_versions: null },
     ];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({ items: rows, total: 2, limit: 50, offset: 0 }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ),
-    );
+    servePerAgent({ items: rows, total: 2, limit: 50, offset: 0 });
 
-    const [codex, agy] = (await client.fetchAgentRoster()).items;
+    const codex = await client.fetchAgentModels("codex");
+    const agy = await client.fetchAgentModels("antigravity-cli");
     expect(codex.harnessVersions).toEqual({
       versions: ["0.156.1", "0.155.0"],
       newestVersion: "0.156.1",
@@ -789,7 +796,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const item = (await client.fetchAgentRoster()).items[0];
+    const item = await client.fetchAgentModels("goose");
     const expected = [expect.objectContaining({ providerModelId: "acme/platform" })];
     expect(item.modelCatalog.models).toEqual(expected);
     expect(item.gatewayModels?.models).toEqual(expected);
@@ -826,13 +833,7 @@ describe("fetchAgentRoster", () => {
       is_free: false,
       available: true,
     };
-    const pageWithoutTable = {
-      items: [{ ...base, name: "goose", model_catalog: { state: "gateway_proven", choices: [] } }],
-      total: 2,
-      limit: 1,
-      offset: 0,
-    };
-    const secondPage = {
+    const withTable = {
       items: [
         {
           ...base,
@@ -840,9 +841,9 @@ describe("fetchAgentRoster", () => {
           model_catalog: { state: "gateway_proven", choices: ["x"], models_ref: "k1" },
         },
       ],
-      total: 2,
-      limit: 1,
-      offset: 1,
+      total: 1,
+      limit: 50,
+      offset: 0,
       shared_models: { k1: [model] },
     };
     const staleReference = {
@@ -866,17 +867,16 @@ describe("fetchAgentRoster", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(respond(pageWithoutTable))
-        .mockResolvedValueOnce(respond(secondPage))
+        .mockResolvedValueOnce(respond(withTable))
         .mockResolvedValueOnce(respond(staleReference)),
     );
 
-    const first = await client.fetchAgentRoster();
-    expect(first.items[1]?.modelCatalog.models).toEqual([
+    const first = await client.fetchAgentModels("aider");
+    expect(first.modelCatalog.models).toEqual([
       expect.objectContaining({ providerModelId: "acme/platform" }),
     ]);
     // A fresh fetch whose page never sent k1 must not find it left over.
-    await expect(client.fetchAgentRoster()).rejects.toThrow(
+    await expect(client.fetchAgentModels("goose")).rejects.toThrow(
       "missing shared model list k1",
     );
   });
@@ -915,15 +915,13 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    await expect(client.fetchAgentRoster()).rejects.toThrow(
+    await expect(client.fetchAgentModels("goose")).rejects.toThrow(
       "missing shared model list gone",
     );
   });
 
   it("loads and maps the caller-specific server roster", async () => {
-    const fetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
+    const fetch = servePerAgent({
           items: [
             {
               name: "codex",
@@ -1005,16 +1003,13 @@ describe("fetchAgentRoster", () => {
           total: 3,
           limit: 50,
           offset: 0,
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
+    });
+
+    const items = await Promise.all(
+      ["codex", "kimi-code", "goose"].map((name) => client.fetchAgentModels(name)),
     );
-    vi.stubGlobal("fetch", fetch);
 
-    const page = await client.fetchAgentRoster();
-
-    expect(page).toMatchObject({ total: 3, limit: 50, offset: 0 });
-    expect(page.items).toEqual([
+    expect(items).toEqual([
       {
         name: "codex",
         state: "available",
@@ -1080,10 +1075,10 @@ describe("fetchAgentRoster", () => {
         },
       },
     ]);
-    for (const agent of page.items) {
+    for (const agent of items) {
       expect(() => agentRosterSchema.parse(agent)).not.toThrow();
     }
-    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents?limit=500&compact_models=true"), {
+    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents?limit=500&compact_models=true&agent=codex"), {
       method: "GET",
       signal: undefined,
     });
@@ -1110,16 +1105,16 @@ describe("fetchAgentRoster", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const page = await client.fetchAgentRoster();
+    const { verdicts } = await client.fetchAgentVerdicts();
 
-    expect(page.items.map((agent) => agent.name)).toEqual([
+    expect(verdicts.map((agent) => agent.name)).toEqual([
       "one",
       "two",
       "three",
     ]);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      apiUrl("/agents?limit=500&compact_models=true"),
-      apiUrl("/agents?offset=2&limit=2&compact_models=true"),
+      apiUrl("/agents?limit=500&compact_models=true&defer_models=true"),
+      apiUrl("/agents?offset=2&limit=2&compact_models=true&defer_models=true"),
     ]);
   });
 
@@ -1136,7 +1131,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    await expect(client.fetchAgentRoster()).rejects.toThrow(
+    await expect(client.fetchAgentVerdicts()).rejects.toThrow(
       "invalid first page",
     );
   });
@@ -1182,7 +1177,7 @@ describe("fetchAgentRoster", () => {
       .mockResolvedValueOnce(Response.json(nextPage));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(client.fetchAgentRoster()).rejects.toThrow(
+    await expect(client.fetchAgentVerdicts()).rejects.toThrow(
       /changed during pagination|duplicate names/,
     );
   });
@@ -1233,9 +1228,9 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const page = await client.fetchAgentRoster();
+    const agent = await client.fetchAgentModels("claude-code");
 
-    expect(page.items[0]?.modelCatalog.reason).toBe("platform_key_unusable");
+    expect(agent.modelCatalog.reason).toBe("platform_key_unusable");
   });
 
   it("parses the complete server-authoritative live model metadata", async () => {
@@ -1319,8 +1314,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const model = (await client.fetchAgentRoster()).items[0]
-      ?.modelCatalog.models?.[0];
+    const model = (await client.fetchAgentModels("aider")).modelCatalog.models?.[0];
 
     expect(model).toEqual({
       providerModelId: serverOnlyModel,
@@ -1411,65 +1405,27 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const model = (await client.fetchAgentRoster()).items[0]
-      ?.modelCatalog.models?.[0];
+    const model = (await client.fetchAgentModels("codex")).modelCatalog.models?.[0];
 
     expect(model?.harborModelName).toBe("openai/gpt-5.6-sol");
     expect(model?.price).toBeNull();
     expect(model?.contextLength).toBeNull();
   });
 
-  it("refuses an OpenRouter choices-only payload instead of falling back to strings", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            items: [
-              {
-                name: "aider",
-                state: "available",
-                credential_provider: "openrouter",
-                credential_kinds: ["api_key"],
-                satisfying_credential_id:
-                  "d13b3791-bba3-4ba8-a328-ad21f0696510",
-                satisfying_credential_source: "byo_api_key",
-                reason: null,
-                model_catalog: {
-                  state: "credential_derived",
-                  choices: ["invented/fallback"],
-                },
-              },
-            ],
-            total: 1,
-            limit: 50,
-            offset: 0,
-          }),
-          { status: 200 },
-        ),
-      ),
-    );
-
-    await expect(client.fetchAgentRoster()).rejects.toThrow();
-  });
-
   it("rejects a malformed server roster instead of inventing availability", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            items: [{ name: "codex", state: "available" }],
-            total: 1,
-            limit: 50,
-            offset: 0,
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ),
-    );
+    servePerAgent({
+      items: [{ name: "codex", state: "available" }],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
 
-    await expect(client.fetchAgentRoster()).rejects.toThrow();
+    await expect(client.fetchAgentModels("codex")).rejects.toThrow(
+      "codex's roster row is unreadable",
+    );
+    const { verdicts, unreadable } = await client.fetchAgentVerdicts();
+    expect(verdicts).toEqual([]);
+    expect(unreadable).toEqual([{ name: "codex", error: expect.stringMatching(/\S/) }]);
   });
 
   it("does not disturb the cached trial replay", async () => {
@@ -1485,7 +1441,7 @@ describe("fetchAgentRoster", () => {
         ),
     );
     const before = await client.fetchTrials(fixtures.TASK_ID);
-    await client.fetchAgentRoster();
+    await client.fetchAgentVerdicts();
     const after = await client.fetchTrials(fixtures.TASK_ID);
 
     expect(after).toEqual(before);
@@ -3417,6 +3373,20 @@ describe("fetchOpenRouterModelSearch", () => {
   });
 });
 
+// Served bytes: `junie` from GET /agents?defer_models=true on 2026-09-30
+// (services/agents.py `_deferred_catalog`); `aider` from the server's own
+// test_several_openrouter_keys_without_a_default_offer_a_choice, dumped with
+// AgentRosterPage(...).model_dump(mode="json", exclude_unset=True), with its
+// synthetic credential ids swapped for uuid4s as production issues.
+const junieDeferredRow = junieDeferredRowJson;
+const aiderTwoKeysRow = aiderTwoKeysRowJson;
+// A newer API's row: a routing class this bundle does not know yet.
+const futureRow = {
+  ...junieDeferredRowJson,
+  name: "future-agent",
+  routing: { ...junieDeferredRowJson.routing, classification: "federated" },
+};
+
 describe("the picker's lazy roster reads", () => {
   const row = (name: string) => ({
     name,
@@ -3447,110 +3417,65 @@ describe("the picker's lazy roster reads", () => {
       { status: 200, headers: { "content-type": "application/json" } },
     );
 
-  it("asks for deferred models and marks every row of that page", async () => {
+  it("parses a served deferred page into verdicts that carry no model fields", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      page([row("codex"), row("aider")], { models_deferred: true }),
+      page([junieDeferredRow, row("codex")], { models_deferred: true }),
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const { items } = await client.fetchAgentRoster(undefined, { deferModels: true });
+    const { verdicts, unreadable } = await client.fetchAgentVerdicts();
 
     expect(String(fetchMock.mock.calls[0]![0])).toContain("defer_models=true");
-    expect(items.map((agent) => agent.modelsDeferred)).toEqual([true, true]);
+    expect(unreadable).toEqual([]);
+    expect(verdicts.map((agent) => agent.name)).toEqual(["junie", "codex"]);
+    expect(verdicts[0]).toMatchObject({
+      state: "unavailable",
+      credentialProvider: "openrouter",
+      reason: "OpenRouter catalog unavailable (invalid_response).",
+    });
+    for (const verdict of verdicts) {
+      expect(verdict).not.toHaveProperty("modelCatalog");
+      expect(verdict).not.toHaveProperty("modelsDeferred");
+    }
   });
 
-  it("accepts a deferred OpenRouter row, which carries no catalog metadata yet", async () => {
-    // The `junie` row GET /agents?defer_models=true served on 2026-09-30.
-    const junie = {
-      "name": "junie",
-      "state": "unavailable",
-      "credential_provider": "openrouter",
-      "credential_kinds": [
-        "api_key"
-      ],
-      "satisfying_credential_id": null,
-      "satisfying_credential_source": null,
-      "reason": "OpenRouter catalog unavailable (invalid_response).",
-      "model_catalog": {
-        "state": "unknown",
-        "choices": []
-      },
-      "credential_choices": [],
-      "credential_choice_required": false,
-      "credential_choice_overflow": 0,
-      "launch_options": [
-        {
-          "name": "timeout_ms",
-          "kind": "int",
-          "choices": [],
-          "default": null,
-          "source": "cli_flag",
-          "catalog_field": null
-        },
-        {
-          "name": "output_format",
-          "kind": "enum",
-          "choices": [
-            "text",
-            "json"
-          ],
-          "default": null,
-          "source": "cli_flag",
-          "catalog_field": null
-        }
-      ],
-      "accepts_model_effort": false,
-      "routing": {
-        "classification": "adapter-routing",
-        "routing_mechanism": "agent_env",
-        "accepted_providers": [
-          "anthropic",
-          "google",
-          "openai",
-          "openrouter",
-          "xai"
-        ],
-        "model_name_separator": "/",
-        "credential_channel": "harbor_env",
-        "source_sha256": "5037ca3d06944b1f09e0bb353e19b38d0ae8e3d7e9e4513413edfc4e2c7b370a",
-        "gateway_blocker": "junie selects a provider by name and reads that provider's key; it exposes no base-URL seam, so the gateway cannot replace the provider endpoint.",
-        "gateway_smoke_proven": false,
-        "gateway_smoke_model": null,
-        "self_hosted_smoke_proven": false,
-        "self_hosted_smoke_model": null,
-        "evidence_freshness": "fresh",
-        "evidence_error": null
-      },
-      "gateway_models": null,
-      "self_hosted_models": null,
-      "model_routes": [],
-      "harness_versions": null
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(page([junie], { models_deferred: true })),
-    );
+  it("reads a picked OpenRouter agent with two keys and no default in full", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([aiderTwoKeysRow])));
 
-    const { items } = await client.fetchAgentRoster(undefined, { deferModels: true });
+    const aider = await client.fetchAgentModels("aider");
 
-    expect(items[0]).toMatchObject({ name: "junie", modelsDeferred: true });
-  });
-
-  it("still refuses a full OpenRouter row without its live catalog metadata", async () => {
-    const junie = { ...row("junie"), credential_provider: "openrouter" };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([junie])));
-
-    await expect(client.fetchAgentRoster()).rejects.toThrow(
-      "OpenRouter requires complete live catalog metadata",
+    expect(aider).toMatchObject({
+      credentialProvider: "openrouter",
+      credentialChoiceRequired: true,
+      modelCatalog: { state: "credential_derived", choices: [] },
+    });
+    expect(aider.credentialChoices?.map((choice) => choice.label)).toEqual(["key-5", "key-4"]);
+    expect(aider.credentialChoices?.[0]?.modelCatalog.models?.[0]?.providerModelId).toBe(
+      "openai/gpt-4.1",
     );
   });
 
-  it("leaves a full page's rows unmarked", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([row("codex")])));
+  it.each([
+    ["one page", [[junieDeferredRow, futureRow, row("codex")]]],
+    ["two pages", [[junieDeferredRow, futureRow], [row("codex")]]],
+  ])("keeps the rest of the list when one row is unreadable, on %s", async (_name, pages) => {
+    const fetchMock = vi.fn();
+    const total = pages.flat().length;
+    let offset = 0;
+    for (const items of pages) {
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ items, total, limit: pages[0]!.length, offset, models_deferred: true }),
+      );
+      offset += items.length;
+    }
+    vi.stubGlobal("fetch", fetchMock);
 
-    const [codex] = (await client.fetchAgentRoster()).items;
+    const { verdicts, unreadable } = await client.fetchAgentVerdicts();
 
-    expect(codex).not.toHaveProperty("modelsDeferred");
+    expect(verdicts.map((agent) => agent.name)).toEqual(["junie", "codex"]);
+    expect(unreadable).toEqual([
+      { name: "future-agent", error: expect.stringContaining("routing.classification") },
+    ]);
   });
 
   it("reads one picked agent in full, and refuses a page that is not that agent", async () => {
@@ -3561,7 +3486,6 @@ describe("the picker's lazy roster reads", () => {
 
     expect(String(fetchMock.mock.calls[0]![0])).toContain("agent=codex");
     expect(codex.name).toBe("codex");
-    expect(codex).not.toHaveProperty("modelsDeferred");
 
     fetchMock.mockResolvedValue(page([row("aider")]));
     await expect(client.fetchAgentModels("codex")).rejects.toThrow(

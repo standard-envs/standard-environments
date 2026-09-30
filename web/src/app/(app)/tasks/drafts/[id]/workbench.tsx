@@ -256,7 +256,7 @@ function DraftRunControls({
   );
   const {
     run,
-    roster,
+    picker,
     agentsLoading,
     agentsError,
     loadAgentModels,
@@ -361,7 +361,7 @@ function DraftRunControls({
       ) : null}
       {run.job ? <JobLogs jobId={run.job.id} terminal={!active} /> : null}
       <EmptyRun
-        agents={roster}
+        picker={picker}
         agentsLoading={agentsLoading}
         agentsError={agentsError}
         target={chosenTargets?.[0] ?? null}

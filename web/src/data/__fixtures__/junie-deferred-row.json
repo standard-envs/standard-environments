@@ -1,0 +1,65 @@
+{
+  "name": "junie",
+  "state": "unavailable",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+    "api_key"
+  ],
+  "satisfying_credential_id": null,
+  "satisfying_credential_source": null,
+  "reason": "OpenRouter catalog unavailable (invalid_response).",
+  "model_catalog": {
+    "state": "unknown",
+    "choices": []
+  },
+  "credential_choices": [],
+  "credential_choice_required": false,
+  "credential_choice_overflow": 0,
+  "launch_options": [
+    {
+      "name": "timeout_ms",
+      "kind": "int",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    },
+    {
+      "name": "output_format",
+      "kind": "enum",
+      "choices": [
+        "text",
+        "json"
+      ],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    }
+  ],
+  "accepts_model_effort": false,
+  "routing": {
+    "classification": "adapter-routing",
+    "routing_mechanism": "agent_env",
+    "accepted_providers": [
+      "anthropic",
+      "google",
+      "openai",
+      "openrouter",
+      "xai"
+    ],
+    "model_name_separator": "/",
+    "credential_channel": "harbor_env",
+    "source_sha256": "5037ca3d06944b1f09e0bb353e19b38d0ae8e3d7e9e4513413edfc4e2c7b370a",
+    "gateway_blocker": "junie selects a provider by name and reads that provider's key; it exposes no base-URL seam, so the gateway cannot replace the provider endpoint.",
+    "gateway_smoke_proven": false,
+    "gateway_smoke_model": null,
+    "self_hosted_smoke_proven": false,
+    "self_hosted_smoke_model": null,
+    "evidence_freshness": "fresh",
+    "evidence_error": null
+  },
+  "gateway_models": null,
+  "self_hosted_models": null,
+  "model_routes": [],
+  "harness_versions": null
+}
