@@ -10620,6 +10620,18 @@
           "automatic_retry": {
             "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicyRead"
           },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
           "children": {
             "items": {
               "$ref": "#/components/schemas/RunGroupChildRead"
