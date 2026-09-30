@@ -658,7 +658,8 @@ def _apply_gateway_smoke_proofs(
     snapshot: dict[str, Any], proofs: tuple[GatewaySmokeProof, ...]
 ) -> None:
     # Harbor source and harness digest are provenance: a pin bump keeps a retained
-    # proof valid (principal ruling, 2026-09-30); only harness and protocol gate it.
+    # proof valid even when the agent module changed (principal ruling, 2026-09-30);
+    # only harness and protocol gate it, and derived-fact drift fails discovery.
     for row in snapshot["harnesses"]:
         admissible = [
             proof
