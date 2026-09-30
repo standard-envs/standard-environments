@@ -778,6 +778,38 @@ describe("BenchmarkDetail", () => {
     expect(load).toHaveBeenCalledWith(APEX_AGENTS_ID, { limit: 500, offset: 500 }, expect.any(AbortSignal));
   });
 
+  // Code review, PR 576: membership is keyed by ordinal, so a task can appear twice;
+  // a repeat must fork once and must not shift the paging offset.
+  it("forks a task a publication holds twice only once", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 50, 600));
+    const load = vi
+      .spyOn(datasetApi, "fetchPublicationTaskPage")
+      .mockImplementation(async (_datasetId, window) => {
+        const page = manyTasksPage(window.offset, Math.min(500, 600 - window.offset), 600, 500);
+        return window.offset === 500 ? { ...page, items: [task(1), ...page.items.slice(1)] } : page;
+      });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await waitFor(() => selectionButton("Select entire benchmark (600 tasks)")),
+    );
+    await user.click(selectionButton("Fork selected (600)"));
+    await user.click(screen.getByRole("button", { name: "Resolve" }));
+
+    const ids = JSON.parse((await screen.findByTestId("fork-ids")).textContent ?? "[]");
+    expect(ids).toHaveLength(599);
+    expect(new Set(ids).size).toBe(599);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("offers no Fork to a read-only identity", async () => {
     identityStore.setIdentity(identityStore.PRESETS.lab);
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);

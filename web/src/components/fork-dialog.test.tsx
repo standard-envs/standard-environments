@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -203,6 +203,33 @@ it("forks one task with no benchmark and links to the fork", async () => {
     "href",
     `/tasks/${taskId(7)}`,
   );
+});
+
+// Code review, PR 576: a stalled fork request held Close and Escape until fetch
+// settled, which the API bridge lets run for four minutes.
+it("lets a stalled fork be closed, and stops its request", async () => {
+  let forkSignal: AbortSignal | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
+      if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
+        return json(200, { items: [], total: 0, limit: 200, offset: 0 });
+      }
+      forkSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    }),
+  );
+  const user = userEvent.setup();
+  const { onClose } = renderDialog([candidate(7)]);
+
+  await user.click(await screen.findByRole("button", { name: "Fork 1 task" }));
+  await waitFor(() => expect(forkSignal).toBeDefined());
+  await user.click(screen.getByRole("button", { name: "Close" }));
+
+  expect(onClose).toHaveBeenCalled();
+  cleanup();
+  expect(forkSignal?.aborted).toBe(true);
 });
 
 it("creates a prefilled benchmark on the first chunk and fills it in order", async () => {

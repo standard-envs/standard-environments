@@ -320,10 +320,12 @@ export interface ForkResult {
 export async function forkTasks(
   taskIds: readonly string[],
   target: ForkTarget,
+  signal?: AbortSignal,
 ): Promise<ForkResult> {
   const wire = forkResultWireSchema.parse(
     await benchmarkJson("/forks", {
       method: "POST",
+      signal,
       body: JSON.stringify({
         task_ids: taskIds,
         ...(target.kind === "existing" ? { benchmark_id: target.benchmarkId } : {}),
@@ -371,6 +373,7 @@ export async function forkInChunks(
   target: ForkTarget,
   onProgress: (progress: ForkProgress) => void = () => undefined,
   prior: ForkProgress = { forks: [], benchmark: null },
+  signal?: AbortSignal,
 ): Promise<ForkProgress> {
   let progress = prior;
   for (let start = 0; start < taskIds.length; start += FORK_CHUNK_SIZE) {
@@ -379,7 +382,7 @@ export async function forkInChunks(
       ? { kind: "existing", benchmarkId: progress.benchmark.benchmarkId }
       : target;
     try {
-      const result = await forkTasks(chunk, chunkTarget);
+      const result = await forkTasks(chunk, chunkTarget, signal);
       progress = {
         forks: [...progress.forks, ...result.forks],
         benchmark: result.benchmark ?? progress.benchmark,

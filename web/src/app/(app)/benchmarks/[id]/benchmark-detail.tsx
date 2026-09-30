@@ -53,20 +53,23 @@ const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 /* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
 const FORK_RESOLVE_PAGE_SIZE = 500;
 
-/** Every task id of one publication, in table order, for a whole-benchmark fork. */
+/** Every distinct task of one publication, in table order, for a whole-benchmark fork.
+ * Membership is keyed by ordinal, so a task held twice is forked once, at its first place. */
 async function allBenchmarkTasks(
   datasetId: string,
   signal: AbortSignal,
 ): Promise<readonly CorpusTask[]> {
-  const tasks: CorpusTask[] = [];
+  const tasks = new Map<string, CorpusTask>();
+  let read = 0;
   for (;;) {
     const page = await fetchPublicationTaskPage(
       datasetId,
-      { limit: FORK_RESOLVE_PAGE_SIZE, offset: tasks.length },
+      { limit: FORK_RESOLVE_PAGE_SIZE, offset: read },
       signal,
     );
-    tasks.push(...page.items);
-    if (page.items.length === 0 || tasks.length >= page.total) return tasks;
+    read += page.items.length;
+    for (const task of page.items) if (!tasks.has(task.id)) tasks.set(task.id, task);
+    if (page.items.length === 0 || read >= page.total) return [...tasks.values()];
   }
 }
 

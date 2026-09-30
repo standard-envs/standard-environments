@@ -66,6 +66,12 @@ export function ForkDialog({
   const [formError, setFormError] = useState<string>();
   const resolveRef = useRef(resolveTasks);
   const dialogRef = useRef<HTMLElement>(null);
+  // Closing mid-fork aborts the request; forks that already landed show in My tasks.
+  const forkController = useRef(new AbortController());
+  useEffect(() => {
+    const controller = forkController.current;
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -97,7 +103,6 @@ export function ForkDialog({
     dialogRef.current?.focus();
   }, []);
 
-  const busy = status.kind === "forking";
   const total = candidates.length;
   const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null) ?? [];
   const ready =
@@ -125,9 +130,11 @@ export function ForkDialog({
         target(),
         (next) => setStatus({ kind: "forking", progress: next }),
         prior,
+        forkController.current.signal,
       );
       setStatus({ kind: "done", progress });
     } catch (error) {
+      if (forkController.current.signal.aborted) return;
       if (!(error instanceof ForkChunkError)) throw error;
       // A definite refusal before anything landed goes back to the form, so the
       // user can fix the benchmark target instead of retrying it unchanged.
@@ -168,7 +175,7 @@ export function ForkDialog({
       aria-modal="true"
       className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !busy) {
+        if (event.key === "Escape") {
           event.stopPropagation();
           onClose();
         }
@@ -184,7 +191,7 @@ export function ForkDialog({
             Fork {count} {count === 1 ? "task" : "tasks"}
           </h2>
           <div className="flex-1" />
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" onClick={onClose}>
             Close
           </Button>
         </div>
