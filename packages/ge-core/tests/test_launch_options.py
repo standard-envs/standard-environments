@@ -72,6 +72,7 @@ def test_codex_effort_is_an_enum_over_the_provider_vocabulary() -> None:
 
 
 def test_codex_continuation_options_are_declared_but_hidden() -> None:
+    """Codex's continue_* options ship hidden until a 20 h trial proves them."""
     continuation = {
         "continue_budget_sec",
         "continue_max_iterations",

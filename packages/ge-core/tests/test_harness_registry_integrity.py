@@ -337,6 +337,7 @@ def test_litellm_environment_override_is_serialized_and_restored(
 def test_discovery_survives_a_pin_bump_that_only_moves_agent_source(
     monkeypatch, fresh_registry_time
 ) -> None:
+    """A new agent digest alone is provenance, not drift (ruling 2026-09-30)."""
     installed = provider_support.rederive_harness_provider_support()
     moved = {
         name: replace(row, source_sha256="e" * 64) for name, row in installed.items()
@@ -671,6 +672,7 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
 def test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable(
     tmp_path: Path, mutate
 ) -> None:
+    """A proof from another pin or digest stays admissible (ruling 2026-09-30)."""
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
     source_sha256 = harness_registry.installed_source_sha256("goose")

@@ -46,10 +46,8 @@ __all__ = [
 ]
 
 
-#: The Harbor release this table was measured against.
-#:
-#: Each row's facts are re-derived from the installed agent source; its digest is
-#: provenance filled at runtime, so a pin bump needs no edit here.
+#: The Harbor release this table was measured against; row facts are re-derived
+#: from the installed source and its digest is runtime provenance.
 HARBOR_PINNED_VERSION = "0.22.0"
 
 #: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
