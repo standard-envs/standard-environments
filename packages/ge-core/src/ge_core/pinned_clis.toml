@@ -1,6 +1,10 @@
 # One row per CLI_CATALOG_ADAPTERS key, pinned by version and the vendor's own digest;
 # the image, beast's release and `mise run clis` install from here (pinned_clis.py).
 
+# Vendor CLIs are exempt from Dependencies rule 2's 14-day age (principal, 2026-09-30):
+# that rule is for small libraries; here the digest pin stops drift, and a bump is a
+# deliberate row edit, so a fresh release may be pinned.
+
 [[cli]]
 name = "codex"
 version = "0.159.2"
