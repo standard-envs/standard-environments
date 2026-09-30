@@ -35,6 +35,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
 )
 from ge_core.ports.model_gateway import (
+    MODEL_LIST_REFRESH_SECONDS,
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
@@ -163,7 +164,7 @@ class _CachedCliCatalog:
     """Shared single-flight and bounded caching for local CLI catalogs."""
 
     TIMEOUT_SECONDS = 15
-    CACHE_TTL_SECONDS = 300
+    CACHE_TTL_SECONDS = MODEL_LIST_REFRESH_SECONDS
     #: Failures cache briefly — no hammering a broken CLI, and no hiding the
     #: catalog for five minutes after recovery (Devin, PR 101).
     FAILURE_TTL_SECONDS = 15

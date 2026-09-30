@@ -25,6 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import StorageSettings, default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
 from ge_core.task_taxonomy import TAXONOMY_CONFIDENCE_BAR
 
 
@@ -128,6 +129,9 @@ class ApiSettings(BaseSettings):
     trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)
     trial_artifact_snapshot_max_files: int = Field(default=100_000, gt=0)
     trial_artifact_cache_max_files: int = Field(default=250_000, gt=0)
+    #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
+    bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
+    bundle_cache_max_files: int = Field(default=500_000, gt=0)
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
     #: Optional for local Restless experiments; the hosted default stays unset.
@@ -179,9 +183,9 @@ class ApiSettings(BaseSettings):
     credential_model_catalogs: list[CredentialModelCatalog] = Field(
         default_factory=_default_credential_model_catalogs
     )
-    #: `GE_API_CATALOG_REFRESH_DAYS` (191): how long a direct-API-key catalog
-    #: fetch is cached before the next read re-fetches it.
-    catalog_refresh_days: int = Field(default=7, gt=0)
+    #: `GE_API_CATALOG_REFRESH_SECONDS`: how long a direct-API model list is
+    #: reused; the shared window every provider list refreshes on (2026-09-30).
+    catalog_refresh_seconds: int = Field(default=MODEL_LIST_REFRESH_SECONDS, gt=0)
 
     @model_validator(mode="after")
     def credential_model_catalog_keys_are_unique(self) -> ApiSettings:

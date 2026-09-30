@@ -6,8 +6,9 @@ import asyncio
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from ge_api.adapters.harbor_roster import native_agent_definitions
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -64,8 +65,14 @@ async def list_agents(
     limit: Annotated[int, Query(ge=1)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
     compact_models: Annotated[bool, Query()] = False,
+    agent: Annotated[str | None, Query(max_length=200)] = None,
+    defer_models: Annotated[bool, Query()] = False,
 ) -> AgentRosterPage:
+    """`defer_models` lists every verdict with no model lists (the picker's first
+    read); `agent` resolves one agent in full once it is picked."""
     limit = min(limit, settings.max_page_size)
+    if agent is not None and agent not in {d.name for d in native_agent_definitions()}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no native agent {agent!r}")
     # A stale public endpoint is re-probed here, not by the user clicking refresh.
     await reprobe_stale_endpoints(
         session,
@@ -78,7 +85,8 @@ async def list_agents(
     )
     platform_gateway_models: list[CatalogModel] = []
     if (
-        services.gateway_route_lifecycle is not None
+        not defer_models
+        and services.gateway_route_lifecycle is not None
         and services.litellm_proxy is not None
     ):
         providers = tuple(
@@ -120,6 +128,8 @@ async def list_agents(
             else None
         ),
         platform_funded_routes=may_spend_platform(principal, services.settings),
+        only=agent,
+        include_models=not defer_models,
     )
     # Opt-in (ticket 236): a client that does not send the flag keeps every
     # list inline, so an older web build never reads an empty `models`.
@@ -127,14 +137,13 @@ async def list_agents(
     shared_models: dict[str, list[AgentCatalogModelRead]] = {}
     if compact_models:
         items, shared_models = dedupe_roster_models(items)
-    return AgentRosterPage(
-        items=items,
-        total=len(roster),
-        limit=limit,
-        offset=offset,
-        # Set only when something repeats, so a plain page keeps its old shape.
-        **({"shared_models": shared_models} if shared_models else {}),
-    )
+    page = AgentRosterPage(items=items, total=len(roster), limit=limit, offset=offset)
+    # Set only when something repeats, so a plain page keeps its old shape.
+    if shared_models:
+        page.shared_models = shared_models
+    if defer_models:
+        page.models_deferred = True
+    return page
 
 
 @router.get(

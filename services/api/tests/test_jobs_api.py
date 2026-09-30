@@ -2713,7 +2713,9 @@ async def test_concurrent_grading_retries_return_one_replacement(
     digest = "sha256:" + "e" * 64
     storage = LocalFileStorage(tmp_path / "concurrent-grading-blobs")
     archive_digest = (
-        await storage.put_dir(write_bundle(tmp_path / "concurrent-grading-bundle"))
+        await storage.put_dir_layered(
+            write_bundle(tmp_path / "concurrent-grading-bundle")
+        )
     ).digest
     source_dir = tmp_path / "concurrent-grading-source"
     trial_name = "widget__grading-concurrent"
@@ -2803,7 +2805,6 @@ async def test_concurrent_grading_retries_return_one_replacement(
                 meter=meter,
                 principal=principal,
                 storage=storage,
-                bundle_root=tmp_path / "concurrent-grading-materialised",
             )
             await isolated.commit()
             return replacement.job_id
@@ -3067,7 +3068,7 @@ async def test_grading_retry_refuses_stored_multi_step_task_consistently(
     root = write_bundle(tmp_path / "multi-step-bundle")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + '\n[[steps]]\nname = "phase-one"\n')
-    task.archive_digest = (await bundle_storage.put_dir(root)).digest
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="multi-step"
     )
@@ -8408,3 +8409,107 @@ async def test_a_grading_retry_keeps_its_sources_deployment(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None and replacement.deployment == "prod"
+
+
+async def test_a_codex_subscription_launch_is_admitted_by_its_own_cli_models(
+    client, api_app, task, tmp_path
+) -> None:
+    """2026-09-30: beside an OpenAI key, a subscription launch was checked against
+    the key's `/v1/models`. It is checked against the models its CLI serves."""
+    from ge_api.deps import get_model_catalogs
+    from ge_api.testing import InertOpenRouterGateway
+    from ge_core.adapters.model_catalogs import (
+        CodexCliCatalog,
+        CodexModelsCatalog,
+        build_model_catalog_service,
+    )
+
+    recorded = json.loads(
+        (
+            Path(__file__).resolve().parents[3]
+            / "packages/ge-core/tests/fixtures/codex-debug-models-0.159.2.json"
+        ).read_text()
+    )
+
+    class _RecordedCli(CodexCliCatalog):
+        async def _read(self) -> dict:
+            return recorded
+
+    class _Store:
+        async def get(self, ref: str) -> str:
+            del ref
+            return "fake-key"
+
+    # The key's account lists an old model the subscription refuses.
+    api = {
+        "object": "list",
+        "data": [
+            {"id": slug, "object": "model"}
+            for slug in ("gpt-5.4-mini", "gpt-5.5", "gpt-6-sol", "gpt-6.1-sol")
+        ],
+    }
+
+    def codex_models(provider, secret_store, **kwargs):
+        return CodexModelsCatalog(
+            provider,
+            secret_store,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda _: httpx.Response(200, json=api))
+            ),
+            cli_catalog=_RecordedCli(provider),
+            **kwargs,
+        )
+
+    service = build_model_catalog_service(
+        InertOpenRouterGateway(),
+        secret_store=_Store(),
+        http_adapters={"codex": codex_models},
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    headers = as_user("dev-contributor")
+    for kind, label, secret in (
+        ("api_key", "codex api", "sk-proj-" + "Nr6Wx3p" * 7),
+        (
+            "oauth_subscription",
+            "codex sub",
+            json.dumps(
+                {
+                    "tokens": {
+                        "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                        "refresh_token": "rt_" + "Wx5pQr8" * 6,
+                    }
+                }
+            ),
+        ),
+    ):
+        created = await client.post(
+            "/settings/credentials",
+            json={"provider": "openai", "kind": kind, "label": label, "secret": secret},
+            headers=headers,
+        )
+        assert created.status_code == 201, created.text
+    subscription = created.json()["credential_id"]
+
+    def launch(model: str):
+        return client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["codex"],
+                "credential_id": subscription,
+                "models": [model],
+            },
+            headers=headers,
+        )
+
+    try:
+        # Refused first: an admitted job would own the task's active intent.
+        refused = await launch("openai/gpt-5.4-mini")
+        served = await launch("openai/gpt-6-astra")
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert refused.status_code == 409, refused.text
+    assert "openai/gpt-5.4-mini" in refused.json()["detail"]
+    assert served.status_code == 202, served.text

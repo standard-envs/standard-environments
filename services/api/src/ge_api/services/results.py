@@ -150,6 +150,7 @@ from ge_core.scrubber import scrub_structure
 logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
+_AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_EXPOSURE_UNSET = object()
@@ -1035,13 +1036,37 @@ async def ingest_job_result(
             )
         )
     ).all()
-    agent_credential_id = next(
+    agent_credential = next(
         (
-            row_credential_id
-            for role, row_credential_id, _, _ in credential_rows
+            (row_credential_id, provider)
+            for role, row_credential_id, _, provider in credential_rows
             if role == CredentialRole.AGENT
         ),
-        credential_id,
+        None,
+    )
+    if agent_credential is None and locked_job.source_agent_job_id is not None:
+        agent_credential = (
+            (
+                await session.execute(
+                    sa.select(
+                        JobCredential.credential_id,
+                        UserCredential.provider,
+                    )
+                    .join(
+                        UserCredential,
+                        UserCredential.credential_id == JobCredential.credential_id,
+                    )
+                    .where(
+                        JobCredential.job_id == locked_job.source_agent_job_id,
+                        JobCredential.role == CredentialRole.AGENT,
+                    )
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+    agent_credential_id, agent_credential_provider = (
+        agent_credential if agent_credential is not None else (credential_id, None)
     )
     judge_credential = next(
         (
@@ -1059,6 +1084,7 @@ async def ingest_job_result(
     )
     judge_credential_exposed = judge_credential_exposed_to_agent(
         locked_job.environment,
+        locked_job.submitted_at,
         locked_job.harbor_job_config,
         has_distinct_judge_credential=(
             judge_credential_id is not None
@@ -1112,6 +1138,7 @@ async def ingest_job_result(
                     _canonical_model_provider=canonical_model_provider,
                     _judge_env=judge_env,
                     _gateway_quantizations=gateway_quantizations,
+                    _agent_credential_provider=agent_credential_provider,
                     _judge_credential_source=judge_credential_source,
                     _judge_credential_provider=judge_credential_provider,
                     _uses_gateway_route=uses_gateway_route,
@@ -1193,6 +1220,9 @@ async def ingest_trial_result(
     _canonical_model_provider: str | None = None,
     _judge_env: Mapping[str, str] | None = None,
     _gateway_quantizations: tuple[str | None, str | None] | None = None,
+    _agent_credential_provider: CredentialProvider | None | object = (
+        _AGENT_CREDENTIAL_PROVIDER_UNSET
+    ),
     _judge_credential_source: CredentialSource | None | object = (
         _JUDGE_CREDENTIAL_SOURCE_UNSET
     ),
@@ -1398,6 +1428,9 @@ async def ingest_trial_result(
 
     judge_env = dict(_judge_env or {})
     gateway_quantizations = _gateway_quantizations
+    agent_credential_provider_loaded = (
+        _agent_credential_provider is not _AGENT_CREDENTIAL_PROVIDER_UNSET
+    )
     judge_credential_source_loaded = (
         _judge_credential_source is not _JUDGE_CREDENTIAL_SOURCE_UNSET
     )
@@ -1421,14 +1454,18 @@ async def ingest_trial_result(
         if judge_credential_provider_loaded
         else None
     )
-    agent_credential_id = credential_id
-    judge_credential_id: UUID | None = None
+    agent_credential_provider = (
+        cast(CredentialProvider | None, _agent_credential_provider)
+        if agent_credential_provider_loaded
+        else None
+    )
     uses_gateway_route = (
         bool(_uses_gateway_route) if uses_gateway_route_loaded else False
     )
     if job_id is not None and (
         _judge_env is None
         or _gateway_quantizations is None
+        or not agent_credential_provider_loaded
         or not judge_credential_source_loaded
         or not judge_credential_provider_loaded
         or not uses_gateway_route_loaded
@@ -1484,6 +1521,7 @@ async def ingest_trial_result(
             route_model = gateway_quantizations_row.model
             route_judge_model = gateway_quantizations_row.judge_model
     source_quantization_proven = True
+    source_agent_job_id: UUID | None = None
     if job_id is not None:
         lineage = (
             await session.execute(
@@ -1493,6 +1531,8 @@ async def ingest_trial_result(
                 ).where(JobSubmission.job_id == job_id)
             )
         ).one_or_none()
+        if lineage is not None:
+            source_agent_job_id = lineage.source_agent_job_id
         if lineage is not None and lineage.retry_of_trial_id is not None:
             source_quantization = await source_agent_quantization(
                 session,
@@ -1507,7 +1547,8 @@ async def ingest_trial_result(
                 judge_model_quantization,
             )
     if (
-        not judge_credential_source_loaded
+        not agent_credential_provider_loaded
+        or not judge_credential_source_loaded
         or not judge_credential_provider_loaded
         or not judge_credential_exposure_loaded
     ) and job_id is not None:
@@ -1531,13 +1572,39 @@ async def ingest_trial_result(
                 )
             )
         ).all()
-        agent_credential_id = next(
+        loaded_agent_credential = next(
             (
-                row_credential_id
-                for role, row_credential_id, _, _ in credential_rows
+                (row_credential_id, provider)
+                for role, row_credential_id, _, provider in credential_rows
                 if role == CredentialRole.AGENT
             ),
-            credential_id,
+            None,
+        )
+        if loaded_agent_credential is None and source_agent_job_id is not None:
+            loaded_agent_credential = (
+                (
+                    await session.execute(
+                        sa.select(
+                            JobCredential.credential_id,
+                            UserCredential.provider,
+                        )
+                        .join(
+                            UserCredential,
+                            UserCredential.credential_id == JobCredential.credential_id,
+                        )
+                        .where(
+                            JobCredential.job_id == source_agent_job_id,
+                            JobCredential.role == CredentialRole.AGENT,
+                        )
+                    )
+                )
+                .tuples()
+                .one_or_none()
+            )
+        loaded_agent_credential_id, loaded_agent_provider = (
+            loaded_agent_credential
+            if loaded_agent_credential is not None
+            else (credential_id, None)
         )
         judge_credential = next(
             (
@@ -1550,6 +1617,9 @@ async def ingest_trial_result(
         judge_credential_id, judge_kind, loaded_provider = (
             judge_credential if judge_credential is not None else (None, None, None)
         )
+        if not agent_credential_provider_loaded:
+            agent_credential_provider = loaded_agent_provider
+            agent_credential_provider_loaded = True
         if not judge_credential_source_loaded:
             judge_credential_source = (
                 credential_source_for(judge_kind) if judge_kind is not None else None
@@ -1558,6 +1628,9 @@ async def ingest_trial_result(
         if not judge_credential_provider_loaded:
             judge_credential_provider = loaded_provider
             judge_credential_provider_loaded = True
+    else:
+        loaded_agent_credential_id = credential_id
+        judge_credential_id = None
     judge_credential_exposed = (
         bool(_judge_credential_exposed) if judge_credential_exposure_loaded else False
     )
@@ -1572,6 +1645,7 @@ async def ingest_trial_result(
             await session.execute(
                 sa.select(
                     JobSubmission.environment,
+                    JobSubmission.submitted_at,
                     JobSubmission.harbor_job_config,
                 ).where(JobSubmission.job_id == job_id)
             )
@@ -1580,10 +1654,11 @@ async def ingest_trial_result(
         judge_credential_exposed = (
             judge_credential_exposed_to_agent(
                 job_execution.environment,
+                job_execution.submitted_at,
                 job_execution.harbor_job_config,
                 has_distinct_judge_credential=(
                     judge_credential_id is not None
-                    and judge_credential_id != agent_credential_id
+                    and judge_credential_id != loaded_agent_credential_id
                 ),
             )
             if job_execution is not None
@@ -1657,6 +1732,7 @@ async def ingest_trial_result(
             judge_model_quantization=judge_model_quantization,
             judge_credential_source=judge_credential_source,
             judge_credential_provider=judge_credential_provider,
+            agent_credential_provider=agent_credential_provider,
             uses_gateway_route=uses_gateway_route,
             judge_credential_exposed=judge_credential_exposed,
             judge_model_exposed=judge_model_exposed,
@@ -1728,6 +1804,7 @@ async def ingest_trial_result(
                 judge_model_quantization=judge_model_quantization,
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=judge_credential_provider,
+                agent_credential_provider=agent_credential_provider,
                 uses_gateway_route=uses_gateway_route,
                 judge_credential_exposed=judge_credential_exposed,
                 judge_model_exposed=judge_model_exposed,

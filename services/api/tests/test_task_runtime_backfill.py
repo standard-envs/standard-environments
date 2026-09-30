@@ -18,7 +18,7 @@ def _digest(seed: str) -> str:
 
 
 async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
-    session, users, tmp_path, monkeypatch
+    session, users
 ) -> None:
     task_toml = (
         b'[task]\nname = "example/task"\n'
@@ -72,11 +72,7 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     session.add(task)
     await session.flush()
 
-    monkeypatch.setattr(
-        "ge_api.services.task_runtime_backfill.materialise_bundle",
-        lambda *_args: (_ for _ in ()).throw(AssertionError("full materialisation")),
-    )
-    report = await backfill_task_runtime(session, Storage(), tmp_path / "cache")
+    report = await backfill_task_runtime(session, Storage())
 
     assert report.updated == 1
     assert report.failures == []
@@ -92,43 +88,29 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     # An indexed task is skipped by default and re-inspected only under force.
     task.runtime_image_references = ["example:latest"]
     await session.flush()
-    assert (
-        await backfill_task_runtime(session, Storage(), tmp_path / "cache")
-    ).updated == 0
-    forced = await backfill_task_runtime(
-        session, Storage(), tmp_path / "cache", force=True
-    )
+    assert (await backfill_task_runtime(session, Storage())).updated == 0
+    forced = await backfill_task_runtime(session, Storage(), force=True)
     assert forced.updated == 1
     assert task.runtime_image_references[-1] == "sql-tools:latest"
 
 
-async def test_legacy_archive_is_materialised_without_a_whole_object_read(
-    tmp_path, monkeypatch
-) -> None:
+async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
+    import pytest
+
+    from ge_core.bundle import LegacyTarballBundle
+
     archive_digest = _digest("legacy-archive")
 
     class Storage:
         async def get_prefix(self, digest, max_bytes):
-            assert digest == archive_digest
-            assert max_bytes == 1
+            assert (digest, max_bytes) == (archive_digest, 1)
             return b"\x1f"
 
         async def get_bytes(self, _digest):
-            raise AssertionError("legacy archive was read into memory")
+            raise AssertionError("legacy archive was read")
 
-    async def materialise(_storage, digest, root):
-        assert digest == archive_digest
-        root.mkdir(parents=True)
-        (root / "task.toml").write_text('[task]\nname = "legacy/task"\n')
-        return root
-
-    monkeypatch.setattr(
-        "ge_api.services.task_runtime_backfill.materialise_bundle", materialise
-    )
-
-    runtime = await runtime_from_storage(Storage(), archive_digest, tmp_path / "task")
-
-    assert runtime.has_explicit_steps is False
+    with pytest.raises(LegacyTarballBundle, match="restore-layered"):
+        await runtime_from_storage(Storage(), archive_digest)
 
 
 def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
@@ -140,9 +122,7 @@ def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
     assert runtime.verifier_environment_mode == "shared"
 
 
-async def test_forced_backfill_pages_past_already_indexed_tasks(
-    session, users, tmp_path
-) -> None:
+async def test_forced_backfill_pages_past_already_indexed_tasks(session, users) -> None:
     """`--force` drops the missing-metadata filter, so a bounded run must page on
     the task-id cursor rather than re-select the same earliest tasks forever."""
     from uuid import UUID
@@ -186,9 +166,7 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(
         )
     await session.flush()
 
-    first = await backfill_task_runtime(
-        session, Storage(), tmp_path / "cache", force=True, limit=2
-    )
+    first = await backfill_task_runtime(session, Storage(), force=True, limit=2)
     assert first.updated == 2
     assert first.last_task_id == ids[1]
     assert first.page_exhausted is False
@@ -196,7 +174,6 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(
     second = await backfill_task_runtime(
         session,
         Storage(),
-        tmp_path / "cache",
         force=True,
         limit=2,
         after=first.last_task_id,
@@ -236,16 +213,10 @@ async def test_deployment_force_promotes_pre_policy_indexed_source_task(
     )
     session.add(task)
     await session.flush()
-    assert (
-        await backfill_task_runtime(session, storage, tmp_path / "cache")
-    ).updated == 0
-    report = await backfill_task_runtime(
-        session, storage, tmp_path / "cache", force=True
-    )
+    assert (await backfill_task_runtime(session, storage)).updated == 0
+    report = await backfill_task_runtime(session, storage, force=True)
     assert report.updated == 1
     assert report.failures == []
     assert task.runtime_image_policy == "on_demand"
     assert task.runtime_image_references == []
-    assert (
-        await backfill_task_runtime(session, storage, tmp_path / "cache")
-    ).updated == 0
+    assert (await backfill_task_runtime(session, storage)).updated == 0

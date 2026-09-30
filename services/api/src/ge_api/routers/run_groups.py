@@ -286,7 +286,6 @@ async def _resolve_sandboxes(
         image_liveness=image_liveness,
         gateway=run.gateway,
         storage=services.storage,
-        bundle_root=services.settings.bundle_root,
     )
     # A task held on 422's publish wait or 427's deferred liveness probe carries
     # no execution plan yet; the uniform-plan check only binds resolved tasks.

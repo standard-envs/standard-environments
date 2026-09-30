@@ -88,6 +88,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
+    borrowed_catalog,
     credential_ref,
     enumeration_credential,
     rejected_elsewhere,
@@ -1298,7 +1299,6 @@ async def retry_grading_job(
     meter: CostMeter,
     principal: Principal,
     storage: ObjectStorage,
-    bundle_root: Path,
     judge_credential_id: UUID | None = None,
     env: Mapping[str, str] | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
@@ -1365,9 +1365,7 @@ async def retry_grading_job(
     if lane := lane_refusal(source.environment):
         raise JobSubmissionRefused(lane)
     refusal = task_regrade_refusal_reason(
-        await stored_task_regrade_reasons(
-            task, storage=storage, bundle_root=bundle_root
-        )
+        await stored_task_regrade_reasons(task, storage=storage)
     )
     if refusal is not None:
         raise JobSubmissionRefused(refusal)
@@ -2006,8 +2004,11 @@ async def _validate_models_for_selected_credential(
                 chosen = enumeration_credential(row, held, selected=credential)
                 ref = credential_ref(chosen) if chosen is not None else None
                 served_cache[row.id] = await service.catalog(row.id, credential=ref)
-                if rejected_elsewhere(served_cache[row.id], credential):
-                    # The rejected key is not the one launching (Codex, 391 r3).
+                if rejected_elsewhere(
+                    served_cache[row.id], credential
+                ) or borrowed_catalog(row, served_cache[row.id], credential):
+                    # The rejected key is not the one launching (Codex, 391 r3),
+                    # and another credential's list is not this one's (2026-09-30).
                     served_cache[row.id] = await selected_account_catalog(
                         session, service, row, credential
                     )

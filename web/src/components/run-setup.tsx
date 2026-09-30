@@ -20,7 +20,7 @@ import {
 import {
   type PlatformRunSubject,
   queryKeys,
-  useAgentRoster,
+  usePickerRoster,
   useJudgeCatalog,
   usePlatformRun,
   useVault,
@@ -523,7 +523,11 @@ export function useRunSetupController(
   // answered is no snapshot (Codex, PR 346).
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
-  const agents = useAgentRoster(devUserId);
+  const targetNames = useMemo(
+    () => (chosenTargets ?? NO_CHOSEN_TARGETS).map((target) => target.harness),
+    [chosenTargets],
+  );
+  const agents = usePickerRoster(devUserId, targetNames);
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
@@ -624,6 +628,7 @@ export function useRunSetupController(
     roster,
     agentsLoading: agents.isPending,
     agentsError: agents.error,
+    loadAgentModels: agents.loadAgentModels,
     ...judge,
     chosenTargets,
     selectedTargets,
@@ -1007,6 +1012,7 @@ export function EmptyRun({
   agents,
   agentsLoading,
   agentsError,
+  loadAgentModels,
   target,
   onTargetChange,
   onCredentialListingsChange,
@@ -1053,6 +1059,8 @@ export function EmptyRun({
   onCredentialListingsChange?: (
     listings: ReadonlyMap<string, CredentialModelListing>,
   ) => void;
+  /** Reads a picked harness in full (`usePickerRoster`). */
+  loadAgentModels?: (name: string) => Promise<AgentRosterEntry>;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
   credentials?: readonly Credential[];
@@ -1153,6 +1161,7 @@ export function EmptyRun({
             endpoints={endpoints}
             maxTargets={1}
             onCredentialListingsChange={onCredentialListingsChange}
+            onLoadAgentModels={loadAgentModels}
           />
           <JudgeControls
             judgeCredentialId={judgeCredentialId}
