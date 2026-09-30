@@ -1,5 +1,4 @@
 import { Boxes } from "lucide-react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { buttonVariants } from "@/components/ui/button";
@@ -25,9 +24,6 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       >
         Continue
       </a>
-      <p className="mt-6 border-t border-border pt-4 text-xs text-muted">
-        Just looking? <Link href="/benchmarks" className="text-accent">Browse benchmarks</Link> and their leaderboards without an account.
-      </p>
     </section>
   </main>;
 }

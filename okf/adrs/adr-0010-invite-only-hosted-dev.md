@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM"
-description: "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, visitors browse benchmarks, and the control plane moves to one e2-medium VM."
+description: "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, sign-in is required for every page (visitor browsing reversed 2026-09-30), and the control plane moves to one e2-medium VM."
 resource: "packages/ge-core/src/ge_core/ports/identity.py"
 tags:
   - adr
@@ -25,7 +25,7 @@ verified:
   by: "cli-subscription-models"
   at: "2026-09-30T01:10:00Z"
   details: "Decision 4 and the vault consequence are amended by the main-VM plan: the VM is the e2-standard-2 main VM on hosted Temporal behind a Cloudflare tunnel, with the KMS vault; the rest of the decision stands."
-  method: "CLI subscription models (2026-09-30): mapped through a touched file; searched the body for refresh windows, catalog_refresh, enumeration_credential and the OAuth-borrows-the-key rule and read each hit against the change (one refresh constant, borrowed_catalog); nothing this note documents changed. Earlier: Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  method: "Sign-in required (2026-09-30): status line and decision 3 amended; read against (app)/layout.tsx, app/page.tsx, api/ge/[...path]/route.ts, auth-config.ts and api-transport.ts after isPublicPath, isVisitorApiPath and forwardVisitorRequest were removed; deps.py OptionalUser unchanged. Earlier: CLI subscription models (2026-09-30): mapped through a touched file; searched the body for refresh windows, catalog_refresh, enumeration_credential and the OAuth-borrows-the-key rule and read each hit against the change (one refresh constant, borrowed_catalog); nothing this note documents changed. Earlier: Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"
@@ -40,7 +40,7 @@ depends_on:
 
 ## Status
 
-Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28); the access decisions stand.
+Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28). Decision 3 is reversed for the site (principal, 2026-09-30): sign-in is required for every page. Decisions 1 and 2 stand.
 
 ## Date
 
@@ -73,6 +73,12 @@ an operator-level friend must not be able to spend them.
    completed, graded benchmark tasks answer a visitor. The web bridge forwards a
    visitor's GET and HEAD to those reads alone (`isVisitorApiPath`), with no
    identity, and answers anything else, `/docs` and `/health` included, with 401.
+
+   **Reversed for the site (2026-09-30).** The principal wants sign-in required:
+   every app page sends a signed-out visitor to `/auth/sign-in`, the root goes to
+   `/tasks`, and the web bridge answers a call without a session 401 and forwards
+   nothing; `isPublicPath`, `isVisitorApiPath` and the visitor identity are gone.
+   The API's `OptionalUser` reads remain, reachable only through that bridge.
 4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
    host networking runs the API, worker, orchestrator, Temporal dev server, the
    Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages
