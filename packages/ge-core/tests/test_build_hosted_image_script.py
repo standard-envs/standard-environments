@@ -304,3 +304,31 @@ def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
     assert config._default_smoke_proof_seed() == (
         app / "okf" / "research" / "gateway-smokes.json"
     )
+
+
+def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Staging writes the manifest into `/stage`; the image keeps it before cleanup."""
+    from ge_core.harbor import pin
+
+    script = _load()
+    staged: list[Path] = []
+    monkeypatch.setattr(script, "harbor_fork_pin", lambda: None)
+    monkeypatch.setattr(
+        script, "stage_harbor_wheels", lambda _pin, out: staged.append(out)
+    )
+    monkeypatch.setattr(script, "workspace_members", lambda _export: [])
+    monkeypatch.setattr(script, "control_plane_export", lambda *_extra: "")
+    monkeypatch.setattr(script, "_stage_runner_code", lambda _context: None)
+
+    script._stage_control_plane(tmp_path)
+
+    assert staged == [tmp_path / "stage"]
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
+    keep = "install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json"
+    assert keep in dockerfile
+    assert dockerfile.index(keep) < dockerfile.index("rm -rf /stage")
+    assert str(pin.WHEEL_MANIFEST_PATH) == "/opt/ge/harbor-wheels.json"

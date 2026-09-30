@@ -193,3 +193,97 @@ def test_the_dockerfile_runner_targets_start_the_bootstrap() -> None:
         assert label in toolchain
     for name in mod.BuildInputs(**COMMON).build_args():
         assert f"ARG {name}\n" in toolchain, f"{name} is passed but never declared"
+
+
+_FORK_URL = "https://github.com/davidbzyk/harbor-patches"
+_FORK_COMMIT = "104d81c8e098c5604a10f609503c6536d19f7516"
+#: The filenames `uv build` produces at the pinned fork commit.
+_BUILT = {
+    ".": "harbor-0.22.0-py3-none-any.whl",
+    "packages/rewardkit": "harbor_rewardkit-0.1.7-py3-none-any.whl",
+}
+
+
+def _fake_fork_build(
+    mod, monkeypatch: pytest.MonkeyPatch, *, resolves_to: str
+) -> list[Path]:
+    """Fake the clone (HEAD resolves to `resolves_to`) and `uv build`'s wheels."""
+    built: list[Path] = []
+
+    def git(*args: str) -> str:
+        """Answer `rev-parse HEAD` with `resolves_to`; every other call is a no-op."""
+        return resolves_to + "\n" if args[-2:] == ("rev-parse", "HEAD") else ""
+
+    def run(command, *, cwd, check):
+        """Write the wheel `uv build` would write for this source directory."""
+        out = Path(command[command.index("--out-dir") + 1])
+        source = Path(cwd)
+        name = _BUILT["packages/rewardkit" if source.name == "rewardkit" else "."]
+        wheel = out / name
+        wheel.write_bytes(f"wheel built from {source.name}".encode())
+        built.append(wheel)
+
+    monkeypatch.setattr(mod, "_git", git)
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    return built
+
+
+def test_staging_records_each_built_wheel_with_the_pinned_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wheel manifest is what lets an image prove which commit it installed."""
+    import hashlib
+    import json
+
+    mod = _load()
+    pin = mod.HarborPin(kind="git", version=None, url=_FORK_URL, commit=_FORK_COMMIT)
+    out = tmp_path / "stage"
+    out.mkdir()
+    # The control-plane stage also receives workspace wheels; they are not Harbor.
+    (out / "ge_core-0.1.0-py3-none-any.whl").write_bytes(b"ge-core")
+    _fake_fork_build(mod, monkeypatch, resolves_to=_FORK_COMMIT)
+
+    mod.stage_harbor_wheels(pin, out)
+
+    manifest = json.loads((out / "harbor-wheels.json").read_text())
+    assert manifest["url"] == _FORK_URL
+    assert manifest["commit"] == _FORK_COMMIT
+    assert manifest["wheels"] == [
+        {
+            "filename": name,
+            "digest": "sha256:" + hashlib.sha256((out / name).read_bytes()).hexdigest(),
+        }
+        for name in sorted(_BUILT.values())
+    ]
+
+
+def test_a_checkout_at_another_commit_writes_no_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clone that resolves elsewhere is refused before anything is built."""
+    mod = _load()
+    pin = mod.HarborPin(kind="git", version=None, url=_FORK_URL, commit=_FORK_COMMIT)
+    built = _fake_fork_build(mod, monkeypatch, resolves_to="f" * 40)
+
+    with pytest.raises(mod.PinMismatch):
+        mod.stage_harbor_wheels(pin, tmp_path)
+
+    assert built == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_toolchain_keeps_the_harbor_manifest_where_pin_reads_it() -> None:
+    """`/stage` is deleted, so the manifest must be copied out first."""
+    from ge_core.harbor import pin
+
+    mod = _load()
+    dockerfile = mod.DOCKERFILE.read_text()
+    toolchain = dockerfile.split("AS toolchain\n", 1)[1].split("\nFROM ", 1)[0]
+    keep = "install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json"
+    guard = 'sha256sum "/stage/${HARBOR_WHEEL}"'
+    assert keep in toolchain
+    assert guard in toolchain
+    cleanup = toolchain.index("rm -rf /stage")
+    assert toolchain.index(keep) < cleanup
+    assert toolchain.index(guard) < cleanup
+    assert str(pin.WHEEL_MANIFEST_PATH) == "/opt/ge/harbor-wheels.json"
