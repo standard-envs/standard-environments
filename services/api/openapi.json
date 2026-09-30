@@ -19258,7 +19258,7 @@
     },
     "/health/capabilities": {
       "get": {
-        "description": "The startup capability report, recomputed now; admins only (R10).",
+        "description": "The startup capability report recomputed now, plus the harness registry\ncheck the startup log skips; admins only (R10).",
         "operationId": "capabilities",
         "responses": {
           "200": {
