@@ -340,11 +340,12 @@ describe("fetchTaskList", () => {
     await client.fetchTaskList(0, 50, undefined, {
       contributorId: "dev-contributor",
       provenance: "benchmark_reference",
-      visibility: "private",
+      forked: true,
     });
 
+    // Code review, PR 576: forks are listed by lineage, so a shared fork stays listed.
     expect(String(fetch.mock.calls[0]?.[0])).toContain(
-      "/tasks?offset=0&limit=50&contributor_id=dev-contributor&provenance=benchmark_reference&visibility=private",
+      "/tasks?offset=0&limit=50&contributor_id=dev-contributor&provenance=benchmark_reference&forked=true",
     );
   });
 

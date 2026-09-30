@@ -94,9 +94,9 @@ describe("queryKeys", () => {
       queryKeys.taskList("u1", 0, 50, {
         contributorId: "u1",
         provenance: "benchmark_reference",
-        visibility: "private",
+        forked: true,
       }),
-    ).toEqual(["tasks", "u1", 0, 50, "u1", "benchmark_reference", "private"]);
+    ).toEqual(["tasks", "u1", 0, 50, "u1", "benchmark_reference", "forked"]);
     expect(queryKeys.task("t1")).toEqual(["task", "t1"]);
     expect(queryKeys.criteria("t1")).toEqual(["task", "t1", "criteria"]);
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);

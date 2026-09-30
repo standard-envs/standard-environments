@@ -47,7 +47,7 @@ function IdentityTasksPage({
   const forks = useTaskList(identity.userId, forkOffset, 50, {
     contributorId: identity.userId,
     provenance: "benchmark_reference",
-    visibility: "private",
+    forked: true,
   });
   const [isCreating, setIsCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -194,12 +194,20 @@ function IdentityTasksPage({
         </section>
       ) : null}
 
+      {forks.isError ? (
+        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+          Could not load your forks.{" "}
+          <button type="button" className="underline" onClick={() => void forks.refetch()}>
+            Retry
+          </button>
+        </p>
+      ) : null}
       {forks.data && forks.data.total > 0 ? (
         <section aria-label="Forks" className="surface-card mb-4 overflow-hidden">
           <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
             <span className="section-label">Forks</span>
             <span className="font-mono text-[10.5px] text-faint">
-              {forks.data.total} private
+              {forks.data.total}
             </span>
           </div>
           <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">

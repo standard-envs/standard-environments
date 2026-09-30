@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,13 +61,14 @@ const EMPTY_PAGE: Page<TaskSummary> = { items: [], total: 0, limit: 50, offset: 
 /** Answers the own-tasks listing with `mine` and the forks listing with `forks`. */
 function mockTaskLists(
   mine: (offset: number) => Page<TaskSummary>,
-  forks: Page<TaskSummary> = EMPTY_PAGE,
+  forks: Page<TaskSummary> | (() => Promise<Page<TaskSummary>>) = EMPTY_PAGE,
 ) {
   return vi
     .spyOn(api, "fetchTaskList")
-    .mockImplementation(async (offset = 0, _limit, _signal, filters) =>
-      filters?.visibility === "private" ? forks : mine(offset),
-    );
+    .mockImplementation(async (offset = 0, _limit, _signal, filters) => {
+      if (!filters?.forked) return mine(offset);
+      return typeof forks === "function" ? forks() : forks;
+    });
 }
 
 beforeEach(() => {
@@ -173,7 +174,7 @@ describe("TasksPage", () => {
     expect(load).toHaveBeenCalledWith(0, 50, expect.anything(), {
       contributorId: "dev-contributor",
       provenance: "benchmark_reference",
-      visibility: "private",
+      forked: true,
     });
   });
 
@@ -212,7 +213,34 @@ describe("TasksPage", () => {
     expect(screen.getByText("accepted")).toBeInTheDocument();
   });
 
-  it("lists the caller's private forks apart from their own tasks", async () => {
+  // Code review, PR 576: a failed forks query hid the section as if there were none.
+  it("says the forks list failed, and retries it", async () => {
+    let calls = 0;
+    mockTaskLists(
+      () => EMPTY_PAGE,
+      async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("Task list request failed with status 503");
+        return {
+          items: [{ ...taskPage(0, "Reconcile the ledger").items[0]!, name: "apex-0001-fork" }],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        };
+      },
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    const alert = (await screen.findByText(/Could not load your forks/)).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    expect(alert).not.toBeNull();
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Forks" })).toBeInTheDocument();
+  });
+
+  it("lists the caller's forks apart from their own tasks", async () => {
     mockTaskLists(
       () => EMPTY_PAGE,
       {
@@ -234,7 +262,8 @@ describe("TasksPage", () => {
     renderPage();
 
     const forks = await screen.findByRole("region", { name: "Forks" });
-    expect(forks).toHaveTextContent("1 private");
+    expect(forks).toHaveTextContent("1");
+    expect(forks).not.toHaveTextContent("private");
     expect(screen.getByRole("link", { name: /apex-0001-fork/ })).toHaveAttribute(
       "href",
       "/tasks/5d0c1e2f-0000-4000-8000-0000000f0f0f",
@@ -253,9 +282,10 @@ describe("TasksPage", () => {
 
     load.mockRejectedValue(new Error("Task request failed with HTTP 503"));
     renderPage();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Task request failed with HTTP 503",
-    );
+    // Both listings failed, so both say so: the task table and the Forks list.
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
+    expect(screen.getByText(/Could not load your forks/)).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
   });
 });

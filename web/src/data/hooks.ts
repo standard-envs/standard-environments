@@ -67,7 +67,7 @@ export const queryKeys = {
       limit,
       filters?.contributorId ?? "",
       filters?.provenance ?? "",
-      filters?.visibility ?? "",
+      filters?.forked === undefined ? "" : filters.forked ? "forked" : "unforked",
     ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
   previewWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
@@ -422,15 +422,15 @@ export function useTaskList(
 ) {
   const contributorId = filters?.contributorId;
   const provenance = filters?.provenance;
-  const visibility = filters?.visibility;
+  const forked = filters?.forked;
   const queryKey = useMemo(
     () =>
       queryKeys.taskList(devUserId, offset, limit, {
         contributorId,
         provenance,
-        visibility,
+        forked,
       }),
-    [contributorId, devUserId, limit, offset, provenance, visibility],
+    [contributorId, devUserId, forked, limit, offset, provenance],
   );
   return useQuery({
     queryKey,
@@ -438,7 +438,7 @@ export function useTaskList(
       api.fetchTaskList(offset, limit, signal, {
         contributorId,
         provenance,
-        visibility,
+        forked,
       }),
     staleTime: 30_000,
     gcTime: 5 * 60_000,

@@ -755,8 +755,8 @@ export interface TaskListFilters {
   /* Narrows to one contributor's rows — "My tasks" passes the caller's own id. */
   readonly contributorId?: string;
   readonly provenance?: TaskProvenance;
-  /* "private" with benchmark provenance and the caller's id is exactly their forks. */
-  readonly visibility?: "private";
+  /* True lists only forks, by lineage, so a fork its author shared stays listed. */
+  readonly forked?: boolean;
 }
 
 export async function fetchTaskList(
@@ -772,7 +772,7 @@ export async function fetchTaskList(
   if (filters?.contributorId)
     params.set("contributor_id", filters.contributorId);
   if (filters?.provenance) params.set("provenance", filters.provenance);
-  if (filters?.visibility) params.set("visibility", filters.visibility);
+  if (filters?.forked !== undefined) params.set("forked", String(filters.forked));
   const response = await fetch(`${API_BASE_URL}/tasks?${params.toString()}`, {
     method: "GET",
     signal,

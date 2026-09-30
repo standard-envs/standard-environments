@@ -114,6 +114,8 @@ export function ForkDialog({
   /** Forks the ids in chunks, resuming from `prior`, and refreshes benchmarks and tasks after. */
   async function run(ids: readonly string[], prior?: ForkProgress) {
     setStatus({ kind: "forking", progress: prior ?? { forks: [], benchmark: null } });
+    // Reviewed (2026-09-30): the caller cannot change mid-run in production; the
+    // WorkOS session fixes it, and the switchable dev identity is loopback-only.
     try {
       const progress = await forkInChunks(
         ids,
@@ -126,6 +128,8 @@ export function ForkDialog({
       if (!(error instanceof ForkChunkError)) throw error;
       // A definite refusal before anything landed goes back to the form, so the
       // user can fix the benchmark target instead of retrying it unchanged.
+      // Reviewed (2026-09-30): a source-task refusal here is not a case to design
+      // for; the principal: a task shown on the page is one that can be forked.
       if (error.refused && error.progress.forks.length === 0 && !error.progress.benchmark) {
         setFormError(error.message);
         setStatus({ kind: "choosing" });
