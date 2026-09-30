@@ -555,8 +555,9 @@ def test_a_credential_whose_row_cannot_list_reports_listing_unsupported() -> Non
     from ge_core.models.credential import CredentialKind, CredentialProvider
     from ge_core.ports.model_gateway import CatalogUnavailableReason
 
+    # No row lists an OpenAI subscription itself: codex lists it from its CLI.
     credential = SimpleNamespace(
-        provider=CredentialProvider.ANTIGRAVITY,
+        provider=CredentialProvider.OPENAI,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         credential_id=uuid4(),
     )
@@ -977,3 +978,89 @@ def test_a_provider_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:
     )
 
     assert listed == "listing for vault:new-key"
+
+
+async def test_an_antigravity_credential_lists_its_own_account(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    """The agy row names the subscription as its catalog kind (2026-09-30), so the
+    per-credential listing asks agy with that very credential."""
+    import json
+
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    # agy's token-file shape, stored verbatim by the vault; values are fake.
+    token = {
+        "token": {
+            "access_token": "fake-access",
+            "token_type": "Bearer",
+            "refresh_token": "fake-refresh",
+            "expiry": "2026-09-30T20:00:00Z",
+        },
+        "auth_method": "fake",
+        "id_token": "fake.id.token",
+    }
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "antigravity",
+            "kind": "oauth_subscription",
+            "label": "Antigravity subscription",
+            "secret": json.dumps(token),
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    row = MODEL_PROVIDERS["agy"]
+    asked: list[Any] = []
+
+    class _Agy:
+        async def list_models(self, credential, freshness):  # pragma: no cover
+            raise AssertionError("the per-credential listing forces its credential")
+
+        async def list_account_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            asked.append(credential)
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=credential.credential_id,
+                endpoint="agy models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="gemini-3.8-flash-high",
+                        harbor_model_name=row.harbor_model_name(
+                            "gemini-3.8-flash-high"
+                        ),
+                        display_name="Gemini 3.8 Flash (High)",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"agy": _Agy()}, MODEL_PROVIDERS
+    )
+    try:
+        response = await client.get(
+            f"/settings/credentials/{credential_id}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["freshness"] == "fresh", body
+    assert [item["provider_model_id"] for item in body["items"]] == [
+        "gemini-3.8-flash-high"
+    ]
+    assert [str(ref.credential_id) for ref in asked] == [credential_id]

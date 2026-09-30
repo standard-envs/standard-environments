@@ -10,16 +10,22 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
+import shutil
+import signal
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from weakref import WeakValueDictionary
 
 import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
+    _MAX_CREDENTIAL_CACHE_ENTRIES,
     _SAFETY_CEILING,
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
@@ -34,6 +40,7 @@ from ge_core.models.model_providers import (
     ModelProvider,
     ModelSurface,
 )
+from ge_core.pinned_clis import child_env, make_home, pinned_cli, sweep_homes
 from ge_core.ports.model_gateway import (
     MODEL_LIST_REFRESH_SECONDS,
     CatalogFreshness,
@@ -45,7 +52,7 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
     ModelGateway,
 )
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 __all__ = [
     "CLI_CATALOG_ADAPTERS",
@@ -160,8 +167,17 @@ class _OutputTooLarge(RuntimeError):
     """A CLI stream or row count past its bound; agy maps it to TOO_LARGE."""
 
 
+class _SignInRefused(RuntimeError):
+    """The CLI refused the seeded sign-in: the caller's credential, not the CLI."""
+
+
+class _NoHomeRoot(FileNotFoundError):
+    """No declared home root was bound, so no CLI may run (never the OS temp dir)."""
+
+
 class _CachedCliCatalog:
-    """Shared single-flight and bounded caching for local CLI catalogs."""
+    """Single-flight caching and isolated-home runs for local CLI catalogs: each
+    call gets a home under a declared root, seeded when its row needs a sign-in."""
 
     TIMEOUT_SECONDS = 15
     CACHE_TTL_SECONDS = MODEL_LIST_REFRESH_SECONDS
@@ -169,30 +185,76 @@ class _CachedCliCatalog:
     #: catalog for five minutes after recovery (Devin, PR 101).
     FAILURE_TTL_SECONDS = 15
     MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+    #: The command, whose first word names its `pinned_clis.toml` row.
+    ARGV: tuple[str, ...] = ()
+    ENDPOINT = ""
 
-    def __init__(self, provider: ModelProvider) -> None:
+    def __init__(
+        self,
+        provider: ModelProvider,
+        secret_store: SecretStore | None = None,
+        *,
+        home_root: Path | None = None,
+    ) -> None:
+        """A CLI list for `provider`; no `home_root` means it never runs the CLI."""
         self._provider = provider
+        self._store = secret_store
+        self._home_root = home_root
+        self._cli = pinned_cli(self.ARGV[0]) if self.ARGV else None
         # Instance state: the app memoizes one service, and a class-level
         # asyncio.Lock binds to its first event loop (Devin, PR 103).
-        self._cache: _CachedCatalog | None = None
-        self._flight: asyncio.Lock | None = None
+        self._cache: dict[str, _CachedCatalog] = {}
+        self._flights: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._generation = 0
+
+    def bind_runtime(
+        self, *, secret_store: SecretStore | None, home_root: Path | None
+    ) -> None:
+        """Give the catalog the vault and the declared home root the service was
+        built with; a value already set by the constructor is kept."""
+        self._store = self._store or secret_store
+        self._home_root = self._home_root or home_root
 
     def clear_cache(self) -> None:
         """Drop the cache and outdate any enumeration in flight (Devin, PR 262)."""
         self._generation += 1
-        self._cache = None
+        self._cache.clear()
+
+    def _unavailable(
+        self, reason: CatalogUnavailableReason, credential: ModelCredentialRef | None
+    ) -> ModelCatalog:
+        """An empty catalog for `reason`, attributed to the credential that asked."""
+        return replace(
+            unavailable_catalog(self._provider, self.ENDPOINT, reason),
+            credential_id=None if credential is None else credential.credential_id,
+        )
 
     async def list_models(
         self,
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        del credential, freshness  # the CLI holds its own subscription auth
-        if self._flight is None:
-            self._flight = asyncio.Lock()
-        async with self._flight:
-            cached = self._cache
+        """This CLI's catalog; a CLI whose row needs a sign-in lists only with the
+        caller's own vault credential, cached per credential and secret ref."""
+        del freshness
+        seeded = self._cli is not None and self._cli.signin_file is not None
+        if seeded and (
+            credential is None
+            or credential.kind not in self._provider.catalog_credential_kinds
+            or self._store is None
+        ):
+            return self._unavailable(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential
+            )
+        # The ref, not just the id: an edited credential keeps its id.
+        key = (
+            f"{credential.credential_id}:{credential.secret_ref}"
+            if seeded and credential is not None
+            else ""
+        )
+        flight = self._flights.setdefault(key, asyncio.Lock())
+        async with flight:
+            cached = self._cache.get(key)
             if cached is not None:
                 ttl = (
                     self.CACHE_TTL_SECONDS
@@ -202,20 +264,94 @@ class _CachedCliCatalog:
                 if time.monotonic() - cached.at < ttl:
                     return cached.catalog
             generation = self._generation
-            catalog = await self._enumerate()
+            catalog = await self._fetch(credential if seeded else None)
             # Stamp AFTER the query so the TTL measures result age, not age
             # plus however long the CLI took to answer.
             if generation == self._generation:
-                self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
+                self._cache.pop(key, None)
+                self._cache[key] = _CachedCatalog(at=time.monotonic(), catalog=catalog)
+                while len(self._cache) > _MAX_CREDENTIAL_CACHE_ENTRIES:
+                    self._cache.pop(next(iter(self._cache)))
             return catalog
 
-    async def _enumerate(self) -> ModelCatalog:
+    async def list_account_models(
+        self,
+        credential: ModelCredentialRef,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        """One credential's own listing (424): the same call, with that credential."""
+        return await self.list_models(credential, freshness)
+
+    async def _fetch(self, credential: ModelCredentialRef | None) -> ModelCatalog:
+        """Resolve the credential's secret (seeded CLIs only), then enumerate."""
+        if credential is None:
+            return await self._enumerate(None)
+        assert self._store is not None
+        try:
+            secret = await self._store.get(credential.secret_ref)
+        except SecretNotFound:
+            return self._unavailable(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential
+            )
+        catalog = await self._enumerate(secret)
+        return replace(catalog, credential_id=credential.credential_id)
+
+    async def _enumerate(self, secret: str | None) -> ModelCatalog:
+        """This CLI's parsed catalog, run with `secret` seeded when given."""
         raise NotImplementedError
 
-    async def _reap(self, proc: Any, tasks: Sequence[asyncio.Task[Any]]) -> None:
-        """Kill the child, drain both pipes to EOF with fresh bounded readers (the
-        callers' readers are already cancelled), then reap (Codex, PR 391 r2/r3)."""
+    async def _run(self, secret: str | None) -> bytes:
+        """Run `ARGV` in a fresh home under the declared root with only allowlisted
+        env; the home and every process in its group are gone when this returns."""
+        if self._cli is None or self._home_root is None:
+            raise _NoHomeRoot(f"{self.ENDPOINT}: no declared CLI home root")
+        home = make_home(self._home_root, self._cli, secret)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self.ARGV,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=child_env(self._cli, home),
+                cwd=home,
+                start_new_session=True,
+            )
+            if proc.stdout is None or proc.stderr is None:
+                raise RuntimeError(f"{self.ENDPOINT} pipes were not created")
+            tasks = (
+                asyncio.create_task(self._read_bounded(proc.stdout)),
+                asyncio.create_task(self._read_bounded(proc.stderr)),
+                asyncio.create_task(proc.wait()),
+            )
+            try:
+                stdout, stderr, _ = await asyncio.wait_for(
+                    asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
+                )
+            except (Exception, asyncio.CancelledError):
+                # A timeout or a cancelled warm-up must not leave the child running
+                # (Devin, PR 99; Codex, PR 391): kill, drain, reap, then re-raise.
+                await self._reap(proc, tasks, group=True)
+                raise
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+        if proc.returncode != 0:
+            refusal = self._cli.signin_refusal
+            if secret is not None and refusal and refusal.encode() in stderr:
+                raise _SignInRefused(f"{self.ENDPOINT} refused the sign-in")
+            # stderr may carry account identifiers; report the class, not text.
+            raise RuntimeError(f"{self.ENDPOINT} did not return a usable catalog")
+        return stdout
+
+    async def _reap(
+        self, proc: Any, tasks: Sequence[asyncio.Task[Any]], *, group: bool = False
+    ) -> None:
+        """Kill the child (and its session's group when `group`), drain both pipes
+        with fresh bounded readers, then reap (Codex, PR 391 r2/r3)."""
         if proc.returncode is None:
+            pid = getattr(proc, "pid", None)
+            if group and isinstance(pid, int):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(pid, signal.SIGKILL)
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
         for task in tasks:
@@ -255,11 +391,15 @@ class _CachedCliCatalog:
 
 
 class CodexCliCatalog(_CachedCliCatalog):
-    """The codex account catalog via ``codex debug models``."""
+    """The pinned codex's catalog via ``codex debug models``, run signed out in an
+    empty home, so it prints the version's bundled list on every host."""
 
+    ARGV = ("codex", "debug", "models")
     ENDPOINT = "codex debug models"
 
-    async def _enumerate(self) -> ModelCatalog:
+    async def _enumerate(self, secret: str | None) -> ModelCatalog:
+        """Parse the listed, admitted models and their reasoning tiers."""
+        del secret  # codex is never seeded: a refresh would rotate the vault token
         provider = self._provider
         try:
             payload = await self._read()
@@ -296,13 +436,13 @@ class CodexCliCatalog(_CachedCliCatalog):
                 and item.get("visibility") == "list"
                 and provider.admits_model(str(item.get("slug", "")))
             )
-        except FileNotFoundError:
-            return unavailable_catalog(
-                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
-            )
-        except TimeoutError:
+        except TimeoutError:  # before OSError, its base class
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
+            )
+        except OSError:  # absent binary, no declared home root, or an unwritable one
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
             )
         except (RuntimeError, json.JSONDecodeError, KeyError, ValueError):
             return unavailable_catalog(
@@ -321,34 +461,8 @@ class CodexCliCatalog(_CachedCliCatalog):
         )
 
     async def _read(self) -> dict[str, Any]:
-        proc = await asyncio.create_subprocess_exec(
-            "codex",
-            "debug",
-            "models",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        if proc.stdout is None or proc.stderr is None:
-            raise RuntimeError("codex debug models pipes were not created")
-        tasks = (
-            asyncio.create_task(self._read_bounded(proc.stdout)),
-            asyncio.create_task(self._read_bounded(proc.stderr)),
-            asyncio.create_task(proc.wait()),
-        )
-        try:
-            stdout, _, _ = await asyncio.wait_for(
-                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
-            )
-        except (Exception, asyncio.CancelledError):
-            # A timeout or a cancelled warm-up must not leave the child running
-            # (Devin, PR 99; Codex, PR 391): kill, drain, reap, then re-raise.
-            await self._reap(proc, tasks)
-            raise
-        if proc.returncode != 0:
-            # stderr may carry account identifiers; report the class, not text.
-            raise RuntimeError("codex debug models did not return a usable catalog")
-        parsed = json.loads(stdout)
+        """The CLI's JSON catalog object."""
+        parsed = json.loads(await self._run(None))
         if not isinstance(parsed, dict):
             raise ValueError("codex debug models returned a non-object payload")
         return parsed
@@ -358,13 +472,15 @@ class AgyCliCatalog(_CachedCliCatalog):
     """The agy account catalog via ``agy models``: one ``slug<TAB>display
     name`` line per model, after a status line the CLI writes to stderr."""
 
+    ARGV = ("agy", "models")
     ENDPOINT = "agy models"
     _LINE = re.compile(r"^([^\t]+)\t(.+)$")
 
-    async def _enumerate(self) -> ModelCatalog:
+    async def _enumerate(self, secret: str | None) -> ModelCatalog:
+        """Parse the models the caller's own sign-in lists."""
         provider = self._provider
         try:
-            stdout = await self._read()
+            stdout = await self._read(secret)
             models = tuple(
                 CatalogModel(
                     provider_model_id=slug,
@@ -388,6 +504,10 @@ class AgyCliCatalog(_CachedCliCatalog):
         except _OutputTooLarge:  # before RuntimeError, its base class
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.RESPONSE_TOO_LARGE
+            )
+        except _SignInRefused:  # before RuntimeError, its base class
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             )
         except (RuntimeError, ValueError):
             return unavailable_catalog(
@@ -424,32 +544,9 @@ class AgyCliCatalog(_CachedCliCatalog):
             rows.append((match.group(1), match.group(2)))
         return rows
 
-    async def _read(self) -> bytes:
-        proc = await asyncio.create_subprocess_exec(
-            "agy",
-            "models",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        if proc.stdout is None or proc.stderr is None:
-            raise RuntimeError("agy models pipes were not created")
-        tasks = (
-            asyncio.create_task(self._read_bounded(proc.stdout)),
-            asyncio.create_task(self._read_bounded(proc.stderr)),
-            asyncio.create_task(proc.wait()),
-        )
-        try:
-            stdout, _, _ = await asyncio.wait_for(
-                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
-            )
-        except (Exception, asyncio.CancelledError):
-            await self._reap(proc, tasks)
-            raise
-        if proc.returncode != 0:
-            # stderr may carry account identifiers; report the class, not text.
-            raise RuntimeError("agy models did not return a usable catalog")
-        return stdout
+    async def _read(self, secret: str | None) -> bytes:
+        """`agy models` stdout, run in a home seeded with `secret`."""
+        return await self._run(secret)
 
 
 class ClaudeCliCatalog(_CachedCliCatalog):
@@ -458,7 +555,9 @@ class ClaudeCliCatalog(_CachedCliCatalog):
     ENDPOINT = "claude /model"
     _AVAILABLE = re.compile(r"Available:\s*(.+?),\s*or a full model ID\.")
 
-    async def _enumerate(self) -> ModelCatalog:
+    async def _enumerate(self, secret: str | None) -> ModelCatalog:
+        """Parse the aliases ``/model`` reports (this class has no pinned row)."""
+        del secret
         provider = self._provider
         try:
             payload = await self._read_claude()
@@ -745,6 +844,14 @@ class CodexModelsCatalog(OpenAIModelsCatalog):
         )
         self._cli = cli_catalog or CodexCliCatalog(provider)
 
+    def bind_runtime(
+        self, *, secret_store: SecretStore | None, home_root: Path | None
+    ) -> None:
+        """Hand the service's declared CLI home root to the composed CLI list."""
+        bind = getattr(self._cli, "bind_runtime", None)
+        if callable(bind):
+            bind(secret_store=secret_store, home_root=home_root)
+
     def clear_cache(self) -> None:
         super().clear_cache()
         clear = getattr(self._cli, "clear_cache", None)
@@ -819,10 +926,14 @@ def build_model_catalog_service(
     ),
     catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
     catalog_keys: Mapping[CredentialProvider, str] | None = None,
+    cli_home_root: Path | None = None,
 ) -> ModelCatalogService:
     """One adapter per row: direct provider-key fetch, gateway, live CLI, or the
-    frozen enumeration; an `http_adapters` row with no `secret_store` gets none."""
+    frozen enumeration; an `http_adapters` row with no `secret_store` gets none.
+    CLI lists run under `cli_home_root` (`Settings.cli_home_root`), none without it."""
     keys = catalog_keys or {}
+    if cli_home_root is not None:
+        sweep_homes(cli_home_root)
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():
         http_adapter = http_adapters.get(provider.id)
@@ -841,4 +952,7 @@ def build_model_catalog_service(
             adapter = cli_adapters.get(provider.id)
             if adapter is not None:
                 sources[provider.id] = adapter(provider)
+        bind = getattr(sources.get(provider.id), "bind_runtime", None)
+        if callable(bind):
+            bind(secret_store=secret_store, home_root=cli_home_root)
     return ModelCatalogService(sources, providers)

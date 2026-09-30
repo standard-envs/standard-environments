@@ -192,6 +192,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             secret_store=app.state.services.secrets,
             catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
             catalog_keys=resolved_catalog_keys(api_settings),
+            cli_home_root=core_settings.cli_home_root,
         )
         # 191: best-effort, non-blocking -- a broken platform key must not delay
         # boot, and the TTL cache already covers every read that follows.

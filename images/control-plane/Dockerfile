@@ -19,6 +19,15 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/cloud-sql-proxy; \
     cloud-sql-proxy --version
 
+# The pinned vendor CLIs the API's model lists run (ge_core/pinned_clis.toml), in
+# their own layer so it caches until a row changes; root-owned, so never self-updated.
+COPY clis/packages/ge-core/src/ge_core/pinned_clis.py clis/packages/ge-core/src/ge_core/pinned_clis.toml /opt/ge/clis/
+RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
+    set -eux; \
+    python /opt/ge/clis/pinned_clis.py install --dest /usr/local/bin --cache /var/cache/ge-clis; \
+    python /opt/ge/clis/pinned_clis.py check --bindir /usr/local/bin --home-base /opt/ge/clis/check-homes; \
+    rm -rf /opt/ge/clis/check-homes
+
 COPY stage /stage
 RUN set -eux; \
     pip install --no-cache-dir --requirement /stage/requirements.txt; \
