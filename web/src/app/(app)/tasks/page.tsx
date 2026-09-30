@@ -77,6 +77,7 @@ function IdentityTasksPage({
   const [benchmarkBusy, setBenchmarkBusy] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState<string>();
 
+  /** Creates a custom benchmark and opens it; a refusal shows under the form. */
   async function submitBenchmark(fields: CustomBenchmarkFields) {
     setBenchmarkBusy(true);
     setBenchmarkError(undefined);

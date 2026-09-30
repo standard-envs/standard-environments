@@ -33,6 +33,7 @@ import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 
 type View = "tasks" | "runs";
 
+/** An error's message, or the fallback when it is not an Error. */
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
@@ -60,6 +61,7 @@ export function CustomBenchmarkDetail({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
+  /** Switches tabs and mirrors the choice in the URL; leaving Runs drops `view` and `group`. */
   function selectView(nextView: View) {
     setView(nextView);
     const url = new URL(document.URL);
@@ -71,12 +73,14 @@ export function CustomBenchmarkDetail({
     router.replace(`${url.pathname}${url.search}`, { scroll: false });
   }
 
+  /** Refetches every custom benchmark query for this user. */
   async function refresh() {
     await queryClient.invalidateQueries({
       queryKey: customBenchmarkKeys.all(identity.userId),
     });
   }
 
+  /** Saves edited fields, then refetches and closes the editor; a refusal shows inline. */
   async function saveFields(fields: CustomBenchmarkFields) {
     setBusy(true);
     setActionError(undefined);
@@ -91,6 +95,7 @@ export function CustomBenchmarkDetail({
     }
   }
 
+  /** Archives the benchmark and returns to My tasks; a refusal shows inline. */
   async function archive() {
     setBusy(true);
     setActionError(undefined);
@@ -262,6 +267,7 @@ export function CustomBenchmarkDetail({
   );
 }
 
+/** The editable fields of a benchmark, to seed its edit form. */
 function fieldsOf(benchmark: CustomBenchmark): CustomBenchmarkFields {
   return {
     name: benchmark.name,
@@ -296,6 +302,7 @@ function MemberTable({
   const [saveError, setSaveError] = useState<string>();
   const dirty = order.length !== saved.length || order.some((id, index) => id !== saved[index]);
 
+  /** Moves one member up or down in the local order. */
   function move(index: number, delta: -1 | 1) {
     const next = [...order];
     const [id] = next.splice(index, 1);
@@ -304,12 +311,14 @@ function MemberTable({
     setOrder(next);
   }
 
+  /** Drops a member from the local order and the selection; Save order persists it. */
   function remove(id: string) {
     setOrder(order.filter((other) => other !== id));
     setSelected(new Set([...selected].filter((other) => other !== id)));
     setConfirmRemove(null);
   }
 
+  /** Adds a member to the run selection or takes it out. */
   function toggle(id: string) {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);
@@ -317,6 +326,7 @@ function MemberTable({
     setSelected(next);
   }
 
+  /** Saves the local order against the order last read, so a member added since is never dropped. */
   async function saveOrder() {
     setSaving(true);
     setSaveError(undefined);
