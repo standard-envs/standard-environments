@@ -114,6 +114,16 @@ def enumeration_credential(
     return pick
 
 
+def borrowed_catalog(
+    provider: ModelProvider, catalog: ModelCatalog, selected: UserCredential
+) -> bool:
+    """`selected` cannot list the account API (a codex subscription) yet this list is
+    another credential's; its own source answers instead, e.g. the CLI (2026-09-30)."""
+    return selected.kind not in provider.catalog_credential_kinds and (
+        catalog.credential_id not in (None, selected.credential_id)
+    )
+
+
 def rejected_elsewhere(catalog: ModelCatalog, selected: UserCredential) -> bool:
     """True when the catalog is unavailable through a credential other than the one
     launching, for any reason; that key's failure must not hide `selected`'s list."""

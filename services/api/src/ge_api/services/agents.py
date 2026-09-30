@@ -34,6 +34,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.harness_releases import last_synced_at, newest_releases
 from ge_api.services.model_catalogs import (
+    borrowed_catalog,
     credential_ref,
     credential_scope,
     rejected_elsewhere,
@@ -346,7 +347,8 @@ async def _native_catalog_for(
         if cred_row is not None:
             row, served_row = cred_row, served.get(cred_row.id)
     if row is not None and (
-        (
+        (served_row is not None and borrowed_catalog(row, served_row, selected))
+        or (
             selected.kind in row.catalog_credential_kinds
             and (
                 served_row is None or served_row.credential_id != selected.credential_id

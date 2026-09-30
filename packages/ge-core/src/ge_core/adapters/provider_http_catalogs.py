@@ -30,6 +30,7 @@ from ge_core.models.model_providers import (
     ProviderPrice,
 )
 from ge_core.ports.model_gateway import (
+    MODEL_LIST_REFRESH_SECONDS,
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
@@ -55,7 +56,7 @@ __all__ = [
 
 #: Ticket 191: `GE_API_CATALOG_REFRESH_DAYS`, default 7 -- the API layer may
 #: override this per instance; this is the value an unconfigured build uses.
-DEFAULT_REFRESH_SECONDS = 7 * 24 * 60 * 60
+DEFAULT_REFRESH_SECONDS = MODEL_LIST_REFRESH_SECONDS
 _FAILURE_TTL_SECONDS = 15
 _MAX_BODY = 2 * 1024 * 1024
 _TIMEOUT_SECONDS = 10.0
