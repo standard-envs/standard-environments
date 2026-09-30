@@ -841,3 +841,19 @@ async def test_shared_limiter_bounds_in_flight_requests() -> None:
 
     assert all(result.error is None for result in results)
     assert peak == 2
+
+
+@pytest.mark.asyncio
+async def test_huge_integer_probability_is_normalized_to_schema_failure() -> None:
+    output = _structured_output()
+    domain = output["domain"]
+    assert isinstance(domain, dict)
+    domain["primary_confidence"] = 10**400
+    payload = {"choices": [{"message": {"content": json.dumps(output)}}]}
+
+    async with _client(_json_response(payload)) as http:
+        result = await OpenRouterStructuredTaxonomyClassifier(
+            http, api_key=API_KEY
+        ).classify(_evidence())
+
+    assert result.error is ClassificationError.SCHEMA
