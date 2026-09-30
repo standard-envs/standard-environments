@@ -182,14 +182,25 @@ function CustomBenchmarkDetailView({
         }
       />
 
-      {benchmark.error ? (
-        <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-          {benchmark.error.message}
-        </p>
-      ) : !data ? (
-        <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+      {!data ? (
+        benchmark.error ? (
+          <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+            {benchmark.error.message}
+          </p>
+        ) : (
+          <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+        )
       ) : (
         <>
+          {/* A failed refetch keeps the cached detail, so the table and launcher stay. */}
+          {benchmark.error ? (
+            <p role="alert" className="px-4 pt-3 font-mono text-[11.5px] text-err">
+              {benchmark.error.message}{" "}
+              <button type="button" className="underline" onClick={() => void benchmark.refetch()}>
+                Retry
+              </button>
+            </p>
+          ) : null}
           {archived ? (
             <p
               role="status"

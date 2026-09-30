@@ -241,6 +241,25 @@ it("keeps the table and launcher when a member refetch fails, with a Retry", asy
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
 
+// Code review, PR 577: a failed benchmark refetch replaced the whole page, taking
+// the table and launcher with it, though the cached detail was still good.
+it("keeps the page mounted when a benchmark refetch fails, with a Retry", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  const launcher = screen.getByTestId("launch");
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(
+    new Error("Custom benchmark request failed with status 502"),
+  );
+  await client.invalidateQueries();
+
+  expect(await screen.findByText(/status 502/)).toBeInTheDocument();
+  expect(screen.getByTestId("launch")).toBe(launcher);
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);
