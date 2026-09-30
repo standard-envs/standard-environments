@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,6 +125,23 @@ describe("BenchmarksPage", () => {
     renderPage();
     await screen.findByText("Apex Agents");
     expect(screen.queryByRole("region", { name: "Mine" })).not.toBeInTheDocument();
+  });
+
+  // Code review, PR 577: a failed list hid every private benchmark silently.
+  it("says my private benchmarks failed to load, and retries them", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockRejectedValueOnce(new Error("Custom benchmark request failed with status 503"))
+      .mockResolvedValue([customBenchmark({ taskCount: 3 })]);
+    const user = userEvent.setup();
+    renderPage();
+
+    const alert = (await screen.findByText(/Could not load your private benchmarks/)).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    expect(alert).not.toBeNull();
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Mine" })).toBeInTheDocument();
   });
 
   it("derives a pretty display name from the benchmark slug", async () => {

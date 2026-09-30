@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { EmptyRun } from "@/components/run-setup";
 import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
@@ -236,6 +237,7 @@ describe("editing a private fork", () => {
         <Workbench taskId={task.id} />
       </QueryClientProvider>,
     );
+    return client;
   }
 
   it("opens the owner's draft of their private task", async () => {
@@ -249,6 +251,26 @@ describe("editing a private fork", () => {
     expect(open).toHaveBeenCalledWith("5d0c1e2f-0000-4000-8000-0000000f0f0f");
     expect(navigation.push).toHaveBeenCalledWith(
       "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+    );
+  });
+
+  // Code review, PR 577: My tasks' cached draft list missed the draft Edit made.
+  it("marks the cached draft list stale once Edit opens a draft", async () => {
+    vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(
+      "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+    );
+    const client = renderTask(forkTask());
+    client.setQueryData(queryKeys.draftList("dev-contributor"), []);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith(
+        "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+      ),
+    );
+    expect(client.getQueryState(queryKeys.draftList("dev-contributor"))?.isInvalidated).toBe(
+      true,
     );
   });
 

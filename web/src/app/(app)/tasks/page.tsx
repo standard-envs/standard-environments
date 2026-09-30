@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -17,7 +18,7 @@ import {
   createCustomBenchmark,
   type CustomBenchmarkFields,
 } from "@/data/custom-benchmarks-client";
-import { useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
+import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -70,6 +71,7 @@ function IdentityTasksPage({
   const [createName, setCreateName] = useState("");
   const [createError, setCreateError] = useState<string>();
   const createController = useRef<AbortController | undefined>(undefined);
+  const queryClient = useQueryClient();
   const benchmarks = useCustomBenchmarks(identity.userId);
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
   const [benchmarkFields, setBenchmarkFields] =
@@ -83,6 +85,7 @@ function IdentityTasksPage({
     setBenchmarkError(undefined);
     try {
       const created = await createCustomBenchmark(fields);
+      void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
       router.push(`/benchmarks/custom/${created.benchmarkId}`);
     } catch (error) {
       setBenchmarkError(error instanceof Error ? error.message : "Create request failed");
@@ -229,6 +232,14 @@ function IdentityTasksPage({
         </section>
       ) : null}
 
+      {benchmarks.isError ? (
+        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+          Could not load your benchmarks.{" "}
+          <button type="button" className="underline" onClick={() => void benchmarks.refetch()}>
+            Retry
+          </button>
+        </p>
+      ) : null}
       {benchmarks.data ? (
         <section aria-label="My benchmarks" className="surface-card mb-4 overflow-hidden">
           <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">

@@ -194,6 +194,50 @@ describe("TasksPage", () => {
     );
   });
 
+  // Code review, PR 577: the list stayed fresh for 30 seconds without the new one.
+  it("refetches the benchmark list after a create", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
+    const list = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks);
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText(/No custom benchmarks yet/);
+    const fetchesBefore = list.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    await waitFor(() => expect(routerPush).toHaveBeenCalled());
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(fetchesBefore));
+  });
+
+  // Code review, PR 577: a failed list read the same as having no benchmarks.
+  it("says the benchmark list failed, and retries it", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockRejectedValueOnce(new Error("Custom benchmark request failed with status 503"))
+      .mockResolvedValue([customBenchmark({ taskCount: 12 })]);
+    const user = userEvent.setup();
+
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load your benchmarks");
+    expect(screen.queryByText(/No custom benchmarks yet/)).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
+  });
+
   it("lists the caller's drafts above the task table", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([

@@ -68,6 +68,14 @@ export function BenchmarksIndex() {
           every run recorded against it.
         </p>
 
+        {mine.error ? (
+          <p role="alert" className="mt-4 text-xs text-err">
+            Could not load your private benchmarks.{" "}
+            <button type="button" className="underline" onClick={() => void mine.refetch()}>
+              Retry
+            </button>
+          </p>
+        ) : null}
         {mine.data && mine.data.length > 0 ? (
           <section aria-label="Mine" className="surface-card mt-4 overflow-hidden">
             <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">

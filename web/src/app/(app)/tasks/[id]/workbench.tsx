@@ -314,7 +314,13 @@ export function Workbench({
               setOpeningDraft(true);
               setDraftError(null);
               void openTaskDraft(task.id)
-                .then((draftId) => router.push(`/tasks/drafts/${draftId}`))
+                .then((draftId) => {
+                  // My tasks lists drafts; the one just opened may be new.
+                  void queryClient.invalidateQueries({
+                    queryKey: queryKeys.draftList(identity.userId),
+                  });
+                  router.push(`/tasks/drafts/${draftId}`);
+                })
                 .catch((cause: unknown) => {
                   setDraftError(cause instanceof Error ? cause.message : "Request failed");
                   setOpeningDraft(false);

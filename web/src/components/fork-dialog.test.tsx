@@ -352,9 +352,10 @@ it("creates a prefilled benchmark on the first chunk and fills it in order", asy
     benchmark_id: BENCHMARK_ID,
   });
   expect(bodies[2]).toMatchObject({ benchmark_id: BENCHMARK_ID });
-  // The custom benchmark page lands with the next layer; until then, My tasks.
-  expect(screen.queryByRole("link", { name: "Open Tuning set" })).toBeNull();
-  expect(screen.getByRole("link", { name: "Open My tasks" })).toHaveAttribute("href", "/tasks");
+  expect(screen.getByRole("link", { name: "Open Tuning set" })).toHaveAttribute(
+    "href",
+    `/benchmarks/custom/${BENCHMARK_ID}`,
+  );
 });
 
 // Code review, PR 576: a chosen benchmark archived meanwhile was refused, the list
@@ -406,7 +407,7 @@ it("stops on a failed chunk, names the task, and retries the rest", async () => 
   );
   expect(screen.getByRole("status")).toHaveTextContent("25 of 60 forked.");
   expect(forkBodies(fetchMock)).toHaveLength(2);
-  expect(screen.getByRole("link", { name: "Open My tasks" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open Tuning set" })).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Retry remaining" }));
 
