@@ -69,7 +69,12 @@ async def save_private_version(
         )
     ):
         raise AuthoringConflict("this revision is already saved")
-
+    if await session.scalar(
+        sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
+    ):
+        raise AuthoringConflict(
+            "nothing changed since a saved version; edit the draft before saving"
+        )
     try:
         task, metadata = await mint_task_from_revision(
             session,

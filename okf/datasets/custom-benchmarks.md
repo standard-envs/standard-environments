@@ -19,7 +19,7 @@ sources:
 verified:
   by: "claude/custom-benchmarks"
   at: "2026-09-30T19:00:00Z"
-  details: "Custom benchmarks layer 1 review fixes (2026-09-30): a private save mints a draft (AWS Batch and source builds stay closed to unreviewed bytes); an unforkable parent refuses the request by id inside a savepoint; test_a_saved_version_keeps_only_the_images_it_still_references and test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written. Earlier: New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
+  details: "Custom benchmarks layer 1 review fixes (2026-09-30): an unedited draft is refused as 'nothing changed' instead of a mismatch (test_an_unedited_draft_is_refused_as_unchanged); a private save mints a draft (AWS Batch and source builds stay closed to unreviewed bytes); an unforkable parent refuses the request by id inside a savepoint; test_a_saved_version_keeps_only_the_images_it_still_references and test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written. Earlier: New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
   method: "Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_run_groups_custom_source.py and test_migrations.py."
   status: pass
 stale_after: "2027-09-30"
@@ -83,8 +83,8 @@ archiving frees the name and refuses further edits, forks and launches (409).
 Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
 `POST /drafts/{id}/versions` saves it as the task's next version with no gate,
 no submission and no review, because nothing private is published. It is refused
-for a new-task draft, a stale revision, and a base the caller does not own or
-that is not private. The new version lands as `draft`: docker and gcpbatch run it
+for a new-task draft, a stale revision, an unedited draft ("nothing changed"), and
+a base the caller does not own or that is not private. The new version lands as `draft`: docker and gcpbatch run it
 with no review, while AWS Batch and source-image builds, which run accepted tasks
 only, stay closed to edited bytes until they are reviewed. It inherits the base's
 image bindings for the references it still uses, and each of the owner's

@@ -157,6 +157,20 @@ async def test_a_new_task_draft_still_goes_through_review(client, users) -> None
     assert "review" in refused.json()["detail"]
 
 
+async def test_an_unedited_draft_is_refused_as_unchanged(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    opened = await client.post(
+        f"/tasks/{forked['task']['task_id']}/drafts", headers=as_user(OWNER)
+    )
+    assert opened.status_code == 200, opened.text
+
+    unchanged = await _save(client, opened.json())
+    assert unchanged.status_code == 409
+    assert "nothing changed" in unchanged.json()["detail"]
+
+
 async def test_a_stale_revision_is_refused(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
