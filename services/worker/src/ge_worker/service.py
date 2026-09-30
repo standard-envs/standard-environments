@@ -4215,17 +4215,13 @@ class JobService:
         return len(swept)
 
     async def sync_harness_releases(self) -> int:
-        """Refresh the release catalog a launch pins its harness CLI from; a harness
-        whose npm listing fails keeps its rows until the next pass."""
+        """Refresh the release catalog a launch pins its harness CLI from; a failed
+        harness keeps its rows and fails the pass once the others have committed."""
         async with httpx.AsyncClient(timeout=15.0) as http:
             report = await sync_harness_releases(self._sessionmaker, http=http)
-        for outcome in report.outcomes:
-            if outcome.error is not None:
-                logger.warning(
-                    "harness release sync failed for %s: %s",
-                    outcome.harness,
-                    outcome.error,
-                )
+        errors = [f"{o.harness}: {o.error}" for o in report.outcomes if o.error]
+        if errors:
+            raise RuntimeError("harness release sync failed -- " + "; ".join(errors))
         return sum(outcome.synced or 0 for outcome in report.outcomes)
 
     async def refresh_credentials(self) -> int:

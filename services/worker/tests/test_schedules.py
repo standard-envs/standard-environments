@@ -346,3 +346,58 @@ async def test_the_harness_release_sweep_catalogs_the_newest_codex(
         newest = await newest_release(read, "codex")
     assert newest is not None
     assert newest.version == "0.156.1"
+
+
+async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
+    session, isolated_engine, monkeypatch
+) -> None:
+    """A green activity over an unreachable npm would hide the stale catalog the
+    Schedule exists to prevent; the harnesses that did sync still commit."""
+    import json
+    from pathlib import Path
+
+    import httpx
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from temporalio.exceptions import ApplicationError
+    from test_durability import FakeRunner, make_service
+
+    from ge_api.services.harness_releases import newest_release
+
+    fixtures = (
+        Path(__file__).resolve().parents[3]
+        / "packages"
+        / "ge-core"
+        / "tests"
+        / "fixtures"
+        / "npm"
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/@openai/codex"):
+            return httpx.Response(503)
+        name = str(request.url).rsplit("/", 1)[-1]
+        body = json.loads((fixtures / f"{name}-packument.json").read_text())
+        return httpx.Response(200, json=body)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    service._sessionmaker = sessions
+    activities = JobActivities(
+        service,
+        object(),
+        TemporalSettings(),
+        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(ApplicationError, match="codex"):
+        await activities.housekeeping("sync_harness_releases")
+
+    async with sessions() as read:
+        assert await newest_release(read, "codex") is None
+        assert await newest_release(read, "gemini-cli") is not None
