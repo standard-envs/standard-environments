@@ -178,6 +178,33 @@ def test_ci_okf_base_step_fails_when_the_merge_base_is_unavailable(tmp_path: Pat
     assert "OKF_BASE=\n" not in (env_file.read_text() if env_file.exists() else "")
 
 
+def test_okf_graph_exports_are_ignored_not_committed() -> None:
+    # The exports derive from the notes; committed copies conflicted on every merge.
+    repo = Path(__file__).parents[2]
+    exports = [
+        "okf/graph.json",
+        "okf/graph.jsonl",
+        "okf/graph.graphml",
+        "okf/GRAPH_REPORT.md",
+    ]
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", *exports],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--", *exports],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    assert tracked == []
+    assert sorted(ignored) == sorted(exports)
+
+
 def test_full_python_suite_excludes_machine_local_markers() -> None:
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(["make", "-n", "test-py"], cwd=repo, text=True)
