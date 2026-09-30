@@ -5,8 +5,6 @@ import type {
   Run,
   SelfHostedReasoning,
 } from "@/data/runs-client";
-import { signInHref } from "@/lib/auth-config";
-import { useIdentity } from "@/lib/identity";
 import { formatDuration } from "@/lib/utils";
 
 function targetLabel(
@@ -85,7 +83,6 @@ export function CompletedRunsTable({
   ariaLabel: string;
   showTask?: boolean;
 }) {
-  const { visitor } = useIdentity().identity;
   const headings = [
     "Date ran (UTC)",
     ...(showTask ? ["Task"] : []),
@@ -133,7 +130,7 @@ export function CompletedRunsTable({
                   <td className="px-3 py-2">
                     {run.taskId ? (
                       <Link
-                        href={visitor ? signInHref(`/tasks/${run.taskId}/inspect`) : `/tasks/${run.taskId}/inspect`}
+                        href={`/tasks/${run.taskId}/inspect`}
                         className="whitespace-nowrap underline"
                       >
                         {run.org ? `${run.org}/` : ""}{run.taskName ?? run.taskId}
