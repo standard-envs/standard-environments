@@ -418,26 +418,6 @@ const agentRosterWireSchema = z
         }),
       )
       .default([]),
-  })
-  .superRefine((agent, context) => {
-    if (agent.credential_provider !== "openrouter") return;
-    const catalog = agent.model_catalog;
-    if (
-      catalog.freshness === undefined ||
-      catalog.reason === undefined ||
-      catalog.models === undefined ||
-      catalog.observed_at === undefined ||
-      catalog.fresh_until === undefined ||
-      catalog.stale_until === undefined ||
-      catalog.provider_total === undefined ||
-      catalog.truncated === undefined
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["model_catalog"],
-        message: "OpenRouter requires complete live catalog metadata",
-      });
-    }
   });
 const agentRosterPageWireSchema = z.object({
   items: z.array(agentRosterWireSchema),
@@ -448,7 +428,31 @@ const agentRosterPageWireSchema = z.object({
     .record(z.string(), z.array(agentCatalogModelWireSchema))
     .default(() => ({})),
   models_deferred: z.boolean().default(false),
-});
+})
+  // A deferred page builds no catalogs, so only a full row owes OpenRouter's live metadata.
+  .superRefine((page, context) => {
+    if (page.models_deferred) return;
+    page.items.forEach((agent, index) => {
+      if (agent.credential_provider !== "openrouter") return;
+      const catalog = agent.model_catalog;
+      if (
+        catalog.freshness === undefined ||
+        catalog.reason === undefined ||
+        catalog.models === undefined ||
+        catalog.observed_at === undefined ||
+        catalog.fresh_until === undefined ||
+        catalog.stale_until === undefined ||
+        catalog.provider_total === undefined ||
+        catalog.truncated === undefined
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["items", index, "model_catalog"],
+          message: "OpenRouter requires complete live catalog metadata",
+        });
+      }
+    });
+  });
 
 // Not strict: a tab on an older bundle must survive a key a newer API adds (442).
 export const credentialWireSchema = z

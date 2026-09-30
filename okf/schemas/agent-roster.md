@@ -140,7 +140,11 @@ deferred list and fetches `agent=<name>` on every pick, with no client-side
 reuse. The selector adds the target only once that row arrives, so a default
 model always comes from a full row. The CLI catalog keeps its 5-minute
 server-side cache. The selector enables deferred options that depend on model
-data and runs those checks when the option is picked. Measured locally against
+data and runs those checks when the option is picked. The client's check that an
+OpenRouter row carries complete live catalog metadata (`freshness`,
+`observed_at`, `provider_total` and the rest) runs on full pages only; a
+deferred row has no catalog to check, and before 2026-09-30 that check
+rejected the whole deferred page whenever an OpenRouter agent was listed. Measured locally against
 Cloud SQL: the deferred list takes 0.27–0.35 s warm and weighs 64 KB, against
 1.1 s and 467 KB for the full roster. A codex pick takes 5.1 s cold (the CLI
 run) and 0.61 s warm.

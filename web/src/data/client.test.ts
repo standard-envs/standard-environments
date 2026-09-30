@@ -3459,6 +3459,92 @@ describe("the picker's lazy roster reads", () => {
     expect(items.map((agent) => agent.modelsDeferred)).toEqual([true, true]);
   });
 
+  it("accepts a deferred OpenRouter row, which carries no catalog metadata yet", async () => {
+    // The `junie` row GET /agents?defer_models=true served on 2026-09-30.
+    const junie = {
+      "name": "junie",
+      "state": "unavailable",
+      "credential_provider": "openrouter",
+      "credential_kinds": [
+        "api_key"
+      ],
+      "satisfying_credential_id": null,
+      "satisfying_credential_source": null,
+      "reason": "OpenRouter catalog unavailable (invalid_response).",
+      "model_catalog": {
+        "state": "unknown",
+        "choices": []
+      },
+      "credential_choices": [],
+      "credential_choice_required": false,
+      "credential_choice_overflow": 0,
+      "launch_options": [
+        {
+          "name": "timeout_ms",
+          "kind": "int",
+          "choices": [],
+          "default": null,
+          "source": "cli_flag",
+          "catalog_field": null
+        },
+        {
+          "name": "output_format",
+          "kind": "enum",
+          "choices": [
+            "text",
+            "json"
+          ],
+          "default": null,
+          "source": "cli_flag",
+          "catalog_field": null
+        }
+      ],
+      "accepts_model_effort": false,
+      "routing": {
+        "classification": "adapter-routing",
+        "routing_mechanism": "agent_env",
+        "accepted_providers": [
+          "anthropic",
+          "google",
+          "openai",
+          "openrouter",
+          "xai"
+        ],
+        "model_name_separator": "/",
+        "credential_channel": "harbor_env",
+        "source_sha256": "5037ca3d06944b1f09e0bb353e19b38d0ae8e3d7e9e4513413edfc4e2c7b370a",
+        "gateway_blocker": "junie selects a provider by name and reads that provider's key; it exposes no base-URL seam, so the gateway cannot replace the provider endpoint.",
+        "gateway_smoke_proven": false,
+        "gateway_smoke_model": null,
+        "self_hosted_smoke_proven": false,
+        "self_hosted_smoke_model": null,
+        "evidence_freshness": "fresh",
+        "evidence_error": null
+      },
+      "gateway_models": null,
+      "self_hosted_models": null,
+      "model_routes": [],
+      "harness_versions": null
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(page([junie], { models_deferred: true })),
+    );
+
+    const { items } = await client.fetchAgentRoster(undefined, { deferModels: true });
+
+    expect(items[0]).toMatchObject({ name: "junie", modelsDeferred: true });
+  });
+
+  it("still refuses a full OpenRouter row without its live catalog metadata", async () => {
+    const junie = { ...row("junie"), credential_provider: "openrouter" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([junie])));
+
+    await expect(client.fetchAgentRoster()).rejects.toThrow(
+      "OpenRouter requires complete live catalog metadata",
+    );
+  });
+
   it("leaves a full page's rows unmarked", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([row("codex")])));
 
