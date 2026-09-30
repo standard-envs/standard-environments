@@ -9,6 +9,7 @@ from ge_core.pytest_isolation import isolated_data_dir  # noqa: F401
 import ast
 import os
 import re
+import signal
 
 import pytest
 from _pytest.mark.expression import IDENT_PREFIX, Scanner, expression
@@ -94,3 +95,17 @@ def _isolate_implicit_dotenv(request, monkeypatch):
         monkeypatch.setitem(
             settings.model_config, "env_file", env_file if live else None
         )
+
+
+@pytest.fixture(autouse=True)
+def _restore_signal_handlers():
+    """A test that runs a supervisor in-process (harbor_process.main) must not leave
+    its SIGINT forwarding on the xdist worker for the next test file."""
+    signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+    saved = {signum: signal.getsignal(signum) for signum in signals}
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    yield
+    for signum, handler in saved.items():
+        if handler is not None:
+            signal.signal(signum, handler)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)

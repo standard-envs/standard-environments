@@ -4241,3 +4241,113 @@ async def test_versions_stay_hidden_while_the_feature_is_off(
     items = await _roster_items(client, users["contributor"])
 
     assert all(row["harness_versions"] is None for row in items.values())
+
+
+#: `codex debug models` from codex-cli 0.159.2 against the principal's
+#: subscription (2026-09-30), trimmed to the fields the reader parses.
+_CODEX_CLI_MODELS = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/codex-debug-models-0.159.2.json"
+    ).read_text()
+)
+
+
+def _codex_api_and_cli_service():
+    """The real codex composite: an OpenAI key whose `/v1/models` carries an old
+    model the subscription refuses, and the recorded subscription CLI list."""
+    from ge_core.adapters.model_catalogs import CodexCliCatalog, CodexModelsCatalog
+
+    class _RecordedCli(CodexCliCatalog):
+        async def _read(self) -> dict:
+            return _CODEX_CLI_MODELS
+
+    api = {
+        "object": "list",
+        "data": [
+            {"id": slug, "object": "model"}
+            for slug in ("gpt-5.4-mini", "gpt-5.5", "gpt-6-sol", "gpt-6.1-sol")
+        ],
+    }
+
+    def codex_models(provider, secret_store, **kwargs):
+        return CodexModelsCatalog(
+            provider,
+            secret_store,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda _: httpx.Response(200, json=api))
+            ),
+            cli_catalog=_RecordedCli(provider),
+            **kwargs,
+        )
+
+    return build_model_catalog_service(
+        _NoOpenRouterGateway(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={"codex": codex_models},
+    )
+
+
+async def _register_codex_key_and_subscription(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> tuple[str, str]:
+    subscription = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="Main Sub",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "Wx5pQr8" * 6,
+                }
+            }
+        ),
+    )
+    key = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai_api_key",
+        secret="sk-proj-" + "A1b2C3d" * 7,
+    )
+    return subscription, key
+
+
+def _codex_cli_listed() -> list[str]:
+    return [m["slug"] for m in _CODEX_CLI_MODELS["models"] if m["visibility"] == "list"]
+
+
+async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """2026-09-30: beside an OpenAI key, the subscription choice borrowed the key's
+    `/v1/models`, offering old models it refuses (gpt-5.4-mini)."""
+    from ge_api.deps import get_model_catalogs
+
+    subscription, key = await _register_codex_key_and_subscription(client, users)
+    service = _codex_api_and_cli_service()
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    by_id = {c["credential_id"]: c for c in codex["credential_choices"]}
+    assert by_id[subscription]["model_catalog"]["choices"] == [
+        f"openai/{slug}" for slug in _codex_cli_listed()
+    ]
+    assert "openai/gpt-5.4-mini" in by_id[key]["model_catalog"]["choices"]
+
+
+def test_the_api_refreshes_provider_model_lists_on_the_shared_window() -> None:
+    """2026-09-30: `catalog_refresh_days=7` kept a direct-API list a week old."""
+    from ge_api.settings import ApiSettings
+    from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
+
+    assert ApiSettings().catalog_refresh_seconds == MODEL_LIST_REFRESH_SECONDS

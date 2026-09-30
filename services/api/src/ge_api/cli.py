@@ -4130,7 +4130,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 catalogs=build_model_catalog_service(
                     build_model_gateway(settings, secrets),
                     secret_store=secrets,
-                    catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+                    catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
                     catalog_keys=resolved_catalog_keys(api_settings),
                 ),
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
