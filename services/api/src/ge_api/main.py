@@ -190,7 +190,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.model_catalogs = build_model_catalog_service(
             app.state.services.model_gateway,
             secret_store=app.state.services.secrets,
-            catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+            catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
             catalog_keys=resolved_catalog_keys(api_settings),
         )
         # 191: best-effort, non-blocking -- a broken platform key must not delay
