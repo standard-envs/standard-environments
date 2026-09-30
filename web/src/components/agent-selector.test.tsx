@@ -4156,7 +4156,7 @@ describe("harness versions", () => {
     const select = screen.getByRole("combobox", { name: "claude-code version" });
     const options = within(select).getAllByRole("option").map((o) => o.textContent);
     expect(options).toEqual([
-      "Newest (2.1.280, frozen at launch)",
+      "Newest (2.1.280)",
       "2.1.280",
       "2.1.279",
       "2.1.270",

@@ -32,7 +32,7 @@ export function HarnessVersionPicker({
           onChange={(event) => onChange(event.target.value || undefined)}
         >
           <option value="">
-            {`Newest (${versions.newestVersion}, frozen at launch)`}
+            {`Newest (${versions.newestVersion})`}
           </option>
           {versions.versions.map((version) => (
             <option key={version} value={version}>
