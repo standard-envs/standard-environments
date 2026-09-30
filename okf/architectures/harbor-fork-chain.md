@@ -19,9 +19,9 @@ sources:
   - "images/batch-runner/Dockerfile"
   - "images/control-plane/Dockerfile"
 verified:
-  by: "claude/parity-wheels"
-  at: "2026-09-30T20:49:26Z"
-  method: "Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  by: "runner-provider-guard"
+  at: "2026-09-30T23:38:57Z"
+  method: "Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
   status: pass
 stale_after: "2027-03-30"
 related:

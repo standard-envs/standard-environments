@@ -287,3 +287,30 @@ def test_the_toolchain_keeps_the_harbor_manifest_where_pin_reads_it() -> None:
     assert toolchain.index(keep) < cleanup
     assert toolchain.index(guard) < cleanup
     assert str(pin.WHEEL_MANIFEST_PATH) == "/opt/ge/harbor-wheels.json"
+
+
+@pytest.mark.parametrize(
+    ("provider", "repository"),
+    [
+        ("gcpbatch", "batch-runner"),
+        ("awsbatch", "aws-batch-runner"),
+        ("catalogsync", "catalog-sync"),
+    ],
+)
+def test_each_provider_publishes_under_its_own_repository(
+    provider: str, repository: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2026-09-30: an awsbatch build without --repository was pushed as
+    batch-runner:main, and every GCP grader after it ran the AWS runner."""
+    mod = _load()
+    argv = [
+        "--provider",
+        provider,
+        "--registry",
+        "r",
+        "--image-version",
+        "v",
+        "--print",
+    ]
+    assert mod.main(argv) == 0
+    assert f'"tag": "r/{repository}:v"' in capsys.readouterr().out

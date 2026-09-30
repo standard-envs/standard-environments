@@ -341,3 +341,25 @@ async def test_forget_during_an_in_flight_lookup_is_not_repopulated() -> None:
     release.set()
     assert await lookup == "reg.io/p/a@sha256:" + "0" * 64
     assert "reg.io/p/a:main" not in resolver._cache
+
+
+async def test_entrypoint_for_reads_the_image_config() -> None:
+    """The image states which runner it starts; a GCP launch reads it before running."""
+    entrypoint = ["python", "/opt/ge/runner_bootstrap.py", "ge_core.aws_batch.runner"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(
+                200, json={"config": {"digest": CONFIG_DIGEST}, "layers": []}
+            )
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            config = {"Labels": {LABEL: "abc123"}, "Entrypoint": entrypoint}
+            return httpx.Response(200, json={"config": config})
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    resolver = _resolver(handler)
+    assert await resolver.entrypoint_for(REF) == entrypoint
+    assert (await resolver.labels_for(REF)).get(LABEL) == "abc123"

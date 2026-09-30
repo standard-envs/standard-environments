@@ -58,6 +58,8 @@ class ImageResolver(Protocol):
 
     async def labels_for(self, reference: str) -> dict[str, str]: ...
 
+    async def entrypoint_for(self, reference: str) -> list[str] | None: ...
+
 
 def split_reference(reference: str) -> tuple[str, str, str]:
     """`host/path:tag` -> (host, path, tag). A digest reference raises."""
@@ -96,7 +98,7 @@ class RegistryImageResolver:
         ] = {}  # bumped by forget(); fences in-flight lookups
         #: 187/233a: OCI config labels per resolved digest reference, cached
         #: forever -- a digest is content-addressed, so labels never change.
-        self._label_cache: dict[str, dict[str, str]] = {}
+        self._config_cache: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
 
     @staticmethod
@@ -179,23 +181,35 @@ class RegistryImageResolver:
     async def labels_for(self, reference: str) -> dict[str, str]:
         """233a: every OCI config label of the resolved image, cached per
         digest -- content-addressed, so a digest's labels never change."""
+        labels = (await self._image_config(reference)).get("Labels")
+        return labels if isinstance(labels, dict) else {}
+
+    async def entrypoint_for(self, reference: str) -> list[str] | None:
+        """The image's OCI `Entrypoint`, which names the runner module it starts."""
+        entrypoint = (await self._image_config(reference)).get("Entrypoint")
+        if not isinstance(entrypoint, list):
+            return None
+        return [str(part) for part in entrypoint]
+
+    async def _image_config(self, reference: str) -> dict[str, Any]:
+        """The resolved image's OCI config, cached per digest like its labels."""
         resolved = (
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )
         async with self._lock:
-            if resolved in self._label_cache:
-                return self._label_cache[resolved]
+            if resolved in self._config_cache:
+                return self._config_cache[resolved]
         host, path, digest = _split_digest_reference(resolved)
-        labels = await self._labels(host, path, digest)
-        if labels is None:
+        config = await self._config(host, path, digest)
+        if config is None:
             raise ImageResolveError(f"{resolved}: image labels unreadable")
         async with self._lock:
-            self._label_cache[resolved] = labels
-        return labels
+            self._config_cache[resolved] = config
+        return config
 
-    async def _labels(self, host: str, path: str, digest: str) -> dict[str, str] | None:
-        """OCI image config `Labels` for one manifest digest: `{}` when the config
-        has none, `None` when the registry could not be read (never cached)."""
+    async def _config(self, host: str, path: str, digest: str) -> dict[str, Any] | None:
+        """OCI image `config` for one manifest digest: `{}` when it has none,
+        `None` when the registry could not be read (never cached)."""
         manifest = await self._get_json(
             host, path, "manifests", digest, MANIFEST_ACCEPT
         )
@@ -219,8 +233,7 @@ class RegistryImageResolver:
         if blob is None:
             return None
         blob_config = blob.get("config") if isinstance(blob, dict) else None
-        labels = blob_config.get("Labels") if isinstance(blob_config, dict) else None
-        return labels if isinstance(labels, dict) else {}
+        return blob_config if isinstance(blob_config, dict) else {}
 
     async def _get_json(
         self, host: str, path: str, kind: str, ref: str, accept: str
