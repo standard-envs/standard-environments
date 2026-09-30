@@ -15,7 +15,7 @@ covers:
   - "packages/ge-core/tests/test_*port*.py"
 generated:
   by: "process:direct-harbor-functional-runs"
-  at: "2026-09-15T23:06:25Z"
+  at: "2026-09-29T19:13:00Z"
 stale_after: "2026-12-09T00:00:00Z"
 related:
   - "okf/agents/README.md"
@@ -134,3 +134,8 @@ sweep on Unsloth Studio (ticket 415) ran through this seam. Nothing else on this
 only checked that the fixture's `shutil.copy2` matched its source. The installed-wheel
 smoke and the probe-refusal tests this page relies on are unchanged. Nothing else on
 this page changed.
+
+The committed ledger now also holds the 17 self-hosted smokes the ticket-415 sweep
+recorded on 2026-09-15 (model `sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66`),
+copied from the operator's data-dir ledger after each source hash matched the current
+registry at pin `104d81c8`; it holds 58 proofs. Nothing else on this page changed.

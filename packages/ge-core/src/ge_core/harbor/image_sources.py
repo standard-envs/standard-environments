@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import posixpath
 import re
 import shlex
 import tomllib
@@ -342,6 +343,34 @@ class ImageSources:
         ):
             raise ImageSourceError("agent images cannot depend on verifier recipes")
         return tuple(ordered.values())
+
+
+BUILD_ROLES = ("environment", "tests")
+
+
+def declared_build_files(compose: dict[str, str]) -> set[str]:
+    """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
+    what cannot be read is left for `inspect_image_sources` to refuse."""
+    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
+    for role, text in compose.items():
+        try:
+            services = (yaml.safe_load(text) or {}).get("services") or {}
+        except (yaml.YAMLError, AttributeError):
+            continue
+        for settings in services.values() if isinstance(services, dict) else ():
+            build = settings.get("build") if isinstance(settings, dict) else None
+            build = {"context": build} if isinstance(build, str) else build
+            if not isinstance(build, dict):
+                continue
+            context = str(build.get("context", ".")).replace("${CONTEXT_DIR}", ".")
+            path = posixpath.normpath(
+                posixpath.join(
+                    role, context, str(build.get("dockerfile", "Dockerfile"))
+                )
+            )
+            if path.startswith(f"{role}/"):
+                paths.add(path)
+    return paths
 
 
 def inspect_image_sources(root: Path) -> ImageSources | None:

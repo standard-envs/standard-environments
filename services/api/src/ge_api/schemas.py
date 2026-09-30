@@ -2517,6 +2517,8 @@ class AgentRosterPage(Page[AgentRosterRead]):
     """A roster page whose repeated model lists are sent once (PR 236)."""
 
     shared_models: dict[str, list[AgentCatalogModelRead]] = Field(default_factory=dict)
+    #: Set on a `defer_models` read: every model list is empty until its agent is read.
+    models_deferred: bool = False
 
 
 # --------------------------------------------------------------------------
@@ -2653,6 +2655,8 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     dataset_id: UUID
     task_count: int = Field(ge=0)
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None
+    incomplete_round_total: int = Field(default=0, ge=0)
+    incomplete_round_offset: int = Field(default=0, ge=0)
 
 
 class RunRead(BaseModel):

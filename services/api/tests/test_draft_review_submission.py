@@ -125,9 +125,9 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
         TaskDraft,
         ValidityGateRun,
     )
-    from ge_api.services.bundles import archive_dir, harbor_content_digest
+    from ge_api.services.bundles import harbor_content_digest
     from ge_api.services.review import decide
-    from ge_api.testing import write_bundle
+    from ge_api.testing import WholeBundleGuard, write_bundle
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.models.review import ReviewDecision, ReviewState
     from ge_core.models.task import GateOutcome, GateRung
@@ -139,7 +139,7 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
     toml.write_text(toml.read_text() + '\n[metadata.ge]\nimage_policy = "on_demand"\n')
     (root / "environment" / "Dockerfile").write_text("FROM scratch\n")
     digest = harbor_content_digest(root)
-    archive_digest = (await storage.put_bytes(archive_dir(root))).digest
+    archive_digest = (await storage.put_dir_layered(root)).digest
     draft_id, revision_id = uuid4(), uuid4()
     session.add_all(
         [
@@ -234,7 +234,7 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
             capabilities=frozenset({Capability.CAN_REVIEW}),
         ),
         ReviewDecision.APPROVE,
-        storage=storage,
+        storage=WholeBundleGuard(storage),  # sealing reads parse files only
     )
     task = await session.scalar(
         sa.select(Task).where(Task.source_draft_revision_id == revision_id)

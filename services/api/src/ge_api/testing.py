@@ -30,10 +30,10 @@ import shutil
 import time
 from argparse import Namespace
 from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
@@ -506,6 +506,40 @@ def bundle_storage(tmp_path: Path):
     from ge_core.adapters.local_storage import LocalFileStorage
 
     return LocalFileStorage(tmp_path / "blobs")
+
+
+class WholeBundleGuard:
+    """A real store that fails on any whole-bundle copy (an unselected
+    `materialise_dir`, or `extract_dir`) and records every object read."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.reads: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def get_bytes(self, digest: str) -> bytes:
+        self.reads.append(digest)
+        return await self._inner.get_bytes(digest)
+
+    async def materialise_dir(self, digest: str, target: Path, *, select=None) -> None:
+        if select is None:
+            raise AssertionError(f"whole-bundle copy of {digest}")
+        await self._inner.materialise_dir(digest, target, select=select)
+
+    async def extract_dir(self, digest: str, target: Path) -> None:
+        raise AssertionError(f"whole-bundle copy of {digest}")
+
+
+def view_of(root: Path) -> Any:
+    """A stand-in for `admission_view` that reads every digest as *root*."""
+
+    @asynccontextmanager
+    async def view(_storage: Any, _digest: str) -> AsyncIterator[Path]:
+        yield root
+
+    return view
 
 
 class InertOpenRouterGateway:

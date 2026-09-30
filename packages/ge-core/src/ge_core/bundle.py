@@ -7,16 +7,250 @@ its VM through exactly this function (ticket 121).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
-from pathlib import Path
+import tomllib
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 
-from ge_core.ports.storage import ObjectStorage
+from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+)
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 logger = logging.getLogger(__name__)
+
+#: Compose stacks a bundle may ship; every `services.*.image` must be staged on
+#: the VM too (hil-bench, 2026-09-03: sql-tools and business-info were not).
+COMPOSE_FILES: tuple[str, ...] = (
+    "environment/docker-compose.yaml",
+    "environment/docker-compose.yml",
+    "tests/docker-compose.yaml",
+    "tests/docker-compose.yml",
+)
+#: The small files admission, runtime indexing and image publish read; the next
+#: file a check needs is a row here, never another whole-bundle copy.
+ADMISSION_FILES: tuple[str, ...] = (
+    "task.toml",
+    "environment/Dockerfile",
+    "tests/Dockerfile",
+    *COMPOSE_FILES,
+)
+#: What taxonomy evidence reads (`taxonomy_evidence_from_bundle`), as globs.
+TAXONOMY_FILES: tuple[str, ...] = (
+    "task.toml",
+    "instruction.md",
+    "README.md",
+    "steps/*/instruction.md",
+)
+#: What the Harbor digest reads beyond each file's own digest (its ignore rules).
+DIGEST_FILES: tuple[str, ...] = (".gitignore",)
+#: What `parse_bundle` reads; every other file of a skeleton view is an empty
+#: placeholder that only answers "does it exist".
+PARSE_FILES: tuple[str, ...] = (
+    *ADMISSION_FILES,
+    *DIGEST_FILES,
+    "instruction.md",
+    "steps/*/instruction.md",
+    "README*",
+)
+
+
+class LegacyTarballBundle(ValueError):
+    """The digest is a `put_dir` tarball, which cannot be read file by file."""
+
+    def __init__(self, archive_digest: str) -> None:
+        super().__init__(
+            f"{archive_digest} is a legacy tarball bundle; re-store it as a layer "
+            "manifest with `ge-ingest restore-layered`"
+        )
+
+
+class CorruptBundleObject(ValueError):
+    """A stored file's bytes do not hash to the digest its manifest names."""
+
+    def __init__(self, path: str, digest: str) -> None:
+        super().__init__(f"{path} does not match its digest {digest}")
+
+
+async def bundle_entries(
+    storage: ObjectStorage, archive_digest: str
+) -> tuple[LayerEntry, ...]:
+    """A stored bundle's layer manifest, refusing a legacy tarball by name."""
+    if await storage.get_prefix(archive_digest, 1) != b"{":
+        raise LegacyTarballBundle(archive_digest)
+    return decode_layer_manifest(await storage.get_bytes(archive_digest))
+
+
+def _matching(patterns: Iterable[str]) -> Callable[[str], bool]:
+    globs = tuple(patterns)
+    return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
+
+
+async def _fetch(
+    storage: ObjectStorage, entries: Iterable[LayerEntry], wanted: Callable[[str], bool]
+) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for entry in entries:
+        if entry.directory or entry.digest is None or not wanted(entry.path):
+            continue
+        data = await storage.get_bytes(entry.digest)
+        if digest_bytes(data) != entry.digest:
+            raise CorruptBundleObject(entry.path, entry.digest)
+        files[entry.path] = data
+    return files
+
+
+async def read_bundle_files(
+    storage: ObjectStorage, archive_digest: str, patterns: Iterable[str]
+) -> dict[str, bytes]:
+    """The files of a stored bundle matching *patterns*, one object read each
+    through its layer manifest; a path the bundle lacks is absent."""
+    entries = await bundle_entries(storage, archive_digest)
+    return await _fetch(storage, entries, _matching(patterns))
+
+
+@dataclass(frozen=True)
+class OpenedBundle:
+    root: Path
+    entries: tuple[LayerEntry, ...]
+    files: dict[str, bytes]
+
+    def changes(self) -> dict[str, bytes]:
+        """The read files whose bytes under `root` now differ from the store's."""
+        return {
+            path: current
+            for path, data in self.files.items()
+            if (current := (self.root / path).read_bytes()) != data
+        }
+
+
+@asynccontextmanager
+async def open_bundle(
+    storage: ObjectStorage,
+    archive_digest: str,
+    patterns: Iterable[str],
+    *,
+    expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    skeleton: bool = False,
+) -> AsyncIterator[OpenedBundle]:
+    """A private temporary tree of every directory and the files matching
+    *patterns* (plus what *expand* names), removed on exit."""
+    entries = await bundle_entries(storage, archive_digest)
+    files = await _fetch(storage, entries, _matching(patterns))
+    if expand is not None:
+        # Named paths match exactly: a compose-supplied name is never a glob.
+        named = expand(files) - set(files)
+        files.update(await _fetch(storage, entries, named.__contains__))
+    root = Path(tempfile.mkdtemp(prefix="ge-bundle-view-"))
+    try:
+        for entry in entries:
+            path = root / entry.path
+            if entry.directory:
+                path.mkdir(parents=True, exist_ok=True)
+            elif entry.path in files or skeleton:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(files.get(entry.path, b""))
+        yield OpenedBundle(root, entries, files)
+    finally:
+        _rmtree(root)
+
+
+@asynccontextmanager
+async def bundle_view(
+    storage: ObjectStorage,
+    archive_digest: str,
+    patterns: Iterable[str],
+    *,
+    expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+) -> AsyncIterator[Path]:
+    """`open_bundle`'s tree alone."""
+    async with open_bundle(storage, archive_digest, patterns, expand=expand) as opened:
+        yield opened.root
+
+
+def admission_view(
+    storage: ObjectStorage, archive_digest: str
+) -> AbstractAsyncContextManager[Path]:
+    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names."""
+    return bundle_view(
+        storage, archive_digest, ADMISSION_FILES, expand=source_build_files
+    )
+
+
+def parse_view(
+    storage: ObjectStorage, archive_digest: str
+) -> AbstractAsyncContextManager[OpenedBundle]:
+    """`PARSE_FILES` (with source Dockerfiles) over a skeleton of the rest."""
+    return open_bundle(
+        storage,
+        archive_digest,
+        PARSE_FILES,
+        expand=source_build_files,
+        skeleton=True,
+    )
+
+
+def source_build_files(files: dict[str, bytes]) -> set[str]:
+    """The Dockerfiles an `on_demand` task's compose names, from read files."""
+    try:
+        raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
+        if image_policy(raw) != POLICY:
+            return set()
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError):
+        return set()
+    return declared_build_files(
+        {
+            path.split("/", 1)[0]: data.decode("utf-8", errors="replace")
+            for path, data in files.items()
+            if path in COMPOSE_FILES
+        }
+    )
+
+
+async def derive_bundle(
+    storage: ObjectStorage,
+    entries: Iterable[LayerEntry],
+    changes: Mapping[str, bytes],
+) -> tuple[StoredObject, tuple[LayerEntry, ...]]:
+    """A new layer manifest: *entries* with *changes* stored and swapped in, so
+    no unchanged file is read or uploaded again."""
+    derived = {entry.path: entry for entry in entries}
+    for path, data in changes.items():
+        previous = derived.get(path)
+        if previous is not None and previous.directory:
+            raise ValueError(f"{path} is a directory in the parent bundle")
+        stored = await storage.put_bytes(data)
+        mode = previous.mode if previous is not None else REGULAR_MODE
+        derived[path] = LayerEntry(path, stored.digest, len(data), mode=mode)
+        for parent in list(PurePosixPath(path).parents)[:-1]:
+            derived.setdefault(
+                parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
+            )
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(list(derived.values())), content_type=CONTENT_TYPE
+    )
+    return (
+        StoredObject(
+            digest=manifest.digest,
+            size_bytes=sum(len(data) for data in changes.values()),
+            content_type=CONTENT_TYPE,
+        ),
+        tuple(sorted(derived.values(), key=lambda entry: entry.path)),
+    )
 
 
 def bundle_path(bundle_root: Path, archive_digest: str) -> Path:
@@ -73,8 +307,10 @@ async def materialise_bundle(
     digest promises is complete.
     """
     target = bundle_path(bundle_root, archive_digest)
-    if target.is_dir() and any(target.iterdir()):
-        return target
+    with contextlib.suppress(FileNotFoundError):  # evicted mid-check: rebuild it
+        if target.is_dir() and any(target.iterdir()):
+            os.utime(target)  # a hit is a use: `evict_bundles` goes oldest first
+            return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".materialising-"))
@@ -106,6 +342,51 @@ async def _materialise_into(
             # and the JSON parse is how that announces itself.
             logger.debug("%s is not a layer manifest; extracting", archive_digest)
     await storage.extract_dir(archive_digest, target)
+
+
+_EVICTING = ".evicting-"
+
+
+def evict_bundles(
+    bundle_root: Path, *, protected: set[str], max_bytes: int, max_files: int
+) -> list[str]:
+    """Remove least recently used bundle directories until the cache fits both
+    caps; a digest in *protected* (an active job's) is never removed."""
+    usage: list[tuple[int, Path, str, int, int]] = []
+    for candidate in Path(bundle_root).iterdir() if Path(bundle_root).is_dir() else ():
+        if candidate.name.startswith(_EVICTING):
+            _rmtree(candidate)  # a sweep that crashed mid-delete
+            continue
+        digest = digest_from_bundle_path(candidate)
+        if digest is None or candidate.is_symlink() or not candidate.is_dir():
+            continue
+        files = [item for item in candidate.rglob("*") if item.is_file()]
+        size = sum(item.stat().st_size for item in files)
+        usage.append(
+            (candidate.stat().st_mtime_ns, candidate, digest, size, len(files))
+        )
+    total_bytes = sum(entry[3] for entry in usage)
+    total_files = sum(entry[4] for entry in usage)
+    evicted: list[str] = []
+    for _used, candidate, digest, size, count in sorted(usage):
+        if total_bytes <= max_bytes and total_files <= max_files:
+            break
+        if digest in protected:
+            continue
+        # Moved aside first: a launch that reused it after the scan touched it.
+        evicting = candidate.with_name(f"{_EVICTING}{candidate.name}")
+        try:
+            candidate.rename(evicting)
+        except OSError:
+            continue
+        if evicting.stat().st_mtime_ns != _used:
+            with contextlib.suppress(OSError):
+                evicting.rename(candidate)
+                continue
+        _rmtree(evicting)
+        total_bytes, total_files = total_bytes - size, total_files - count
+        evicted.append(digest)
+    return evicted
 
 
 def _rmtree(path: Path) -> None:

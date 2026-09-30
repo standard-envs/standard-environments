@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-29T12:47:21Z"
+timestamp: "2026-09-30T00:20:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -31,10 +31,10 @@ sources:
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
-  by: "admission-multistep-instruction"
-  at: "2026-09-29T16:04:14Z"
-  details: "Leaderboard progress fix (2026-09-29): incomplete progress counts only eligible completed grades as round attempts, leaving failed or invalid tasks actionable; re-read against dataset_leaderboard.py and the APEX Sonnet 5.5 reproduction. Earlier: Best-guess review (2026-09-28): read_report takes task_total and bounds at max(128 MiB, 4 KiB per task); dataset_activities passes len(manifest tasks) in classify and definition.task_count in publish; paragraph added, re-read against both files. Earlier: Codex review on PR 529 (2026-09-28): re-read against openrouter_taxonomy.py (max_attempts defaults to 1, TAXONOMY_REQUEST_ATTEMPTS 4), dataset_activities.classify (opts both routes in), controlled_taxonomy_backfill.classify_one (credits_exhausted raises ControlledBackfillRetryableError on either route) and taxonomy_classification.write_progress_results (replaces an unreadable per-digest record); the retry and checkpoint paragraphs now say so. Earlier: Classifier resilience (2026-09-28): re-read the retry, 402, semaphore and partial-checkpoint paragraphs against openrouter_taxonomy.py (_MAX_ATTEMPTS 4, jittered 2**attempt backoff capped at 30 s, Retry-After over 30 s returns to Temporal, 402 in_flight_budget_exhausted retried and any other 402 PERMANENT credits_exhausted), settings.taxonomy_openrouter_max_in_flight (default 4, one Semaphore per classify activity in dataset_activities) and taxonomy_classification.py per-digest .cache progress records; the semaphore sentence now says it bounds one activity. Earlier: Taxonomy task ceiling (2026-09-28): removed MAX_TAXONOMY_CLASSIFICATION_TASKS (10,000) from task_taxonomy.py, its dispatch refusal in dataset_pipelines.start_run, and its bound on the frozen budget in dataset_activities.classify; the frozen per-run budget check stays. The missing-key refusal in classify now names GE_API_TAXONOMY_OPENROUTER_API_KEY. Review fix: persist_controlled_taxonomy binds task ids as one ARRAY parameter instead of an expanding IN (test_controlled_taxonomy_persists_more_tasks_than_one_statement_can_bind, 32,768 tasks, InterfaceError before, green after). Re-read the pipeline paragraph against those three files and rewrote it. Earlier: Exact-run stage (2026-09-28): JobSubmissionRead gains stage from sandbox_stage (GET /jobs/{job_id}); web job, runs and run-group wires share one sandboxStageSchema in runs-client.ts; ExactRunPending chips stage ?? status with stageTone. Read the schemas.py and openapi.json diff against this note: one nullable field on the job read; no taxonomy or publication model changed. Earlier: Re-read the full note and checked the changed leaderboard route, schema, service, client, and benchmark card. The response ranks only full rounds by the mean of one primary score per task and separately identifies the highest-coverage incomplete comparable round with links to its missing tasks. The judge catalog fix adds an optional credential id to the query key and hook without changing this contract. Dataset pipeline runs remain owner-only outside local because classification spends the owner's taxonomy key."
-  method: "Multi-step instruction (2026-09-28): taxonomy_evidence_from_bundle reads the shared ge_core.harbor.task_instruction resolver (root, else first sorted step); re-read against the code; test_multi_step_task_resolves_the_first_sorted_step red before, green after. Earlier: Leaderboard progress fix: exact regression failed before and passed after; dataset-read suite 94 passed; read-only live APEX projection reports Sonnet 5.5 at 149/240 with 91 missing. Earlier: Best-guess review: test_activity_reads_a_report_larger_than_the_fixed_bound_for_its_tasks red before, green after; orchestrator 107 passed. Earlier: Codex review on PR 529: four new tests red before, green after; ge-core taxonomy 57 passed, orchestrator 102 passed, backfill suite 54 passed. Earlier: Classifier resilience: ge-core taxonomy tests 56 passed, orchestrator suite 99 passed, API suite 4108 passed with the 7 failures that also fail on origin/main. Earlier: Taxonomy task ceiling: orchestrator suite 97 passed; new API and orchestrator tests fail on origin/main and pass on the branch. Earlier: Exact-run stage: Attestation only, no body change. Earlier: Leaderboard diagnosis (2026-09-27): dataset-read suite 87 passed; benchmark UI suites 79 passed; client parsing test, ruff, mypy, TypeScript, eslint, production build, and isolated browser acceptance passed. Live APEX data showed 239/240 Sonnet xhigh tasks and linked the sole missing task. Judge catalog fix: attestation only, no body change. Earlier: Invite friends (2026-09-25): read against dataset_activities._context. Earlier: Invite friends (2026-09-25): read against routers/datasets.py, dataset_reads.py, dataset_filters.py, benchmarks-index.tsx and benchmark-detail.tsx; test_dataset_reads_api visitor tests and web benchmarks suites green. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
+  by: "lazy-agent-models"
+  at: "2026-09-30T00:20:00Z"
+  details: "Exhausted credit and cross-run reuse (2026-09-29): re-read the 402 sentence and the checkpoint paragraph against openrouter_taxonomy.py (InFlightLimiter, _ProviderStatus.alone, in-flight 402 with no request of ours in flight maps to credits_exhausted), taxonomy_classification.py (cache_path, per-row on_done persistence, _clears_bar, ClassificationTally) and dataset_activities.classify (taxonomy_cache_root beside the envelopes, InFlightLimiter). Bodies used in the fixtures were captured from OpenRouter today. Earlier: Leaderboard progress fix (2026-09-29): incomplete progress counts only eligible completed grades as round attempts, leaving failed or invalid tasks actionable; re-read against dataset_leaderboard.py and the APEX Sonnet 5.5 reproduction. Earlier: Best-guess review (2026-09-28): read_report takes task_total and bounds at max(128 MiB, 4 KiB per task); dataset_activities passes len(manifest tasks) in classify and definition.task_count in publish; paragraph added, re-read against both files. Earlier: Codex review on PR 529 (2026-09-28): re-read against openrouter_taxonomy.py (max_attempts defaults to 1, TAXONOMY_REQUEST_ATTEMPTS 4), dataset_activities.classify (opts both routes in), controlled_taxonomy_backfill.classify_one (credits_exhausted raises ControlledBackfillRetryableError on either route) and taxonomy_classification.write_progress_results (replaces an unreadable per-digest record); the retry and checkpoint paragraphs now say so. Earlier: Classifier resilience (2026-09-28): re-read the retry, 402, semaphore and partial-checkpoint paragraphs against openrouter_taxonomy.py (_MAX_ATTEMPTS 4, jittered 2**attempt backoff capped at 30 s, Retry-After over 30 s returns to Temporal, 402 in_flight_budget_exhausted retried and any other 402 PERMANENT credits_exhausted), settings.taxonomy_openrouter_max_in_flight (default 4, one Semaphore per classify activity in dataset_activities) and taxonomy_classification.py per-digest .cache progress records; the semaphore sentence now says it bounds one activity. Earlier: Taxonomy task ceiling (2026-09-28): removed MAX_TAXONOMY_CLASSIFICATION_TASKS (10,000) from task_taxonomy.py, its dispatch refusal in dataset_pipelines.start_run, and its bound on the frozen budget in dataset_activities.classify; the frozen per-run budget check stays. The missing-key refusal in classify now names GE_API_TAXONOMY_OPENROUTER_API_KEY. Review fix: persist_controlled_taxonomy binds task ids as one ARRAY parameter instead of an expanding IN (test_controlled_taxonomy_persists_more_tasks_than_one_statement_can_bind, 32,768 tasks, InterfaceError before, green after). Re-read the pipeline paragraph against those three files and rewrote it. Earlier: Exact-run stage (2026-09-28): JobSubmissionRead gains stage from sandbox_stage (GET /jobs/{job_id}); web job, runs and run-group wires share one sandboxStageSchema in runs-client.ts; ExactRunPending chips stage ?? status with stageTone. Read the schemas.py and openapi.json diff against this note: one nullable field on the job read; no taxonomy or publication model changed. Earlier: Re-read the full note and checked the changed leaderboard route, schema, service, client, and benchmark card. The response ranks only full rounds by the mean of one primary score per task and separately identifies the highest-coverage incomplete comparable round with links to its missing tasks. The judge catalog fix adds an optional credential id to the query key and hook without changing this contract. Dataset pipeline runs remain owner-only outside local because classification spends the owner's taxonomy key."
+  method: "Lazy picker reads (2026-09-29): mapped through schemas.py and hooks.ts; read the headings and every paragraph naming them against the change, which adds AgentRosterPage.models_deferred and usePickerRoster; nothing this note documents changed. Earlier: Exhausted credit and reuse (2026-09-29): read against the code; test_a_402_with_none_of_our_requests_in_flight_is_exhausted_credit and the cross-run reuse tests red before, green after. Earlier: Multi-step instruction (2026-09-28): taxonomy_evidence_from_bundle reads the shared ge_core.harbor.task_instruction resolver (root, else first sorted step); re-read against the code; test_multi_step_task_resolves_the_first_sorted_step red before, green after. Earlier: Leaderboard progress fix: exact regression failed before and passed after; dataset-read suite 94 passed; read-only live APEX projection reports Sonnet 5.5 at 149/240 with 91 missing. Earlier: Best-guess review: test_activity_reads_a_report_larger_than_the_fixed_bound_for_its_tasks red before, green after; orchestrator 107 passed. Earlier: Codex review on PR 529: four new tests red before, green after; ge-core taxonomy 57 passed, orchestrator 102 passed, backfill suite 54 passed. Earlier: Classifier resilience: ge-core taxonomy tests 56 passed, orchestrator suite 99 passed, API suite 4108 passed with the 7 failures that also fail on origin/main. Earlier: Taxonomy task ceiling: orchestrator suite 97 passed; new API and orchestrator tests fail on origin/main and pass on the branch. Earlier: Exact-run stage: Attestation only, no body change. Earlier: Leaderboard diagnosis (2026-09-27): dataset-read suite 87 passed; benchmark UI suites 79 passed; client parsing test, ruff, mypy, TypeScript, eslint, production build, and isolated browser acceptance passed. Live APEX data showed 239/240 Sonnet xhigh tasks and linked the sole missing task. Judge catalog fix: attestation only, no body change. Earlier: Invite friends (2026-09-25): read against dataset_activities._context. Earlier: Invite friends (2026-09-25): read against routers/datasets.py, dataset_reads.py, dataset_filters.py, benchmarks-index.tsx and benchmark-detail.tsx; test_dataset_reads_api visitor tests and web benchmarks suites green. Earlier: Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 3b (2026-09-24): schemas.py and openapi.json gained two nullable TrialRead fields (reported_agent_version, agent_version_check); re-read against the taxonomy publication contract here, no taxonomy schema or route changed. Earlier: harness versions layer 2 (2026-09-23): schemas.py gained harness_versions on the job and run-group launch requests, comparison_id on the run-group submit request and its read, harness_version on the target read, and HarnessVersionsRead on the agent roster; re-read, no taxonomy publication model changed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -114,10 +114,15 @@ fallback or outage retries; route-specific request failures can use the fallback
 In dataset publication each OpenRouter request makes up to four attempts
 (`TAXONOMY_REQUEST_ATTEMPTS`) with jittered exponential
 backoff for timeouts, 5xx, 429 (honouring `Retry-After` up to 30 seconds), and
-402 `in_flight_budget_exhausted`. Any other 402 means credits are exhausted and
-refuses at once as `taxonomy_provider_credits_exhausted`. A semaphore shared by
+402 `in_flight_budget_exhausted` while another request of ours is in flight. Any
+other 402 means credits are exhausted and refuses at once as
+`taxonomy_provider_credits_exhausted`, with a message telling the operator to add
+credit and re-run. OpenRouter also answers a nearly spent balance with
+`in_flight_budget_exhausted` (`Retry-After: 120`), so that marker counts as
+exhaustion when none of the activity's own requests was in flight at send or at
+reply (the worker's one shared `InFlightLimiter` counts them across activities; when every task of a batch meets that 402 (not a 429), `_classify_batch` retries one task alone so an idle account can answer; another process using the key is indistinguishable, so the message says credit or in-flight budget). A semaphore shared by
 both routes (`taxonomy_openrouter_max_in_flight`, default 4) bounds in-flight
-requests within one classify activity. The adapters default to one attempt, so the
+requests across the classify activities of one worker. The adapters default to one attempt, so the
 controlled backfill still counts every provider call in its cost accounting, and
 it aborts the whole batch as retryable when either route reports exhausted credits.
 The envelope retains the canonical report.
@@ -139,11 +144,22 @@ remain terminal. Each completed batch is stored as an
 immutable progress record, keeping checkpoint writes linear and preventing a
 concurrent shorter attempt from replacing a longer prefix. A retry re-extracts
 and validates its task prefix and evidence digests before resuming, so only the
-current batch can be replayed. When part of a batch fails retryably, the tasks
-that succeeded are stored as per-digest progress records, so the retry calls the
-provider only for the failed tasks. A record that no longer reads, such as one
-from an older classifier version, is replaced. Stale progress is discarded and rebuilt. The
-final report removes the progress directory.
+current batch can be replayed. Each classified task is
+stored the moment it completes as a per-digest row in a durable cache beside the
+envelopes, `<dataset_envelope_root>/.taxonomy-cache/<sha256 of dataset name>/<sha256 of
+classifier identity>/.cache-<evidence digest>.json`. The identity is the taxonomy
+version, classifier version, provider, both model ids and both confidence bars, so
+a run that changes any of them starts a fresh directory. A retry, or a new run of the
+same dataset after a failed one, reuses every row whose evidence digest matches and
+calls the provider only for new or changed tasks. Each batch reads only the rows for its own digests, so history does not cost memory, and it also reads per-digest rows a run stored in its own envelope before the durable cache existed. A reused row is read through the
+strict report validator and must also clear the run's primary bar (a
+`low_confidence_best_guess` row is exempt), else it is classified again. A record
+that no longer reads, such as one from an older classifier version, is replaced.
+The classify activity logs how many tasks it classified and how many it reused.
+Rows are never pruned, so a run over a different task set of the same dataset
+keeps the rows another run paid for.
+Stale prefix progress in the run's own envelope is discarded and rebuilt, and the
+final report removes that progress directory.
 
 Task reads expose canonical assignment arrays while preserving scalar `domain`
 and `category` as primary-label compatibility projections. Dataset filters accept
@@ -234,6 +250,13 @@ list per statement, so a dataset over asyncpg's 32,767-argument limit publishes.
 Reading the classification report is bounded at 128 MiB or 4 KiB per task,
 whichever is larger, in both classify and publish.
 
+### Evidence reads (2026-09-29)
+
+The controlled backfill builds evidence from `TAXONOMY_FILES` (`task.toml`,
+`instruction.md`, `README.md`, `steps/*/instruction.md`) read through the task's
+layer manifest (`bundle_view`), not from a whole bundle copied into
+`bundle_root`.
+
 ## Benchmark discovery
 
 The Benchmarks screen filters current publications (one newest publication per
@@ -292,9 +315,10 @@ Each benchmark card can open a read-only community leaderboard for that exact
 publication. The endpoint keeps the publication's pinned task set and visibility
 rules: only public, complete rounds spanning every required task are ranked,
 and each score is the mean of one primary score per task. For a signed-in caller,
-the response also identifies that submitter's highest-coverage round that remains
-completable by fresh launches, preferring the earliest reachable round when
-coverage ties. A non-public or hidden missing task excludes the candidate, while
+the response also counts that submitter's rounds that remain completable by fresh
+launches and returns the requested `incomplete_offset` entry, ordered by highest
+coverage and then earliest reachable round. A non-public or hidden missing task
+excludes the candidate, while
 a failed or invalid attempt leaves that task missing and does not consume a
 scored-round ordinal. That private
 progress projection includes the coarse agent and judge credential routes and
@@ -314,13 +338,19 @@ option, and judge selectors; it does not expose credential or funding-route
 fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
-The inline table pages through the endpoint's complete-round total so rows after
-the first bounded response remain reachable from the benchmark card. Its personal
-incomplete-round section shows judge selectors and agent options, reports the
-exact missing total, and pages visible task links independently so a contributor
+The benchmark card walks enough bounded response pages to render the top 1,000
+completed rounds in one inline table without completed-round navigation, and
+labels the total when more exist. It
+accepts the aggregation only after two consecutive passes return the same ordered
+public row payloads, and restarts when a concurrent completion or regrade changes
+them. No row identifier is exposed; the stateless table uses a position-scoped
+render key and creates no contributor-correlation surface. Its
+personal incomplete-round section shows judge selectors and agent options,
+reports the exact incomplete-round position and missing total, navigates between
+reachable configurations, and pages visible task links independently so a contributor
 can launch only the work needed to complete that configuration. An open panel
-refreshes when its browser window regains focus so completed work is not left in
-the missing list.
+refreshes when its browser window regains focus, and clamps a selection whose
+round completed between refreshes so remaining incomplete rounds stay reachable.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups

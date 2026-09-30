@@ -1,6 +1,8 @@
+import shutil
 from pathlib import PurePosixPath
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api.schemas import SandboxSelection
 from ge_api.services.bundles import ingest_bundle
@@ -10,7 +12,7 @@ from ge_api.services.dataset_images import (
     dataset_images_ready,
 )
 from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
-from ge_api.testing import write_bundle
+from ge_api.testing import view_of, write_bundle
 from ge_core.config import Settings
 from ge_core.ports.identity import Principal, Role
 
@@ -59,9 +61,55 @@ async def ingest_source_task(session, storage, root, approved=APPROVED):
         storage,
         Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
         root,
+        layered=True,
     )
     await session.flush()
     return result.task
+
+
+async def test_imported_benchmark_source_task_passes_gcp_source_gate(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """An admin import of a docker.io-approved source bundle, as live data has it,
+    is admitted to a GCP source build without per-task review."""
+    from ge_api.services.bundles import harbor_content_digest
+    from ge_api.services.ingest import ingest_dataset
+
+    live_base = "docker.io/library/alpine@sha256:" + "d" * 64
+    dataset = tmp_path / "dataset"
+    staged = await ingest_source_task(
+        session, bundle_storage, tmp_path / "staging", approved=live_base
+    )
+    await session.delete(staged)
+    await session.flush()
+    bundle = tmp_path / "staging"
+    shutil.move(bundle, dataset / "task")
+    (dataset / "dataset.toml").write_text(
+        '[dataset]\nname = "terminal-fixture/terminal-fixture"\nversion = "1.0.0"\n\n'
+        '[[tasks]]\nname = "terminal-fixture/task"\n'
+        f'digest = "{harbor_content_digest(dataset / "task")}"\n'
+    )
+    admin = Principal(user_id=users["admin"], role=Role.ADMIN)
+    report = await ingest_dataset(
+        session, bundle_storage, admin, dataset, record_images=False
+    )
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"]
+    from ge_api.db.tables import Task
+
+    task = await session.scalar(sa.select(Task).where(Task.org == "terminal-fixture"))
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
+    )
+
+    _, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=source_settings(),
+        storage=bundle_storage,
+        task=task,
+        session=session,
+    )
+
+    assert kwargs["images"] == {"alpine:3.22": live_base}
 
 
 @pytest.mark.parametrize("unindexed", [False, True])
@@ -81,14 +129,14 @@ async def test_source_inventory_probes_only_approved_digest_without_publishing(
         await session.flush()
     from ge_api.services import dataset_images as di
 
-    original = di.materialise_bundle
+    original = di.admission_view
     reads = []
 
-    async def materialize(*args, **kwargs):
-        reads.append(args[1])
-        return await original(*args, **kwargs)
+    def view(storage, digest):
+        reads.append(digest)
+        return original(storage, digest)
 
-    monkeypatch.setattr(di, "materialise_bundle", materialize)
+    monkeypatch.setattr(di, "admission_view", view)
 
     class ApprovedRegistry:
         async def run(self, command, **kwargs):
@@ -152,7 +200,6 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         settings=source_settings(),
         storage=bundle_storage,
         task=task,
-        bundle_root=tmp_path / "materialized",
         session=session,
     )
     grouped = await resolve_run_group_sandboxes(
@@ -161,7 +208,6 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         tasks=[task],
         session=session,
         storage=bundle_storage,
-        bundle_root=tmp_path / "materialized",
     )
     assert individual["images"] == {"alpine:3.22": aws_image}
     # 427: a group freezes approved sources and defers only their liveness.
@@ -171,7 +217,6 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         settings=aws_settings,
         storage=bundle_storage,
         task=task,
-        bundle_root=tmp_path / "materialized",
         session=session,
     )
     assert provider == "awsbatch"
@@ -219,7 +264,6 @@ async def test_newer_unrelated_catalog_row_cannot_replace_approved_source(
                 settings=source_settings(),
                 storage=bundle_storage,
                 session=session,
-                bundle_root=tmp_path / "materialized",
                 image_liveness=liveness,
             )
 
@@ -268,10 +312,7 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
     with pytest.raises(BundleError, match="invalid task image source"):
         parse_bundle(root)
 
-    async def materialize(*args, **kwargs):
-        return root
-
-    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialize)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(root))
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
@@ -286,7 +327,6 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
                 settings=settings,
                 storage=bundle_storage,
                 task=task,
-                bundle_root=tmp_path / "materialized",
                 session=session,
             )
     with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
@@ -296,7 +336,6 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
             tasks=[task],
             session=session,
             storage=bundle_storage,
-            bundle_root=tmp_path / "materialized",
         )
 
 
@@ -334,7 +373,6 @@ async def test_source_approval_refused_across_all_admission_routes(
         settings=settings,
         storage=bundle_storage,
         session=session,
-        bundle_root=tmp_path / "materialized",
     )
     with pytest.raises(JobSubmissionRefused, match="accepted|approval"):
         if group:
@@ -364,7 +402,6 @@ async def test_group_keeps_colliding_alias_approvals_per_task(
         settings=source_settings(),
         storage=bundle_storage,
         session=session,
-        bundle_root=tmp_path / "materialized",
     )
     assert [entry.environment_kwargs["images"] for entry in result] == [
         {"alpine:3.22": image} for image in approved
@@ -388,7 +425,6 @@ async def test_aws_noncentral_source_approval_is_refused(
         settings=settings,
         storage=bundle_storage,
         session=session,
-        bundle_root=tmp_path / "materialized",
     )
     with pytest.raises(JobSubmissionRefused, match="pinned central registry image"):
         if group:
@@ -417,7 +453,6 @@ def test_aws_legacy_mirror_map_is_rejected_before_admission(digest):
 async def test_group_index_failure_cannot_skip_scratch_source_approval(
     session, users, bundle_storage, tmp_path, monkeypatch, accepted
 ):
-    from unittest.mock import AsyncMock
 
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.models.review import ReviewState
@@ -436,6 +471,7 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
         bundle_storage,
         Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
         root,
+        layered=True,
     )
     task = result.task
     if accepted:
@@ -446,8 +482,7 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
     monkeypatch.setattr(
-        "ge_api.services.sandbox._index_runtime_now",
-        AsyncMock(return_value=(None, None, None)),
+        "ge_api.services.sandbox._retain_runtime", lambda *_a: (None, None, None)
     )
     with pytest.raises(
         JobSubmissionRefused,
@@ -459,7 +494,6 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
             tasks=[task],
             session=session,
             storage=bundle_storage,
-            bundle_root=tmp_path / "materialized",
         )
 
 
@@ -535,7 +569,7 @@ async def test_org_source_readiness_keeps_only_current_or_pinned_accepted_versio
         inspect = di.inspect_image_sources
 
         def malformed(root):
-            if root.name == legacy.archive_digest.replace(":", "-"):
+            if "source_images" not in (root / "task.toml").read_text():
                 raise ImageSourceError("unsupported draft recipe")
             return inspect(root)
 
@@ -566,7 +600,7 @@ async def test_org_source_readiness_keeps_only_current_or_pinned_accepted_versio
 async def test_inactive_source_cannot_hide_a_portfolio_shared_image(
     session, users, bundle_storage, tmp_path, monkeypatch, superseded
 ):
-    from unittest.mock import AsyncMock
+    from unittest.mock import Mock
 
     from ge_api.services import dataset_images as di
     from ge_core.models.review import ReviewState
@@ -579,13 +613,14 @@ async def test_inactive_source_cannot_hide_a_portfolio_shared_image(
         bundle_storage,
         Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
         write_bundle(tmp_path / "shared", name="terminal-fixture/shared"),
+        layered=True,
     )
     if superseded:
         inactive.state = ReviewState.ACCEPTED
         inactive.superseded_by_task_id = replacement.task.task_id
     await session.flush()
-    materialize = AsyncMock(side_effect=AssertionError("inactive source was inspected"))
-    monkeypatch.setattr(di, "materialise_bundle", materialize)
+    view = Mock(side_effect=AssertionError("inactive source was inspected"))
+    monkeypatch.setattr(di, "admission_view", view)
     references = await di.dataset_image_references(
         session,
         bundle_storage,
@@ -596,7 +631,7 @@ async def test_inactive_source_cannot_hide_a_portfolio_shared_image(
         bundle_root=tmp_path / "bundles",
     )
     assert references == ["terminal-local:1", "alpine:3.22", "python:3.12-slim"]
-    materialize.assert_not_awaited()
+    view.assert_not_called()
 
 
 @pytest.mark.parametrize("group", [False, True])
@@ -627,7 +662,6 @@ async def test_aws_source_approval_uses_central_digest_without_catalog_resolutio
         settings=settings,
         storage=bundle_storage,
         session=session,
-        bundle_root=tmp_path / "materialized",
         image_liveness=liveness,
     )
     selection = SandboxSelection(provider="awsbatch")

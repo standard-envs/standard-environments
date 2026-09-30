@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -416,15 +417,43 @@ def test_a_rerun_migration_never_starts_a_deploy() -> None:
     assert "github.event.workflow_run.run_attempt == 1" in condition
 
 
-def test_every_file_an_image_archives_is_deployable() -> None:
-    """PR 527 review: scripts/temporal-dev.sh is baked into the control-plane image,
-    so a change to it, or to anything else the builder archives, must deploy."""
+def test_every_file_a_released_image_archives_is_deployable() -> None:
+    """PR 527 review: what Deploy's images archive must deploy; db-dump rolls out
+    through Terraform's db_dump_image instead, like infra/main-vm."""
     mod = _load()
-    source = (ROOT / "scripts" / "build_hosted_image.py").read_text()
+    tree = ast.parse((ROOT / "scripts" / "build_hosted_image.py").read_text())
+    (rows,) = [
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign)
+        and getattr(node.target, "id", "") == "IMAGES"
+    ]
+    assert isinstance(rows, ast.Dict)
+    stages = {
+        ast.literal_eval(key): call.args[2].id
+        for key, call in zip(rows.keys, rows.values, strict=True)
+        if isinstance(call, ast.Call)
+    }
+    released = re.search(r"for image in ([\w -]+); do", WORKFLOW.read_text())
+    assert released is not None
+    wanted = {stages[name] for name in released[1].split()}
+    defined = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    # A stage's own `_stage_*` helpers (control-plane's `_stage_app`) archive for it.
+    wanted |= {
+        call.func.id
+        for name in wanted
+        for call in ast.walk(defined[name])
+        if isinstance(call, ast.Call)
+        and getattr(call.func, "id", "").startswith("_stage_")
+    }
+    functions = [defined[name] for name in wanted]
     archived = [
-        path
-        for call in re.findall(r"_archive\(\w+, ([^)]*)\)", source)
-        for path in re.findall(r'"([^"]+)"', call)
+        arg.value
+        for function in functions
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_archive"
+        for arg in call.args[1:]
+        if isinstance(arg, ast.Constant)
     ]
     assert "scripts/temporal-dev.sh" in archived
     # An archived directory (`web`) is covered by its prefix (`web/`).

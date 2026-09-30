@@ -3,6 +3,7 @@ ingest, never a scored zero; the run group counts it as failed, not void."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -358,8 +359,9 @@ async def test_live_ingest_excludes_shared_gateway_key_with_distinct_judge_model
 
 @pytest.mark.parametrize("credentials_shared", [True, False])
 @pytest.mark.parametrize("via_job_ingest", [True, False])
-async def test_gcp_agent_phase_compares_agent_and_judge_credential_identity(
-    session, users, via_job_ingest, credentials_shared
+@pytest.mark.parametrize("submitted_before_isolation", [True, False])
+async def test_gcp_role_channels_keep_agent_and_judge_credentials_comparable(
+    session, users, via_job_ingest, credentials_shared, submitted_before_isolation
 ) -> None:
     trial_id = uuid4()
     job_id = uuid4()
@@ -394,6 +396,12 @@ async def test_gcp_agent_phase_compares_agent_and_judge_credential_identity(
             job_id=job_id,
             submitted_by=users["contributor"],
             environment="gcpbatch",
+            submitted_at=datetime(
+                2026,
+                9,
+                21 if submitted_before_isolation else 22,
+                tzinfo=UTC,
+            ),
             harbor_job_config={"agents": [{"name": "claude-code"}]},
         )
     )
@@ -459,7 +467,8 @@ async def test_gcp_agent_phase_compares_agent_and_judge_credential_identity(
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None
-    if credentials_shared:
+    comparable = credentials_shared or not submitted_before_isolation
+    if comparable:
         assert trial.evaluation_config is not None
         assert trial.evaluation_config["judge"]["model"] == (
             "claude-haiku-4-5-20251001"
@@ -468,6 +477,121 @@ async def test_gcp_agent_phase_compares_agent_and_judge_credential_identity(
     else:
         assert trial.evaluation_config is None
         assert trial.evaluation_config_digest is None
+
+
+@pytest.mark.parametrize("via_job_ingest", [True, False])
+@pytest.mark.parametrize("agent_credential_from_source", [True, False])
+async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
+    session, users, via_job_ingest, agent_credential_from_source
+) -> None:
+    job_id = uuid4()
+    source_job_id = uuid4() if agent_credential_from_source else None
+    trial_id = uuid4()
+    agent_credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"agent-{job_id}",
+        secret_ref=f"test:agent-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="agent credential",
+    )
+    judge_credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"judge-{job_id}",
+        secret_ref=f"test:judge-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="judge credential",
+    )
+    session.add_all([agent_credential, judge_credential])
+    await session.flush()
+    if source_job_id is not None:
+        session.add(
+            JobSubmission(
+                job_id=source_job_id,
+                submitted_by=users["contributor"],
+                environment="gcpbatch",
+                harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+            )
+        )
+        await session.flush()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            environment="gcpbatch",
+            source_agent_job_id=source_job_id,
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    session.add_all(
+        [
+            JobCredential(
+                job_id=source_job_id or job_id,
+                role=CredentialRole.AGENT,
+                credential_id=agent_credential.credential_id,
+            ),
+            JobCredential(
+                job_id=job_id,
+                role=CredentialRole.JUDGE,
+                credential_id=judge_credential.credential_id,
+            ),
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+            JobEnv(
+                job_id=job_id,
+                name="REWARDKIT_MODEL",
+                value="claude-haiku-4-5-20251001",
+            ),
+        ]
+    )
+    await session.flush()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"] = {
+        "name": "antigravity-cli",
+        "version": "1.1.28",
+        "model_info": {
+            "name": "gemini-3.8-flash-high",
+            "provider": "antigravity",
+        },
+    }
+    result["config"] = {
+        "agent": {
+            "name": "antigravity-cli",
+            "model_name": "antigravity/gemini-3.8-flash-high",
+            "env": {"AGY_AUTH_JSON_PATH": "/wor****son"},
+            "kwargs": {},
+        }
+    }
+
+    if via_job_ingest:
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [result]},
+            submitted_by=users["contributor"],
+            credential_id=agent_credential.credential_id,
+            credential_source=CredentialSource.BYO_OAUTH,
+        )
+    else:
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            result,
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            credential_id=agent_credential.credential_id,
+            credential_source=CredentialSource.BYO_OAUTH,
+        )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
+    assert trial.evaluation_config["judge"]["model"] == ("claude-haiku-4-5-20251001")
+    assert trial.evaluation_config_digest is not None
 
 
 async def test_funding_source_recomputation_preserves_self_hosted_quantization(

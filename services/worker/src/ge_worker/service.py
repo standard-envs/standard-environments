@@ -135,7 +135,7 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.bundle import digest_from_bundle_path, materialise_bundle
+from ge_core.bundle import admission_view, digest_from_bundle_path, evict_bundles
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -247,6 +247,8 @@ logger = logging.getLogger(__name__)
 #: 457: the upload runs inside a poll, so it may not hold the loop for long; the
 #: backfill command uploads whatever a poll gave up on.
 _SHIP_DEADLINE_SECONDS = 600.0
+#: At most one bundle cache sweep per this many seconds; each walks the whole cache.
+_BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 #: From the claim: the group's intent follows a regional inspection capped at 5 s;
 #: after this a reservation with none (a refused group) acquires alone.
@@ -555,6 +557,8 @@ class JobService:
         self._trial_watcher = trial_watcher or TrialWatcher()
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
+        self._bundle_sweep_after = 0.0
+        self._bundle_sweep_later: asyncio.Task[None] | None = None
         #: 422: built lazily, one client for every held job's poll.
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
@@ -822,10 +826,7 @@ class JobService:
             return 0
         try:
             report = await backfill_task_runtime(
-                session,
-                self._services.storage,
-                self._services.settings.bundle_root,
-                limit=batch,
+                session, self._services.storage, limit=batch
             )
         except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
             logger.warning("runtime index sweep failed: %s", type(exc).__name__)
@@ -1456,6 +1457,9 @@ class JobService:
             )
             return job
 
+        if job.environment not in REMOTE_PHASE_LANES:
+            await self._bound_bundle_cache(session)
+
         # Cancellation may have arrived during bundle materialisation. This
         # second read prevents a launch whenever intent is already durable.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
@@ -1923,17 +1927,10 @@ class JobService:
             digest = digest_from_bundle_path(raw) if raw else None
             if digest:
                 break
-        local_refs = (
-            local_image_references(
-                await materialise_bundle(
-                    self._services.storage,
-                    digest,
-                    self._services.settings.bundle_root,
-                )
-            )
-            if digest
-            else []
-        )
+        local_refs: list[str] = []
+        if digest:
+            async with admission_view(self._services.storage, digest) as root:
+                local_refs = local_image_references(root)
         mapping, unmapped = (
             await registry_image_map(session, local_refs) if local_refs else ({}, [])
         )
@@ -1963,6 +1960,54 @@ class JobService:
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
         return None
+
+    async def _bound_bundle_cache(self, session: AsyncSession) -> None:
+        """Keep the local bundle cache under its cap; a bundle an unfinished job
+        names is never evicted, and a filesystem error never blocks a launch."""
+        now = time.monotonic()
+        if now < self._bundle_sweep_after:
+            if self._bundle_sweep_later is None or self._bundle_sweep_later.done():
+                self._bundle_sweep_later = asyncio.create_task(
+                    self._sweep_bundle_cache_later(self._bundle_sweep_after - now)
+                )
+            return
+        self._bundle_sweep_after = now + _BUNDLE_SWEEP_SECONDS
+        paths = await session.scalars(
+            sa.select(JobSubmission.harbor_job_config["tasks"]).where(
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
+            )
+        )
+        protected = {
+            digest
+            for tasks in paths
+            for entry in tasks or []
+            if isinstance(entry, dict)
+            and (digest := digest_from_bundle_path(str(entry.get("path") or "")))
+        }
+        api_settings = get_api_settings()
+        try:
+            evicted = await asyncio.to_thread(
+                evict_bundles,
+                self._services.settings.bundle_root,
+                protected=protected,
+                max_bytes=api_settings.bundle_cache_max_bytes,
+                max_files=api_settings.bundle_cache_max_files,
+            )
+        except OSError as exc:
+            logger.warning("bundle cache sweep failed: %s", type(exc).__name__)
+            return
+        if evicted:
+            logger.info("bundle cache evicted %d bundles", len(evicted))
+
+    async def _sweep_bundle_cache_later(self, delay: float) -> None:
+        """A throttled sweep still runs once the interval passes, so what a burst
+        left behind is evicted on an idle worker too."""
+        await asyncio.sleep(delay)
+        try:
+            async with self._sessionmaker() as session:
+                await self._bound_bundle_cache(session)
+        except Exception:  # noqa: BLE001 -- the next launch or finish sweeps again
+            logger.warning("deferred bundle cache sweep failed", exc_info=True)
 
     async def _prepare_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
@@ -3015,6 +3060,8 @@ class JobService:
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
         await self._discard_run_output(session, job)
+        if job.environment not in REMOTE_PHASE_LANES:
+            await self._bound_bundle_cache(session)  # its bundle may now be evicted
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
@@ -4496,6 +4543,8 @@ class JobService:
                 with contextlib.suppress(asyncio.CancelledError):
                     await load.task
         self._studio_load_jobs.clear()
+        if self._bundle_sweep_later is not None:
+            self._bundle_sweep_later.cancel()
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

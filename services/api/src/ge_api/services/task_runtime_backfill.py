@@ -4,21 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
-from ge_api.services.task_runtime import (
-    COMPOSE_FILES,
-    TaskRuntimeRequirements,
-    inspect_task_runtime,
-    inspect_task_runtime_files,
-)
-from ge_core.bundle import materialise_bundle
-from ge_core.layer_manifest import decode_layer_manifest
+from ge_api.services.task_runtime import TaskRuntimeRequirements, inspect_task_runtime
+from ge_core.bundle import admission_view
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -31,44 +24,16 @@ class TaskRuntimeBackfillReport:
 
 
 async def runtime_from_storage(
-    storage: ObjectStorage, archive_digest: str, bundle_root: Path
+    storage: ObjectStorage, archive_digest: str
 ) -> TaskRuntimeRequirements:
-    if await storage.get_prefix(archive_digest, 1) != b"{":
-        root = await materialise_bundle(storage, archive_digest, bundle_root)
+    """Runtime facts from the admission files alone, source builds included."""
+    async with admission_view(storage, archive_digest) as root:
         return inspect_task_runtime(root)
-    raw = await storage.get_bytes(archive_digest)
-    entries = decode_layer_manifest(raw)
-    wanted = {"task.toml", "tests/Dockerfile", "environment/Dockerfile", *COMPOSE_FILES}
-    selected = {
-        entry.path: entry.digest
-        for entry in entries
-        if entry.path in wanted and entry.digest is not None
-    }
-    task_digest = selected.get("task.toml")
-    if task_digest is None:
-        raise ValueError("layered task bundle has no task.toml")
-    task_toml = (await storage.get_bytes(task_digest)).decode("utf-8")
-    dockerfiles = [
-        (await storage.get_bytes(digest)).decode("utf-8")
-        for path, digest in selected.items()
-        if path.endswith("Dockerfile")
-    ]
-    compose_files = [
-        (await storage.get_bytes(digest)).decode("utf-8")
-        for path, digest in selected.items()
-        if path in COMPOSE_FILES
-    ]
-    result = inspect_task_runtime_files(task_toml, dockerfiles, compose_files)
-    if result.image_policy == "on_demand":
-        root = await materialise_bundle(storage, archive_digest, bundle_root)
-        return inspect_task_runtime(root)
-    return result
 
 
 async def backfill_task_runtime(
     session: AsyncSession,
     storage: ObjectStorage,
-    bundle_root: Path,
     *,
     limit: int | None = None,
     dataset_id: UUID | None = None,
@@ -108,9 +73,7 @@ async def backfill_task_runtime(
             return f"{task.qualified_name}: no stored bundle"
         try:
             async with semaphore:
-                return await runtime_from_storage(
-                    storage, task.archive_digest, bundle_root
-                )
+                return await runtime_from_storage(storage, task.archive_digest)
         except Exception as exc:  # noqa: BLE001 -- continue and report every task
             return f"{task.qualified_name}: {type(exc).__name__}: {exc}"[:300]
 

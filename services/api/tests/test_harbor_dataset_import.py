@@ -1189,6 +1189,23 @@ async def test_pipeline_keeps_taxonomy_null_when_bundle_and_dataset_have_none(
     assert task.category is None
 
 
+async def test_canonical_publication_lands_benchmark_tasks_accepted(
+    canonical_import: ValidatedDatasetImport,
+    publisher_factory: PublisherFactory,
+    session: AsyncSession,
+) -> None:
+    from ge_core.models.review import ReviewState
+    from ge_core.models.task import TaskProvenance
+
+    report = await publisher_factory(valid_storage()).publish(canonical_import)
+
+    assert report.status == "accepted"
+    task = await session.scalar(sa.select(TaskRow))
+    assert task is not None
+    assert task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert task.state is ReviewState.ACCEPTED
+
+
 async def test_taxonomy_report_must_match_validated_task_evidence_before_upload(
     canonical_import: ValidatedDatasetImport,
     session: AsyncSession,

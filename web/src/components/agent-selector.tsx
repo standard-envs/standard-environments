@@ -198,6 +198,8 @@ function harnessReason(
       ? undefined
       : "already selected";
   }
+  // A deferred row has no model lists yet; the checks below run on pick.
+  if (agent.modelsDeferred) return undefined;
   const credentialId = targets[0]?.credentialId;
   // Same rule as runTargetRefusal: only a proven ordered route can join.
   const routed = agentUsesOrderedRoute;
@@ -685,6 +687,7 @@ export function AgentSelector({
   onStudioLoadSettled,
   onStudioLoadActive,
   pickHarnessVersions = false,
+  onLoadAgentModels,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
@@ -722,11 +725,24 @@ export function AgentSelector({
   onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
+  /** Reads a picked agent in full (`usePickerRoster`); a deferred row is added
+   *  from the row this resolves with. */
+  onLoadAgentModels?: (name: string) => Promise<AgentRosterEntry>;
 }) {
   // Route and model controls rebuild targets; each card keeps its version pick.
+  const emitCarried = (
+    base: readonly RunTargetSelection[],
+    next: readonly RunTargetSelection[],
+  ) => {
+    const carried = carryHarnessVersions(base, next);
+    emitTargets(carried);
+    return carried;
+  };
   const onTargetsChange = (next: readonly RunTargetSelection[]) =>
-    emitTargets(carryHarnessVersions(targets, next));
+    emitCarried(targets, next);
   const [pendingHarness, setPendingHarness] = useState("");
+  const [loadingHarnesses, setLoadingHarnesses] = useState<readonly string[]>([]);
+  const [pickRefusal, setPickRefusal] = useState<string | null>(null);
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
@@ -846,21 +862,87 @@ export function AgentSelector({
     [agents, peers, credentials, pickHarnessVersions],
   );
 
-  function addHarness(name: string) {
-    const agent = agents.find((candidate) => candidate.name === name);
-    if (!agent || harnessReason(agent, peers, agents, credentials, pickHarnessVersions)) {
-      setPendingHarness("");
+  // What a pick resolves against once its models arrive: the latest targets,
+  // advanced as soon as a pick lands so two picks resolving together both add.
+  const latest = useRef({ agents, targets });
+  useEffect(() => {
+    latest.current = { agents, targets };
+  }, [agents, targets]);
+  // Picks of different harnesses all land; a newer pick of the same harness,
+  // or any newer pick once one target fills the selector, supersedes.
+  const pickSeq = useRef(new Map<string, number>());
+  // Rows picks resolved, for a sibling pick landing before `agents` catches up.
+  const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
+
+  async function pickHarness(name: string) {
+    setPickRefusal(null);
+    const key = maxTargets === 1 ? "" : name;
+    const seq = (pickSeq.current.get(key) ?? 0) + 1;
+    pickSeq.current.set(key, seq);
+    const current = agents.find((candidate) => candidate.name === name);
+    if (!onLoadAgentModels || (current && !current.modelsDeferred)) {
+      addHarness(name, agents, targets);
+      // Every pick re-reads the agent's models, so a kept row never ages.
+      void onLoadAgentModels?.(name).catch(() => undefined);
       return;
     }
-    const sibling = peers.find((target) => target.harness === name);
+    setPendingHarness(name);
+    setLoadingHarnesses((loading) => [...loading.filter((n) => n !== name), name]);
+    try {
+      const row = await onLoadAgentModels(name);
+      resolvedRows.current.set(name, row);
+      if (seq !== pickSeq.current.get(key)) return;
+      const view = latest.current;
+      addHarness(
+        name,
+        view.agents.map((agent) =>
+          agent.name === name
+            ? row
+            : agent.modelsDeferred
+              ? (resolvedRows.current.get(agent.name) ?? agent)
+              : agent,
+        ),
+        view.targets,
+      );
+    } catch (error) {
+      if (seq !== pickSeq.current.get(key)) return;
+      setPendingHarness("");
+      setPickRefusal(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLoadingHarnesses((loading) => loading.filter((n) => n !== name));
+    }
+  }
+
+  function addHarness(
+    name: string,
+    roster: readonly AgentRosterEntry[],
+    current: readonly RunTargetSelection[],
+  ) {
+    const atLimit = maxTargets !== undefined && current.length >= maxTargets;
+    const others = atLimit ? current.slice(0, -1) : current;
+    const land = (next: readonly RunTargetSelection[]) => {
+      latest.current = { ...latest.current, targets: emitCarried(current, next) };
+    };
+    const agent = roster.find((candidate) => candidate.name === name);
+    const reason =
+      agent && harnessReason(agent, others, roster, credentials, pickHarnessVersions);
+    if (!agent || reason) {
+      setPendingHarness("");
+      // Only a deferred pick reaches here with a reason: its option was enabled.
+      if (reason) setPickRefusal(`${name}: ${reason}`);
+      return;
+    }
+    const sibling = others.find((target) => target.harness === name);
     if (sibling && pickHarnessVersions && agent.harnessVersions) {
       // Same route and model, a second release to pick.
-      emitTargets([...peers, withHarnessVersion(sibling, undefined)]);
+      const next = [...others, withHarnessVersion(sibling, undefined)];
+      emitTargets(next);
+      latest.current = { ...latest.current, targets: next };
       setPendingHarness("");
       return;
     }
-    const selected = peers[0];
-    const selectedAgent = agents.find(
+    const selected = others[0];
+    const selectedAgent = roster.find(
       (candidate) => candidate.name === selected?.harness,
     );
     const joiningGateway = agentUsesGatewayRoute(
@@ -877,9 +959,9 @@ export function AgentSelector({
     );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
-    const selectionIsOrdered = selectionUsesOrderedRoute(peers, agents);
+    const selectionIsOrdered = selectionUsesOrderedRoute(others, roster);
     const canJoinOrdered =
-      peers.length === 0 || (selectionIsOrdered && routed(agent));
+      others.length === 0 || (selectionIsOrdered && routed(agent));
     const selectedCredential = credentials?.find(
       (credential) => credential.id === selected?.credentialId,
     );
@@ -897,7 +979,7 @@ export function AgentSelector({
         : target;
     // A non-joinable agent replaces the selection; stranding it behind remove
     // cost the principal a session (2026-08-26).
-    onTargetsChange(canJoinOrdered ? [...peers, joiningTarget] : [target]);
+    land(canJoinOrdered ? [...others, joiningTarget] : [target]);
     setPendingHarness("");
   }
 
@@ -922,14 +1004,16 @@ export function AgentSelector({
             className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
             value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
             onChange={(event) => {
-              if (event.target.value) addHarness(event.target.value);
+              if (event.target.value) void pickHarness(event.target.value);
             }}
             disabled={isLoading || agents.length === 0}
           >
             <option value="">
               {isLoading
                 ? "loading harnesses…"
-                : targets.length > 0 && !atCap
+                : loadingHarnesses.length > 0
+                  ? `loading ${loadingHarnesses.join(", ")} models…`
+                  : targets.length > 0 && !atCap
                   ? "add another harness…"
                   : "add harness…"}
             </option>
@@ -945,6 +1029,16 @@ export function AgentSelector({
               </option>
             ))}
           </select>
+          {loadingHarnesses.length > 0 ? (
+            <p role="status" className="font-mono text-[10.5px] text-faint">
+              loading {loadingHarnesses.join(", ")} models…
+            </p>
+          ) : null}
+          {pickRefusal ? (
+            <p role="alert" className="font-mono text-[10.5px] text-warn">
+              {pickRefusal}
+            </p>
+          ) : null}
         </div>
       )}
       {!atCap && addable.length > 0 ? (

@@ -5,9 +5,12 @@ locals {
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
     "iap.googleapis.com",
+    "cloudscheduler.googleapis.com",
     "monitoring.googleapis.com",
+    "run.googleapis.com",
     "secretmanager.googleapis.com",
     "sqladmin.googleapis.com",
+    "storage.googleapis.com",
     "sts.googleapis.com",
   ])
 }
@@ -53,5 +56,16 @@ module "ge_database" {
   backup_start_time            = var.backup_start_time
   operator_impersonator_member = var.operator_impersonator_member
 
+  depends_on = [google_project_service.required]
+}
+
+# Where every alert in this root emails; set at apply time, never written here.
+resource "google_monitoring_notification_channel" "alerts" {
+  for_each     = var.alert_email != null ? toset([var.alert_email]) : toset([])
+  display_name = "GE dev alerts"
+  type         = "email"
+  labels = {
+    email_address = each.value
+  }
   depends_on = [google_project_service.required]
 }

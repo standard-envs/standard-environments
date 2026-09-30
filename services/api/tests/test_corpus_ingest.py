@@ -76,6 +76,7 @@ from ge_core.models.market import (
     CredentialSource,
     LicenseKind,
 )
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.scrubber import scrub as shape_scrub
@@ -490,6 +491,39 @@ async def test_imported_tasks_are_tagged_benchmark_reference(
 
     task = await session.scalar(sa.select(Task))
     assert task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+
+
+async def test_dataset_ingest_lands_benchmark_tasks_accepted(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    task = await session.scalar(sa.select(Task))
+    assert task.state is ReviewState.ACCEPTED
+
+
+async def test_new_benchmark_version_lands_accepted_and_supersedes(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    await ingest_dataset(
+        session, bundle_storage, ADMIN, write_dataset(tmp_path / "v1", ["alpha"])
+    )
+    changed = write_dataset(
+        tmp_path / "v2",
+        ["alpha"],
+        prepare=lambda task_dir: (task_dir / "instruction.md").write_text("Revised.\n"),
+    )
+
+    await ingest_dataset(session, bundle_storage, ADMIN, changed)
+
+    first, second = (
+        await session.scalars(sa.select(Task).order_by(Task.version))
+    ).all()
+    assert (first.version, second.version) == (1, 2)
+    assert first.superseded_by_task_id == second.task_id
+    assert second.state is ReviewState.ACCEPTED
 
 
 async def test_benchmark_tasks_cannot_be_listed_for_sale(

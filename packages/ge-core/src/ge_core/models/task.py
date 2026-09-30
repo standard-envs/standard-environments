@@ -188,6 +188,18 @@ class TaskProvenance(StrEnum):
         """
         return self is TaskProvenance.CONTRIBUTED
 
+    @property
+    def imported_state(self) -> ReviewState:
+        """The review state an import writes; the admin import replaces task review."""
+        return _IMPORTED_STATE[self]
+
+
+#: Principal ruling (2026-09-28): benchmark imports have no per-task review.
+_IMPORTED_STATE: dict[TaskProvenance, ReviewState] = {
+    TaskProvenance.CONTRIBUTED: ReviewState.DRAFT,
+    TaskProvenance.BENCHMARK_REFERENCE: ReviewState.ACCEPTED,
+}
+
 
 class TaskRecord(BaseModel):
     """One immutable version of one task.

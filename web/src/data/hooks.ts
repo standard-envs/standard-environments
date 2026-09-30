@@ -8,10 +8,17 @@
  * contract is named". Modules see neither.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
+  AgentRosterEntry,
+  Page,
   CredentialDraft,
   CredentialPatch,
   EndpointDraft,
@@ -88,6 +95,9 @@ export const queryKeys = {
       ? (["judge-catalog", devUserId, credentialId] as const)
       : (["judge-catalog", devUserId] as const),
   agents: (devUserId: string) => ["agents", devUserId] as const,
+  // Under `agents`, so invalidating the roster refetches every picked agent too.
+  agentModels: (devUserId: string, name: string) =>
+    ["agents", devUserId, "models", name] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
     ["launch-task", taskId, devUserId] as const,
@@ -462,6 +472,7 @@ export function useDatasetLeaderboard(
   devUserId: string,
   enabled = true,
   query: datasetApi.DatasetLeaderboardQuery = {},
+  allCompleted = false,
 ) {
   return useQuery({
     queryKey: [
@@ -469,11 +480,15 @@ export function useDatasetLeaderboard(
       "leaderboard",
       query.limit ?? 20,
       query.offset ?? 0,
+      query.incompleteOffset ?? 0,
       query.missingLimit ?? 20,
       query.missingOffset ?? 0,
+      allCompleted,
     ],
     queryFn: async ({ signal }) =>
-      (await datasetApi.fetchDatasetLeaderboard(datasetId, signal, query)) ?? null,
+      (await (allCompleted
+        ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, query)
+        : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null,
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
@@ -592,15 +607,71 @@ export function useTaskRuns(
   });
 }
 
-export function useAgentRoster(devUserId: string) {
-  return useQuery({
+/** The one roster query both the picker and the vault read: verdicts only,
+ *  since model lists load per agent once it is picked. */
+function agentRosterQuery(devUserId: string) {
+  return {
     queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
-    // The roster is the launcher's heaviest fetch; a minute of reuse matches
-    // the judge catalog below instead of refetching on every mount and focus.
-    staleTime: 60_000,
-    select: (page) => page.items,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      api.fetchAgentRoster(signal, { deferModels: true }),
+    select: (page: Page<AgentRosterEntry>) => page.items,
+  };
+}
+
+export function useAgentRoster(devUserId: string) {
+  return useQuery({ ...agentRosterQuery(devUserId), staleTime: 60_000 });
+}
+
+function loadedAgentRows(
+  results: readonly { data?: AgentRosterEntry }[],
+): ReadonlyMap<string, AgentRosterEntry> {
+  return new Map(
+    results.flatMap((result) => (result.data ? [[result.data.name, result.data]] : [])),
+  );
+}
+
+/** The picker's roster: the deferred list, with each picked agent's full row in
+ *  its place. Model lists are read fresh on every pick. */
+export function usePickerRoster(devUserId: string, pickedNames: readonly string[]) {
+  const list = useAgentRoster(devUserId);
+  // Only picked agents stay observed, so a roster invalidation never re-reads
+  // an agent that was loaded and then dropped (CodeRabbit, PR 554).
+  const names = useMemo(() => Array.from(new Set(pickedNames)).sort(), [pickedNames]);
+  // A stable `combine` keeps this map's identity until a picked row changes.
+  const loaded = useQueries({
+    queries: names.map((name) => ({
+      queryKey: queryKeys.agentModels(devUserId, name),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.fetchAgentModels(name, signal),
+      staleTime: 0,
+    })),
+    combine: loadedAgentRows,
   });
+  const data = useMemo(
+    () => list.data?.map((agent) => loaded.get(agent.name) ?? agent),
+    [list.data, loaded],
+  );
+  const queryClient = useQueryClient();
+  const loadAgentModels = useCallback(
+    // Always a fresh read (staleTime 0); an in-flight one is shared. The
+    // selector adds the target from the row this resolves with.
+    (name: string) =>
+      queryClient.fetchQuery({
+        queryKey: queryKeys.agentModels(devUserId, name),
+        queryFn: ({ signal }) => api.fetchAgentModels(name, signal),
+        staleTime: 0,
+      }),
+    [devUserId, queryClient],
+  );
+  return {
+    data,
+    error: list.error,
+    isError: list.isError,
+    isFetching: list.isFetching,
+    isPending: list.isPending,
+    refetch: list.refetch,
+    loadAgentModels,
+  };
 }
 
 /** Judge model catalogs — codex, agy and claude all enumerated live from the
@@ -2042,12 +2113,7 @@ export function useVault(
 
   /** The roster the self-hosted-servers module requires; opt-in, and never
    *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
-  const roster = useQuery({
-    queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
-    select: (page) => page.items,
-    enabled: loadAgentRoster,
-  });
+  const roster = useQuery({ ...agentRosterQuery(devUserId), enabled: loadAgentRoster });
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 

@@ -15,11 +15,10 @@ The one thing a fork must change is therefore the only thing that names it:
 what makes the fork runnable the moment it exists and what keeps the diff
 against the parent readable.
 
-**The bytes are not copied twice.** The parent's bundle is materialised from
-the store and re-ingested layered, so every unchanged file resolves to the blob
-that is already there (SPEC 12, D23). On this corpus a fork of a 25 MB apex
-task adds the one changed `task.toml` and a manifest; the `environment/`
-directory that is 99% of it costs nothing.
+**The bytes are not copied at all.** Only the parent's small parse files are
+read (`parse_view`); the fork's manifest reuses every other entry by digest, so a
+fork of a 25 MB apex task stores one changed `task.toml` and a manifest and
+downloads none of the `environment/` directory that is 99% of it.
 
 **Two defaults are narrowed rather than inherited, and one is inherited rather
 than defaulted.** Visibility is the trigger's business and lands `private`.
@@ -33,8 +32,6 @@ from __future__ import annotations
 
 import logging
 import re
-import shutil
-import tempfile
 import tomllib
 from pathlib import Path
 
@@ -44,10 +41,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Task
 from ge_api.services.bundles import (
     IngestResult,
+    PreparedBundle,
     TaskIdentityInAuthoring,
-    ingest_bundle,
+    harbor_content_digest_from_entries,
+    index_prepared_bundle,
+    parse_bundle,
 )
-from ge_api.services.gate import materialise_bundle
+from ge_core.bundle import derive_bundle, parse_view
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -174,19 +174,13 @@ async def fork_task(
     principal: Principal,
     parent: Task,
     *,
-    bundle_root: Path,
     name: str,
     org: str | None = None,
-    layered: bool = True,
 ) -> IngestResult:
     """Copy `parent`'s bundle under a new name and index it as a fork.
 
     `org` defaults to the parent's, because the common fork is "the same task,
-    my version of it" and re-orging is a separate decision. `layered` defaults
-    to True here rather than False as in `ingest_bundle`: a fork is by
-    construction almost entirely bytes the store already holds, so the layered
-    path is the only one that does not double the corpus every time someone
-    learns from a task.
+    my version of it" and re-orging is a separate decision.
     """
     if not parent.archive_digest:
         raise ForkRefused(
@@ -217,23 +211,24 @@ async def fork_task(
             f"{qualified} already exists ({occupied}); pick a name nothing holds"
         )
 
-    source = await materialise_bundle(storage, parent.archive_digest, bundle_root)
-    with tempfile.TemporaryDirectory(prefix="ge-fork-") as tmp:
-        work = Path(tmp) / "bundle"
-        shutil.copytree(source, work, symlinks=True)
-        rewrite_task_name(work / "task.toml", qualified)
-        try:
-            result = await ingest_bundle(
-                session,
-                storage,
-                principal,
-                work,
-                layered=layered,
-                forked_from_digest=parent.digest,
-                provenance=parent.provenance,
-            )
-        except TaskIdentityInAuthoring as exc:
-            raise ForkRefused(f"{qualified} is unavailable; pick another name") from exc
+    async with parse_view(storage, parent.archive_digest) as opened:
+        rewrite_task_name(opened.root / "task.toml", qualified)
+        stored, entries = await derive_bundle(storage, opened.entries, opened.changes())
+        prepared = PreparedBundle(
+            metadata=parse_bundle(opened.root),
+            digest=harbor_content_digest_from_entries(opened.root, entries),
+            stored=stored,
+        )
+    try:
+        result = await index_prepared_bundle(
+            session,
+            principal,
+            prepared,
+            forked_from_digest=parent.digest,
+            provenance=parent.provenance,
+        )
+    except TaskIdentityInAuthoring as exc:
+        raise ForkRefused(f"{qualified} is unavailable; pick another name") from exc
 
     # **A fork that resolved to an existing row is not a fork.**
     # `ingest_bundle` returns early on a digest it already holds, before the

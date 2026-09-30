@@ -1,5 +1,5 @@
 {
-  "digest": "sha256:6e53b6a2a345dedbad519a6804508b1adffbe3729f0eb5df29f8b27e0d89c6f6",
+  "digest": "sha256:91defeb46debc7425ff6758a0518d4e8b0459f7c6e1ec7408ca8f6a4256d9e6b",
   "proofs": [
     {
       "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
@@ -697,6 +697,295 @@
       "recorded_at": "2026-09-10T17:50:24.018927Z",
       "trial_id": "8bcbcd5f-4847-4c0d-9322-2def0d55e1db",
       "trial_result_sha256": "sha256:abe7e03990b468b8ab610be1d42857efb0ab40b72a21d8aef9b83dc1b12ea365"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "goose",
+      "harness_source_sha256": "20d429a3a734cdf009010968cb524c11dd0b2d367cc3cc91dc79086422b890ac",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:14:11.193974Z",
+      "trial_id": "33c76687-1283-479c-9dcb-0760d930148d",
+      "trial_result_sha256": "sha256:6197c37808e0061f58f01c98c7c7af5e3f7165439a26a9f8b8a2651105c15d69"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "terminus-2",
+      "harness_source_sha256": "78a8427771ec9d5622b2fe1a18837e5060eced94445c10fb98cbd097d6a9c8fc",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:15:24.689502Z",
+      "trial_id": "24236afa-8b1f-4655-890f-6078d24acf09",
+      "trial_result_sha256": "sha256:919b2a9e9705c156cd8e85a4acd6b7080030f84dbb9577f325ba713fbccb86a6"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "pi",
+      "harness_source_sha256": "2a4d99fc1f229ced58bc8ded5c9795cdce7065400212cf26c3952a5ca980e4db",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:16:40.961408Z",
+      "trial_id": "f3a8608f-554b-4eb9-9998-30512e26792f",
+      "trial_result_sha256": "sha256:67b27a3127a01ccafee0f8bd1423fe2938d2964d5830f0a5e2c139b6c7d0767a"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "codex",
+      "harness_source_sha256": "ea526d03d551363f7b32b31b276892e2453f6e24f207ab9b9135dad9bee27dd0",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:19:48.828748Z",
+      "trial_id": "91b38068-ad89-46c2-8ced-d660103b4dd5",
+      "trial_result_sha256": "sha256:69649c7aceaecde8464aedadebe40b75053aa63a5cbd5c3138727544aa3227a9"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "claude-code",
+      "harness_source_sha256": "5aa620f164533f0ca382d77dab5f846ca08a8681dd430b87c76485868557903d",
+      "protocol": "anthropic_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:23:08.137533Z",
+      "trial_id": "05de2745-4b8b-4e11-bc54-762cd21ace6b",
+      "trial_result_sha256": "sha256:f94c2b9bcfe036b274f03903bf45ea86aaf3df7a14f809a8c381d0ddc6806c19"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "aider",
+      "harness_source_sha256": "d507e19484d7e627c071f698a0751265534d749f3e23b92aa9202da85a0bf08f",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:24:14.216161Z",
+      "trial_id": "a5f6cabd-63e3-4654-913f-2d6144797e2a",
+      "trial_result_sha256": "sha256:dce8bb66be925f1857023e7a2463c385158f4ff26b7046acd1bc5348846aaa98"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "opencode",
+      "harness_source_sha256": "444a6b90f9f6cfa5e0e6731951ef4b9a60a6410259bfdda9f3f8847aac764f49",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:27:22.387769Z",
+      "trial_id": "f023e268-a310-4c98-950d-4b6cc40102bd",
+      "trial_result_sha256": "sha256:d19d6dbd6bd0ae9abc4c130e2988ff46c0772d7769ec01ba15357f506178aaf1"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "mini-swe-agent",
+      "harness_source_sha256": "6775eca2f1307cad0d671f2d84529ad1aee7728800c75f673d55add085204284",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:29:36.051963Z",
+      "trial_id": "b2052d60-2493-4e85-9710-d7f896fb637d",
+      "trial_result_sha256": "sha256:813dc6da970d9c75947c4fc90bda237de1f59b9993332985d9951155dc4ff27c"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "copilot-cli",
+      "harness_source_sha256": "8878ca9461fc3882a7a025d1b1a61f76b2986533cd81797099540b02af021f5f",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:31:44.892996Z",
+      "trial_id": "ac11f88b-d4f2-4697-8346-8c88f522aa83",
+      "trial_result_sha256": "sha256:bda3c31c7631ab7a12e9304baba2f23f01f5581bd8b52886e102af027b54c291"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "cline-cli",
+      "harness_source_sha256": "e9c6273da85b46d55ed7b7a7d3cecd2315212d46b8b2e348ad2cc7ab6676a2d0",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:33:56.897594Z",
+      "trial_id": "387c9887-2dad-493c-94bc-1a266ae70343",
+      "trial_result_sha256": "sha256:2cd8ce844f8899c55ab094e552929955154060419d11dedb9f16e8149124c2e8"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "grok-build",
+      "harness_source_sha256": "63c7b621fd6150b1c3695e0ef68c088f584d9fb557367b50db68992aac7fc49a",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:35:40.399077Z",
+      "trial_id": "c30ded52-c16a-4ce8-9b9c-26f8a29f3247",
+      "trial_result_sha256": "sha256:20b7342177f4ba69144083da2677811b89b77388a306aef53a77d4237b850d0b"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "hermes",
+      "harness_source_sha256": "13efa52ebb88da23083b9637ce5448a8b0ef8247efff7f7a02b353decf471179",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:39:52.873640Z",
+      "trial_id": "2d781707-575e-433c-85fc-3c4e141a19ab",
+      "trial_result_sha256": "sha256:bc4e62355b534b1958c3d101af898e8d369d62c1264df9fcb80f7fc72f226299"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "kimi-cli",
+      "harness_source_sha256": "28d146ab8afa55834f815cba24670b6e45daaae969776117a6f0462e2a1fcbfd",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:43:35.148580Z",
+      "trial_id": "bcd78167-ccae-4c52-a0a9-e4c6f8e73195",
+      "trial_result_sha256": "sha256:9529852fa73d4f6ef64c045fc7628b15fd4b81a76ec6c88ae7593efeccb5a846"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "nemo-agent",
+      "harness_source_sha256": "bdff3eb7d52db049f37b15e921f3a332da66beacd5a3fe95ae8af0a0b6a43cbf",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:46:05.310486Z",
+      "trial_id": "aa357858-edb7-4ea2-b4c3-c42e184cd2ad",
+      "trial_result_sha256": "sha256:c16e2497a3da2805990b5bcc3718f25301c0058850286209ad3c74089e662c63"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "swe-agent",
+      "harness_source_sha256": "9ff08ea8faa3739a10c35919599337bb6da36dde99055fedc48db38f1784a848",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:50:22.781437Z",
+      "trial_id": "49675b32-2452-46fa-9ee8-18ff521c937c",
+      "trial_result_sha256": "sha256:3a34e81b3d0e63c854410014e7e85e9d63027c7cc49a3405203da55ce5449d9f"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "mcode",
+      "harness_source_sha256": "2ed17a00e0d10bd583c2c4a12c0e55b100588fdacaffaadbea55428e8e09a41e",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:54:18.851112Z",
+      "trial_id": "5099e1a1-2179-4e73-b1c7-0041e98c4a6c",
+      "trial_result_sha256": "sha256:1be0cae40bd494270837fd823b7fee9d4faf89ddaa4a94c1c5e05337bfce366b"
+    },
+    {
+      "gateway_model": "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_model": "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+        "harbor_version": "0.22.0",
+        "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+      },
+      "harness": "openclaw",
+      "harness_source_sha256": "8758484ad42db3a18c036995b7f158c144cb2072113685bfe43f356d8e54f737",
+      "protocol": "openai_compatible",
+      "provider": "self-hosted",
+      "recorded_at": "2026-09-15T21:57:04.700108Z",
+      "trial_id": "2f1a6c49-6880-48f0-a833-2187997229dd",
+      "trial_result_sha256": "sha256:0cfc29fab19d8c0ccea7b99ee9eb9126b443ab7a02cdd2534de5dff4b77c2ef7"
     }
   ],
   "schema_version": 1

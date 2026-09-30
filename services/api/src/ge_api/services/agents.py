@@ -310,6 +310,24 @@ def _accepts_model_effort(catalogs: ModelCatalogService, harness: str) -> bool:
     return row is not None and row.effort_agent_kwarg is not None
 
 
+def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRead:
+    """A deferred row's empty list; the per-agent read fills it."""
+    return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
+
+
+def _unread_catalogs(
+    catalogs: ModelCatalogService, *, only: str | None, include_models: bool
+) -> frozenset[str]:
+    """Run-surface catalogs this read never needs: a deferred read keeps only the
+    OpenRouter list verdicts read, and one agent skips other agents' CLIs."""
+    return frozenset(
+        provider.id
+        for provider in catalogs.providers_for(ModelSurface.RUN)
+        if (not include_models and provider.id != _OPENROUTER)
+        or (only is not None and provider.harness not in (None, only))
+    )
+
+
 def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
@@ -385,7 +403,11 @@ async def list_agent_roster(
     cheaperinference_byok_enabled: bool = False,
     harness_version_window: int | None = None,
     platform_funded_routes: bool = True,
+    only: str | None = None,
+    include_models: bool = True,
 ) -> list[AgentRosterRead]:
+    """`only` resolves one agent; `include_models=False` resolves every verdict
+    but fetches no model list beyond the OpenRouter one verdicts read."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -413,7 +435,11 @@ async def list_agent_roster(
     )
     scope = credential_scope(catalogs.providers, catalog_credentials)
     served, revoked = await surface_catalogs(
-        session, catalogs, ModelSurface.RUN, scope=scope
+        session,
+        catalogs,
+        ModelSurface.RUN,
+        scope=scope,
+        exclude=_unread_catalogs(catalogs, only=only, include_models=include_models),
     )
     openrouter_candidates = [
         credential
@@ -437,7 +463,7 @@ async def list_agent_roster(
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
     byok_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
-    if cheaperinference_byok_enabled:
+    if cheaperinference_byok_enabled and include_models:
         byok_credentials = [
             (credential, row)
             for credential in credentials
@@ -470,6 +496,8 @@ async def list_agent_roster(
     registry_rows = harness_registry.by_name()
     evidence_error = harness_registry.error
     for definition in native_agent_definitions():
+        if only is not None and definition.name != only:
+            continue
         registry_row = registry_rows.get(definition.name) or harness_registry.row_for(
             definition.name
         )
@@ -498,7 +526,11 @@ async def list_agent_roster(
         # Sequential on purpose: each call may refresh() a row on the shared
         # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
         choice_catalogs: list[AgentModelCatalogRead] = []
+        native_catalogs: dict[UUID, AgentModelCatalogRead] = {}
         for credential in offered:
+            if not include_models:
+                choice_catalogs.append(_deferred_catalog(definition))
+                continue
             if (
                 openrouter_path
                 and credential.provider is CredentialProvider.OPENROUTER
@@ -511,17 +543,16 @@ async def list_agent_roster(
                     )
                 )
                 continue
-            choice_catalogs.append(
-                await _native_catalog_for(
-                    credential,
-                    session=session,
-                    definition=definition,
-                    catalogs=catalogs,
-                    served=served,
-                    provider_by_credential_path=provider_by_credential_path,
-                    catalog_by_credential_path=catalog_by_credential_path,
-                )
+            native_catalogs[credential.credential_id] = await _native_catalog_for(
+                credential,
+                session=session,
+                definition=definition,
+                catalogs=catalogs,
+                served=served,
+                provider_by_credential_path=provider_by_credential_path,
+                catalog_by_credential_path=catalog_by_credential_path,
             )
+            choice_catalogs.append(native_catalogs[credential.credential_id])
         credential_choices = [
             AgentCredentialChoiceRead(
                 credential_id=credential.credential_id,
@@ -739,7 +770,13 @@ async def list_agent_roster(
             reason = None
             satisfying_id = selected.credential_id
             satisfying_source = credential_source_for(selected.kind)
-            model_catalog = await _native_catalog_for(
+            # The preferred credential is always offered, so its choice catalog
+            # is this one; deferred rows fetch none.
+            model_catalog = (
+                _deferred_catalog(definition)
+                if not include_models
+                else native_catalogs.get(selected.credential_id)
+            ) or await _native_catalog_for(
                 selected,
                 session=session,
                 definition=definition,
@@ -794,6 +831,10 @@ async def list_agent_roster(
                 state = AgentAvailability.AVAILABLE
                 reason = None
 
+        if not include_models:
+            # The verdict above is final; the lists behind it load on pick.
+            model_catalog = _deferred_catalog(definition)
+            gateway_models, self_hosted_models, model_routes = None, None, []
         rows.append(
             AgentRosterRead(
                 gateway_models=gateway_models,
@@ -814,7 +855,9 @@ async def list_agent_roster(
                 credential_choice_overflow=credential_choice_overflow,
                 launch_options=_launch_options(definition),
                 harness_versions=await _harness_versions(
-                    session, definition.name, harness_version_window
+                    session,
+                    definition.name,
+                    harness_version_window if include_models else None,
                 ),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 reason=reason,

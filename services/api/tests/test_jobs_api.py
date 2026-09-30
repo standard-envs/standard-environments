@@ -2713,7 +2713,9 @@ async def test_concurrent_grading_retries_return_one_replacement(
     digest = "sha256:" + "e" * 64
     storage = LocalFileStorage(tmp_path / "concurrent-grading-blobs")
     archive_digest = (
-        await storage.put_dir(write_bundle(tmp_path / "concurrent-grading-bundle"))
+        await storage.put_dir_layered(
+            write_bundle(tmp_path / "concurrent-grading-bundle")
+        )
     ).digest
     source_dir = tmp_path / "concurrent-grading-source"
     trial_name = "widget__grading-concurrent"
@@ -2803,7 +2805,6 @@ async def test_concurrent_grading_retries_return_one_replacement(
                 meter=meter,
                 principal=principal,
                 storage=storage,
-                bundle_root=tmp_path / "concurrent-grading-materialised",
             )
             await isolated.commit()
             return replacement.job_id
@@ -3067,7 +3068,7 @@ async def test_grading_retry_refuses_stored_multi_step_task_consistently(
     root = write_bundle(tmp_path / "multi-step-bundle")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + '\n[[steps]]\nname = "phase-one"\n')
-    task.archive_digest = (await bundle_storage.put_dir(root)).digest
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="multi-step"
     )

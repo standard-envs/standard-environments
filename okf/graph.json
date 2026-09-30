@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T16:58:15.342865+00:00",
+    "extracted_at": "2026-09-30T11:55:54.662670+00:00",
     "root_path": ".",
-    "node_count": 427,
-    "edge_count": 1025,
-    "density": 0.005635,
+    "node_count": 441,
+    "edge_count": 1047,
+    "density": 0.005396,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -48,8 +48,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9e257f11fc121d3863fb55aea335bde060516fe45717d9401b3c677c8b66d4a",
-        "word_count": 853,
+        "sha256": "273043739978a8c7ef59ff0d02430d8ae030c37488dde15833136043da08ef9d",
+        "word_count": 858,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "54f1cc0ca25fea2117a92cfd3e59876f2a6099680cafa281893f83fc9aa705ec",
+        "sha256": "720e9e863980f6e79aacb111aec7e90ad3d7580a6e6276bbd5e53842ac2a3940",
         "word_count": 1184,
         "verified_count": 1
       }
@@ -357,8 +357,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a4a56ef2b62341f72889017e7d4ce2abb4353b2b4f8b60912332e9148f098ba8",
-        "word_count": 735,
+        "sha256": "fead3aadb9af0aa38d4de30a03bbb896d0bc18497ec96420398686a7956ec32b",
+        "word_count": 743,
         "verified_count": 1
       }
     },
@@ -377,17 +377,17 @@
       ],
       "description": "Maintained provenance and implementation-status index for benchmark-native agent policies.",
       "resource": null,
-      "timestamp": "2026-09-10T00:00:00Z",
+      "timestamp": "2026-09-29T19:13:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "d5feac6a7b661a7920878a112f34d59233ece697454f58dd3785fa1e34c44b3d",
-        "word_count": 309,
+        "sha256": "31b7b7d1f03e83ab9e1d325bed4efe4214684db100c3ed403c8e60146081bb44",
+        "word_count": 342,
         "verified_count": 0,
         "generated": {
           "by": "process:harbor-direct-catalog-reconstruction",
-          "at": "2026-09-10T00:00:00Z",
+          "at": "2026-09-29T19:13:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -408,17 +408,17 @@
       ],
       "description": "Real operator-run results, test reduction, and remaining GUI acceptance.",
       "resource": null,
-      "timestamp": "2026-09-15T23:06:25Z",
+      "timestamp": "2026-09-29T19:13:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "90e703d4ad46f2f1de4bb8e89f37683ceb7a3c4f3095c6c3dafc6dac9c0163a2",
-        "word_count": 877,
+        "sha256": "540dd0b4cb606563ff4f9805e55ac20f4681d628c9c770020edd5631be7b6d4a",
+        "word_count": 957,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
-          "at": "2026-09-15T23:06:25Z",
+          "at": "2026-09-29T19:13:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -521,13 +521,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9d30749e94003c9064306f9be6836dc320141dfe5f6132d9056125b2cf33bd5",
-        "word_count": 3068,
+        "sha256": "1cf15abf5611d69750008aeeb494ae48c384648b074d3c19b88c0c2a515d30ab",
+        "word_count": 3116,
         "verified_count": 1
       }
     },
@@ -549,13 +549,13 @@
       ],
       "description": "Repository-wide Content-Addressed Storage (CAS) design using SHA-256 digests across Git, GCS, Postgres, and OCI registries.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcs_storage.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-29T22:56:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9af636cb27eee72e6707ed821d0ed1371bf69a77b6373a88129a9788166adf21",
-        "word_count": 712,
+        "sha256": "834e06c4a69477f2bb5d5e0f619697ad89424ad3fd8f7d8554ab63c486fd78e1",
+        "word_count": 876,
         "verified_count": 1
       }
     },
@@ -606,17 +606,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-28T21:30:17Z",
+      "timestamp": "2026-09-29T00:55:13Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6229f496a257d646ac4e14822a6a42ba84ba62f58569bfeb7609bbf6edb38e91",
-        "word_count": 8822,
+        "sha256": "d3fe3bf23cfdc1777df1fc2e7c4ce59cf878eb0d16285aea5056212a4bf7c111",
+        "word_count": 8951,
         "verified_count": 1,
         "generated": {
-          "by": "controller",
-          "at": "2026-09-28T21:30:17Z",
+          "by": "claude/benchmark-imports-accepted",
+          "at": "2026-09-29T00:55:13Z",
           "tool": null,
           "metadata": {}
         }
@@ -644,8 +644,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f439029217b814e4083d603bfffcc3bbc71564f753d913667091b01122e52448",
-        "word_count": 1261,
+        "sha256": "870a220e9cf38026eb6db7942a41c4bf2663bf53cd10f3fc2a17febeb6a52807",
+        "word_count": 1269,
         "verified_count": 1
       }
     },
@@ -668,13 +668,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-27T23:25:21Z",
+      "timestamp": "2026-09-29T19:45:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3962d547a48f61826de9f7dca5d667d405d94b77234fde2eab6c4b5dbd7e958c",
-        "word_count": 3125,
+        "sha256": "625b66ace121b36e44c090bf85ba244f231b90b0192919e432445a0e616e4818",
+        "word_count": 3161,
         "verified_count": 1
       }
     },
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-29T12:47:21Z",
+      "timestamp": "2026-09-29T23:55:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "30d41aece5af136d92bceff26e25ea23449d1c23eb111ab35a9c18953960e8ac",
-        "word_count": 6723,
+        "sha256": "fb3deb6e00b94326d483d1772f804ba3e50ba0eb4a7e167d3d1800d52caf078c",
+        "word_count": 6900,
         "verified_count": 1
       }
     },
@@ -829,13 +829,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-29T13:22:28Z",
+      "timestamp": "2026-09-29T23:55:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ecb048a475170850ce4baad202822aef003c85aea47e048c92e3f8ef9130498c",
-        "word_count": 8788,
+        "sha256": "4751d55885b5c76570483f578ecff6235b566102df509b94a4bfa822a7df029f",
+        "word_count": 9134,
         "verified_count": 1
       }
     },
@@ -862,8 +862,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e82d87123fecf9df284c8a562750b40bac8879e422e7a55403c114027d4bcf03",
-        "word_count": 7676,
+        "sha256": "b85560dc6b73b393175655d2db17c945b2b92e95fd234bd943daa8c22a8d181a",
+        "word_count": 7643,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -948,13 +948,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-27T22:00:00Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c44e58b3b2024a91b62037fa7f248a409ede8e0121247e5b3cbbb1af87d7aadf",
-        "word_count": 3878,
+        "sha256": "2a59e0662c68be0cf79b0002e6b4d42c7c81ad279dd803cfeddb37ed0d16b63c",
+        "word_count": 3962,
         "verified_count": 1
       }
     },
@@ -1058,13 +1058,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-29T12:47:21Z",
+      "timestamp": "2026-09-30T00:20:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cbcd8c80ded422003e5b3f9dfa9e528d3d2c176c915113212739db1b730b63ef",
-        "word_count": 2608,
+        "sha256": "afd29c2f659e08f7ef638a198346b53494823576d6bcd7c65a7cae5139c4c50f",
+        "word_count": 3069,
         "verified_count": 1
       }
     },
@@ -1091,8 +1091,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6ceae1b957d7097bad1e8864ad6bb2c769acd605a377b3f1d6353af9b5758d04",
-        "word_count": 497,
+        "sha256": "5664ff014a2cd9466a7b9c27ff92ad8f8e84cfd16111576640b2051595cbee5f",
+        "word_count": 578,
         "verified_count": 1
       }
     },
@@ -1640,13 +1640,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-28T19:30:00Z",
+      "timestamp": "2026-09-29T20:33:53Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e2350337cb628c4a8d703f18c2403baf4a630f06aee2d84b823cadac1d737d9b",
-        "word_count": 2396,
+        "sha256": "1ac8d06e8ece28fd117ab879de4e4d06d72ca53a7de3a27f21eada4f1869ce60",
+        "word_count": 2568,
         "verified_count": 1
       }
     },
@@ -1696,13 +1696,40 @@
       ],
       "description": "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop.",
       "resource": "infra/control-plane/dev/main_vm.tf",
-      "timestamp": "2026-09-29T14:40:00Z",
+      "timestamp": "2026-09-29T22:02:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90814fdbc4d2807059fc9aa45d55c1c4a9a3ca7453857a56483702a942d701ee",
-        "word_count": 2441,
+        "sha256": "77e1e1976144e85887298f84546a0cf246de1312eb67ff0d361f59ed26842c62",
+        "word_count": 2653,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/nightly-database-dumps.md",
+      "label": "Nightly Database Dumps",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/nightly-database-dumps.md",
+      "status": "draft",
+      "tags": [
+        "runbook",
+        "gcp",
+        "cloud-sql",
+        "database",
+        "backup"
+      ],
+      "description": "Turn on, check, restore from, and copy to a Mac the nightly pg_dump of the ge database, which no rule ever deletes.",
+      "resource": "infra/db-dumps/dump.sh",
+      "timestamp": "2026-09-29T10:14:00Z",
+      "stale_after": "2027-03-29T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "5c535dcaab55279e8b2dd4d2e45cfbdf83680104b9bc71d0e1422426dabbb084",
+        "word_count": 928,
         "verified_count": 1
       }
     },
@@ -1806,13 +1833,13 @@
       ],
       "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-28T21:11:47Z",
+      "timestamp": "2026-09-29T22:56:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4f779e8e6af60e92ed6699e1cdc02bef7ceb0bd8cf9227871146e2e8239c1acb",
-        "word_count": 4640,
+        "sha256": "6f967111e9223db857d3472ae58f6049240d1fee95efdf4c8df01d4374818f35",
+        "word_count": 4848,
         "verified_count": 1
       }
     },
@@ -1832,13 +1859,13 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-29T18:43:44Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f44adc1b9cf27033efffb273f37d863150133ad279ed938e4c576be25217dc87",
-        "word_count": 2799,
+        "sha256": "821e4899a69aaf491a8642bd81ae751cb94c00ab535948f3be7ef6958c1ca5ce",
+        "word_count": 2811,
         "verified_count": 1
       }
     },
@@ -1858,13 +1885,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-29T00:55:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "43072102759f5a4f34ec3b9a5b3a4b7606b0e41bbe3503766ec6f8c2af8a7920",
-        "word_count": 1017,
+        "sha256": "ac5cdaee0b9fbb70427ed4a0bf0e75ead4d01c4094e18d582a821600892dc463",
+        "word_count": 1049,
         "verified_count": 1
       }
     },
@@ -1885,13 +1912,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-28T17:06:14Z",
+      "timestamp": "2026-09-29T19:40:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3f8bf51c255b103ee0e58f06bc08e6f30df2e60c567936be2a8e4cb4977b2e9b",
-        "word_count": 2138,
+        "sha256": "9c3b32131303b9f1d2d13d5c2c7c97aaa878b45750397181ab19ab3e38143620",
+        "word_count": 2419,
         "verified_count": 1
       }
     },
@@ -2815,6 +2842,44 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/tests/test_run_groups_api.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/tests/test_run_groups_api_replay.py",
+      "label": "Test Run Groups Api Replay",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/tests/test_run_groups_api_replay.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/tests/test_run_groups_api_replay.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/tests/test_run_groups_api_intent.py",
+      "label": "Test Run Groups Api Intent",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/tests/test_run_groups_api_intent.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/tests/test_run_groups_api_intent.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -4438,6 +4503,25 @@
       "metadata": {}
     },
     {
+      "id": "infra/control-plane/dev/db_dumps.tf",
+      "label": "Db Dumps",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/db_dumps.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/db_dumps.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "infra/control-plane/scripts/migrate_ge_database.sh",
       "label": "Migrate Ge Database",
       "concept_type": "SourceCode",
@@ -5152,6 +5236,63 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/runner_contract.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "label": "Local Runner",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "label": "Client",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "label": "Compose Networks",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/compose_networks.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7934,6 +8075,44 @@
       "metadata": {}
     },
     {
+      "id": ".github/workflows/deploy-landing.yml",
+      "label": "Deploy Landing",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": ".github",
+      "source_file": ".github/workflows/deploy-landing.yml",
+      "status": "unverified",
+      "tags": [
+        ".github"
+      ],
+      "description": "Referenced target: .github/workflows/deploy-landing.yml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/prod_logs.py",
+      "label": "Prod Logs",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/prod_logs.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/prod_logs.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "images/control-plane/Dockerfile",
       "label": "Dockerfile",
       "concept_type": "SourceCode",
@@ -8059,6 +8238,101 @@
         "codebase"
       ],
       "description": "Referenced target: infra/control-plane/dev/tests/main_vm.tftest.hcl",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/scripts/grant_db_dump.sql",
+      "label": "Grant Db Dump",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/scripts/grant_db_dump.sql",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/scripts/grant_db_dump.sql",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "images/db-dump/Dockerfile",
+      "label": "Dockerfile",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "images/db-dump/Dockerfile",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: images/db-dump/Dockerfile",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/db-dumps/pull.sh",
+      "label": "Pull",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/db-dumps/pull.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/db-dumps/pull.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/db-dumps/install-pull-agent.sh",
+      "label": "Install Pull Agent",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/db-dumps/install-pull-agent.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/db-dumps/install-pull-agent.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/db-dumps/dump.sh",
+      "label": "Dump",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/db-dumps/dump.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/db-dumps/dump.sh",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9833,6 +10107,20 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/runbooks/nightly-database-dumps.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Nightly Database Dumps",
+        "line_number": 125,
+        "raw_target": "runbooks/nightly-database-dumps.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/datasets",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -9841,7 +10129,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 126,
+        "line_number": 127,
         "raw_target": "datasets/"
       }
     },
@@ -9855,7 +10143,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 128,
+        "line_number": 129,
         "raw_target": "datasets/harbor-task-shape.md"
       }
     },
@@ -9869,7 +10157,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 129,
+        "line_number": 130,
         "raw_target": "datasets/dataset-taxonomy-publication.md"
       }
     },
@@ -9883,7 +10171,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 130,
+        "line_number": 131,
         "raw_target": "datasets/benchmark-suites.md"
       }
     },
@@ -9897,7 +10185,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 131,
+        "line_number": 132,
         "raw_target": "datasets/apex-adapter.md"
       }
     },
@@ -9911,7 +10199,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 133,
+        "line_number": 134,
         "raw_target": "research/"
       }
     },
@@ -9925,7 +10213,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 135,
+        "line_number": 136,
         "raw_target": "research/sandbox-providers-and-byok.md"
       }
     },
@@ -9939,7 +10227,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 136,
+        "line_number": 137,
         "raw_target": "research/ticket-133-task-artifact-gap-matrix.md"
       }
     },
@@ -9953,7 +10241,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 137,
+        "line_number": 138,
         "raw_target": "research/ticket-143-metadata-capture.md"
       }
     },
@@ -9967,7 +10255,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 138,
+        "line_number": 139,
         "raw_target": "research/ticket-144-local-endpoint-hf-probes.md"
       }
     },
@@ -9981,7 +10269,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 139,
+        "line_number": 140,
         "raw_target": "research/local-model-server-facts.md"
       }
     },
@@ -9995,7 +10283,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 140,
+        "line_number": 141,
         "raw_target": "research/relay-and-tunnel-options.md"
       }
     },
@@ -10009,7 +10297,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 141,
+        "line_number": 142,
         "raw_target": "research/acceptance-trials.md"
       }
     },
@@ -10023,7 +10311,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 142,
+        "line_number": 143,
         "raw_target": "research/milestone-ticket-history.md"
       }
     },
@@ -10037,7 +10325,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 144,
+        "line_number": 145,
         "raw_target": "schemas/"
       }
     },
@@ -10051,7 +10339,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 146,
+        "line_number": 147,
         "raw_target": "schemas/task-toml.md"
       }
     },
@@ -10065,7 +10353,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 147,
+        "line_number": 148,
         "raw_target": "schemas/harbor-dataset-manifest-v1.md"
       }
     },
@@ -10079,7 +10367,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 148,
+        "line_number": 149,
         "raw_target": "schemas/ctrf-test-results.md"
       }
     },
@@ -10093,7 +10381,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 149,
+        "line_number": 150,
         "raw_target": "schemas/agent-roster.md"
       }
     },
@@ -10107,7 +10395,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 151,
+        "line_number": 152,
         "raw_target": "schemas/graphify-knowledge-graph.md"
       }
     },
@@ -11185,6 +11473,30 @@
     },
     {
       "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/tests/test_run_groups_api_replay.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/tests/test_run_groups_api_replay.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/tests/test_run_groups_api_intent.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/tests/test_run_groups_api_intent.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
       "target": "services/api/src/ge_api/services/credentials.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -11229,7 +11541,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 154,
+        "line_number": 156,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -11834,7 +12146,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor harness matrix",
-        "line_number": 82,
+        "line_number": 85,
         "raw_target": "../architectures/harbor-harness-matrix.md"
       }
     },
@@ -11848,7 +12160,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent-roster contract",
-        "line_number": 82,
+        "line_number": 85,
         "raw_target": "../schemas/agent-roster.md"
       }
     },
@@ -12722,7 +13034,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 258,
+        "line_number": 261,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -12736,7 +13048,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 272,
+        "line_number": 275,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12750,7 +13062,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 315,
+        "line_number": 318,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -12764,7 +13076,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 336,
+        "line_number": 345,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -13661,6 +13973,18 @@
     },
     {
       "source": "okf/architectures/gcp-control-plane.md",
+      "target": "infra/control-plane/dev/db_dumps.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/db_dumps.tf"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
       "target": ".github/workflows/migrate-database.yml",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -13781,6 +14105,32 @@
     },
     {
       "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/nightly-database-dumps.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/nightly-database-dumps.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/nightly-database-dumps.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "nightly dumps",
+        "line_number": 70,
+        "raw_target": "../runbooks/nightly-database-dumps.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
       "target": "okf/runbooks/temporal-server.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -13789,7 +14139,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runbook",
-        "line_number": 146,
+        "line_number": 149,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -13803,7 +14153,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the main VM runbook",
-        "line_number": 165,
+        "line_number": 168,
         "raw_target": "../runbooks/main-vm.md"
       }
     },
@@ -13963,7 +14313,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 161,
+        "line_number": 164,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -13978,7 +14328,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 161,
+        "line_number": 164,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -13992,7 +14342,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 384,
+        "line_number": 387,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -14970,7 +15320,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 522,
+        "line_number": 553,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -14985,7 +15335,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 523,
+        "line_number": 554,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -15000,7 +15350,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 524,
+        "line_number": 555,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -15014,7 +15364,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 524,
+        "line_number": 555,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -15028,7 +15378,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 547,
+        "line_number": 578,
         "raw_target": "aws-batch.md"
       }
     },
@@ -15042,7 +15392,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 646,
+        "line_number": 677,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15056,7 +15406,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 844,
+        "line_number": 878,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -15178,6 +15528,42 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "packages/ge-core/src/ge_core/runner_contract.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/local_runner.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/gcp_batch/client.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/compose_networks.py"
       }
     },
     {
@@ -15394,7 +15780,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 520,
+        "line_number": 526,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -15408,7 +15794,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 521,
+        "line_number": 527,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -15422,7 +15808,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 522,
+        "line_number": 528,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -15436,7 +15822,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 523,
+        "line_number": 529,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -15450,7 +15836,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 524,
+        "line_number": 530,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -15464,7 +15850,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 525,
+        "line_number": 531,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -15478,7 +15864,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 526,
+        "line_number": 532,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -15492,7 +15878,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 527,
+        "line_number": 533,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -15506,7 +15892,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 528,
+        "line_number": 534,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -15520,7 +15906,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 529,
+        "line_number": 535,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -15534,7 +15920,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 530,
+        "line_number": 536,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
@@ -15548,7 +15934,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 534,
+        "line_number": 540,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -16272,7 +16658,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 249,
+        "line_number": 260,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -16286,7 +16672,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 256,
+        "line_number": 267,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -16300,7 +16686,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner code per job",
-        "line_number": 288,
+        "line_number": 299,
         "raw_target": "../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23",
         "anchor": "runner-code-ships-per-job-2026-09-23"
       }
@@ -16883,6 +17269,18 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/settings.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/settings.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -16975,7 +17373,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 187,
+        "line_number": 215,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -16989,7 +17387,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 349,
+        "line_number": 391,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }
@@ -19618,7 +20016,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 210,
+        "line_number": 223,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -19632,7 +20030,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 234,
+        "line_number": 247,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -19686,6 +20084,30 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "scripts/build_hosted_image.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": ".github/workflows/deploy-landing.yml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".github/workflows/deploy-landing.yml"
+      }
+    },
+    {
+      "source": "okf/runbooks/main-vm.md",
+      "target": "scripts/prod_logs.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/prod_logs.py"
       }
     },
     {
@@ -19962,7 +20384,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the Temporal server runbook",
-        "line_number": 92,
+        "line_number": 96,
         "raw_target": "temporal-server.md"
       }
     },
@@ -19976,7 +20398,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "approved migrations",
-        "line_number": 194,
+        "line_number": 206,
         "raw_target": "approved-database-migrations.md"
       }
     },
@@ -19990,8 +20412,131 @@
       "weight": 0.6,
       "metadata": {
         "text": "identity lifecycle",
-        "line_number": 263,
+        "line_number": 275,
         "raw_target": "workos-identity-lifecycle.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "infra/control-plane/dev/db_dumps.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/db_dumps.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "infra/control-plane/scripts/grant_db_dump.sql",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/scripts/grant_db_dump.sql"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "images/db-dump/Dockerfile",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "images/db-dump/Dockerfile"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "infra/db-dumps/pull.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/db-dumps/pull.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "infra/db-dumps/install-pull-agent.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/db-dumps/install-pull-agent.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "infra/db-dumps/dump.sh",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/db-dumps/dump.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "okf/runbooks/cloud-sql-database-cutover.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/cloud-sql-database-cutover.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/nightly-database-dumps.md",
+      "target": "okf/runbooks/cloud-sql-database-cutover.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "cutover runbook",
+        "line_number": 98,
+        "raw_target": "cloud-sql-database-cutover.md",
+        "reference_count": 2
       }
     },
     {
@@ -20568,7 +21113,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 214,
+        "line_number": 229,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -20582,7 +21127,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 402,
+        "line_number": 417,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -20596,7 +21141,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 465,
+        "line_number": 480,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

@@ -198,6 +198,12 @@ function BenchmarkDetailForDataset({
   const taskSelection = wholeBenchmarkSelected
     ? ({ mode: "all" } as const)
     : ({ mode: "subset", taskIds: [...selectedTaskIds] } as const);
+  // Mounted from the first selection on, so unselecting every task keeps its picks.
+  const launcherKey = `${datasetId}:${identity.userId}`;
+  const [launcherOpenedFor, setLauncherOpenedFor] = useState<string | null>(null);
+  if (selectedTaskCount > 0 && launcherOpenedFor !== launcherKey) {
+    setLauncherOpenedFor(launcherKey);
+  }
 
   const pageTaskIds = page?.items.map((task) => task.id) ?? [];
   const pageGradedTaskIds = page?.items
@@ -516,14 +522,16 @@ function BenchmarkDetailForDataset({
         </div>
       ) : null}
 
-      {selectedTaskCount > 0 && datasetId !== DERIVED_CORPUS_ID ? (
-        <BenchmarkRunLauncher
-          datasetId={datasetId}
-          devUserId={identity.userId}
-          taskSelection={taskSelection}
-          selectedTaskCount={selectedTaskCount}
-          totalTaskCount={totalTaskCount}
-        />
+      {launcherOpenedFor === launcherKey && datasetId !== DERIVED_CORPUS_ID ? (
+        <div hidden={selectedTaskCount === 0}>
+          <BenchmarkRunLauncher
+            datasetId={datasetId}
+            devUserId={identity.userId}
+            taskSelection={taskSelection}
+            selectedTaskCount={selectedTaskCount}
+            totalTaskCount={totalTaskCount}
+          />
+        </div>
       ) : null}
 
       {selectedTaskCount > 0 && pageGradedTaskIds.length > 0 ? (

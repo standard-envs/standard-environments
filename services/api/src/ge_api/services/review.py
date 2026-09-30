@@ -23,9 +23,7 @@ disagreeing about whether a task is accepted, so `transition()` writes both.
 
 from __future__ import annotations
 
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -50,16 +48,16 @@ from ge_api.services.authored_runs import (
 )
 from ge_api.services.bundles import (
     BundleError,
-    harbor_content_digest,
+    harbor_content_digest_from_entries,
     lock_task_identity,
     parse_bundle,
 )
-from ge_api.services.gate import materialise_bundle
 from ge_api.services.submission_eligibility import (
     SubmissionEligibilityCode,
     SubmissionEligibilityError,
     evaluate_submission_eligibility,
 )
+from ge_core.bundle import parse_view
 from ge_core.models.review import (
     ALLOWED_TRANSITIONS,
     AuthoredRunStatus,
@@ -211,6 +209,8 @@ async def open_submission(
         raise ReviewForbidden(
             f"task version {task_id} already has submission {existing.submission_id}"
         )
+    if task.state not in (ReviewState.DRAFT, ReviewState.VALIDATED):
+        raise IllegalTransition(task.state, ReviewState.SUBMITTED)
 
     try:
         eligibility = await evaluate_submission_eligibility(session, task_id, target)
@@ -571,14 +571,12 @@ async def _seal_draft_submission(
         ):
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
         version = base_task.version + 1
-    with tempfile.TemporaryDirectory(prefix="ge-draft-seal-") as temporary:
-        root = await materialise_bundle(
-            storage, revision.manifest_digest, Path(temporary)
-        )
-        if harbor_content_digest(root) != revision.harbor_digest:
+    async with parse_view(storage, revision.manifest_digest) as opened:
+        digest = harbor_content_digest_from_entries(opened.root, opened.entries)
+        if digest != revision.harbor_digest:
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
         try:
-            metadata = parse_bundle(root)
+            metadata = parse_bundle(opened.root)
         except BundleError as exc:
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED) from exc
     if (metadata.org, metadata.name) != (draft.org, draft.name):

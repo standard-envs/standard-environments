@@ -48,6 +48,8 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
         <pre data-testid="task-selection">
           {JSON.stringify(props.taskSelection)}
         </pre>
+        {/* Uncontrolled: its value survives only while the launcher stays mounted. */}
+        <input aria-label="Launcher intent" />
       </section>
     ),
   };
@@ -279,6 +281,28 @@ describe("BenchmarkDetail", () => {
 
     expect(screen.getByText("1 of 480 tasks selected")).toBeVisible();
     expect(screen.getByRole("region", { name: "Launch benchmark" })).toBeVisible();
+  });
+
+  it("keeps the launcher's picks when the last task is unselected and another is picked", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 480,
+      limit: 50,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderDetail(APEX_AGENTS_ID);
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.type(screen.getByRole("textbox", { name: "Launcher intent" }), "claude-code");
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+    expect(screen.getByRole("textbox", { name: "Launcher intent" })).toHaveValue(
+      "claude-code",
+    );
   });
 
   it("keeps explicit task selection across pages and taxonomy filters", async () => {
@@ -1974,8 +1998,9 @@ describe("BenchmarkDetail for a visitor", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "mercor", "apex-agents"),
     );
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({
       total: 0, limit: 20, offset: 0, taskCount: 480,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0,
       nearestIncompleteRound: null, items: [],
     });
     const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");

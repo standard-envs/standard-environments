@@ -3416,3 +3416,70 @@ describe("fetchOpenRouterModelSearch", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("the picker's lazy roster reads", () => {
+  const row = (name: string) => ({
+    name,
+    state: "available",
+    credential_provider: null,
+    credential_kinds: [],
+    satisfying_credential_id: null,
+    satisfying_credential_source: null,
+    reason: null,
+    routing: {
+      classification: "credentialless",
+      routing_mechanism: "credentialless",
+      accepted_providers: [],
+      model_name_separator: "/",
+      credential_channel: "undetermined",
+      source_sha256: "proof",
+      gateway_blocker: null,
+      gateway_smoke_proven: false,
+      gateway_smoke_model: null,
+      evidence_freshness: "fresh",
+      evidence_error: null,
+    },
+    model_catalog: { state: "unknown", choices: [] },
+  });
+  const page = (items: unknown[], extra: object = {}) =>
+    new Response(
+      JSON.stringify({ items, total: items.length, limit: 500, offset: 0, ...extra }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+
+  it("asks for deferred models and marks every row of that page", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      page([row("codex"), row("aider")], { models_deferred: true }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { items } = await client.fetchAgentRoster(undefined, { deferModels: true });
+
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("defer_models=true");
+    expect(items.map((agent) => agent.modelsDeferred)).toEqual([true, true]);
+  });
+
+  it("leaves a full page's rows unmarked", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([row("codex")])));
+
+    const [codex] = (await client.fetchAgentRoster()).items;
+
+    expect(codex).not.toHaveProperty("modelsDeferred");
+  });
+
+  it("reads one picked agent in full, and refuses a page that is not that agent", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(page([row("codex")]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const codex = await client.fetchAgentModels("codex");
+
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("agent=codex");
+    expect(codex.name).toBe("codex");
+    expect(codex).not.toHaveProperty("modelsDeferred");
+
+    fetchMock.mockResolvedValue(page([row("aider")]));
+    await expect(client.fetchAgentModels("codex")).rejects.toThrow(
+      "Agent roster returned no row for codex.",
+    );
+  });
+});

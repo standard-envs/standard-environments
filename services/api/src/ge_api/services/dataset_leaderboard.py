@@ -71,6 +71,8 @@ class DatasetLeaderboard:
     total: int
     task_count: int
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None
+    incomplete_round_total: int = 0
+    incomplete_round_offset: int = 0
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
@@ -150,6 +152,7 @@ async def dataset_leaderboard(
     *,
     limit: int,
     offset: int,
+    incomplete_offset: int,
     missing_limit: int,
     missing_offset: int,
 ) -> DatasetLeaderboard:
@@ -504,17 +507,25 @@ async def dataset_leaderboard(
                 ~blocking_missing_task,
             )
         )
-    nearest = (
+    incomplete_rounds = (
         sa.select(rounds)
         .where(*progress_filters)
+        .cte("reachable_incomplete_community_rounds")
+    )
+    incomplete_round_total = (
+        sa.select(sa.func.count()).select_from(incomplete_rounds).scalar_subquery()
+    )
+    nearest = (
+        sa.select(incomplete_rounds)
         .order_by(
-            rounds.c.covered_tasks.desc(),
-            rounds.c.round_number,
-            rounds.c.completed_at.desc(),
-            rounds.c.config_digest,
-            rounds.c.round_submitter,
+            incomplete_rounds.c.covered_tasks.desc(),
+            incomplete_rounds.c.round_number,
+            incomplete_rounds.c.completed_at.desc(),
+            incomplete_rounds.c.config_digest,
+            incomplete_rounds.c.round_submitter,
         )
         .limit(1)
+        .offset(incomplete_offset)
         .cte("nearest_incomplete_community_round")
     )
     missing_eligible = eligible.alias("missing_eligible_trial")
@@ -583,6 +594,7 @@ async def dataset_leaderboard(
             nearest.c.covered_tasks.label("progress_covered_tasks"),
             nearest.c.completed_at.label("progress_completed_at"),
             missing_tasks.label("progress_missing_tasks"),
+            incomplete_round_total.label("progress_total"),
         )
         .select_from(round_total)
         .outerjoin(page, sa.true())
@@ -644,7 +656,15 @@ async def dataset_leaderboard(
                 for task in candidate["progress_missing_tasks"] or []
             ],
         )
-    return DatasetLeaderboard(rows, total, task_count, nearest_incomplete_round)
+    incomplete_total = int(result_rows[0]["progress_total"]) if result_rows else 0
+    return DatasetLeaderboard(
+        rows,
+        total,
+        task_count,
+        nearest_incomplete_round,
+        incomplete_total,
+        incomplete_offset,
+    )
 
 
 def _progress_configuration(
