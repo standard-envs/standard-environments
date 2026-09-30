@@ -1019,6 +1019,7 @@ def test_every_provider_model_list_refreshes_on_one_window() -> None:
     assert provider_http_catalogs.DEFAULT_REFRESH_SECONDS == MODEL_LIST_REFRESH_SECONDS
     assert CodexCliCatalog.CACHE_TTL_SECONDS == MODEL_LIST_REFRESH_SECONDS
     assert AgyCliCatalog.CACHE_TTL_SECONDS == MODEL_LIST_REFRESH_SECONDS
-    assert direct_openrouter_gateway._FRESH == timedelta(
-        seconds=MODEL_LIST_REFRESH_SECONDS
+    assert (
+        timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
+        == direct_openrouter_gateway._FRESH
     )
