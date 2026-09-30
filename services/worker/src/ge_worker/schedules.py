@@ -56,6 +56,11 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     if settings.secret_gc_interval_seconds > 0:
         gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
         rows.append(Sweep("secret-gc", gc_every, "collect_orphaned_secrets"))
+    if settings.harness_release_sync_interval_seconds > 0:
+        sync_every = timedelta(
+            seconds=max(settings.harness_release_sync_interval_seconds, 60)
+        )
+        rows.append(Sweep("harness-release-sync", sync_every, "sync_harness_releases"))
     return tuple(rows)
 
 

@@ -277,3 +277,72 @@ async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
     assert await store.get(worker_ref) == "worker-service-account-key-material"
     assert await store.get(route_ref) == "sk-funded-gateway-key"
     assert await store.get(context.secret_ref) == '["sk-injected-key-0123456789abcdef"]'
+
+
+def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
+    """Nothing ran `sync_harness_releases`, so launches ran unpinned on an image's
+    stale baked CLI (codex 0.153.4 refused gpt-6.1-sol); one hourly row keeps it."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert rows["harness-release-sync"].every == timedelta(hours=1)
+    assert rows["harness-release-sync"].method == "sync_harness_releases"
+    disabled = housekeeping(WorkerSettings(harness_release_sync_interval_seconds=0))
+    assert "harness-release-sync" not in {row.schedule_id for row in disabled}
+
+
+async def test_the_harness_release_sweep_catalogs_the_newest_codex(
+    session, isolated_engine, monkeypatch
+) -> None:
+    """Run through the housekeeping activity as its Schedule runs it, over the
+    trimmed real npm packuments the API sync tests use."""
+    import json
+    from pathlib import Path
+
+    import httpx
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_durability import FakeRunner, make_service
+
+    from ge_api.services.harness_releases import newest_release
+
+    fixtures = (
+        Path(__file__).resolve().parents[3]
+        / "packages"
+        / "ge-core"
+        / "tests"
+        / "fixtures"
+        / "npm"
+    )
+    packuments = {
+        "https://registry.npmjs.org/@openai/codex": "codex-packument.json",
+        "https://registry.npmjs.org/@google/gemini-cli": "gemini-cli-packument.json",
+        "https://registry.npmjs.org/@anthropic-ai/claude-code": (
+            "claude-code-packument.json"
+        ),
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads((fixtures / packuments[str(request.url)]).read_text())
+        return httpx.Response(200, json=body)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    service._sessionmaker = sessions
+    activities = JobActivities(
+        service,
+        object(),
+        TemporalSettings(),
+        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
+    )
+
+    await activities.housekeeping("sync_harness_releases")
+
+    async with sessions() as read:
+        newest = await newest_release(read, "codex")
+    assert newest is not None
+    assert newest.version == "0.156.1"

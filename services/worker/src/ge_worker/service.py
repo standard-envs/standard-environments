@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session
@@ -81,6 +82,7 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.harness_releases import sync_harness_releases
 from ge_api.services.job_log_redaction import (
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
@@ -4211,6 +4213,20 @@ class JobService:
         if swept:
             logger.info("secret gc deleted %d unreferenced vault objects", len(swept))
         return len(swept)
+
+    async def sync_harness_releases(self) -> int:
+        """Refresh the release catalog a launch pins its harness CLI from; a harness
+        whose npm listing fails keeps its rows until the next pass."""
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            report = await sync_harness_releases(self._sessionmaker, http=http)
+        for outcome in report.outcomes:
+            if outcome.error is not None:
+                logger.warning(
+                    "harness release sync failed for %s: %s",
+                    outcome.harness,
+                    outcome.error,
+                )
+        return sum(outcome.synced or 0 for outcome in report.outcomes)
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:
