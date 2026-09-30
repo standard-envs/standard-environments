@@ -360,10 +360,8 @@ def graph_cmd(
         typer.echo(json.dumps(kg.summary_dict(), indent=2))
         return
 
-    out_dir = output_dir.resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        written_files = export_all(kg, out_dir, format=format)
+        written_files = export_all(kg, output_dir, format=format)
     except Exception as exc:
         err_console.print(
             f"[bold red]error:[/bold red] failed to export knowledge graph: {exc}"

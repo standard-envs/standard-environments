@@ -1945,6 +1945,7 @@ def _run_graph_hook(
         ("post-checkout", ("a", "b", "0")),
         ("post-rewrite", ("rebase",)),
         ("post-commit", ()),
+        ("post-applypatch", ()),
     ],
 )
 def test_a_pull_checkout_or_rebase_rebuilds_the_ignored_okf_graph(

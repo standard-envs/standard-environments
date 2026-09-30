@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -30,14 +31,18 @@ def _as_utc(value: datetime | date) -> datetime:
     return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
 
 
-def _write_output(path: Path, content: str) -> None:
+def _write_output(path: Path, content: str | Iterable[str]) -> None:
     # Renaming a fresh file over the path replaces a planted symlink, never follows it.
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.unlink(missing_ok=True)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(content)
+            if isinstance(content, str):
+                f.write(content)
+            else:
+                for chunk in content:
+                    f.write(chunk)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -776,20 +781,17 @@ class KnowledgeGraphBuilder:
         p = Path(output_path)
         p.parent.mkdir(parents=True, exist_ok=True)
 
-        header = {
-            "type": "graph_header",
-            "data": self._compute_metadata().model_dump(mode="json"),
-        }
-        lines = [json.dumps(header)]
-        lines += [
-            json.dumps({"type": "node", "data": node.model_dump(mode="json")})
-            for node in self._nodes.values()
-        ]
-        lines += [
-            json.dumps({"type": "edge", "data": edge.model_dump(mode="json")})
-            for edge in self._edges
-        ]
-        _write_output(p, "".join(line + "\n" for line in lines))
+        def records() -> Iterable[dict[str, Any]]:
+            yield {
+                "type": "graph_header",
+                "data": self._compute_metadata().model_dump(mode="json"),
+            }
+            for node in self._nodes.values():
+                yield {"type": "node", "data": node.model_dump(mode="json")}
+            for edge in self._edges:
+                yield {"type": "edge", "data": edge.model_dump(mode="json")}
+
+        _write_output(p, (json.dumps(record) + "\n" for record in records()))
 
     def export_graphml(self, output_path: str | Path) -> str:
         """Export GraphML XML format for Gephi/Cytoscape/Neo4j."""
@@ -1051,6 +1053,10 @@ def export_all(
     workspace_root: str | Path | None = None,
 ) -> dict[str, Path]:
     """Export knowledge graph to designated formats."""
+    if Path(output_dir).is_symlink():
+        raise ValueError(
+            f"refusing to export into a symlinked output directory: {output_dir}"
+        )
     out_p = Path(output_dir).resolve()
     ws = Path(workspace_root).resolve() if workspace_root else find_repo_root(out_p)
     builder = KnowledgeGraphBuilder(workspace_root=ws, name=kg.graph.name)
