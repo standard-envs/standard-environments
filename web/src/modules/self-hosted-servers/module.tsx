@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import type {
-  AgentRosterEntry,
+  AgentVerdict,
   EndpointAccess,
   EndpointConnector,
   EndpointDraft,
@@ -205,7 +205,7 @@ function ProvenHarnessesNote({
   roster,
 }: {
   harnesses: readonly string[];
-  roster: readonly AgentRosterEntry[];
+  roster: readonly AgentVerdict[];
 }) {
   if (roster.length === 0) return null;
   if (harnesses.length === 0) {

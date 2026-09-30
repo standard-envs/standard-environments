@@ -7,9 +7,11 @@ import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import type {
   AgentRosterEntry,
+  AgentVerdict,
   Credential,
   ModelEndpoint,
   RunTargetSelection,
+  UnreadableAgent,
 } from "@/contracts";
 import {
   fetchOpenRouterModelSearch,
@@ -241,6 +243,31 @@ export function selectAvailableTargets(
   )
     ? chosenTargets
     : [];
+}
+
+/** What the selector reads: verdicts for options, full rows for picked agents. */
+export interface PickerView {
+  readonly agents: readonly AgentVerdict[];
+  readonly rows: ReadonlyMap<string, AgentRosterEntry>;
+  readonly rowErrors: ReadonlyMap<string, Error>;
+  readonly unreadable: readonly UnreadableAgent[];
+}
+
+/** A target is judged only against its full row: until it arrives the run
+ *  waits, and a failed read is the refusal. */
+export function pickedRowRefusal(
+  targets: readonly RunTargetSelection[],
+  rows: ReadonlyMap<string, AgentRosterEntry>,
+  rowErrors: ReadonlyMap<string, Error>,
+): string | null {
+  for (const target of targets) {
+    if (rows.has(target.harness)) continue;
+    const error = rowErrors.get(target.harness);
+    return error
+      ? `${target.harness}: ${error.message}`
+      : `Loading ${target.harness}'s models…`;
+  }
+  return null;
 }
 
 export function resolveRunTargets(
@@ -531,8 +558,17 @@ export function useRunSetupController(
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
-    () => rosterWithListings(agents.data ?? [], credentialListings),
-    [agents.data, credentialListings],
+    () => rosterWithListings([...agents.rows.values()], credentialListings),
+    [agents.rows, credentialListings],
+  );
+  const picker = useMemo<PickerView>(
+    () => ({
+      agents: agents.verdicts,
+      rows: new Map(roster.map((agent) => [agent.name, agent])),
+      rowErrors: agents.rowErrors,
+      unreadable: agents.unreadable,
+    }),
+    [agents.verdicts, agents.rowErrors, agents.unreadable, roster],
   );
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
@@ -551,6 +587,7 @@ export function useRunSetupController(
   );
   const targetRefusal = useMemo(
     () =>
+      pickedRowRefusal(chosenTargets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
       resolveRunTargetRefusal(
         roster,
         chosenTargets,
@@ -569,6 +606,8 @@ export function useRunSetupController(
       ) ??
       judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets),
     [
+      agents.rowErrors,
+      agents.rows,
       chosenTargets,
       confirmedDelisted,
       credentialListings,
@@ -626,6 +665,7 @@ export function useRunSetupController(
   return {
     run,
     roster,
+    picker,
     agentsLoading: agents.isPending,
     agentsError: agents.error,
     loadAgentModels: agents.loadAgentModels,
@@ -1009,7 +1049,7 @@ export interface ExecutionLaneOption {
 }
 
 export function EmptyRun({
-  agents,
+  picker,
   agentsLoading,
   agentsError,
   loadAgentModels,
@@ -1048,7 +1088,7 @@ export function EmptyRun({
   jobError,
   unavailableReason,
 }: {
-  agents: readonly AgentRosterEntry[];
+  picker: PickerView;
   /** True while the roster query is still in flight (distinct from a
    *  resolved, possibly-empty roster). */
   agentsLoading?: boolean;
@@ -1060,7 +1100,7 @@ export function EmptyRun({
     listings: ReadonlyMap<string, CredentialModelListing>,
   ) => void;
   /** Reads a picked harness in full (`usePickerRoster`). */
-  loadAgentModels?: (name: string) => Promise<AgentRosterEntry>;
+  loadAgentModels: (name: string) => Promise<AgentRosterEntry>;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
   credentials?: readonly Credential[];
@@ -1102,8 +1142,14 @@ export function EmptyRun({
 
   // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
-    () => studioLoadNotices(agents, target ? [target] : [], endpoints, judgeModel),
-    [agents, target, endpoints, judgeModel],
+    () =>
+      studioLoadNotices(
+        [...picker.rows.values()],
+        target ? [target] : [],
+        endpoints,
+        judgeModel,
+      ),
+    [picker.rows, target, endpoints, judgeModel],
   );
   const loadNoticeText = loadNotices.length > 0
     ? loadNotices.map(studioLoadNoticeText).join(" ")
@@ -1152,7 +1198,10 @@ export function EmptyRun({
             </p>
           ) : null}
           <AgentSelector
-            agents={agents}
+            agents={picker.agents}
+            rows={picker.rows}
+            rowErrors={picker.rowErrors}
+            unreadable={picker.unreadable}
             targets={target ? [target] : []}
             onTargetsChange={(next) => onTargetChange(next[0] ?? null)}
             isLoading={agentsLoading}

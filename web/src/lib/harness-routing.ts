@@ -2,6 +2,7 @@ import type {
   AgentCatalogModel,
   AgentModelRoute,
   AgentRosterEntry,
+  AgentVerdict,
   CatalogUnavailableReason,
   CredentialKind,
   CredentialProvider,
@@ -469,7 +470,7 @@ function mechanismLabel(
 }
 
 export function harnessOptionLabel(
-  agent: AgentRosterEntry,
+  agent: AgentVerdict,
   reason?: string,
 ): string {
   const smoke = agent.routing.gatewaySmokeProven

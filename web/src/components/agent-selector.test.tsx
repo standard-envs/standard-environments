@@ -25,6 +25,18 @@ import type {
 } from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
+import { modelsFrom, verdictOf } from "@/data/roster.test-support";
+
+const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
+
+/** Full rows as a caller with every row loaded passes them: verdicts as options, rows as picked. */
+function selectorRoster(rows: readonly AgentRosterEntry[]) {
+  return {
+    agents: rows.map(verdictOf),
+    rows: new Map(rows.map((row) => [row.name, row])),
+    onLoadAgentModels: modelsFrom(rows),
+  };
+}
 
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const OTHER_CREDENTIAL_ID = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
@@ -154,7 +166,7 @@ function renderSelector(
     onTargetsChange,
     ...render(
       <AgentSelector
-        agents={agents}
+        {...selectorRoster(agents)}
         targets={targets}
         onTargetsChange={onTargetsChange}
         devUserId={devUserId}
@@ -221,7 +233,7 @@ describe("AgentSelector", () => {
 
     view.rerender(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[byokTarget]}
         onTargetsChange={onTargetsChange}
       />,
@@ -302,7 +314,7 @@ describe("AgentSelector", () => {
       credentialSource: "byo_api_key",
     };
     view.rerender(
-      <AgentSelector agents={[routed]} targets={[byokTarget]} onTargetsChange={vi.fn()} />,
+      <AgentSelector {...selectorRoster([routed])} targets={[byokTarget]} onTargetsChange={vi.fn()} />,
     );
 
     expect(screen.queryByRole("status", { name: "" })).toBeNull();
@@ -351,7 +363,7 @@ describe("AgentSelector", () => {
 
     render(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[byokTarget, byokTarget]}
         onTargetsChange={vi.fn()}
         loadCredentialModels={loadCredentialModels}
@@ -401,7 +413,7 @@ describe("AgentSelector", () => {
 
     render(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[byokTarget]}
         onTargetsChange={vi.fn()}
         loadCredentialModels={vi.fn().mockResolvedValue(unavailable)}
@@ -473,7 +485,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -547,7 +559,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -614,7 +626,7 @@ describe("AgentSelector", () => {
 
     render(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[byokTarget]}
         onTargetsChange={vi.fn()}
         loadCredentialModels={loadCredentialModels}
@@ -662,7 +674,7 @@ describe("AgentSelector", () => {
 
     render(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[byokTarget]}
         onTargetsChange={vi.fn()}
         loadCredentialModels={loadCredentialModels}
@@ -714,7 +726,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -783,7 +795,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -852,7 +864,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -916,7 +928,7 @@ describe("AgentSelector", () => {
 
     render(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[platformTarget]}
         onTargetsChange={onTargetsChange}
         loadCredentialModels={loadCredentialModels}
@@ -967,7 +979,7 @@ describe("AgentSelector", () => {
     // The selected route stays listed (a refused, unselected route is hidden).
     render(
       <AgentSelector
-        agents={[routed]}
+        {...selectorRoster([routed])}
         targets={[
           {
             harness: "goose",
@@ -1040,7 +1052,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -1113,7 +1125,7 @@ describe("AgentSelector", () => {
 
       render(
         <AgentSelector
-          agents={[routed]}
+          {...selectorRoster([routed])}
           targets={[byokTarget]}
           onTargetsChange={vi.fn()}
           loadCredentialModels={loadCredentialModels}
@@ -1149,7 +1161,7 @@ describe("AgentSelector", () => {
     );
     view.rerender(
       <AgentSelector
-        agents={agents}
+        {...selectorRoster(agents)}
         targets={[initialTarget]}
         onTargetsChange={onTargetsChange}
       />,
@@ -1217,7 +1229,7 @@ describe("AgentSelector", () => {
     ]);
     view.rerender(
       <AgentSelector
-        agents={[claude]}
+        {...selectorRoster([claude])}
         targets={[
           {
             harness: "claude-code",
@@ -1341,7 +1353,7 @@ describe("AgentSelector", () => {
     expect(picked).toEqual(expect.objectContaining({ providerModelId: live, credentialId: CREDENTIAL_ID }));
 
     view.rerender(
-      <AgentSelector agents={[agent]} targets={[picked]} onTargetsChange={onTargetsChange} devUserId="dev-contributor" />,
+      <AgentSelector {...selectorRoster([agent])} targets={[picked]} onTargetsChange={onTargetsChange} devUserId="dev-contributor" />,
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "platform:openrouter");
     // The gateway cannot vouch for a page-absent id: the platform route takes its proven smoke model.
@@ -1393,7 +1405,7 @@ describe("AgentSelector", () => {
     expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
 
     view.rerender(
-      <AgentSelector agents={[agent]} targets={[gatewayTarget]} onTargetsChange={onTargetsChange} />,
+      <AgentSelector {...selectorRoster([agent])} targets={[gatewayTarget]} onTargetsChange={onTargetsChange} />,
     );
     // On the platform route the native-only row is gone and the smoke row shows its badge.
     expect(within(results()).queryByRole("option", { name: new RegExp(native) })).toBeNull();
@@ -2252,7 +2264,7 @@ describe("native route credential choice", () => {
     const [targets, setTargets] = useState<readonly RunTargetSelection[]>(initial);
     return (
       <AgentSelector
-        agents={agents}
+        {...selectorRoster(agents)}
         targets={targets}
         onTargetsChange={(next) => {
           onChange?.(next);
@@ -3000,7 +3012,7 @@ describe("credential picker repair (Codex, PR 346)", () => {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
-        agents={[agent]}
+        {...selectorRoster([agent])}
         targets={[
           {
             harness: agent.name,
@@ -3037,7 +3049,7 @@ describe("credential picker repair (Codex, PR 346)", () => {
     const agent = nativeAgent("claude-code", false);
     render(
       <AgentSelector
-        agents={[agent]}
+        {...selectorRoster([agent])}
         targets={[
           {
             harness: agent.name,
@@ -3155,7 +3167,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     const [targets, setTargets] = useState<readonly RunTargetSelection[]>(initial);
     return (
       <AgentSelector
-        agents={[codex]}
+        {...selectorRoster([codex])}
         targets={targets}
         onTargetsChange={(next) => {
           onChange?.(next);
@@ -3177,7 +3189,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     };
     render(
       <AgentSelector
-        agents={[{ ...codex, credentialChoiceOverflow: 1 }]}
+        {...selectorRoster([{ ...codex, credentialChoiceOverflow: 1 }])}
         targets={[{ harness: "codex" }]}
         onTargetsChange={() => {}}
         credentials={[...vault, extra]}
@@ -3251,7 +3263,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     };
     render(
       <AgentSelector
-        agents={[dead]}
+        {...selectorRoster([dead])}
         targets={[{ harness: "codex" }]}
         onTargetsChange={() => {}}
         credentials={vault}
@@ -3328,7 +3340,7 @@ describe("AgentSelector launch options (layer 3)", () => {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
-        agents={[codex]}
+        {...selectorRoster([codex])}
         targets={[
           { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
         ]}
@@ -3357,7 +3369,7 @@ describe("AgentSelector launch options (layer 3)", () => {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
-        agents={[codex]}
+        {...selectorRoster([codex])}
         targets={[
           {
             harness: "codex",
@@ -3397,7 +3409,7 @@ describe("AgentSelector launch options (layer 3)", () => {
   it("hides a catalog-bound option for a model without tiers and everything for an option-less agent", () => {
     render(
       <AgentSelector
-        agents={[codex]}
+        {...selectorRoster([codex])}
         targets={[
           { harness: "codex", providerModelId: "gpt-5.5", credentialId: CREDENTIAL_ID },
         ]}
@@ -3411,7 +3423,7 @@ describe("AgentSelector launch options (layer 3)", () => {
     void launchOptions;
     render(
       <AgentSelector
-        agents={[optionless]}
+        {...selectorRoster([optionless])}
         targets={[
           { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
         ]}
@@ -3493,7 +3505,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("names the self-hosted route by server kind and endpoint, never by the gateway (principal, 2026-09-16)", () => {
     render(
       <AgentSelector
-        agents={[studioAgent()]}
+        {...selectorRoster([studioAgent()])}
         targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
         endpoints={[{ ...studioEndpoint(null), serverKind: "unsloth_studio" }]}
@@ -3537,7 +3549,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     };
     render(
       <AgentSelector
-        agents={[agent]}
+        {...selectorRoster([agent])}
         targets={[{ harness: "goose", providerModelId: viaPlatform, gateway: "litellm" }]}
         onTargetsChange={onTargetsChange}
         endpoints={[{ ...studioEndpoint(null), serverKind: "unsloth_studio" }]}
@@ -3605,7 +3617,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     // unavailable; re-selecting the provider must not reuse it.
     render(
       <AgentSelector
-        agents={[twoProviderAgent("goose", false)]}
+        {...selectorRoster([twoProviderAgent("goose", false)])}
         targets={[{ harness: "goose", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
       />,
@@ -3634,7 +3646,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     });
     render(
       <AgentSelector
-        agents={[{ ...twoProviderAgent("goose"), modelRoutes: [route(OTHER_CREDENTIAL_ID), route(THIRD)] }]}
+        {...selectorRoster([{ ...twoProviderAgent("goose"), modelRoutes: [route(OTHER_CREDENTIAL_ID), route(THIRD)] }])}
         targets={[{ harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
       />,
@@ -3650,7 +3662,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("keeps a live OpenRouter pick outside the embedded page on the OpenRouter route (Codex P1, PR 413 r3)", () => {
     render(
       <AgentSelector
-        agents={[twoProviderAgent("goose")]}
+        {...selectorRoster([twoProviderAgent("goose")])}
         targets={[{ harness: "goose", providerModelId: "openai/live-pick", gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
       />,
@@ -3665,7 +3677,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
-        agents={[twoProviderAgent("aider"), twoProviderAgent("goose")]}
+        {...selectorRoster([twoProviderAgent("aider"), twoProviderAgent("goose")])}
         targets={[
           { harness: "aider", providerModelId: "vendor/smoke", gateway: "litellm" },
           { harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" },
@@ -3695,7 +3707,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     };
     render(
       <AgentSelector
-        agents={[twoProviderAgent("aider"), gooseWithoutCheaper]}
+        {...selectorRoster([twoProviderAgent("aider"), gooseWithoutCheaper])}
         targets={[
           { harness: "aider", providerModelId: "vendor/smoke", gateway: "litellm" },
           { harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" },
@@ -3713,7 +3725,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("hides a provider entry with no selectable model (Codex P2, PR 413 r3)", () => {
     render(
       <AgentSelector
-        agents={[twoProviderAgent("goose", false)]}
+        {...selectorRoster([twoProviderAgent("goose", false)])}
         targets={[{ harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
       />,
@@ -3736,7 +3748,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     };
     render(
       <AgentSelector
-        agents={[
+        {...selectorRoster([
           {
             ...base,
             selfHostedModels: {
@@ -3748,7 +3760,7 @@ describe("Studio load form (studio-load layer 2)", () => {
               ],
             },
           },
-        ]}
+        ])}
         targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
         endpoints={[first, twin]}
@@ -3767,7 +3779,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("renders the load form for a Studio model", () => {
     render(
       <AgentSelector
-        agents={[studioAgent()]}
+        {...selectorRoster([studioAgent()])}
         targets={[{ harness: "goose", providerModelId: ALIAS }]}
         onTargetsChange={vi.fn()}
         endpoints={[
@@ -3797,7 +3809,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     });
     render(
       <AgentSelector
-        agents={[studioAgent()]}
+        {...selectorRoster([studioAgent()])}
         targets={[{ harness: "goose", providerModelId: ALIAS }]}
         onTargetsChange={vi.fn()}
         endpoints={[
@@ -3837,7 +3849,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     const active = vi.fn();
     render(
       <AgentSelector
-        agents={[studioAgent()]}
+        {...selectorRoster([studioAgent()])}
         targets={[{ harness: "goose", providerModelId: ALIAS }]}
         onTargetsChange={vi.fn()}
         endpoints={[
@@ -3883,7 +3895,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("renders nothing for a plain (non-Studio) self-hosted model", () => {
     render(
       <AgentSelector
-        agents={[studioAgent()]}
+        {...selectorRoster([studioAgent()])}
         targets={[{ harness: "goose", providerModelId: ALIAS }]}
         onTargetsChange={vi.fn()}
         endpoints={[studioEndpoint(null)]}
@@ -3899,7 +3911,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("renders nothing when the endpoints prop or actions are omitted", () => {
     render(
       <AgentSelector
-        agents={[studioAgent()]}
+        {...selectorRoster([studioAgent()])}
         targets={[{ harness: "goose", providerModelId: ALIAS }]}
         onTargetsChange={vi.fn()}
       />,
@@ -3984,7 +3996,7 @@ describe("AgentSelector maxTargets (ticket 421)", () => {
       ]);
       return (
         <AgentSelector
-          agents={[openRouterAgent("aider"), openRouterAgent("goose")]}
+          {...selectorRoster([openRouterAgent("aider"), openRouterAgent("goose")])}
           targets={targets}
           onTargetsChange={setTargets}
           maxTargets={1}
@@ -4050,7 +4062,7 @@ describe("harness versions", () => {
   ) =>
     render(
       <AgentSelector
-        agents={agents}
+        {...selectorRoster(agents)}
         targets={targets}
         onTargetsChange={onTargetsChange}
         pickHarnessVersions
@@ -4058,7 +4070,7 @@ describe("harness versions", () => {
     );
 
   it("shows no picker and no second card where picks are not forwarded (Codex, PR 491)", () => {
-    render(<AgentSelector agents={[pickable]} targets={[card]} onTargetsChange={vi.fn()} />);
+    render(<AgentSelector {...selectorRoster([pickable])} targets={[card]} onTargetsChange={vi.fn()} />);
     expect(screen.queryByRole("combobox", { name: /version/ })).toBeNull();
     expect(
       within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
@@ -4201,22 +4213,17 @@ describe("harness versions", () => {
 });
 
 describe("AgentSelector with a deferred roster", () => {
-  function deferred(agent: AgentRosterEntry): AgentRosterEntry {
-    return {
-      ...agent,
-      modelsDeferred: true,
-      modelCatalog: { state: agent.modelCatalog.state, choices: [] },
-    };
-  }
-
+  // The list read's verdicts; only `loaded` agents have their full row yet.
   function renderLazy(
     agents: readonly AgentRosterEntry[],
     onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>,
+    loaded: readonly AgentRosterEntry[] = [],
   ) {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
-        agents={agents}
+        agents={agents.map(verdictOf)}
+        rows={new Map(loaded.map((agent) => [agent.name, agent]))}
         targets={[]}
         onTargetsChange={onTargetsChange}
         onLoadAgentModels={onLoadAgentModels}
@@ -4231,7 +4238,7 @@ describe("AgentSelector with a deferred roster", () => {
       () => new Promise<AgentRosterEntry>((settle) => (resolve = settle)),
     );
     const onTargetsChange = renderLazy(
-      [deferred(openRouterAgent("aider"))],
+      [openRouterAgent("aider")],
       onLoadAgentModels,
     );
 
@@ -4255,7 +4262,7 @@ describe("AgentSelector with a deferred roster", () => {
 
   it("says why a pick failed instead of adding a harness with no models", async () => {
     const onTargetsChange = renderLazy(
-      [deferred(openRouterAgent("aider"))],
+      [openRouterAgent("aider")],
       vi.fn(() => Promise.reject(new Error("roster unavailable"))),
     );
 
@@ -4277,7 +4284,8 @@ describe("AgentSelector with a deferred roster", () => {
       const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
       return (
         <AgentSelector
-          agents={[deferred(openRouterAgent("aider")), deferred(openRouterAgent("trae-agent"))]}
+          agents={[openRouterAgent("aider"), openRouterAgent("trae-agent")].map(verdictOf)}
+          rows={NO_ROWS}
           targets={targets}
           onTargetsChange={(next) => {
             onTargetsChange(next);
@@ -4310,7 +4318,8 @@ describe("AgentSelector with a deferred roster", () => {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
-        agents={[deferred(openRouterAgent("aider")), deferred(openRouterAgent("trae-agent"))]}
+        agents={[openRouterAgent("aider"), openRouterAgent("trae-agent")].map(verdictOf)}
+          rows={NO_ROWS}
         targets={[]}
         onTargetsChange={onTargetsChange}
         maxTargets={1}
@@ -4335,7 +4344,7 @@ describe("AgentSelector with a deferred roster", () => {
 
   it("offers a deferred harness, then shows the refusal its full row carries", async () => {
     const onTargetsChange = renderLazy(
-      [deferred(openRouterAgent("aider"))],
+      [openRouterAgent("aider")],
       vi.fn(() =>
         Promise.resolve(
           openRouterAgent("aider", [
@@ -4355,9 +4364,52 @@ describe("AgentSelector with a deferred roster", () => {
     expect(onTargetsChange).not.toHaveBeenCalled();
   });
 
+  it("says a picked target's full read failed instead of rendering no model control", () => {
+    render(
+      <AgentSelector
+        agents={[openRouterAgent("aider")].map(verdictOf)}
+        rows={NO_ROWS}
+        rowErrors={new Map([["aider", new Error("roster unavailable")]])}
+        targets={[{ harness: "aider", providerModelId: "vendor/free" }]}
+        onTargetsChange={vi.fn()}
+        onLoadAgentModels={vi.fn()}
+      />,
+    );
+
+    const card = within(screen.getByRole("list", { name: "Selected run targets" }));
+    expect(card.getByRole("alert")).toHaveTextContent("aider: roster unavailable");
+    expect(card.getByRole("button", { name: "Remove aider target" })).toBeEnabled();
+  });
+
+  it("lists a roster row this bundle cannot read, disabled, with its reason", () => {
+    render(
+      <AgentSelector
+        agents={[openRouterAgent("aider")].map(verdictOf)}
+        rows={NO_ROWS}
+        unreadable={[
+          { name: "future-agent", error: "routing.classification: Invalid option" },
+        ]}
+        targets={[]}
+        onTargetsChange={vi.fn()}
+        onLoadAgentModels={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("option", {
+        name: "future-agent — roster row unreadable: routing.classification: Invalid option",
+      }),
+    ).toBeDisabled();
+    expect(enabledHarnessOptions()).toEqual(["aider"]);
+  });
+
   it("re-reads a harness whose full row is already loaded, and adds it at once", async () => {
     const onLoadAgentModels = vi.fn(() => Promise.resolve(openRouterAgent("aider")));
-    const onTargetsChange = renderLazy([openRouterAgent("aider")], onLoadAgentModels);
+    const onTargetsChange = renderLazy(
+      [openRouterAgent("aider")],
+      onLoadAgentModels,
+      [openRouterAgent("aider")],
+    );
 
     await userEvent.setup().selectOptions(
       screen.getByRole("combobox", { name: "Harness" }),

@@ -5,12 +5,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentCatalogModel,
   AgentRosterEntry,
+  AgentVerdict,
   Credential,
   ModelEndpoint,
   RunTargetSelection,
   StudioLoadRequest,
   StudioLoadStatus,
   AgentModelRoute,
+  UnreadableAgent,
 } from "@/contracts";
 import {
   agentOffersGatewayModel,
@@ -160,6 +162,9 @@ function targetFor(
   };
 }
 
+const NO_ROW_ERRORS: ReadonlyMap<string, Error> = new Map();
+const NO_UNREADABLE: readonly UnreadableAgent[] = [];
+
 function selectionUsesOrderedRoute(
   targets: readonly RunTargetSelection[],
   agents: readonly AgentRosterEntry[],
@@ -172,10 +177,13 @@ function selectionUsesOrderedRoute(
   );
 }
 
+/** An option's refusal from its verdict; the model checks need its full row,
+ *  so an unpicked option defers them to the pick. */
 function harnessReason(
-  agent: AgentRosterEntry,
+  agent: AgentVerdict,
+  row: AgentRosterEntry | undefined,
   targets: readonly RunTargetSelection[],
-  agents: readonly AgentRosterEntry[],
+  targetRows: readonly AgentRosterEntry[],
   credentials?: readonly Credential[],
   pickHarnessVersions = false,
 ): string | undefined {
@@ -190,7 +198,7 @@ function harnessReason(
   if (cards > 0) {
     // Another card of a pickable harness is a version A/B while a release is unused;
     // a kept pick that aged out of the roster window still counts as a release.
-    const listed = agent.harnessVersions?.versions ?? [];
+    const listed = row?.harnessVersions?.versions ?? [];
     const releases = listed.length
       ? new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]).size
       : 0;
@@ -198,13 +206,12 @@ function harnessReason(
       ? undefined
       : "already selected";
   }
-  // A deferred row has no model lists yet; the checks below run on pick.
-  if (agent.modelsDeferred) return undefined;
+  if (!row) return undefined;
   const credentialId = targets[0]?.credentialId;
   // Same rule as runTargetRefusal: only a proven ordered route can join.
   const routed = agentUsesOrderedRoute;
   const selectedAgents = targets.map((target) =>
-    agents.find((candidate) => candidate.name === target.harness),
+    targetRows.find((candidate) => candidate.name === target.harness),
   );
   const selectedUsesGateway = selectedAgents.some((candidate, index) =>
     agentUsesGatewayRoute(
@@ -218,7 +225,7 @@ function harnessReason(
     targets.length > 0 &&
     selectedUsesGateway !==
       agentUsesGatewayRoute(
-        agent,
+        row,
         targets[0]?.providerModelId,
         targets[0]?.gateway,
         targets[0]?.credentialId,
@@ -230,16 +237,16 @@ function harnessReason(
     selectedUsesGateway &&
     targets[0]?.providerModelId &&
     !agentOffersModel(
-      agent,
+      row,
       targets[0].providerModelId,
       "litellm",
       targets[0].credentialId,
     )
   ) {
-    return `${agent.name} does not offer ${targets[0].providerModelId}.`;
+    return `${row.name} does not offer ${targets[0].providerModelId}.`;
   }
-  const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
-  if (targets.length > 0 && (!selectionIsOrdered || !routed(agent))) {
+  const selectionIsOrdered = selectionUsesOrderedRoute(targets, targetRows);
+  if (targets.length > 0 && (!selectionIsOrdered || !routed(row))) {
     /* Not disabled: choosing it REPLACES the current selection (see
        addHarness). Refusing here stranded the contributor whenever the
        default target used a static catalog — every other agent went grey
@@ -250,24 +257,24 @@ function harnessReason(
     !selectedUsesGateway &&
     credentialId &&
     !selectedUsesGateway &&
-    (credentials && routeCredentials(agent, credentials).length > 0
-      ? !routeCredentials(agent, credentials).some(
+    (credentials && routeCredentials(row, credentials).length > 0
+      ? !routeCredentials(row, credentials).some(
           (credential) =>
             credential.id === credentialId &&
             credential.usable,
         )
       : Boolean(
-          agent.satisfyingCredentialId &&
-            agent.satisfyingCredentialId !== credentialId,
+          row.satisfyingCredentialId &&
+            row.satisfyingCredentialId !== credentialId,
         ))
   ) {
     return "different satisfying credential";
   }
-  if (agent.modelCatalog.models && !firstSelectableModel(agent)) {
+  if (row.modelCatalog.models && !firstSelectableModel(row)) {
     return (
       catalogUnavailableReasonLabel(
-        agent.modelCatalog.reason,
-        agent.credentialProvider,
+        row.modelCatalog.reason,
+        row.credentialProvider,
       ) ?? "no fresh available model"
     );
   }
@@ -688,8 +695,18 @@ export function AgentSelector({
   onStudioLoadActive,
   pickHarnessVersions = false,
   onLoadAgentModels,
+  rows,
+  rowErrors = NO_ROW_ERRORS,
+  unreadable = NO_UNREADABLE,
 }: {
-  agents: readonly AgentRosterEntry[];
+  /** Every agent's verdict: the options. */
+  agents: readonly AgentVerdict[];
+  /** Full rows of the picked agents (`usePickerRoster`): cards and model checks. */
+  rows: ReadonlyMap<string, AgentRosterEntry>;
+  /** Picked agents whose full read failed. */
+  rowErrors?: ReadonlyMap<string, Error>;
+  /** List rows this bundle could not read; shown disabled. */
+  unreadable?: readonly UnreadableAgent[];
   targets: readonly RunTargetSelection[];
   onTargetsChange: (targets: readonly RunTargetSelection[]) => void;
   isLoading?: boolean;
@@ -725,9 +742,8 @@ export function AgentSelector({
   onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
-  /** Reads a picked agent in full (`usePickerRoster`); a deferred row is added
-   *  from the row this resolves with. */
-  onLoadAgentModels?: (name: string) => Promise<AgentRosterEntry>;
+  /** Reads a picked agent in full; a target is added from the row this resolves with. */
+  onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>;
 }) {
   // Route and model controls rebuild targets; each card keeps its version pick.
   const emitCarried = (
@@ -765,8 +781,7 @@ export function AgentSelector({
       if (target.credentialSource === "byo_api_key" && target.credentialId) {
         active.add(target.credentialId);
       }
-      const agent = agents.find((candidate) => candidate.name === target.harness);
-      for (const route of agent?.modelRoutes ?? []) {
+      for (const route of rows.get(target.harness)?.modelRoutes ?? []) {
         if (route.fundingRoute === "byo_api_key" && route.credentialId) {
           ids.add(route.credentialId);
         }
@@ -774,7 +789,7 @@ export function AgentSelector({
     }
     const rest = Array.from(ids).filter((id) => !active.has(id)).sort();
     return [...Array.from(active).sort(), ...rest].join(",");
-  }, [agents, targets]);
+  }, [rows, targets]);
   // `listing` is absent for a rejected request (network, non-2xx, bad
   // payload): the id-only fallback stays and the request is retried (r3).
   const [listingRecords, setListingRecords] = useState<ReadonlyMap<string, ListingRecord>>(
@@ -853,25 +868,33 @@ export function AgentSelector({
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
+  const targetRows = useMemo(() => [...rows.values()], [rows]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
         agent,
-        reason: harnessReason(agent, peers, agents, credentials, pickHarnessVersions),
+        reason: harnessReason(
+          agent,
+          rows.get(agent.name),
+          peers,
+          targetRows,
+          credentials,
+          pickHarnessVersions,
+        ),
       })),
-    [agents, peers, credentials, pickHarnessVersions],
+    [agents, rows, peers, targetRows, credentials, pickHarnessVersions],
   );
 
   // What a pick resolves against once its models arrive: the latest targets,
   // advanced as soon as a pick lands so two picks resolving together both add.
-  const latest = useRef({ agents, targets });
+  const latest = useRef({ rows, targets });
   useEffect(() => {
-    latest.current = { agents, targets };
-  }, [agents, targets]);
+    latest.current = { rows, targets };
+  }, [rows, targets]);
   // Picks of different harnesses all land; a newer pick of the same harness,
   // or any newer pick once one target fills the selector, supersedes.
   const pickSeq = useRef(new Map<string, number>());
-  // Rows picks resolved, for a sibling pick landing before `agents` catches up.
+  // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
 
   async function pickHarness(name: string) {
@@ -879,11 +902,11 @@ export function AgentSelector({
     const key = maxTargets === 1 ? "" : name;
     const seq = (pickSeq.current.get(key) ?? 0) + 1;
     pickSeq.current.set(key, seq);
-    const current = agents.find((candidate) => candidate.name === name);
-    if (!onLoadAgentModels || (current && !current.modelsDeferred)) {
-      addHarness(name, agents, targets);
+    const loaded = rows.get(name);
+    if (loaded) {
+      addHarness(name, loaded, targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
-      void onLoadAgentModels?.(name).catch(() => undefined);
+      void onLoadAgentModels(name).catch(() => undefined);
       return;
     }
     setPendingHarness(name);
@@ -893,17 +916,8 @@ export function AgentSelector({
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;
       const view = latest.current;
-      addHarness(
-        name,
-        view.agents.map((agent) =>
-          agent.name === name
-            ? row
-            : agent.modelsDeferred
-              ? (resolvedRows.current.get(agent.name) ?? agent)
-              : agent,
-        ),
-        view.targets,
-      );
+      const known = new Map([...resolvedRows.current, ...view.rows]).set(name, row);
+      addHarness(name, row, [...known.values()], view.targets);
     } catch (error) {
       if (seq !== pickSeq.current.get(key)) return;
       setPendingHarness("");
@@ -915,6 +929,7 @@ export function AgentSelector({
 
   function addHarness(
     name: string,
+    agent: AgentRosterEntry,
     roster: readonly AgentRosterEntry[],
     current: readonly RunTargetSelection[],
   ) {
@@ -923,13 +938,18 @@ export function AgentSelector({
     const land = (next: readonly RunTargetSelection[]) => {
       latest.current = { ...latest.current, targets: emitCarried(current, next) };
     };
-    const agent = roster.find((candidate) => candidate.name === name);
-    const reason =
-      agent && harnessReason(agent, others, roster, credentials, pickHarnessVersions);
-    if (!agent || reason) {
+    const reason = harnessReason(
+      agent,
+      agent,
+      others,
+      roster,
+      credentials,
+      pickHarnessVersions,
+    );
+    if (reason) {
       setPendingHarness("");
-      // Only a deferred pick reaches here with a reason: its option was enabled.
-      if (reason) setPickRefusal(`${name}: ${reason}`);
+      // The option was enabled on its verdict; its full row refuses it.
+      setPickRefusal(`${name}: ${reason}`);
       return;
     }
     const sibling = others.find((target) => target.harness === name);
@@ -1006,7 +1026,7 @@ export function AgentSelector({
             onChange={(event) => {
               if (event.target.value) void pickHarness(event.target.value);
             }}
-            disabled={isLoading || agents.length === 0}
+            disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
           >
             <option value="">
               {isLoading
@@ -1026,6 +1046,16 @@ export function AgentSelector({
               >
                 {agent.name}
                 {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
+              </option>
+            ))}
+            {unreadable.map((row) => (
+              <option
+                key={`unreadable:${row.name}`}
+                value={`unreadable:${row.name}`}
+                disabled
+                title={row.error}
+              >
+                {row.name} — roster row unreadable: {row.error}
               </option>
             ))}
           </select>
@@ -1053,10 +1083,37 @@ export function AgentSelector({
       ) : null}
       <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
-          const rosterAgent = agents.find(
-            (candidate) => candidate.name === target.harness,
-          );
-          if (!rosterAgent) return null;
+          const rosterAgent = rows.get(target.harness);
+          if (!rosterAgent) {
+            const rowError = rowErrors.get(target.harness);
+            return (
+              <li
+                key={`${target.harness}-${index}`}
+                className="grid min-w-0 justify-items-start gap-1.5 rounded-sm border border-border-soft p-2"
+              >
+                <span className="sr-only">Target {index + 1}</span>
+                <span className="font-mono text-[11px] text-muted">{target.harness}</span>
+                <span
+                  role={rowError ? "alert" : "status"}
+                  className={`font-mono text-[10px] ${rowError ? "text-warn" : "text-faint"}`}
+                >
+                  {rowError
+                    ? `${target.harness}: ${rowError.message}`
+                    : `loading ${target.harness} models…`}
+                </span>
+                <button
+                  type="button"
+                  className="font-mono text-[10px] text-faint hover:text-err"
+                  aria-label={`Remove ${target.harness} target`}
+                  onClick={() =>
+                    onTargetsChange(targets.filter((_item, itemIndex) => itemIndex !== index))
+                  }
+                >
+                  remove
+                </button>
+              </li>
+            );
+          }
           const agent = agentForCredential(
             rosterAgent,
             target.gateway ? undefined : target.credentialId,
@@ -1076,7 +1133,7 @@ export function AgentSelector({
           const routeRefusals = new Map(
             routeChoices.map((credential) => [
               credential.id,
-              credentialRouteRefusal(credential, targets, agents),
+              credentialRouteRefusal(credential, targets, targetRows),
             ]),
           );
           const chosenCredential = routeChoices.find(
@@ -1160,7 +1217,7 @@ export function AgentSelector({
             }
             const blocked = targets.find((item, itemIndex) => {
               if (itemIndex === index) return false;
-              const itemAgent = agents.find((candidate) => candidate.name === item.harness);
+              const itemAgent = targetRows.find((candidate) => candidate.name === item.harness);
               return !itemAgent || !agentUsesGatewayRoute(itemAgent, pick, "litellm");
             });
             return blocked ? `cannot run ${blocked.harness}` : undefined;
@@ -1203,7 +1260,7 @@ export function AgentSelector({
             if (!pick) return "no selectable model";
             const blocked = targets.find((item, itemIndex) => {
               if (itemIndex === index) return false;
-              const itemAgent = agents.find((candidate) => candidate.name === item.harness);
+              const itemAgent = targetRows.find((candidate) => candidate.name === item.harness);
               return !itemAgent || !agentUsesGatewayRoute(itemAgent, pick, "litellm");
             });
             return blocked ? `cannot run ${blocked.harness}` : undefined;
@@ -1390,7 +1447,7 @@ export function AgentSelector({
                           : undefined;
                         if (
                           chosen &&
-                          credentialRouteRefusal(chosen, targets, agents)
+                          credentialRouteRefusal(chosen, targets, targetRows)
                         ) {
                           return;
                         }
@@ -1410,7 +1467,7 @@ export function AgentSelector({
                             if (itemIndex !== index) {
                               // One credential per run (runTargetRefusal):
                               // the pick moves every target to its native route.
-                              const itemAgent = agents.find(
+                              const itemAgent = targetRows.find(
                                 (candidate) => candidate.name === item.harness,
                               );
                               return chosen && itemAgent

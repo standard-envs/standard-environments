@@ -21,7 +21,7 @@
  */
 
 import type {
-  AgentRosterEntry,
+  AgentVerdict,
   CredentialHealth,
   CredentialKind,
   CredentialProvider,
@@ -199,7 +199,7 @@ const KIND_ORDER: readonly CredentialKind[] = ["oauth_subscription", "api_key"];
  * server will refuse.
  */
 export function providerOptionsFromRoster(
-  roster: readonly AgentRosterEntry[],
+  roster: readonly AgentVerdict[],
   allowed: readonly CredentialProvider[] = [],
 ): readonly ProviderOption[] {
   const kindsByProvider = new Map<CredentialProvider, Set<CredentialKind>>();
