@@ -15,10 +15,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A stable task id for candidate `index`. */
 function taskId(index: number): string {
   return `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`;
 }
 
+/** A benchmark task the dialog can fork, in one domain. */
 function candidate(index: number, domain: string | null = "software"): ForkCandidate {
   return {
     id: taskId(index),
@@ -30,6 +32,7 @@ function candidate(index: number, domain: string | null = "software"): ForkCandi
   };
 }
 
+/** A fork of task `id` as POST /forks returns it. */
 function forkWire(id: string) {
   return {
     task_id: id,
@@ -62,6 +65,7 @@ function forkWire(id: string) {
   };
 }
 
+/** The caller's benchmark as the API returns it, holding `taskCount` tasks. */
 function benchmarkWire(taskCount: number, name = "Tuning set") {
   return {
     benchmark_id: BENCHMARK_ID,
@@ -103,6 +107,7 @@ const TAXONOMY = {
   ],
 };
 
+/** A JSON response with this status and body. */
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -159,12 +164,14 @@ function server({
   return fetchMock;
 }
 
+/** The JSON bodies of every POST /forks the dialog sent, in order. */
 function forkBodies(fetchMock: ReturnType<typeof server>) {
   return fetchMock.mock.calls
     .filter(([url]) => url === apiUrl("/forks"))
     .map(([, init]) => JSON.parse(init?.body as string) as Record<string, unknown>);
 }
 
+/** Opens the dialog on these candidates, returning its close handler. */
 function renderDialog(candidates: readonly ForkCandidate[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();

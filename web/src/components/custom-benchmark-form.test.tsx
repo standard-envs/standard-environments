@@ -53,6 +53,7 @@ it("is ready once every axis the API carries has its primary", () => {
   expect(benchmarkFieldsReady({ ...fields, capabilityKeys: [] }, REGISTRY)).toBe(false);
 });
 
+/** The fields editor with its value held in state, reporting each change. */
 function Editor({ onChange }: { onChange: (fields: CustomBenchmarkFields) => void }) {
   const [value, setValue] = useState(EMPTY_BENCHMARK_FIELDS);
   return (

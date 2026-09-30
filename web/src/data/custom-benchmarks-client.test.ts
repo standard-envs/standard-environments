@@ -20,6 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A stable task id for fork `index`. */
 function taskId(index: number): string {
   return `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`;
 }
@@ -61,6 +62,7 @@ function taskWire(index: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** A custom benchmark as the API returns it, holding `taskCount` tasks. */
 function benchmarkWire(taskCount: number) {
   return {
     benchmark_id: BENCHMARK_ID,
@@ -80,6 +82,7 @@ function benchmarkWire(taskCount: number) {
   };
 }
 
+/** A JSON response with this status and body. */
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -114,6 +117,7 @@ const NEW_FIELDS: CustomBenchmarkFields = {
   tags: [],
 };
 
+/** The JSON bodies of every request this fetch mock received, in order. */
 function sentBodies(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls.map(
     ([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>,
