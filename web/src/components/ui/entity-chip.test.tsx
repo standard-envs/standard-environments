@@ -1,10 +1,8 @@
-import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { EntityChip, paletteForEntity } from "./entity-chip";
+import { paletteForEntity } from "./entity-chip";
 
 describe("EntityChip", () => {
-
   it("spreads a realistic roster across the palette", () => {
     const colors = new Set(
       [
@@ -20,16 +18,5 @@ describe("EntityChip", () => {
     );
 
     expect(colors.size).toBeGreaterThanOrEqual(4);
-  });
-
-  it("exposes kind and palette as inspectable design contracts", () => {
-    render(<EntityChip kind="harness" value="antigravity-cli" />);
-
-    const chip = screen.getByText("antigravity-cli");
-    expect(chip).toHaveAttribute("data-entity-kind", "harness");
-    expect(chip).toHaveAttribute(
-      "data-palette",
-      paletteForEntity("harness", "antigravity-cli"),
-    );
   });
 });

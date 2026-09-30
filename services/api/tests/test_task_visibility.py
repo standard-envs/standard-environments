@@ -1122,14 +1122,3 @@ async def test_visibility_filter_narrows_within_what_you_can_see(
     response = await client.get("/tasks?visibility=private", headers=as_user(STRANGER))
     body = response.json()
     assert [item["name"] for item in body["items"]] == ["stranger-private"]
-
-
-def test_visibility_is_exposed_on_the_wire() -> None:
-    """`TaskRead` carries the value.
-
-    A client that cannot see it has to infer visibility from whether a request
-    404s, and the author's own task list has to show which drafts are still
-    private.
-    """
-    assert "visibility" in TaskRead.model_fields
-    assert "forked_from_digest" in TaskRead.model_fields

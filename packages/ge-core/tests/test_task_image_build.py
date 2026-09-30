@@ -703,3 +703,57 @@ async def test_native_no_cache_and_frontend_forward_approved_digest(
         assert recipe.read_bytes() == original
     finally:
         await builder.close()
+
+
+def _stateless_roots(tmp: Path) -> list[Path]:
+    return sorted(tmp.glob("ge-task-build-*"))
+
+
+@pytest.mark.asyncio
+async def test_a_stateless_builder_whose_cleanup_failed_leaves_no_temp_root(
+    tmp_path, monkeypatch
+):
+    """With no state dir nothing can recover the root, so it goes with the builder."""
+    import gc
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events.jsonl",
+    )
+    builder.created = True
+
+    async def broken(*args, **kwargs):
+        raise TaskImageBuildError("Docker unavailable")
+
+    builder.command = broken  # type: ignore[method-assign]
+    with pytest.raises(TaskImageBuildError, match="cleanup failed"):
+        await builder.close()
+    assert _stateless_roots(tmp_path / "tmp")
+    del builder
+    gc.collect()
+
+    assert _stateless_roots(tmp_path / "tmp") == []
+
+
+def test_a_builder_that_fails_to_construct_leaves_no_temp_root(tmp_path, monkeypatch):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+
+    def full_disk(self):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(TaskImageBuilder, "save", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        TaskImageBuilder(
+            inspect_image_sources(source_task(tmp_path / "task")),
+            "environment",
+            tmp_path / "events.jsonl",
+        )
+
+    assert _stateless_roots(tmp_path / "tmp") == []
