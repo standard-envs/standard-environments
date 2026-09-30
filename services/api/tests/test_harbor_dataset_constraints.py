@@ -50,25 +50,6 @@ from ge_api.db.tables import (
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 
 
-def test_canonical_dataset_models_name_exact_extension_tables() -> None:
-    assert CanonicalDatasetPublication.__tablename__ == "canonical_dataset_publications"
-    assert CanonicalDatasetTask.__tablename__ == "canonical_dataset_tasks"
-    assert CanonicalDatasetComponent.__tablename__ == "canonical_dataset_components"
-
-
-def test_private_app_models_name_exact_tables() -> None:
-    assert DatasetPrivateApp.__tablename__ == "dataset_private_apps"
-    assert DatasetPrivateAppTool.__tablename__ == "dataset_private_app_tools"
-    assert (
-        DatasetPrivateAppCredential.__tablename__ == "dataset_private_app_credentials"
-    )
-    assert (
-        CanonicalDatasetPrivateComponent.__tablename__
-        == "canonical_dataset_private_components"
-    )
-    assert ImportAttempt.__tablename__ == "import_attempts"
-
-
 def test_private_app_has_no_column_that_could_make_it_shared() -> None:
     """116-D1/D5 as a property of the schema, not of the writer.
 

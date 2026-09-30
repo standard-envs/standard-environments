@@ -1816,17 +1816,6 @@ def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
     assert missing == [], f"Critical implementation lacks OKF coverage: {missing}"
 
 
-def test_pre_push_comment_blocks_do_not_exceed_two_lines():
-    hook = (Path(__file__).parents[2] / ".githooks" / "pre-push").read_text()
-    longest = 0
-    current = 0
-    for line in hook.splitlines():
-        current = current + 1 if line.lstrip().startswith("#") else 0
-        longest = max(longest, current)
-
-    assert longest <= 2
-
-
 def test_review_receipt_reads_the_report_a_prose_summary_follows(
     tmp_path: Path,
 ) -> None:

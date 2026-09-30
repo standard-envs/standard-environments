@@ -4,8 +4,10 @@ stored in the lane's CAS, and installed by `runner_bootstrap` at phase start."""
 from __future__ import annotations
 
 import asyncio
+import atexit
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -151,12 +153,19 @@ def process_wheels() -> tuple[CodeWheel, ...]:
         raise CodeBundleUnavailable(
             "this worker is not running from a checkout, so it cannot ship its code"
         )
+    out_dir = Path(tempfile.mkdtemp(prefix="ge-runner-code-"))
     try:
-        return build_wheels(root, Path(tempfile.mkdtemp(prefix="ge-runner-code-")))
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise CodeBundleUnavailable(
-            f"building this worker's wheels failed: {exc}"
-        ) from exc
+        wheels = build_wheels(root, out_dir)
+    except BaseException as exc:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        if isinstance(exc, (OSError, subprocess.CalledProcessError)):
+            raise CodeBundleUnavailable(
+                f"building this worker's wheels failed: {exc}"
+            ) from exc
+        raise
+    # Every later ship reads these paths, so they live exactly as long as the process.
+    atexit.register(shutil.rmtree, out_dir, ignore_errors=True)
+    return wheels
 
 
 class RunnerCode:

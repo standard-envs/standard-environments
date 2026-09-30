@@ -10,6 +10,7 @@ import shutil
 import signal
 import tempfile
 import time
+import weakref
 from pathlib import Path
 from uuid import uuid4
 
@@ -93,15 +94,23 @@ class TaskImageBuilder:
             else Path(tempfile.mkdtemp(prefix=self.name + "-"))
         )
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.evidence = evidence
-        self.images: dict[str, str] = {}
-        self.layouts: dict[str, Path] = {}
-        self.created = False
-        self.network_created = False
-        self._client_setup_pending = False
-        self.network = BuildNetwork(self.name, self.root, policy)
-        self.journal = self.root / "state.json"
-        self.save()
+        if state is None:
+            # No journal scan can reach a temp root, so it goes with this builder.
+            weakref.finalize(self, shutil.rmtree, self.root, ignore_errors=True)
+        try:
+            self.evidence = evidence
+            self.images: dict[str, str] = {}
+            self.layouts: dict[str, Path] = {}
+            self.created = False
+            self.network_created = False
+            self._client_setup_pending = False
+            self.network = BuildNetwork(self.name, self.root, policy)
+            self.journal = self.root / "state.json"
+            self.save()
+        except BaseException:
+            if state is None:
+                shutil.rmtree(self.root, ignore_errors=True)
+            raise
 
     def save(self) -> None:
         pending = self.journal.with_suffix(".tmp")

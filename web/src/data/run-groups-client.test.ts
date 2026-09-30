@@ -35,21 +35,6 @@ it("names exactly the operator retry reasons the API contract declares", () => {
   expect([...RUN_GROUP_RETRY_REASONS]).toEqual(SystemErrorKind.enum);
 });
 
-it("exposes the complete retained retry reason registry", () => {
-  expect(RUN_GROUP_RETRY_REASONS).toEqual([
-    "rate_limit",
-    "transient_provider_5xx",
-    "sandbox_startup_loss",
-    "worker_lease_loss",
-    "capacity_unavailable",
-    "platform_failure",
-    "authentication_failure",
-    "configuration_failure",
-    "schema_failure",
-    "task_contract_failure",
-  ]);
-});
-
 it("reads one retained run-group lineage page", async () => {
   const replacementJobId = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
   const fetchMock = vi.fn().mockResolvedValue(

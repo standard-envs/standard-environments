@@ -170,14 +170,6 @@ def _run_probe(
     )
 
 
-def test_copied_source_fixture_is_complete(copied_test_root: Path) -> None:
-    relative = Path("direct_source_fakes.py")
-
-    assert (copied_test_root / relative).read_bytes() == (
-        TEST_ROOT / relative
-    ).read_bytes()
-
-
 def test_installed_wheel_executes_all_direct_policy_suites(
     installed_wheel: tuple[Path, str], copied_test_root: Path, tmp_path: Path
 ) -> None:

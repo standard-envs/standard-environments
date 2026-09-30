@@ -130,6 +130,11 @@ sweep on Unsloth Studio (ticket 415) ran through this seam. Nothing else on this
 
 ## Attestation 2026-09-29
 
+`test_direct_port_package.py` dropped `test_copied_source_fixture_is_complete`, which
+only checked that the fixture's `shutil.copy2` matched its source. The installed-wheel
+smoke and the probe-refusal tests this page relies on are unchanged. Nothing else on
+this page changed.
+
 The committed ledger now also holds the 17 self-hosted smokes the ticket-415 sweep
 recorded on 2026-09-15 (model `sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66`),
 copied from the operator's data-dir ledger after each source hash matched the current

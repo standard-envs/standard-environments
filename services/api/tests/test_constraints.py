@@ -266,19 +266,18 @@ async def test_controlled_taxonomy_publication_is_atomic_with_legacy_projection(
     assert task.category == "Workflow Execution"
 
 
-async def test_controlled_taxonomy_persists_more_tasks_than_one_statement_can_bind(
-    session, users
-) -> None:
+async def _largest_filter_bind_count(session, users, count: int) -> int:
+    """Persist `count` tasks and return the most binds any non-INSERT statement took."""
     tasks = [
         Task(
             org="example",
-            name=f"bulk-taxonomy-{index}",
+            name=f"bind-{count}-{index}",
             version=1,
-            digest=f"sha256:{index:064x}",
+            digest=f"sha256:{count:032x}{index:032x}",
             contributor_id=users["admin"],
-            title="Bulk taxonomy",
+            title="Bind count",
         )
-        for index in range(32_768)
+        for index in range(count)
     ]
     session.add_all(tasks)
     await session.flush()
@@ -304,18 +303,44 @@ async def test_controlled_taxonomy_persists_more_tasks_than_one_statement_can_bi
             for task in tasks
         ],
     }
+    binds: list[int] = []
 
-    runs = await persist_controlled_taxonomy(
-        session,
-        tasks=[(f"{task.org}/{task.name}", task) for task in tasks],
-        report=report,
-        report_digest="sha256:" + "7" * 64,
+    def record(_conn, _cursor, statement, parameters, _context, executemany):
+        if not statement.lstrip().upper().startswith("INSERT"):
+            binds.append(len(parameters[0] if executemany else parameters))
+
+    connection = (await session.connection()).sync_connection
+    sa.event.listen(connection, "before_cursor_execute", record)
+    try:
+        runs = await persist_controlled_taxonomy(
+            session,
+            tasks=[(f"{task.org}/{task.name}", task) for task in tasks],
+            report=report,
+            report_digest=f"sha256:{count:064x}",
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", record)
+    assert len(runs) == count
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskTaxonomyAssignment)
+            .where(TaskTaxonomyAssignment.task_id.in_([task.task_id for task in tasks]))
+        )
+        == 2 * count
     )
+    assert binds
+    return max(binds)
 
-    assert len(runs) == len(tasks)
-    assert await session.scalar(
-        sa.select(sa.func.count()).select_from(TaskTaxonomyAssignment)
-    ) == 2 * len(tasks)
+
+async def test_controlled_taxonomy_filters_any_number_of_tasks_with_one_bind(
+    session, users
+) -> None:
+    """PR 528: an expanding IN took one bind per task, so a dataset over asyncpg's
+    32,767-argument limit failed after classification was paid for."""
+    assert await _largest_filter_bind_count(
+        session, users, 2
+    ) == await _largest_filter_bind_count(session, users, 40)
 
 
 async def test_low_confidence_best_guess_publishes_only_when_flagged(

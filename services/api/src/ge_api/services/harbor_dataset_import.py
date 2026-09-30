@@ -805,7 +805,16 @@ class LocalManifestReader:
 
 def _create_snapshot_root(parent: Path | None) -> Path:
     root = Path(tempfile.mkdtemp(prefix="ge-harbor-import-", dir=parent))
-    root.chmod(0o700)
+    try:
+        root.chmod(0o700)
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    return root
+
+
+def _record(created: list[Path], root: Path) -> Path:
+    created.append(root)
     return root
 
 
@@ -854,6 +863,8 @@ class HarborDatasetImporter:
         app_total = 0
         root_fd: int | None = None
         snapshot_root: Path | None = None
+        # Filled by the worker thread, so a cancel during mkdtemp still leaves a path.
+        created: list[Path] = []
         try:
             async with asyncio.timeout(self._limits.job_timeout_seconds):
                 root_fd = await _offload(
@@ -891,7 +902,9 @@ class HarborDatasetImporter:
                         partial(self._reader.read_object, root_fd, record, self._limits)
                     )
                 snapshot_root = await _offload(
-                    lambda: _create_snapshot_root(self._snapshot_parent)
+                    lambda: _record(
+                        created, _create_snapshot_root(self._snapshot_parent)
+                    )
                 )
                 job = _JobCounters()
                 validated_tasks: list[ValidatedTaskSnapshot] = []
@@ -1036,10 +1049,14 @@ class HarborDatasetImporter:
                 (diagnostic,),
             )
         finally:
-            if root_fd is not None:
-                await _offload(lambda: os.close(root_fd))
-            if snapshot_root is not None:
-                await _offload(lambda: shutil.rmtree(snapshot_root))
+            try:
+                if root_fd is not None:
+                    await _offload(lambda: os.close(root_fd))
+            finally:
+                if snapshot_root is None and created:
+                    snapshot_root = created[0]
+                if snapshot_root is not None:
+                    await _offload(lambda: shutil.rmtree(snapshot_root))
 
 
 def _relative_parts(raw: str, limits: ImportLimits) -> tuple[str, ...]:
