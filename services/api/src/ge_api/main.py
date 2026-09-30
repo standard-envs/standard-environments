@@ -76,6 +76,12 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
+from ge_api.services.capabilities import (
+    cancel_live_report,
+    log_capabilities,
+    schedule_live_report,
+    static_capabilities,
+)
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.model_catalogs import (
@@ -158,6 +164,7 @@ def _operation_id(route: APIRoute) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Build the ports once, log what this deployment cannot do, close them on exit."""
     api_settings: ApiSettings = (
         getattr(app.state, "api_settings", None) or get_api_settings()
     )
@@ -178,6 +185,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     artifact_storage = None
     original_artifact_storage = None
     warm_tasks = []
+    live_tasks = []
     listener = None
     try:
         # Cold trace restores must not occupy authoring and execution slots.
@@ -214,9 +222,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             core_settings.identity.backend.value,
             core_settings.runner.environment.value,
         )
+        log_capabilities(static_capabilities(core_settings, api_settings))
+        live_tasks = schedule_live_report(
+            app.state.services,
+            app.state.model_catalogs,
+            app.state.sessionmaker,
+            warm_tasks,
+        )
         yield
     finally:
         set_dispatcher_waker(None)
+        await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
         try:
             if listener is not None:

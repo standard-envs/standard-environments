@@ -17,6 +17,31 @@ override_resource {
   }
 }
 
+# Known secret ids at plan, so a test can say which bindings name the AWS key.
+override_resource {
+  target          = google_secret_manager_secret.main_vm_awsbatch
+  override_during = plan
+  values          = { id = "projects/test/secrets/ge-main-awsbatch-credentials" }
+}
+
+override_resource {
+  target          = google_secret_manager_secret.main_vm_env
+  override_during = plan
+  values          = { id = "projects/test/secrets/ge-main-env" }
+}
+
+override_resource {
+  target          = google_secret_manager_secret.main_vm_tunnel_token
+  override_during = plan
+  values          = { id = "projects/test/secrets/ge-main-cloudflared-token" }
+}
+
+override_resource {
+  target          = google_secret_manager_secret.temporal_client
+  override_during = plan
+  values          = { id = "projects/test/secrets/ge-dev-temporal-tls-client" }
+}
+
 run "main_vm_exists_only_while_its_switch_is_on" {
   command = plan
 
@@ -94,9 +119,36 @@ run "main_vm_security_contract" {
       for name, binding in google_secret_manager_secret_iam_member.main_vm_reads : name
       ]) == toset([
       "env-control-plane", "env-web", "tunnel", "temporal-ca",
-      "temporal-main-api", "temporal-main-worker",
+      "temporal-main-api", "temporal-main-worker", "awsbatch",
     ])
-    error_message = "The runtime account reads its env, tunnel and Temporal client secrets, and never the CA key or beast's pair."
+    error_message = "The runtime account reads its env, tunnel, Temporal client and AWS worker secrets, and never the CA key or beast's pair."
+  }
+
+  assert {
+    condition = (
+      google_secret_manager_secret.main_vm_awsbatch["ge-dev-main"].secret_id == "ge-main-awsbatch-credentials"
+      && length([
+        for name, binding in google_secret_manager_secret_iam_member.main_vm_reads : name
+        if binding.secret_id == google_secret_manager_secret.main_vm_awsbatch["ge-dev-main"].id
+      ]) == 1
+      && google_secret_manager_secret_iam_member.main_vm_reads["awsbatch"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+      && google_secret_manager_secret_iam_member.main_vm_reads["awsbatch"].role == "roles/secretmanager.secretAccessor"
+    )
+    error_message = "The AWS worker key is one secret that only the runtime account reads (KTD6)."
+  }
+
+  assert {
+    condition = (
+      google_service_account_iam_member.main_vm_mints_registry_pulls["ge-dev-main"].role == "roles/iam.serviceAccountTokenCreator"
+      && google_service_account_iam_member.main_vm_mints_registry_pulls["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+      && endswith(google_service_account_iam_member.main_vm_mints_registry_pulls["ge-dev-main"].service_account_id, "/serviceAccounts/ge-registry-puller@${var.project_id}.iam.gserviceaccount.com")
+    )
+    error_message = "The worker on the VM mints the central registry pull token as the runtime account, keylessly."
+  }
+
+  assert {
+    condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["startup-script"] == file("${path.module}/../../main-vm/startup.sh")
+    error_message = "The VM boots from this checkout's startup.sh, which writes the env files, Temporal pairs and AWS key."
   }
 
   assert {

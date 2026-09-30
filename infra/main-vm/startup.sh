@@ -107,6 +107,18 @@ for client in main-api main-worker; do
   done
 done
 
+# The ge-awsbatch-worker key (KTD6), for the worker's launches and the API's log reads. A
+# missing version keeps an installed key, as for the tunnel token, so boot goes on.
+install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 /etc/ge/aws
+if secret ge-main-awsbatch-credentials >/etc/ge/aws/credentials.new 2>/dev/null; then
+  chown "${RUNTIME_UID}:${RUNTIME_UID}" /etc/ge/aws/credentials.new
+  chmod 0400 /etc/ge/aws/credentials.new
+  mv /etc/ge/aws/credentials.new /etc/ge/aws/credentials
+else
+  rm -f /etc/ge/aws/credentials.new
+  echo "startup: no readable ge-main-awsbatch-credentials version; AWS Batch keeps its old key" >&2
+fi
+
 gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
 
 # The tunnel's ingress (hostname to 127.0.0.1:3000) lives in Cloudflare with the token.

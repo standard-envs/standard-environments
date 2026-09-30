@@ -108,3 +108,38 @@ def test_only_web_runs_as_the_blocked_uid() -> None:
     for name, service in _services().items():
         if name != "web":
             assert str(service.get("user", "65532")).split(":")[0] != web_uid, name
+
+
+AWS_DIR = "/etc/ge/aws"
+
+
+def test_the_aws_key_reaches_only_api_and_worker_read_only() -> None:
+    """The worker launches AWS jobs and the API reads their logs with one profile."""
+    for name, service in _services().items():
+        environment = service.get("environment") or {}
+        mounted = f"{AWS_DIR}:{AWS_DIR}:ro" in service.get("volumes", [])
+        if name in {"api", "worker"}:
+            assert (
+                environment["AWS_SHARED_CREDENTIALS_FILE"] == f"{AWS_DIR}/credentials"
+            )
+            assert mounted, name
+        else:
+            assert "AWS_SHARED_CREDENTIALS_FILE" not in environment, name
+            assert not mounted, name
+
+
+def test_startup_writes_the_aws_key_for_the_runtime_uid_only() -> None:
+    """Like the Temporal pairs, but a missing version never stops boot."""
+    text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    block = re.search(
+        r"^install -d [^\n]*/etc/ge/aws\n(.*?)^fi$", text, re.MULTILINE | re.DOTALL
+    )
+    assert block, "startup.sh no longer writes /etc/ge/aws"
+    head = block.group(0).splitlines()[0]
+    assert '-o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500' in head
+    body = block.group(1)
+    assert "if secret ge-main-awsbatch-credentials >/etc/ge/aws/credentials.new" in body
+    assert 'chown "${RUNTIME_UID}:${RUNTIME_UID}" /etc/ge/aws/credentials.new' in body
+    assert "chmod 0400 /etc/ge/aws/credentials.new" in body
+    assert "mv /etc/ge/aws/credentials.new /etc/ge/aws/credentials" in body
+    assert "else" in body and "rm -f /etc/ge/aws/credentials.new" in body
