@@ -575,7 +575,10 @@ pulls a set `docker_image` and never builds that role's Dockerfile
 not an image to map. FrontierSWE v2 pins both images per task, and all 34 tasks
 were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 `nvidia/cuda`, ...). Tests: `services/api/tests/test_sandbox_preflight.py`
-(fixture `data/frontier-swe-v2-flash-fs`).
+(fixture `data/frontier-swe-v2-flash-fs`). Admission reads the bundle, but a
+task indexed before this change keeps the old list in `runtime_image_references`,
+which the dataset-images inventory still reads; re-index it with
+`uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>`.
 
 ## Related contracts and evidence
 
