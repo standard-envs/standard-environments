@@ -54,6 +54,8 @@ from ge_api.services.run_groups import (
     RunGroupRefused,
 )
 from ge_api.testing import as_user
+from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -2028,6 +2030,67 @@ async def test_run_group_cancel_stops_unstarted_children_and_lets_running_ones_g
 
     hidden = await client.post(path, headers=as_user("dev-reviewer"))
     assert hidden.status_code == 404
+
+
+async def test_run_group_cancel_stops_a_batch_trial_still_waiting_for_its_agent_vm(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="cancel-batch-group"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    held = datetime(2026, 9, 30, 12, tzinfo=UTC)
+    # Handles as gcp_batch_runner writes them: an agent held on quota with no Batch
+    # job yet; an agent whose container runs; a grader still being placed.
+    handles = (
+        GcpBatchHandle(
+            job_id=child_ids[0],
+            project="p",
+            region="us-east1",
+            bucket="b",
+            agent=PhaseRecord(job_name=None, state=None, quota_held_at=held),
+        ),
+        GcpBatchHandle(
+            job_id=child_ids[1],
+            project="p",
+            region="us-east1",
+            bucket="b",
+            agent=PhaseRecord(job_name="ge-x-agent", state="RUNNING"),
+        ),
+        GcpBatchHandle(
+            job_id=child_ids[2],
+            project="p",
+            region="us-east1",
+            bucket="b",
+            agent=PhaseRecord(job_name="ge-x-agent", state="SUCCEEDED"),
+            phase=BatchPhase.GRADER,
+            grader=PhaseRecord(job_name=None, state=None),
+        ),
+    )
+    for job_id, handle in zip(child_ids, handles, strict=True):
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        submission.status = RunStatus.RUNNING
+        submission.environment = RunnerEnvironment.GCPBATCH.value
+        submission.external_ref = handle.model_dump_json()
+    await session.commit()
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/cancel", headers=as_user(USER)
+    )
+
+    assert response.status_code == 202, response.text
+    markers = []
+    for job_id in child_ids:
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        await session.refresh(submission)
+        markers.append(submission.cancel_requested_at is not None)
+    assert markers == [True, False, False]
 
 
 async def test_run_group_cancel_serializes_with_worker_adoption(

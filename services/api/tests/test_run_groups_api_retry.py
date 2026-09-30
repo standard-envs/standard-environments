@@ -357,10 +357,16 @@ async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fai
     source.failure_reason = "runner_transport"
     source.failure_retryable = True
     await session.flush()
+    before = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
     result = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
     )
 
+    assert before.status_code == 200, before.text
+    assert {
+        (item["automatic_retry_state"], item["operator_retry_reason"])
+        for item in before.json()["items"]
+    } == {("not_applicable", None)}
     assert result.created == 0
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
@@ -370,6 +376,60 @@ async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fai
     )
     assert state.status_code == 200, state.text
     assert state.json()["retryable_count"] == 0
+    lineage = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    assert lineage.status_code == 200, lineage.text
+    assert {
+        (item["automatic_retry_state"], item["operator_retry_reason"])
+        for item in lineage.json()["items"]
+    } == {("evaluated", None)}
+
+
+async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="cancel-then-operator-retry"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    # Launched (harbor_process writes its pid), so the cancel lets it finish.
+    source.status = RunStatus.RUNNING
+    source.external_ref = "48213"
+    await session.flush()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "agent_execution"
+    source.failure_retryable = False
+    await session.flush()
+
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "cancelled-group-operator-retry",
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["created_count"] == 0
+    assert retried.json()["skipped_reasons"] == {"refused": 4}
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
 
 
 async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(

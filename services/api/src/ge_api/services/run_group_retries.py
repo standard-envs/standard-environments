@@ -391,6 +391,7 @@ async def list_run_group_attempt_execution_history(
                 operator_retry_reason=_operator_retry_reason(
                     execution,
                     source,
+                    group_cancelled=group.cancel_requested_at is not None,
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -403,6 +404,7 @@ async def list_run_group_attempt_execution_history(
                 automatic_retry_state=_automatic_retry_state(
                     execution,
                     source,
+                    group_cancelled=group.cancel_requested_at is not None,
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -432,12 +434,14 @@ def _automatic_retry_state(
     execution: RunGroupAttemptExecution,
     source: JobSubmission,
     *,
+    group_cancelled: bool,
     is_current: bool,
 ) -> Literal["pending", "evaluated", "not_applicable"]:
     if execution.automatic_retry_decision is not None:
         return "evaluated"
     if (
         is_current
+        and not group_cancelled
         and source.status == RunStatus.FAILED
         and source.cancel_requested_at is None
         and source.failure_retryable is True
@@ -452,10 +456,12 @@ def _operator_retry_reason(
     execution: RunGroupAttemptExecution,
     source: JobSubmission,
     *,
+    group_cancelled: bool,
     is_current: bool,
 ) -> SystemErrorKind | None:
     if (
         not is_current
+        or group_cancelled
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
     ):
