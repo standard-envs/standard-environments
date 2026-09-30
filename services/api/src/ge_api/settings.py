@@ -74,6 +74,11 @@ class ApiSettings(BaseSettings):
     #: asyncpg DSN from `GE_API_DATABASE_URL`; empty means none was configured.
     #: Read it through `required_database_url`, which refuses instead of guessing.
     database_url: str = ""
+    #: Cloud SQL instance (`project:region:name`) the app connects to in-process
+    #: with the IAM user and database `database_url` names; empty uses the URL as is.
+    cloud_sql_instance: str = ""
+    #: Service account the gcloud login acts as there; empty uses the login itself.
+    cloud_sql_impersonate: str = ""
     #: Emitted SQL, for debugging a query nobody can explain.
     database_echo: bool = False
     #: Pool sizing is deliberately small: the API is IO-bound on Postgres and a
@@ -86,8 +91,8 @@ class ApiSettings(BaseSettings):
         if not self.database_url:
             raise DatabaseNotConfigured(
                 "GE_API_DATABASE_URL is not set and there is no default database. "
-                "Development runs on Cloud SQL through the proxy: put this machine's "
-                "runtime URL in the checkout's .env, or export it "
+                "Development runs on Cloud SQL from the checkout's .env: the runtime "
+                "IAM user's URL plus GE_API_CLOUD_SQL_INSTANCE, or export them "
                 "(okf/runbooks/cloud-sql-database-cutover.md). "
                 "Tests set their own through GE_API_TEST_DATABASE_URL."
             )
