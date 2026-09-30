@@ -1004,3 +1004,22 @@ async def test_reaping_codex_drains_pipes_the_cancelled_readers_left_full(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert process.reaped
+
+
+def test_every_provider_model_list_refreshes_on_one_window() -> None:
+    """2026-09-30: direct-API lists were cached 7 days (hiding gpt-6.1) while CLI
+    and OpenRouter lists refreshed in 5 minutes; one window now governs all three."""
+    from datetime import timedelta
+
+    from ge_core.adapters import direct_openrouter_gateway, provider_http_catalogs
+    from ge_core.adapters.model_catalogs import AgyCliCatalog, CodexCliCatalog
+    from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
+
+    assert MODEL_LIST_REFRESH_SECONDS == 300
+    assert provider_http_catalogs.DEFAULT_REFRESH_SECONDS == MODEL_LIST_REFRESH_SECONDS
+    assert CodexCliCatalog.CACHE_TTL_SECONDS == MODEL_LIST_REFRESH_SECONDS
+    assert AgyCliCatalog.CACHE_TTL_SECONDS == MODEL_LIST_REFRESH_SECONDS
+    assert (
+        timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
+        == direct_openrouter_gateway._FRESH
+    )
