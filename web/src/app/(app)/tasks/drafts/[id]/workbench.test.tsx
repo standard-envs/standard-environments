@@ -162,7 +162,8 @@ function taskResponse(taskId: string, overrides: Record<string, unknown> = {}, s
 function privateForkServer(
   base: Record<string, unknown> = {},
   save: () => Response | Promise<Response> = () =>
-    taskResponse(SAVED_TASK_ID, { version: 2 }, 201),
+    // The API mints a saved private version as a draft.
+    taskResponse(SAVED_TASK_ID, { version: 2, state: "draft" }, 201),
 ) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url === apiUrl(`/tasks/${BASE_TASK_ID}`)) return taskResponse(BASE_TASK_ID, base);
@@ -294,6 +295,35 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
+  });
+
+  // Code review, PR 577: a failed refetch of an already-known base swapped Save
+  // version for a disabled "Checking…" with no way back but a reload.
+  it("keeps Save version when a known base fails to refetch, with a Retry", async () => {
+    privateForkServer();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <DraftWorkbench draftId={DRAFT_ID} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Save version" })).toBeEnabled();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url === apiUrl(`/tasks/${BASE_TASK_ID}`)
+          ? new Response(JSON.stringify({ detail: "unavailable" }), { status: 503 })
+          : workspaceResponse(undefined, undefined, undefined, false),
+      ),
+    );
+
+    await client.invalidateQueries({ queryKey: ["draft-base"] });
+
+    expect(await screen.findByText(/Could not load the task this draft edits/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save version" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it.each([

@@ -71,6 +71,7 @@ function IdentityTasksPage({
   const [createName, setCreateName] = useState("");
   const [createError, setCreateError] = useState<string>();
   const createController = useRef<AbortController | undefined>(undefined);
+  const benchmarkController = useRef<AbortController | undefined>(undefined);
   const queryClient = useQueryClient();
   const benchmarks = useCustomBenchmarks(identity.userId);
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
@@ -81,19 +82,30 @@ function IdentityTasksPage({
 
   /** Creates a custom benchmark and opens it; a refusal shows under the form. */
   async function submitBenchmark(fields: CustomBenchmarkFields) {
+    const controller = new AbortController();
+    benchmarkController.current?.abort();
+    benchmarkController.current = controller;
     setBenchmarkBusy(true);
     setBenchmarkError(undefined);
     try {
-      const created = await createCustomBenchmark(fields);
+      const created = await createCustomBenchmark(fields, controller.signal);
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
-      router.push(`/benchmarks/custom/${created.benchmarkId}`);
+      if (!controller.signal.aborted) router.push(`/benchmarks/custom/${created.benchmarkId}`);
     } catch (error) {
+      if (controller.signal.aborted) return;
       setBenchmarkError(error instanceof Error ? error.message : "Create request failed");
       setBenchmarkBusy(false);
     }
   }
 
-  useEffect(() => () => createController.current?.abort(), []);
+  // Leaving the page aborts a pending create, so neither one navigates the reader back.
+  useEffect(
+    () => () => {
+      createController.current?.abort();
+      benchmarkController.current?.abort();
+    },
+    [],
+  );
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

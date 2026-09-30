@@ -316,8 +316,9 @@ function DraftRunControls({
   });
   const savesPrivately =
     base.data?.visibility === "private" && base.data.contributorId === identity.userId;
-  // Submit is offered only once the base is known not to be the caller's private task.
-  const baseKnown = workspace.baseTaskId === null || base.isSuccess;
+  // Submit is offered only once the base is known not to be the caller's private task;
+  // a failed refetch keeps the base it already read.
+  const baseKnown = workspace.baseTaskId === null || base.data !== undefined;
   const save = useMutation({
     mutationKey: savingVersionKey(workspace.draftId),
     mutationFn: () => savePrivateVersion(workspace),
@@ -406,7 +407,10 @@ function DraftRunControls({
       </div>
       {base.error ? (
         <p role="alert" className="mx-3 mt-2 text-xs text-err">
-          Could not load the task this draft edits: {base.error.message}
+          Could not load the task this draft edits: {base.error.message}{" "}
+          <button type="button" className="underline" onClick={() => void base.refetch()}>
+            Retry
+          </button>
         </p>
       ) : null}
       {save.error ? (
