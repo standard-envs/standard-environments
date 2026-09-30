@@ -2662,6 +2662,13 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     incomplete_round_offset: int = Field(default=0, ge=0)
 
 
+class SelfHostedReasoningRead(BaseModel):
+    """A self-hosted model's reasoning as its server stated it at submission."""
+
+    supports: bool | None = None
+    default_effort: str | None = None
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -2721,6 +2728,9 @@ class RunRead(BaseModel):
     #: Public-safe reasoning tiers from retained trials, then submitted config.
     #: Available even when the full comparable identity is unresolved.
     reasoning_efforts: list[str] = Field(default_factory=list)
+    #: A self-hosted run's build and stated reasoning, frozen on its gateway route.
+    model_quantization: str | None = None
+    model_reasoning: SelfHostedReasoningRead | None = None
 
     submitted_by: str | None = None
     submitted_at: datetime | None = None

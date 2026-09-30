@@ -267,6 +267,8 @@ class PlatformGatewayIntent:
     judge_model: str | None = None
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
+    model_supports_reasoning: bool | None = None
+    model_default_reasoning_effort: str | None = None
     credential_id: UUID | None = None
     provider: CredentialProvider | None = None
     upstream_model: str | None = None
@@ -307,6 +309,8 @@ class PlatformGatewayIntent:
             judge_model=self.judge_model,
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
+            model_supports_reasoning=self.model_supports_reasoning,
+            model_default_reasoning_effort=self.model_default_reasoning_effort,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -440,6 +444,7 @@ def _platform_gateway_intent(
         )
     facts = self_hosted or {}
     model_quantization: str | None = None
+    reasoning: tuple[bool | None, str | None] = (None, None)
     try:
         if is_self_hosted_alias(model):
             if model not in facts:
@@ -456,6 +461,10 @@ def _platform_gateway_intent(
                     f"load the model on {facts[model].endpoint_label} before launching"
                 )
             model_quantization = facts[model].quantization
+            reasoning = (
+                facts[model].supports_reasoning,
+                facts[model].default_reasoning_effort,
+            )
             plan = registry.self_hosted_plan(harnesses, model)
         else:
             if not is_platform_gateway_model(model):
@@ -477,6 +486,8 @@ def _platform_gateway_intent(
         judge_model=judge_model,
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
+        model_supports_reasoning=reasoning[0],
+        model_default_reasoning_effort=reasoning[1],
     )
 
 
@@ -830,6 +841,8 @@ async def _retry_gateway_route(
         judge_model=source.judge_model,
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
+        model_supports_reasoning=source.model_supports_reasoning,
+        model_default_reasoning_effort=source.model_default_reasoning_effort,
         protocol=source.protocol,
         # 461: a user-launched retry takes the user's cap as it stands now.
         max_budget_usd=await user_spend_cap_usd(session, user_id),

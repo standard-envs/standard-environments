@@ -1313,6 +1313,9 @@ class SelfHostedAliasFacts:
     #: 423: the worker's admission can load this alias itself, so an unloaded
     #: Studio target is queued rather than refused at submit.
     worker_loadable: bool = False
+    #: The model's stated reasoning, frozen on the job route beside its quant.
+    supports_reasoning: bool | None = None
+    default_reasoning_effort: str | None = None
 
     @property
     def has_lanes(self) -> bool:
@@ -1433,6 +1436,8 @@ async def owned_alias_facts(
             judge_certified=model.judge_certified_at is not None,
             quantization=model.effective_quantization,
             requires_quantization=model_reproducibility_refusal(model) is not None,
+            supports_reasoning=model.supports_reasoning,
+            default_reasoning_effort=model.default_reasoning_effort,
             parallel_slots=model.parallel_slots,
             loaded=model.loaded,
             lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,

@@ -200,6 +200,22 @@ describe("fetchRuns", () => {
     expect(result?.items[0]?.evaluationConfigurationUnresolvedCount).toBe(1);
   });
 
+  it("maps a self-hosted run's frozen quant and reasoning", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
+      models: ["openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"],
+      model_quantization: "UD-IQ1_M",
+      model_reasoning: { supports: true, default_effort: null },
+    })])));
+
+    const result = await fetchRuns();
+
+    expect(result?.items[0]?.modelQuantization).toBe("UD-IQ1_M");
+    expect(result?.items[0]?.modelReasoning).toEqual({
+      supports: true,
+      defaultEffort: null,
+    });
+  });
+
   it("accepts a job held on its image pre-flight stages (427 Codex)", async () => {
     // Red before: the wire enum refused these stages and the page failed to parse.
     vi.stubGlobal(

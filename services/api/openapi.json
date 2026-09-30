@@ -5706,6 +5706,17 @@
             ],
             "title": "Declared Quantization"
           },
+          "default_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Reasoning Effort"
+          },
           "disappeared_at": {
             "anyOf": [
               {
@@ -5840,6 +5851,20 @@
               }
             ],
             "title": "Quantization Source"
+          },
+          "reasoning_efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Efforts"
           },
           "seen_at": {
             "format": "date-time",
@@ -11446,6 +11471,27 @@
             ],
             "title": "Last Error"
           },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "model_reasoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfHostedReasoningRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "models": {
             "items": {
               "type": "string"
@@ -11864,6 +11910,35 @@
         ],
         "title": "SecurityReviewState",
         "type": "string"
+      },
+      "SelfHostedReasoningRead": {
+        "description": "A self-hosted model's reasoning as its server stated it at submission.",
+        "properties": {
+          "default_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Effort"
+          },
+          "supports": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports"
+          }
+        },
+        "title": "SelfHostedReasoningRead",
+        "type": "object"
       },
       "ServerKind": {
         "description": "Detected by probing, never asserted by the user (ticket 144 probes).",

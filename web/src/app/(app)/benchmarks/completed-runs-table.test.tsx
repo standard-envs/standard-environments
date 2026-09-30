@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+
+import type { Run } from "@/data/runs-client";
+
+import { runModelLabel, runReasoningLabel } from "./completed-runs-table";
+
+const LEGACY = "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66";
+
+/** A self-hosted opencode run as `runFromWire` maps the `/runs` row. */
+function run(overrides: Partial<Run> = {}): Run {
+  return {
+    jobId: "1a2b3c4d-0000-4000-8000-000000000001",
+    taskId: null,
+    taskName: null,
+    org: null,
+    dataset: null,
+    agent: "opencode",
+    model: LEGACY,
+    reasoningEfforts: ["provider_default"],
+    status: "succeeded",
+    cancelRequestedAt: null,
+    reward: 1,
+    costUsd: 0,
+    lastError: null,
+    failureStage: null,
+    failureReason: null,
+    failureRetryable: null,
+    retryOfJobId: null,
+    retryOfTrialId: null,
+    replacedByJobId: null,
+    replacedByJobStatus: null,
+    submittedAt: "2026-09-16T10:00:00Z",
+    startedAt: null,
+    finishedAt: null,
+    submittedBy: "dev-contributor",
+    trialIds: [],
+    evaluationConfigurations: [],
+    ...overrides,
+  };
+}
+
+describe("runModelLabel", () => {
+  it("labels a self-hosted run with its frozen quant", () => {
+    expect(runModelLabel(run({ modelQuantization: "UD-IQ1_M" }))).toBe(
+      `${LEGACY} · UD-IQ1_M`,
+    );
+    // An alias that already names the build is not labelled twice.
+    const named = "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m";
+    expect(runModelLabel(run({ model: named, modelQuantization: "UD-IQ1_M" }))).toBe(
+      named,
+    );
+  });
+});
+
+describe("runReasoningLabel", () => {
+  it("shows the model's derived reasoning instead of provider default", () => {
+    const label = (modelReasoning: Run["modelReasoning"]) =>
+      runReasoningLabel(run({ modelReasoning }));
+    expect(label({ supports: true, defaultEffort: "high" })).toBe("model default: high");
+    expect(label({ supports: true, defaultEffort: null })).toBe(
+      "model default (reasoning)",
+    );
+    expect(label({ supports: null, defaultEffort: null })).toBe("model default");
+    // A non-self-hosted run keeps the provider wording.
+    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("provider default");
+  });
+});

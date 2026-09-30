@@ -126,6 +126,14 @@ const runWireSchema = z.object({
   agents: z.array(z.string()).default([]),
   models: z.array(z.string()).default([]),
   reasoning_efforts: z.array(z.string()).default([]),
+  model_quantization: z.string().nullable().default(null),
+  model_reasoning: z
+    .object({
+      supports: z.boolean().nullable().default(null),
+      default_effort: z.string().nullable().default(null),
+    })
+    .nullable()
+    .default(null),
   status: runStatusSchema,
   stage: sandboxStageSchema.nullable().optional().default(null),
   cancel_requested_at: z
@@ -187,6 +195,9 @@ export interface Run {
   readonly model: string | null;
   /** Submitted, registry-validated agent effort; independent of comparability. */
   readonly reasoningEfforts?: readonly string[];
+  /** A self-hosted run's build and stated reasoning, frozen at submission. */
+  readonly modelQuantization?: string;
+  readonly modelReasoning?: SelfHostedReasoning;
   readonly status: RunStatus;
   /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?: SandboxStage | null;
@@ -210,6 +221,11 @@ export interface Run {
   readonly trialIds: readonly string[];
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
   readonly evaluationConfigurationUnresolvedCount?: number;
+}
+
+export interface SelfHostedReasoning {
+  readonly supports: boolean | null;
+  readonly defaultEffort: string | null;
 }
 
 export interface EvaluationConfiguration {
@@ -363,6 +379,13 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     agent: wire.agents.join(" + ") || null,
     model: wire.models.join(" + ") || null,
     reasoningEfforts: wire.reasoning_efforts,
+    modelQuantization: wire.model_quantization ?? undefined,
+    modelReasoning: wire.model_reasoning
+      ? {
+          supports: wire.model_reasoning.supports,
+          defaultEffort: wire.model_reasoning.default_effort,
+        }
+      : undefined,
     status: wire.status,
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,
