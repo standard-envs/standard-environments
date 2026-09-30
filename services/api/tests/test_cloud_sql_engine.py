@@ -1,0 +1,85 @@
+"""The engine opens Cloud SQL inside the process when `.env` names an instance."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from ge_api.db import cloud_sql, session
+from ge_api.settings import ApiSettings
+
+#: What the root `.env` carries on a shared-mode checkout (`.env.local.example`).
+RUNTIME_URL = "postgresql+asyncpg://ge-dev-runtime%40general-envs-poc-20260824.iam@/ge"
+INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
+RUNTIME_SA = "ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com"
+
+
+class _FakeConnector:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.closed = False
+
+    async def connect_async(self, instance: str, driver: str, **kwargs: Any) -> str:
+        self.calls.append((instance, driver, kwargs))
+        return "connection"
+
+    async def close_async(self) -> None:
+        self.closed = True
+
+
+async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeConnector()
+    made: dict[str, Any] = {}
+
+    async def create(**kwargs: Any) -> _FakeConnector:
+        made.update(kwargs)
+        return fake
+
+    monkeypatch.setattr(cloud_sql, "create_async_connector", create)
+    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    await session.dispose_engine()
+    settings = ApiSettings(
+        database_url=RUNTIME_URL,
+        cloud_sql_instance=INSTANCE,
+        cloud_sql_impersonate=RUNTIME_SA,
+    )
+    engine = session.get_engine(settings)
+    try:
+        creator = session._cloud_sql
+        assert creator is not None
+        assert await creator() == "connection"
+        assert fake.calls == [
+            (
+                INSTANCE,
+                "asyncpg",
+                {
+                    "user": "ge-dev-runtime@general-envs-poc-20260824.iam",
+                    "db": "ge",
+                    "enable_iam_auth": True,
+                },
+            )
+        ]
+        assert made == {"credentials": "creds", "refresh_strategy": "lazy"}
+        assert engine.url.database == "ge"
+    finally:
+        await session.dispose_engine()
+    assert fake.closed
+
+
+async def test_without_an_instance_the_url_is_used_as_is() -> None:
+    await session.dispose_engine()
+    try:
+        session.get_engine(
+            ApiSettings(database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_x")
+        )
+        assert session._cloud_sql is None
+    finally:
+        await session.dispose_engine()
+
+
+def test_an_instance_with_a_url_missing_the_iam_user_is_refused() -> None:
+    with pytest.raises(ValueError, match="IAM user and database"):
+        cloud_sql.CloudSqlCreator(INSTANCE, "postgresql+asyncpg://@/ge", RUNTIME_SA)

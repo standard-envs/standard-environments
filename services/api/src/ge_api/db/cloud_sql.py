@@ -1,0 +1,66 @@
+"""Cloud SQL connections opened inside the process: IAM login from the gcloud
+credentials, with no side proxy, socket file or temp directory."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import google.auth
+from google.auth import impersonated_credentials
+from google.cloud.sql.connector import Connector, create_async_connector
+from sqlalchemy.engine import make_url
+
+#: `sqlservice.login` is the scope an IAM database login needs.
+_SCOPES = (
+    "https://www.googleapis.com/auth/sqlservice.login",
+    "https://www.googleapis.com/auth/cloud-platform",
+)
+
+
+class CloudSqlCreator:
+    """An `async_creator` for SQLAlchemy: each call opens one asyncpg connection
+    to `instance` as the URL's IAM user and database."""
+
+    def __init__(self, instance: str, database_url: str, impersonate: str) -> None:
+        url = make_url(database_url)
+        if not url.username or not url.database:
+            raise ValueError(
+                "GE_API_DATABASE_URL must name the IAM user and database when "
+                "GE_API_CLOUD_SQL_INSTANCE is set"
+            )
+        self._instance = instance
+        self._user = url.username
+        self._database = url.database
+        self._impersonate = impersonate
+        self._connector: Connector | None = None
+
+    def _credentials(self) -> Any:
+        """The gcloud login, acting as `impersonate` when one is configured."""
+        source, _ = google.auth.default(scopes=list(_SCOPES))
+        if not self._impersonate:
+            return source
+        return impersonated_credentials.Credentials(
+            source_credentials=source,
+            target_principal=self._impersonate,
+            target_scopes=list(_SCOPES),
+        )
+
+    async def __call__(self) -> Any:
+        if self._connector is None:
+            # Built on first use so it binds to the event loop that connects.
+            self._connector = await create_async_connector(
+                credentials=self._credentials(), refresh_strategy="lazy"
+            )
+        return await self._connector.connect_async(
+            self._instance,
+            "asyncpg",
+            user=self._user,
+            db=self._database,
+            enable_iam_auth=True,
+        )
+
+    async def close(self) -> None:
+        """Stop the connector's certificate refresh; the next call rebuilds it."""
+        if self._connector is not None:
+            await self._connector.close_async()
+            self._connector = None

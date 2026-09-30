@@ -27,11 +27,13 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session
 
+from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
 
 logger = logging.getLogger(__name__)
 
 _engine: AsyncEngine | None = None
+_cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 _waker: Callable[[], Awaitable[None]] | None = None
 _wakes: set[asyncio.Task[None]] = set()
@@ -90,11 +92,19 @@ async def _wake(waker: Callable[[], Awaitable[None]]) -> None:
 
 
 def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
-    global _engine
+    """The process's engine; a `cloud_sql_instance` makes it open Cloud SQL itself."""
+    global _engine, _cloud_sql
     if _engine is None:
         resolved = settings or get_api_settings()
+        url = resolved.required_database_url()
+        extra: dict[str, Any] = {}
+        if resolved.cloud_sql_instance:
+            _cloud_sql = CloudSqlCreator(
+                resolved.cloud_sql_instance, url, resolved.cloud_sql_impersonate
+            )
+            extra["async_creator"] = _cloud_sql
         _engine = create_async_engine(
-            resolved.required_database_url(),
+            url,
             echo=resolved.database_echo,
             pool_size=resolved.database_pool_size,
             max_overflow=resolved.database_max_overflow,
@@ -102,6 +112,7 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
             # connection under us; a stale connection surfaces as a random
             # request failure minutes after the last deploy.
             pool_pre_ping=True,
+            **extra,
         )
     return _engine
 
@@ -119,11 +130,14 @@ def get_sessionmaker(
 
 async def dispose_engine() -> None:
     """Close the pool. Called on shutdown and between tests."""
-    global _engine, _sessionmaker
+    global _engine, _sessionmaker, _cloud_sql
     if _engine is not None:
         await _engine.dispose()
+    if _cloud_sql is not None:
+        await _cloud_sql.close()
     _engine = None
     _sessionmaker = None
+    _cloud_sql = None
 
 
 @asynccontextmanager
