@@ -180,7 +180,20 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   list, so one archived meanwhile is not resent. The dialog's heading counts the resolved tasks;
   Tab stays inside it (`trapTab` in `lib/modal-focus.ts`, shared with the command
   palette), and closing returns focus to the control that opened it.
-- **My tasks**: a "Forks" list (`contributor_id` = me, `benchmark_reference`,
-  `forked=true`), by lineage, so a fork its author shared stays listed; a failed
-  load says so with a Retry. The header's count is the caller's own tasks, with
-  the forks named beside it ("0 tasks · 1 fork"). My tasks no longer forks.
+- **My tasks**: "Create custom benchmark", a "My benchmarks" list, and a "Forks"
+  list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
+  so a fork its author shared stays listed. My tasks no longer forks. A create
+  refetches the benchmark list, and a list that fails to load says so with a Retry.
+- **Benchmarks**: a "Mine" section above the catalog, from its own query; a failed
+  load shows an alert with a Retry instead of hiding the section.
+- **`/benchmarks/custom/{id}`**: fields and edit, members with move and remove
+  kept local until "Save order", the launcher over the selection, the Runs tab,
+  and Archive. An empty benchmark says to fork into it; an archived one is
+  read-only. The launcher mounts on first use and is hidden, not unmounted,
+  while the order is unsaved or the selection empty, so its settings survive. A
+  subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view
+  reads no members, and a same-page `?view=runs&group=` link remounts the page.
+- **Task workbench**: Edit shows on the owner's private task when the workspace's
+  `can_edit` is true (the current version); opening it invalidates the cached
+  draft list, so My tasks shows the new draft. Its draft shows "Save version" in
+  place of Submit, and neither until the base task has loaded.
