@@ -10,6 +10,7 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -398,8 +399,17 @@ def test_a_second_stream_on_the_same_cursor_is_refused(
     held.close()
 
 
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """The re-raised Ctrl-C must reach Python's own handler, not one an earlier
+    test on this xdist worker left behind."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
 def test_a_stop_during_the_write_still_saves_the_cursor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, default_sigint: None
 ) -> None:
     """Codex: Ctrl-C between the appended lines and the saved cursor made the next
     start append that batch again."""
@@ -415,10 +425,15 @@ def test_a_stop_during_the_write_still_saves_the_cursor(
         signal.raise_signal(signal.SIGINT)
 
     monkeypatch.setattr(mod, "append", append_then_ctrl_c)
+    # Ctrl-C must reach Python's own handler whatever a sibling test left behind.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    blocked = signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
     floor = mod.ns("2026-09-29T19:50:00Z")
     with pytest.raises(KeyboardInterrupt):
         mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON),
                  tmp_path, state)  # fmt: skip
+    signal.signal(signal.SIGINT, previous)
+    signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
     monkeypatch.setattr(mod, "append", write)
 
     mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON), tmp_path)
