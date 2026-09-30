@@ -136,6 +136,7 @@ async def load_owned(
     benchmark_id: UUID,
     *,
     for_update: bool = False,
+    for_share: bool = False,
 ) -> CustomBenchmark:
     """The benchmark if the caller owns it or is an admin.
     Anyone else gets not found, never forbidden."""
@@ -146,6 +147,8 @@ async def load_owned(
         query = query.where(CustomBenchmark.owner_id == principal.user_id)
     if for_update:
         query = query.with_for_update()
+    elif for_share:
+        query = query.with_for_update(read=True)
     benchmark = await session.scalar(query)
     if benchmark is None:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
@@ -169,18 +172,28 @@ def _task_count() -> sa.ScalarSelect[int]:
 
 
 async def list_owned(
-    session: AsyncSession, principal: Principal
-) -> list[OwnedBenchmark]:
-    """The caller's live benchmarks, most recently changed first."""
+    session: AsyncSession, principal: Principal, *, limit: int, offset: int
+) -> tuple[list[OwnedBenchmark], int]:
+    """One page of the caller's live benchmarks, most recently changed first,
+    and how many there are."""
+    live = (
+        CustomBenchmark.owner_id == principal.user_id,
+        CustomBenchmark.archived_at.is_(None),
+    )
     rows = await session.execute(
         sa.select(CustomBenchmark, _task_count())
-        .where(
-            CustomBenchmark.owner_id == principal.user_id,
-            CustomBenchmark.archived_at.is_(None),
-        )
+        .where(*live)
         .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
+        .limit(limit)
+        .offset(offset)
     )
-    return [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()]
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(CustomBenchmark).where(*live)
+    )
+    return (
+        [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()],
+        total or 0,
+    )
 
 
 async def owned_detail(
@@ -320,18 +333,37 @@ async def append_forks(
 async def repoint_members(
     session: AsyncSession, owner_id: str, old: Task, new: Task
 ) -> None:
-    """Move the owner's benchmarks from a superseded version to its successor."""
+    """Move the owner's live benchmarks from a superseded version to its successor.
+    Archived ones keep the version they held, since archiving freezes them."""
+    moved = (
+        await session.scalars(
+            sa.select(CustomBenchmark.benchmark_id)
+            .join(
+                CustomBenchmarkTask,
+                CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            )
+            .where(
+                CustomBenchmark.owner_id == owner_id,
+                CustomBenchmark.archived_at.is_(None),
+                CustomBenchmarkTask.task_id == old.task_id,
+            )
+            .with_for_update(of=CustomBenchmark)
+        )
+    ).all()
+    if not moved:
+        return
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
             CustomBenchmarkTask.task_id == old.task_id,
-            CustomBenchmarkTask.benchmark_id.in_(
-                sa.select(CustomBenchmark.benchmark_id).where(
-                    CustomBenchmark.owner_id == owner_id
-                )
-            ),
+            CustomBenchmarkTask.benchmark_id.in_(moved),
         )
         .values(task_id=new.task_id, task_digest=new.digest)
+    )
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id.in_(moved))
+        .values(updated_at=datetime.now(UTC))
     )
 
 

@@ -131,6 +131,35 @@ async def test_saving_moves_every_benchmark_to_the_new_version(
     assert {member.ordinal for member in members} == {0}
 
 
+async def test_a_save_leaves_archived_benchmarks_and_stamps_live_ones(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    forked = await _fork(session, client, bundle_storage, tmp_path, into=2)
+    live_id, archived_id = forked["benchmarks"]
+    archived = await client.post(
+        f"/custom-benchmarks/{archived_id}/archive", headers=as_user(OWNER)
+    )
+    assert archived.status_code == 200, archived.text
+    before = (
+        await client.get(f"/custom-benchmarks/{live_id}", headers=as_user(OWNER))
+    ).json()["updated_at"]
+
+    draft = await _edit(client, forked["task"]["task_id"], "Sharper.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+
+    kept = await session.scalar(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == archived_id
+        )
+    )
+    assert str(kept) == forked["task"]["task_id"]
+    after = (
+        await client.get(f"/custom-benchmarks/{live_id}", headers=as_user(OWNER))
+    ).json()["updated_at"]
+    assert after > before
+
+
 async def test_only_an_owned_private_task_saves_without_review(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -155,6 +184,28 @@ async def test_a_new_task_draft_still_goes_through_review(client, users) -> None
     refused = await _save(client, created.json())
     assert refused.status_code == 409
     assert "review" in refused.json()["detail"]
+
+
+async def test_the_same_draft_saves_again_as_the_next_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Second.\n")
+    first = await _save(client, draft)
+    assert first.status_code == 201, first.text
+
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        json={
+            "content": "Third.\n",
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert written.status_code == 200, written.text
+    second = await _save(client, written.json())
+    assert second.status_code == 201, second.text
+    assert second.json()["version"] == first.json()["version"] + 1
 
 
 async def test_an_unedited_draft_is_refused_as_unchanged(

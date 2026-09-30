@@ -97,5 +97,7 @@ async def save_private_version(
         references=task.runtime_image_references or [],
     )
     await repoint_members(session, principal.user_id, base, task)
+    # The draft follows its newest version, so a further save mints the one after.
+    draft.base_task_id = task.task_id
     await session.flush()
     return task

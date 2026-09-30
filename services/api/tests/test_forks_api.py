@@ -76,6 +76,27 @@ async def test_a_fork_is_private_runnable_and_under_the_forkers_org(
     assert fork.state is ReviewState.ACCEPTED
 
 
+async def test_a_fork_of_a_parent_mid_review_starts_as_draft(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    for state in (
+        ReviewState.VALIDATED,
+        ReviewState.SUBMITTED,
+        ReviewState.IN_REVIEW,
+        ReviewState.CHANGES_REQUESTED,
+        ReviewState.REJECTED,
+    ):
+        parent = await _parent(
+            session, bundle_storage, tmp_path, f"mid-{state.value}", state=state
+        )
+        response = await _fork(client, [parent.task_id])
+        assert response.status_code == 201, response.text
+        fork = await session.get(Task, response.json()["forks"][0]["task_id"])
+        assert fork is not None
+        await session.refresh(fork)
+        assert fork.state is ReviewState.DRAFT, state
+
+
 async def test_a_fork_of_a_draft_parent_stays_draft(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:

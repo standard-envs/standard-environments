@@ -116,15 +116,23 @@ async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
     )
 
 
-@router.get("", response_model=list[CustomBenchmarkRead], summary="My live benchmarks")
+@router.get("", response_model=Page[CustomBenchmarkRead], summary="My live benchmarks")
 async def list_custom_benchmarks(
-    principal: CurrentUser, session: DbSession
-) -> list[CustomBenchmarkRead]:
-    """The caller's unarchived benchmarks with their member counts."""
-    return [
-        benchmark_read(row.benchmark, row.task_count)
-        for row in await list_owned(session, principal)
-    ]
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[CustomBenchmarkRead]:
+    """One page of the caller's unarchived benchmarks with their member counts."""
+    limit = min(limit, settings.max_page_size)
+    rows, total = await list_owned(session, principal, limit=limit, offset=offset)
+    return Page(
+        items=[benchmark_read(row.benchmark, row.task_count) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post(

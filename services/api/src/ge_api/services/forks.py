@@ -70,6 +70,7 @@ from ge_core.bundle import (
     derive_bundle,
     parse_view,
 )
+from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -397,7 +398,13 @@ async def fork_for_user(
                 ).task
             except (CorruptBundleObject, LegacyTarballBundle) as exc:
                 raise ForkRefused(f"cannot fork task {parent.task_id}: {exc}") from exc
-            fork.state = parent.state
+            # Only `accepted` carries over, since it opens AWS Batch and source
+            # builds; a mid-review state has no submission or gate row behind it.
+            fork.state = (
+                ReviewState.ACCEPTED
+                if parent.state is ReviewState.ACCEPTED
+                else ReviewState.DRAFT
+            )
             forks.append(fork)
         await session.flush()
         if benchmark is not None:

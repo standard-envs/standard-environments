@@ -112,11 +112,16 @@ def upgrade() -> None:
     op.create_index(
         "ix_run_groups_custom_benchmark_id", "run_groups", ["custom_benchmark_id"]
     )
+    name = op.f("ck_run_groups_one_task_source")
     op.create_check_constraint(
-        "one_task_source",
+        name,
         "run_groups",
         "(dataset_id IS NULL) <> (custom_benchmark_id IS NULL)",
+        postgresql_not_valid=True,
     )
+    # The NOT VALID add's exclusive lock ends at this commit; the scan then blocks no writes.
+    with op.get_context().autocommit_block():
+        op.execute(f"ALTER TABLE run_groups VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
@@ -130,7 +135,9 @@ def downgrade() -> None:
         END $$
         """
     )
-    op.drop_constraint("one_task_source", "run_groups", type_="check")
+    op.drop_constraint(
+        op.f("ck_run_groups_one_task_source"), "run_groups", type_="check"
+    )
     op.drop_index("ix_run_groups_custom_benchmark_id", table_name="run_groups")
     op.drop_column("run_groups", "custom_benchmark_id")
     op.alter_column("run_groups", "dataset_id", nullable=False)

@@ -123,7 +123,7 @@ async def test_another_user_cannot_see_or_touch_it(client, users) -> None:
     stranger = as_user(STRANGER)
 
     listed = await client.get("/custom-benchmarks", headers=stranger)
-    assert listed.json() == []
+    assert listed.json()["items"] == []
     for response in (
         await client.get(f"/custom-benchmarks/{benchmark_id}", headers=stranger),
         await client.get(f"/custom-benchmarks/{benchmark_id}/tasks", headers=stranger),
@@ -237,7 +237,9 @@ async def test_archive_hides_it_and_makes_it_read_only(client, users) -> None:
     assert archived.status_code == 200
     assert archived.json()["archived_at"] is not None
 
-    assert (await client.get("/custom-benchmarks", headers=as_user(OWNER))).json() == []
+    assert (await client.get("/custom-benchmarks", headers=as_user(OWNER))).json()[
+        "items"
+    ] == []
     detail = await client.get(
         f"/custom-benchmarks/{benchmark_id}", headers=as_user(OWNER)
     )
@@ -311,3 +313,42 @@ async def test_patch_persists_and_refuses_a_taken_name_or_unknown_key(
         path, json={**BODY, "name": other["name"]}, headers=as_user(OWNER)
     )
     assert taken.status_code == 409, taken.text
+
+
+async def test_custom_benchmark_and_fork_responses_stay_out_of_shared_caches(
+    client, users
+) -> None:
+    created = await _create(client)
+    responses = [
+        await client.get("/custom-benchmarks", headers=as_user(OWNER)),
+        await client.get(
+            f"/custom-benchmarks/{created['benchmark_id']}", headers=as_user(OWNER)
+        ),
+        await client.get(
+            f"/custom-benchmarks/{created['benchmark_id']}/tasks",
+            headers=as_user(OWNER),
+        ),
+        await client.post(
+            "/forks", json={"task_ids": [str(uuid4())]}, headers=as_user(OWNER)
+        ),
+    ]
+    for response in responses:
+        assert response.headers["cache-control"] == "private, no-store", (
+            response.request.method,
+            response.request.url.path,
+        )
+
+
+async def test_my_benchmarks_list_is_a_page(client, users) -> None:
+    for index in range(3):
+        await _create(client, {**BODY, "name": f"paged {index}"})
+
+    first = await client.get("/custom-benchmarks?limit=2", headers=as_user(OWNER))
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert (body["total"], body["limit"], body["offset"]) == (3, 2, 0)
+    assert len(body["items"]) == 2
+    rest = await client.get(
+        "/custom-benchmarks?limit=2&offset=2", headers=as_user(OWNER)
+    )
+    assert len(rest.json()["items"]) == 1

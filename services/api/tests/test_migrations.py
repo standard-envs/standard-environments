@@ -4714,3 +4714,33 @@ def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
                 sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
             )
         engine.dispose()
+
+
+def test_one_task_source_is_added_without_a_blocking_scan(
+    migrated_database: str,
+) -> None:
+    """Code review, PR 575: `run_groups` already holds rows, so the one-source
+    check is added NOT VALID, committed, then validated."""
+    import io
+
+    name = "ck_run_groups_one_task_source"
+    buffer = io.StringIO()
+    config = _alembic_config(migrated_database)
+    config.output_buffer = buffer
+    command.upgrade(config, "30b1c2d3e4f5:1d9e2f3a4b5c", sql=True)
+    lines = buffer.getvalue().splitlines()
+    added = next(i for i, line in enumerate(lines) if f"CONSTRAINT {name} " in line)
+    assert "NOT VALID" in lines[added]
+    validated_at = next(
+        i for i, line in enumerate(lines) if f"VALIDATE CONSTRAINT {name}" in line
+    )
+    assert any(line.strip() == "COMMIT;" for line in lines[added:validated_at])
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    with engine.connect() as connection:
+        validated = connection.scalar(
+            sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :name"),
+            {"name": name},
+        )
+    engine.dispose()
+    assert validated is True

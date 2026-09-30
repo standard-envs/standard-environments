@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-09-30T19:00:00Z"
+timestamp: "2026-09-30T20:00:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,8 +18,8 @@ sources:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
   by: "claude/custom-benchmarks"
-  at: "2026-09-30T19:00:00Z"
-  details: "Custom benchmarks layer 1 review fixes (2026-09-30): an unedited draft is refused as 'nothing changed' instead of a mismatch (test_an_unedited_draft_is_refused_as_unchanged); a private save mints a draft (AWS Batch and source builds stay closed to unreviewed bytes); an unforkable parent refuses the request by id inside a savepoint; test_a_saved_version_keeps_only_the_images_it_still_references and test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written. Earlier: New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
+  at: "2026-09-30T20:00:00Z"
+  details: "PR 575 review round (2026-09-30): a fork is accepted only from an accepted parent, else draft (test_a_fork_of_a_parent_mid_review_starts_as_draft); the draft follows its saved version (test_the_same_draft_saves_again_as_the_next_version); a save repoints live benchmarks only and stamps updated_at (test_a_save_leaves_archived_benchmarks_and_stamps_live_ones); the list is a Page (test_my_benchmarks_list_is_a_page); custom benchmark and fork responses are private, no-store; ck_run_groups_one_task_source is added NOT VALID then validated (test_one_task_source_is_added_without_a_blocking_scan); member selection share-locks the benchmark (test_membership_cannot_change_under_a_comparison_being_prepared). Earlier: Custom benchmarks layer 1 review fixes (2026-09-30): an unedited draft is refused as 'nothing changed' instead of a mismatch (test_an_unedited_draft_is_refused_as_unchanged); a private save mints a draft (AWS Batch and source builds stay closed to unreviewed bytes); an unforkable parent refuses the request by id inside a savepoint; test_a_saved_version_keeps_only_the_images_it_still_references and test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written. Earlier: New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
   method: "Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_run_groups_custom_source.py and test_migrations.py."
   status: pass
 stale_after: "2027-09-30"
@@ -54,8 +54,10 @@ one (`new_benchmark`). One request is one transaction. For each parent,
 (`org = user_id`), naming it `<parent>-fork`, then `-fork-2` and so on while a
 task or an open new-task draft holds the name. The fork is `private`, keeps the
 parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
-records `forked_from_digest`, and takes the parent's review `state`, so the AWS
-Batch and approved-source checks in `sandbox.py` treat it like its parent.
+records `forked_from_digest`, and is `accepted` when its parent is, so the AWS
+Batch and approved-source checks in `sandbox.py` treat it like its parent. Any
+other parent state starts the fork as `draft`: a mid-review state has no
+submission or gate row behind it on the fork.
 `inherit_image_bindings` copies the parent's `TaskEnvironmentImage` rows, so the
 fork resolves the same registry images without a rebuild. A missing or invisible
 parent refuses the whole request with 404 and nothing is written; an archived or
@@ -77,27 +79,37 @@ tab cannot drop a fork added elsewhere. Taxonomy keys are validated against
 apply) and stored with its version. `visibility: public` is refused with 422
 until publishing exists. Names are unique per owner among live benchmarks;
 archiving frees the name and refuses further edits, forks and launches (409).
+`GET /custom-benchmarks` is a `Page` (`limit`, `offset`) of the caller's live
+benchmarks, most recently changed first. Every response under
+`/custom-benchmarks` and `/forks` is `private, no-store`.
 
 ## Private saves
 
 Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
 `POST /drafts/{id}/versions` saves it as the task's next version with no gate,
 no submission and no review, because nothing private is published. It is refused
-for a new-task draft, a stale revision, an unedited draft ("nothing changed"), and
-a base the caller does not own or that is not private. The new version lands as `draft`: docker and gcpbatch run it
-with no review, while AWS Batch and source-image builds, which run accepted tasks
-only, stay closed to edited bytes until they are reviewed. It inherits the base's
-image bindings for the references it still uses, and each of the owner's
-benchmarks holding the old version is moved to the new one.
+for a new-task draft, a stale revision, an unedited draft ("nothing changed"),
+and a base the caller does not own or that is not private. The new version lands
+as `draft`: docker and gcpbatch run it with no review, while AWS Batch and
+source-image builds, which run accepted tasks only, stay closed to edited bytes
+until they are reviewed. It inherits the base's image bindings for the references
+it still uses. The draft's base moves to the new version, so the same draft saves
+again as the one after. Each of the owner's live benchmarks holding the old
+version moves to the new one and gets a fresh `updated_at`; an archived one keeps
+the version it held.
 
 ## Runs
 
 A run group names exactly one task source: `dataset_id` or `custom_benchmark_id`
-(a CHECK on `run_groups` and a validator on the request). Over a custom
+(`ck_run_groups_one_task_source`, added `NOT VALID` then validated after a
+commit so the scan of existing rows blocks no writes, and a validator on the
+request). Over a custom
 benchmark, "all" means every member in order and a subset must be members. The
 group's manifest digest is `custom_benchmark_digest` over the whole
 `[ordinal, task_id, digest]` membership, so the comparison fingerprint moves when
 a member's version does. The request digest pops an unset source key, so a
 dataset request hashes exactly as it did before this source existed. Only the
-owner launches, and not over an archived benchmark.
+owner launches, and not over an archived benchmark. Selecting the members
+share-locks the benchmark row until the submission commits; every membership
+writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 

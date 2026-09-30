@@ -9072,6 +9072,37 @@
         "title": "Page[ComponentRead]",
         "type": "object"
       },
+      "Page_CustomBenchmarkRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomBenchmarkRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[CustomBenchmarkRead]",
+        "type": "object"
+      },
       "Page_CustomBenchmarkTaskRead_": {
         "properties": {
           "items": {
@@ -17499,22 +17530,52 @@
     },
     "/custom-benchmarks": {
       "get": {
-        "description": "The caller's unarchived benchmarks with their member counts.",
+        "description": "One page of the caller's unarchived benchmarks with their member counts.",
         "operationId": "listCustomBenchmarks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/CustomBenchmarkRead"
-                  },
-                  "title": "Response Listcustombenchmarks",
-                  "type": "array"
+                  "$ref": "#/components/schemas/Page_CustomBenchmarkRead_"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "My live benchmarks",

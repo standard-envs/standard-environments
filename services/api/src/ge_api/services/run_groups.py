@@ -470,7 +470,9 @@ async def _select_custom_tasks(
     """The live benchmark's whole-membership digest, the selected members, and the
     member count; a selection naming a non-member is refused."""
     try:
-        benchmark = await load_owned(session, principal, benchmark_id)
+        # Held to commit: every membership writer locks this row FOR UPDATE, so
+        # comparison siblings prepared in one transaction all see one membership.
+        benchmark = await load_owned(session, principal, benchmark_id, for_share=True)
         require_live(benchmark)
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
