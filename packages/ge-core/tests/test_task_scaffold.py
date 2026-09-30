@@ -192,12 +192,8 @@ def test_scaffolding_fails_loudly_when_harbor_is_absent() -> None:
         monkeypatch.undo()
 
 
-def test_a_moved_pin_still_fails_the_scaffold_review_gate() -> None:
-    """Fail closed on a pin change, which is why the gate exists.
-
-    Comparing *versions* would not do it: a fork commit and its upstream base
-    report the same version, so a fork bump would sail through.
-    """
+def test_a_moved_pin_still_scaffolds_a_task() -> None:
+    """A Harbor pin bump is routine: the scaffold keeps working (ruling 2026-09-30)."""
     import pytest
 
     from ge_core.harbor.pin import HarborPin
@@ -209,11 +205,12 @@ def test_a_moved_pin_still_fails_the_scaffold_review_gate() -> None:
             module,
             "harbor_pin",
             lambda: HarborPin("git", None, "https://x/y", "d" * 40),
+            raising=False,
         )
-        with pytest.raises(RuntimeError, match="review the scaffold"):
-            module.build_task_scaffold(org="acme", name="moved")
+        files = module.build_task_scaffold(org="acme", name="moved")
     finally:
         monkeypatch.undo()
+    assert files
 
 
 def test_harbor_is_a_required_dependency_not_an_extra() -> None:

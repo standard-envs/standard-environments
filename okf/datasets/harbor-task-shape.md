@@ -10,7 +10,7 @@ tags:
   - docker
   - verifier
   - solution
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-30T23:30:00Z"
 status: stable
 sources:
   - ".notes/planning/131-harbor-task-shape.md"
@@ -18,9 +18,9 @@ sources:
   - "docs/spike/a2-sep/task.toml"
   - "docs/spike/a3-mcp/task.toml"
 verified:
-  by: "admission-multistep-instruction"
-  at: "2026-09-29T01:54:37Z"
-  method: "Multi-step instruction (2026-09-28): read against ge_core.harbor.task_instruction and scaffold.instruction_has_canary; test_canary_in_any_step_instruction_is_detected red before, green after."
+  by: "harbor-codex-continuation-pin"
+  at: "2026-09-30T23:30:00Z"
+  method: "Pin gate removal (2026-09-30): read against ge_core.harbor.scaffold.build_task_scaffold; test_a_moved_pin_still_scaffolds_a_task red before, green after."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -102,5 +102,16 @@ Harbor task models, CLI templates, utilities, verifier code, and RewardKit have
 no diff between these commits. The changes are agent/LLM credential handling,
 Copilot BYOK, their regression tests, and the changelog. The scaffold therefore
 keeps schema 1.4 and its existing artifact, identity, and verifier contracts.
-The scaffold tests exercise the installed candidate's `TaskConfig`; changing
-the pin again still requires another explicit review.
+The scaffold tests exercise the installed candidate's `TaskConfig`.
+
+
+## Pin moves no longer gate the scaffold (2026-09-30)
+
+`SUPPORTED_HARBOR_PIN` and the scaffold's pin-stamp check are gone: the scaffold
+used to refuse to create tasks whenever `ge-core` declared a Harbor commit other
+than the reviewed stamp, which turned every routine pin bump into an outage for
+task authoring (principal ruling: pin bumps must not break anything). Task
+compatibility is still checked where it is measurable: the scaffold tests validate
+the generated TOML against the installed Harbor's `TaskConfig`, and they run in the
+pre-push gate of every pin bump. The pin moved from `104d81c8` to `92832cdd`, which
+changes only the codex and antigravity-cli agents; task models are unchanged.

@@ -7,7 +7,7 @@ import ast
 import hashlib
 import inspect
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -40,18 +40,16 @@ __all__ = [
     "gateway_channel_for",
     "harness_is_credentialless",
     "harness_key_path_is_reachable",
+    "installed_source_sha256",
+    "provider_support_drift",
     "rederive_harness_provider_support",
 ]
 
 
 #: The Harbor release this table was measured against.
 #:
-#: The version alone stopped identifying the tree when the pin became a fork
-#: commit (`ge_core.harbor.pin`): the fork still reports the upstream release
-#: version. What
-#: identifies the tree is each row's ``source_sha256``, which the re-derivation
-#: test compares file by file -- a strictly finer check than a version string,
-#: and the reason no commit is restated here to drift out of date.
+#: Each row's facts are re-derived from the installed agent source; its digest is
+#: provenance filled at runtime, so a pin bump needs no edit here.
 HARBOR_PINNED_VERSION = "0.22.0"
 
 #: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
@@ -144,8 +142,6 @@ class HarnessProviderSupport:
     #: Separator the agent splits ``provider<sep>model`` on. Anything other than
     #: ``/`` cannot be reached by a Harbor-style route name at all.
     model_name_separator: str
-    #: SHA-256 of the agent module source as pinned.
-    source_sha256: str
     note: str
     #: Function whose body resolves the provider API key, when one was found.
     key_symbol: str | None = None
@@ -159,6 +155,8 @@ class HarnessProviderSupport:
     #: How the platform gateway reaches this harness; None means the wire
     #: protocol's default channel.
     gateway_channel: GatewayChannel | None = None
+    #: SHA-256 of the installed agent source; provenance, never compared.
+    source_sha256: str = ""
 
 
 def gateway_channel_for(harness: str) -> GatewayChannel:
@@ -246,6 +244,35 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
             source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
         )
     return rederived
+
+
+def installed_source_sha256(harness: str) -> str | None:
+    """Digest of the installed agent source that a run of ``harness`` executes."""
+    binding = custom_agent_binding(harness)
+    if binding is not None:
+        return custom_agent_source_sha256(binding)
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if row is None:
+        return None
+    source = _module_source(row.module)
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def provider_support_drift(
+    rederived: Mapping[str, HarnessProviderSupport],
+) -> tuple[str, ...]:
+    """Harnesses whose re-derived provider facts differ from the table's."""
+    pinned = PINNED_HARNESS_PROVIDER_SUPPORT
+    return tuple(
+        sorted(
+            name
+            for name in set(pinned) | set(rederived)
+            if name not in pinned
+            or name not in rederived
+            or replace(rederived[name], source_sha256="")
+            != replace(pinned[name], source_sha256="")
+        )
+    )
 
 
 def _custom_provider_support(binding: CustomAgentBinding) -> HarnessProviderSupport:
@@ -640,7 +667,6 @@ def _row(
     module: str,
     gate_kind: GateKind,
     accepted: frozenset[str],
-    sha256: str,
     note: str,
     *,
     gate_symbol: str | None = None,
@@ -665,7 +691,6 @@ def _row(
         branch_providers=branch,
         evidence=evidence,
         model_name_separator=separator,
-        source_sha256=sha256,
         note=note,
         key_symbol=key_symbol,
         key_resolution=key_resolution,
@@ -713,7 +738,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.oracle",
             GateKind.UNDETERMINED,
             frozenset(),
-            "7f27c34efa069173b74d2498baa5a86955f7b0c79fd4f3e232a33b25066ff620",
             _UNDETERMINED_NOTE,
             routing_class=HarnessRoutingClass.CREDENTIALLESS,
             routing_mechanism=HarnessRoutingMechanism.CREDENTIALLESS,
@@ -723,7 +747,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.nop",
             GateKind.UNDETERMINED,
             frozenset(),
-            "67727f4ea45a708647d029fc7eb2f5676f6fdfb9db6eb33d6f1989e6f466403a",
             _UNDETERMINED_NOTE,
             routing_class=HarnessRoutingClass.CREDENTIALLESS,
             routing_mechanism=HarnessRoutingMechanism.CREDENTIALLESS,
@@ -733,7 +756,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.acp",
             GateKind.UNDETERMINED,
             frozenset(),
-            "862fed6bdf623c65888598b661907f9c77456dd7acfc5e83d958dfc15cdb99c5",
             _UNDETERMINED_NOTE,
             gateway_evidence=('env["HARBOR_ACP_REQUESTED_MODEL"] = self.model_name',),
             gateway_blocker=(
@@ -747,7 +769,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.terminus_2.terminus_2",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "78a8427771ec9d5622b2fe1a18837e5060eced94445c10fb98cbd097d6a9c8fc",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
@@ -779,7 +800,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.claude_code",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"anthropic"}),
-            "5aa620f164533f0ca382d77dab5f846ca08a8681dd430b87c76485868557903d",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
@@ -802,7 +822,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.copilot_cli",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "8878ca9461fc3882a7a025d1b1a61f76b2986533cd81797099540b02af021f5f",
             "Scoped BYOK delivers the gateway endpoint, key, and full model ID.",
             branch=frozenset({"openai"}),
             evidence=(
@@ -836,7 +855,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.aider",
             GateKind.RUN_REJECTS_OUTSIDE_SET,
             frozenset({"anthropic", "openai"}),
-            "d507e19484d7e627c071f698a0751265534d749f3e23b92aa9202da85a0bf08f",
             "run() raises for any provider outside the inline set.",
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
             key_symbol="run",
@@ -872,7 +890,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "xai",
                 }
             ),
-            "e9c6273da85b46d55ed7b7a7d3cecd2315212d46b8b2e348ad2cc7ab6676a2d0",
             (
                 "Cline accepts Harbor provider/model and legacy provider:model "
                 "routes, preserving model suffixes such as :free."
@@ -896,7 +913,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.codex",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"openai"}),
-            "252f69ea270d6f5147baafa0630c5d2113a372c05bc9455d53c129555dea1532",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one. Fork f9065e32 strips only that prefix before "
@@ -922,7 +938,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.cortex_code",
             GateKind.UNDETERMINED,
             frozenset(),
-            "4c2db0fc401bf99836b335afe66b49b94af53dca0f441e56dceca2c27c69acef",
             _UNDETERMINED_NOTE,
             gateway_evidence=(
                 'model = self.model_name.split("/")[-1]',
@@ -939,7 +954,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.cursor_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "8d9e69e921207919dd205638c7935d9adcdd2be8cdf4e15368b1f89d0d974d4d",
             _UNDETERMINED_NOTE,
             gateway_evidence=('if api_key := self._get_env("CURSOR_API_KEY"):',),
             gateway_blocker=(
@@ -953,7 +967,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.gemini_cli",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"google"}),
-            "d521c00679fc20d363ef295538d3b828385d61ccf606710c678612ff38983a1a",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
@@ -978,7 +991,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "9d288e26022969098d1f8693b2876acf6de159f71330932542cb85bd27fa0570",
             (
                 "`run()` demands a `provider/model` name and discards the prefix, "
                 "so no provider-selectable route is inferred. Harbor v0.22 does "
@@ -1007,7 +1019,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_sdk",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"google"}),
-            "8ee1e72227ea4f943333b54bd49847277034451722372a33f9cde22ad04317e6",
             "Native Google API-key connection declared by Harbor.",
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
@@ -1028,7 +1039,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.rovodev_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "6ee7d711ee4b3885ebe0d97e30f16edf5806e9f64c3dc4e8b364aad4ca8934b7",
             _UNDETERMINED_NOTE,
             gateway_evidence=(
                 'rovodev_user_api_token = self._get_env("ROVODEV_USER_API_TOKEN")',
@@ -1044,7 +1054,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.goose",
             GateKind.RUN_REJECTS_OUTSIDE_SET,
             frozenset({"anthropic", "databricks", "google", "openai", "tetrate"}),
-            "20d429a3a734cdf009010968cb524c11dd0b2d367cc3cc91dc79086422b890ac",
             "run() raises for any provider outside the inline set.",
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
             key_symbol="run",
@@ -1063,7 +1072,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.grok_build",
             GateKind.PROVIDER_MAPPING_KEYS,
             frozenset({"anthropic", "openai", "openrouter"}),
-            "63c7b621fd6150b1c3695e0ef68c088f584d9fb557367b50db68992aac7fc49a",
             (
                 "A known non-xAI prefix configures that provider's base_url and "
                 "env key; anything else is treated as a native xAI slug and is "
@@ -1110,7 +1118,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "zai",
                 }
             ),
-            "13efa52ebb88da23083b9637ce5448a8b0ef8247efff7f7a02b353decf471179",
             (
                 "Native providers use their own key; every other prefix routes "
                 "through OpenRouter and run() raises without "
@@ -1137,7 +1144,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.junie",
             GateKind.PROVIDER_MAPPING_KEYS,
             frozenset({"anthropic", "google", "openai", "openrouter", "xai"}),
-            "5037ca3d06944b1f09e0bb353e19b38d0ae8e3d7e9e4513413edfc4e2c7b370a",
             (
                 "Junie maps canonical BYO provider prefixes to dedicated key "
                 "variables; aliases are accepted by Harbor but GE emits only "
@@ -1164,7 +1170,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.kimi_code",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openrouter"}),
-            "1a5c13e8fd4d055843d1f9609177fccb12ca7531f5a4d356b34ea35e471ffbe1",
             (
                 "The CLI reads KIMI_MODEL_BASE_URL and KIMI_MODEL_API_KEY from the "
                 "container environment and receives the model name verbatim."
@@ -1206,7 +1211,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "openrouter",
                 }
             ),
-            "28d146ab8afa55834f815cba24670b6e45daaae969776117a6f0462e2a1fcbfd",
             (
                 "run() splits the model-name prefix and _build_config_json() "
                 "raises for any provider absent from _PROVIDER_CONFIG; the "
@@ -1235,7 +1239,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.langgraph",
             GateKind.UNDETERMINED,
             frozenset(),
-            "c6ec28407f4a13745eae6d0602c64694a05550beee82d01e03fc1ae8c77de790",
             _UNDETERMINED_NOTE,
             gateway_evidence=(
                 'raise ValueError(f"LangGraph config file not found: {config_path}")',
@@ -1253,7 +1256,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset(
                 {"anthropic", "deepseek", "gemini", "google", "openai", "openrouter"}
             ),
-            "914f0c58347fdd59c2ec819507ddb027a4094f1d6a1dff5e5372f62098472bbb",
             (
                 "An explicit openrouter branch plus the native langchain "
                 "integrations in _DIRECT_PROVIDERS; other prefixes fall back to "
@@ -1283,7 +1285,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.mini_swe_agent",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "6775eca2f1307cad0d671f2d84529ad1aee7728800c75f673d55add085204284",
             "The resolved connection supplies the model, key, and OpenAI base URL.",
             evidence=(
                 'base_url_envs=("OPENAI_BASE_URL", "OPENAI_API_BASE")',
@@ -1304,7 +1305,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.nemo_agent",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "bdff3eb7d52db049f37b15e921f3a332da66beacd5a3fe95ae8af0a0b6a43cbf",
             (
                 "llm_type=litellm hands LITELLM_API_KEY, LITELLM_BASE_URL, and the "
                 "model after Harbor's leading provider segment to the toolkit."
@@ -1338,7 +1338,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.swe_agent",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "9ff08ea8faa3739a10c35919599337bb6da36dde99055fedc48db38f1784a848",
             "The resolved connection supplies an OpenAI model, key, and API base.",
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
@@ -1363,7 +1362,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.opencode",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "444a6b90f9f6cfa5e0e6731951ef4b9a60a6410259bfdda9f3f8847aac764f49",
             "The generated OpenAI provider config carries the resolved base URL.",
             evidence=(
                 'provider in {"anthropic", "google", "openai"}',
@@ -1385,7 +1383,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.mimo",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "bdb4b3624e71c449057c951246fb263ac4e887ad50b994e88ec4529d362c0292",
             "The generated OpenAI SDK supports Responses and a custom base URL.",
             evidence=(
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
@@ -1407,7 +1404,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.mcode",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "2ed17a00e0d10bd583c2c4a12c0e55b100588fdacaffaadbea55428e8e09a41e",
             (
                 "The custom-provider command receives the resolved OpenAI base URL, "
                 "model, and key environment."
@@ -1432,7 +1428,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.openclaw",
             GateKind.CLASS_PROVIDER_SET,
             frozenset({"anthropic", "nvidia", "openai"}),
-            "8758484ad42db3a18c036995b7f158c144cb2072113685bfe43f356d8e54f737",
             ("_validate_provider() raises for anything outside the class set."),
             gate_symbol="_SUPPORTED_PROVIDERS",
             evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
@@ -1455,7 +1450,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.openhands",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "fa0d4f850b79f04d61c22ce5be530cdc4c86dafe9be2b45e9db3207ea6987ae7",
             "OpenHands receives the resolved LiteLLM model, key, and base URL.",
             evidence=(
                 'env["LLM_API_KEY"] = connection.api_key',
@@ -1477,7 +1471,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.openhands_sdk",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "a5da8472b7cd8f4f3c461d203b0eb01be6317eb47b55039943cc065b0d782a58",
             (
                 "The SDK receives LLM_API_KEY, LLM_BASE_URL, and the LiteLLM model "
                 "name verbatim."
@@ -1506,7 +1499,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.pi",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "2a4d99fc1f229ced58bc8ded5c9795cdce7065400212cf26c3952a5ca980e4db",
             (
                 "A configured base URL becomes a Pi custom provider whose API is "
                 "the model_api kwarg; the resolved key and model id pass verbatim."
@@ -1535,7 +1527,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.qwen_code",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"openai"}),
-            "be710640f59a95d56c09c019874ed51ca371fb6b944478594fdb40e01b1977ce",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
@@ -1556,7 +1547,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.devin",
             GateKind.UNDETERMINED,
             frozenset(),
-            "a8cc10e63104a7f8013939e1232dcb5aa71d92836ea287d67eb67def1cbcb082",
             _UNDETERMINED_NOTE,
             gateway_evidence=(
                 'return self.model_name.split("/")[-1]',
@@ -1584,7 +1574,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "openrouter",
                 }
             ),
-            "dc51162964a4d52812f60f55b302e29bdf86505ae28c756da3042f834a66441b",
             "run() raises for any provider absent from _PROVIDER_MAP.",
             gate_symbol="_PROVIDER_MAP",
             evidence=("if not trae_provider or access.provider != trae_provider:",),
@@ -1603,7 +1592,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.computer_1.computer_1",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "016529374de5d0383bb19bcbf2019ed385a6eb7fa0015a83f5434e2d90e4a72a",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
@@ -1635,7 +1623,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.eve",
             GateKind.UNDETERMINED,
             frozenset(),
-            "2095bd58c00b82e540ca056ace8a6e8f09cc4715049c24e1fd864795629a26ce",
             _UNDETERMINED_NOTE,
             gateway_evidence=('env["HARBOR_MODEL"] = self.model_name',),
             gateway_blocker=(
@@ -1648,7 +1635,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.fx",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"vercel_ai_gateway"}),
-            "9f1d98f2f9f3af05d3b209d3e6adb1274b300b9f51f12cccd5f45d6860f651f7",
             (
                 "New in the fork's upstream base. MODEL_CONNECTION pins the "
                 "provider, so the model-name prefix never selects one; "
@@ -1672,7 +1658,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.dspy_rlm",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "d6e87b52dc0c510c4c79a3d02c2c9aacb24e57a7dde7af424d30d95a67a71be4",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
@@ -1698,7 +1683,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.vibe",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "b364fb7aee94ce757665f72fa6f60540707090d23d2e94a7893cd325da0df577",
             (
                 "The generic backend speaks OpenAI through OPENAI_BASE_URL and "
                 "strips only Harbor's leading provider segment."

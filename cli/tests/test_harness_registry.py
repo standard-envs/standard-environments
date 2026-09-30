@@ -112,9 +112,7 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     task.mkdir()
     (task / "task.toml").write_text("schema_version = '1.4'\n", encoding="utf-8")
     observed = {}
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     proof = GatewaySmokeProof(
         recorded_at=datetime(2026, 8, 30, 15, tzinfo=UTC),
         harness="goose",

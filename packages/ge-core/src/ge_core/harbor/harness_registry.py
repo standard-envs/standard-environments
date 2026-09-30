@@ -34,6 +34,8 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     KeyResolution,
     gateway_channel_for,
+    installed_source_sha256,
+    provider_support_drift,
     rederive_harness_provider_support,
 )
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
@@ -118,8 +120,8 @@ class GatewaySmokeProof:
         ):
             raise ValueError("gateway smoke model must be a self-hosted alias")
         gateway_protocol_definition(self.protocol)
-        # Historical route mappings belong to their original pin. Admission
-        # below still requires an exact match with the currently installed source.
+        # Historical route mappings belong to their original pin, so only a proof
+        # recorded at the installed source is checked against today's mapping.
         if self.harbor_source == _current_source():
             try:
                 channel = gateway_channel_for(self.harness)
@@ -614,10 +616,10 @@ def gateway_smoke_proof_from_trial_result(
     if not isinstance(trial_id, str) or not trial_id:
         raise ValueError("gateway smoke trial identity is missing")
     binding = custom_agent_binding(harness)
-    source_sha256 = support.source_sha256
     if binding is not None:
         load_custom_agent_class(binding)
-        source_sha256 = custom_agent_source_sha256(binding)
+    source_sha256 = installed_source_sha256(harness) or ""
+    if binding is not None:
         metadata = trial["agent_result"].get("metadata")
         recorded = (
             metadata.get("direct_port_source") if isinstance(metadata, dict) else None
@@ -655,14 +657,13 @@ def gateway_smoke_proof_from_trial_result(
 def _apply_gateway_smoke_proofs(
     snapshot: dict[str, Any], proofs: tuple[GatewaySmokeProof, ...]
 ) -> None:
-    current_source = _current_source()
+    # Harbor source and harness digest are provenance: a pin bump keeps a retained
+    # proof valid (principal ruling, 2026-09-30); only harness and protocol gate it.
     for row in snapshot["harnesses"]:
         admissible = [
             proof
             for proof in proofs
             if proof.harness == row["name"]
-            and proof.harbor_source == current_source
-            and proof.harness_source_sha256 == row["source_sha256"]
             and proof.protocol.value == row["gateway_protocol"]
         ]
         matches = [
@@ -697,9 +698,11 @@ def discover_harness_registry(
     observed = (generated_at or datetime.now(UTC)).astimezone(UTC)
     rows: list[dict[str, object]] = []
     with local_litellm_model_cost_map():
-        if rederive_harness_provider_support() != PINNED_HARNESS_PROVIDER_SUPPORT:
+        rederived = rederive_harness_provider_support()
+        if drifted := provider_support_drift(rederived):
             raise RuntimeError(
-                "pinned harness provider support drifted from installed Harbor"
+                "pinned harness provider support drifted from installed Harbor: "
+                + ", ".join(drifted)
             )
         from harbor.agents.factory import AgentFactory
         from harbor.agents.installed.base import BaseInstalledAgent
@@ -745,7 +748,11 @@ def discover_harness_registry(
                     "credential_channel": (
                         support.key_resolution.value if support else "undetermined"
                     ),
-                    "source_sha256": support.source_sha256 if support else None,
+                    "source_sha256": (
+                        rederived[harness].source_sha256
+                        if harness in rederived
+                        else None
+                    ),
                     "gateway_protocol": (
                         support.gateway_protocol.value
                         if support

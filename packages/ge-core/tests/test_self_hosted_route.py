@@ -29,11 +29,10 @@ ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b-401f"
 
 
 def _self_hosted_proof(harness: str = "goose") -> GatewaySmokeProof:
-    support = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[harness]
     return GatewaySmokeProof(
         recorded_at=datetime.now(UTC),
         harness=harness,
-        harness_source_sha256=support.source_sha256,
+        harness_source_sha256=harness_registry.installed_source_sha256(harness) or "",
         provider="self-hosted",
         gateway_model=ALIAS,
         harbor_model=f"openai/{ALIAS}",
@@ -214,12 +213,11 @@ def test_a_self_hosted_alias_fits_the_agents_gateway_channel(tmp_path: Path) -> 
 
 
 def _platform_proof(harness: str = "goose") -> GatewaySmokeProof:
-    support = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[harness]
     model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
     return GatewaySmokeProof(
         recorded_at=datetime.now(UTC),
         harness=harness,
-        harness_source_sha256=support.source_sha256,
+        harness_source_sha256=harness_registry.installed_source_sha256(harness) or "",
         provider="openrouter",
         gateway_model=model,
         harbor_model=f"openai/{model}",
