@@ -825,7 +825,8 @@ describe("BenchmarkRunLauncher", () => {
     expect(single).not.toHaveBeenCalled();
     const [input] = compare.mock.calls[0]!;
     expect(input.runs).toHaveLength(2);
-    expect(input.runs[0]).not.toHaveProperty("harnessVersions");
+    // The untouched card pins the release it showed (Codex, PR 584).
+    expect(input.runs[0]?.harnessVersions).toEqual({ aider: "0.10.0" });
     expect(input.runs[1]?.harnessVersions).toEqual({ aider: "0.9.0" });
     expect(
       await screen.findByText(/Launched 2 linked run groups/),
