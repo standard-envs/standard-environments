@@ -16,6 +16,7 @@ PROBE = (
 
 
 def _import_only(package: str, **env: str) -> str:
+    """Import `package` in a fresh subprocess; report verbosity and if grpc loaded."""
     clean = {k: v for k, v in os.environ.items() if k != "GRPC_VERBOSITY"}
     result = subprocess.run(
         [sys.executable, "-c", PROBE.format(package=package)],
@@ -36,4 +37,5 @@ def test_the_package_sets_error_verbosity_before_grpc_loads(package: str) -> Non
 
 @pytest.mark.parametrize("package", SERVICES)
 def test_an_exported_verbosity_still_wins(package: str) -> None:
+    """A GRPC_VERBOSITY the operator exported is not overwritten."""
     assert _import_only(package, GRPC_VERBOSITY="DEBUG") == "DEBUG False"
