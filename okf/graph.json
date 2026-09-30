@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-29T22:56:51.136396+00:00",
+    "extracted_at": "2026-09-30T11:53:55.040050+00:00",
     "root_path": ".",
-    "node_count": 436,
-    "edge_count": 1042,
-    "density": 0.005494,
+    "node_count": 439,
+    "edge_count": 1045,
+    "density": 0.005435,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -720,13 +720,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-29T13:29:20Z",
+      "timestamp": "2026-09-30T11:53:54Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9d980f98e0473ba2dca6bafaf55332cfb8b84ea86315097788588f9e14437a91",
-        "word_count": 1382,
+        "sha256": "1d443513199b1aaa2f6c1a9ed43c94e6c299f6616981693f8486f235b875bf01",
+        "word_count": 1406,
         "verified_count": 1
       }
     },
@@ -804,13 +804,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-29T19:24:14Z",
+      "timestamp": "2026-09-29T21:53:58Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f91e453f6559beb317dc0dc580ad15da246387e91e1d07793f9016e61442c296",
-        "word_count": 6852,
+        "sha256": "2ccb19694b4da2e0d859f4e827a94feb2a7496bf8a3f87f27697ae9980e51293",
+        "word_count": 6900,
         "verified_count": 1
       }
     },
@@ -862,8 +862,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e82d87123fecf9df284c8a562750b40bac8879e422e7a55403c114027d4bcf03",
-        "word_count": 7676,
+        "sha256": "b85560dc6b73b393175655d2db17c945b2b92e95fd234bd943daa8c22a8d181a",
+        "word_count": 7643,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -1058,13 +1058,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-29T20:33:53Z",
+      "timestamp": "2026-09-29T20:39:20Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "48b83c3cad2d2472c8caf506632671c1380f58df77c3787e4b9fab4e6f4fb401",
-        "word_count": 2803,
+        "sha256": "f3133332deb0da9f1025a8d8e9a1350534c8d2cd65fd4898597daa51ba22ed59",
+        "word_count": 3069,
         "verified_count": 1
       }
     },
@@ -5198,6 +5198,63 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/runner_contract.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "label": "Local Runner",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "label": "Client",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "label": "Compose Networks",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/compose_networks.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -15413,6 +15470,42 @@
     },
     {
       "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/local_runner.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/gcp_batch/client.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/gcp_batch/client.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/harbor/compose_networks.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/compose_networks.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
       "target": "packages/ge-core/src/ge_core/config.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -15625,7 +15718,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 520,
+        "line_number": 526,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -15639,7 +15732,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 521,
+        "line_number": 527,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -15653,7 +15746,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 522,
+        "line_number": 528,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -15667,7 +15760,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 523,
+        "line_number": 529,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -15681,7 +15774,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 524,
+        "line_number": 530,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -15695,7 +15788,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 525,
+        "line_number": 531,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -15709,7 +15802,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 526,
+        "line_number": 532,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -15723,7 +15816,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 527,
+        "line_number": 533,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -15737,7 +15830,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 528,
+        "line_number": 534,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -15751,7 +15844,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 529,
+        "line_number": 535,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -15765,7 +15858,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 530,
+        "line_number": 536,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
@@ -15779,7 +15872,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 534,
+        "line_number": 540,
         "raw_target": "harness-release-catalog.md"
       }
     },
@@ -17218,7 +17311,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 199,
+        "line_number": 215,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -17232,7 +17325,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 375,
+        "line_number": 391,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }

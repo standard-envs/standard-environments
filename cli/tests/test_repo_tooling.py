@@ -222,6 +222,8 @@ def _review_receipt(
     model: str = "claude-sonnet-5-5",
     subtype: str = "success",
     status: str = "complete",
+    prose_after: str | None = None,
+    reported_by: str | None = None,
 ) -> str:
     """The event array `claude -p --output-format json` writes with verbose on,
     ending in the result event whose `result` is the ce-code-review JSON."""
@@ -231,10 +233,20 @@ def _review_receipt(
         "scope": {"base": base, "head_sha": head},
         "findings": list(findings),
     }
+    # With prose_after, the report is an earlier assistant message (reported_by
+    # names a subagent's tool call) and the result is a prose summary.
+    emitted = [
+        {
+            "type": "assistant",
+            "parent_tool_use_id": reported_by,
+            "message": {"content": [{"type": "text", "text": json.dumps(report)}]},
+        }
+    ]
     return json.dumps(
         [
             {"type": "system", "subtype": "init", "model": model},
             {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+            *(emitted if prose_after is not None else []),
             {
                 "type": "user",
                 "message": {
@@ -248,7 +260,7 @@ def _review_receipt(
                 "subtype": subtype,
                 "is_error": subtype != "success",
                 "modelUsage": {model: {"inputTokens": 1}},
-                "result": json.dumps(report),
+                "result": json.dumps(report) if prose_after is None else prose_after,
             },
         ]
     )
@@ -1754,3 +1766,29 @@ def test_pre_push_comment_blocks_do_not_exceed_two_lines():
         longest = max(longest, current)
 
     assert longest <= 2
+
+
+def test_review_receipt_reads_the_report_a_prose_summary_follows(
+    tmp_path: Path,
+) -> None:
+    """PR 551 and 546: the review emitted its JSON report, then ended on a prose
+    summary, and the hook refused the receipt as not JSON."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(HEAD, BASE, prose_after="The JSON report is above.")
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
+
+
+def test_review_receipt_ignores_a_report_only_a_subagent_wrote(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(HEAD, BASE, prose_after="Done.", reported_by="toolu_1")
+    )
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused

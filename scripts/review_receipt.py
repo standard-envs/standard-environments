@@ -33,11 +33,10 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     used = [str(m) for m in final.get("modelUsage") or {}]
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
-    try:
-        report = json.loads(final.get("result") or "")
-    except ValueError:
+    report = _report(final, events)
+    if report is None:
         return None, "the review report is not JSON"
-    if not isinstance(report, dict) or report.get("status") != "complete":
+    if report.get("status") != "complete":
         return None, "the review did not complete"
     scope = report.get("scope") or {}
     head = _full_sha(str(scope.get("head_sha") or ""))
@@ -52,6 +51,28 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )
     return head, ""
+
+
+def _report(final: dict, events: list) -> dict | None:
+    """The result's JSON report, else the session's own last one: a review can end
+    on a prose summary after emitting it. A subagent's message never counts."""
+    texts = [str(final.get("result") or "")] + [
+        str(block.get("text") or "")
+        for event in reversed(events)
+        if isinstance(event, dict)
+        and event.get("type") == "assistant"
+        and event.get("parent_tool_use_id") is None
+        for block in reversed((event.get("message") or {}).get("content") or [])
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    for text in texts:
+        try:
+            report = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(report, dict) and "status" in report:
+            return report
+    return None
 
 
 def _full_sha(head: str) -> str:
