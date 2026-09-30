@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from ge_api.services.dataset_catalog import (
     maintenance_blockers,
     parse_catalog_snapshot,
 )
+from ge_api.settings import ApiSettings
 
 
 def _catalog_bytes(*datasets: dict[str, object], schema_version: str = "1.0") -> bytes:
@@ -415,6 +417,39 @@ def test_catalog_load_reads_one_file_without_running_a_subprocess(
     assert snapshot.entries[0].definition.adapter_version == "1"
 
 
+def test_catalog_load_admits_under_the_configured_task_byte_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "catalog"
+    root.mkdir()
+    (root / "catalog.json").write_bytes(
+        _catalog_bytes(
+            _entry(
+                dataset_id="example/data",
+                manifest_path="example/tasks/dataset.toml",
+                tasks_path="example/tasks",
+            )
+        )
+    )
+    seen: list[int] = []
+    real = dataset_catalog_module.validate_dataset_admission
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["limits"].max_task_bytes)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dataset_catalog_module, "validate_dataset_admission", record)
+    monkeypatch.setattr(
+        dataset_catalog_module,
+        "get_api_settings",
+        lambda: ApiSettings(dataset_max_task_bytes=16 * 1024**3),
+    )
+
+    load_catalog_snapshot(root)
+
+    assert seen == [16 * 1024**3]
+
+
 def test_catalog_load_validates_each_receipt_without_erasing_other_rows(
     tmp_path: Path,
 ) -> None:
@@ -538,7 +573,7 @@ def test_generated_catalog_readiness_requires_an_approved_full_calibration(
     )
     (root / "catalog.json").write_bytes(_catalog_bytes(entry, schema_version="1.1"))
 
-    def validate(catalog_root, definition, *, mode):
+    def validate(catalog_root, definition, *, mode, limits):
         del catalog_root, definition
         assert mode == "calibration"
         return build_admission_report(

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ge_api.services.dataset_admission import validate_dataset_admission
 from ge_api.services.harbor_dataset_import import ImportLimits
+from ge_api.settings import get_api_settings
 from ge_core.dataset_pipeline import (
     CATALOG_ADAPTER_NAME,
     CATALOG_ADAPTER_VERSION,
@@ -176,9 +177,9 @@ def parse_catalog_snapshot(raw: bytes) -> ParsedCatalogSnapshot:
     )
 
 
-def load_catalog_snapshot(
-    catalog_root: Path, limits: ImportLimits | None = None
-) -> ParsedCatalogSnapshot:
+def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
+    """Parse the catalog, admitting each receipt under the configured import limits."""
+    limits = ImportLimits.from_settings(get_api_settings())
     try:
         raw = (catalog_root / "catalog.json").read_bytes()
     except OSError as exc:
@@ -192,7 +193,7 @@ def load_catalog_snapshot(
             catalog_root,
             entry.definition,
             mode="calibration",
-            **({} if limits is None else {"limits": limits}),
+            limits=limits,
         )
         definition = entry.definition
         calibration_promoted = (

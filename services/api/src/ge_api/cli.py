@@ -1618,7 +1618,12 @@ def _run_dataset_curate(args: argparse.Namespace) -> int:
     over the real corpus holds one core busy for hours.
     """
     try:
-        envelope = curate_dataset(args.path, args.out, limit=args.limit)
+        envelope = curate_dataset(
+            args.path,
+            args.out,
+            limits=ImportLimits.from_settings(get_api_settings()),
+            limit=args.limit,
+        )
     except CurationRefused as exc:
         print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
         return _CURATE_REFUSED
@@ -1719,11 +1724,7 @@ async def _run_dataset_pipeline_sync(args: argparse.Namespace) -> int:
     settings = get_api_settings()
     catalog = args.catalog or settings.dataset_catalog_root
     try:
-        snapshot = await asyncio.to_thread(
-            load_catalog_snapshot,
-            catalog,
-            ImportLimits.from_settings(settings),
-        )
+        snapshot = await asyncio.to_thread(load_catalog_snapshot, catalog)
     except CatalogCheckoutRefused as exc:
         print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
         return 4
