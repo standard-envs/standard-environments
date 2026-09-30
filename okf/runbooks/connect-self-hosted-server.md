@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-30T16:30:00Z"
+timestamp: "2026-09-30T15:04:05Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -19,7 +19,7 @@ sources:
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "roster-verdict-split"
-  at: "2026-09-30T16:30:00Z"
+  at: "2026-09-30T15:04:05Z"
   method: "Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"

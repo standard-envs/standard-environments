@@ -353,6 +353,11 @@ class JobSubmission(Base):
     deployment: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=_current_deployment, server_default="local"
     )
+    #: Launched keeping no per-run key copy: logs are scrubbed on read by pattern
+    #: and vault material, never withheld for a missing copy (2026-09-29).
+    log_redaction_by_pattern: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     #: The `job-<job_id>` run driving this row; NULL means it needs one started.
     workflow_run_id: Mapped[str | None] = mapped_column(sa.Text)
     #: What a PENDING job waits on, for the API.

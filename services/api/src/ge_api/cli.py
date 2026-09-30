@@ -124,6 +124,7 @@ from ge_api.services.credentials import (
     credential_health,
     list_credentials,
     migrate_secret_store,
+    settings_secret_refs,
 )
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
@@ -318,6 +319,16 @@ def _positive_decimal(value: str) -> Decimal:
         raise argparse.ArgumentTypeError(f"{value!r} is not a decimal") from None
     if not parsed.is_finite() or parsed <= 0:
         raise argparse.ArgumentTypeError("must be a finite positive decimal")
+    return parsed
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
     return parsed
 
 
@@ -1175,6 +1186,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Report what would be deleted without deleting it.",
+    )
+    cred_gc.add_argument(
+        "--limit",
+        type=_non_negative_int,
+        default=None,
+        help="Delete at most this many per run; the registry lock blocks launches.",
     )
 
     cred_migrate = credentials_sub.add_parser(
@@ -4345,10 +4362,13 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     """Sweep orphaned secret material. Prints references, never values."""
     settings = get_settings()
     store = build_secret_store(settings)
-    keep = {ref for ref in (settings.gcpbatch.worker_credential_ref,) if ref}
     async with session_scope() as session:
         orphaned = await collect_orphaned_secrets(
-            session, store, keep=keep, dry_run=args.dry_run
+            session,
+            store,
+            keep=settings_secret_refs(settings),
+            dry_run=args.dry_run,
+            limit=args.limit,
         )
     verb = "would delete" if args.dry_run else "deleted"
     print(f"secret store      {settings.secrets.backend.value}")
