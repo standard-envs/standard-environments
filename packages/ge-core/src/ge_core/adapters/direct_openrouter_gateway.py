@@ -62,6 +62,9 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 logger = logging.getLogger(__name__)
 
 _MAX_BODY = 2 * 1024 * 1024
+# Rows a refresh may drop before it reads as drift and keeps the last good catalog.
+_DROP_FLOOR = 5
+_DROP_SHARE = 10
 _FRESH = timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
 _STALE = timedelta(seconds=1800)
 #: Above OpenRouter's real catalog size (low thousands as of 2026, ticket 169).
@@ -304,8 +307,8 @@ def _normalize(
     endpoint: str,
     observed_at: datetime,
 ) -> ModelCatalog:
-    """Validate the body whole and each eligible row alone: a bad row is dropped
-    and counted, while a bad body, a duplicate id or no usable row fails closed."""
+    """Validate the body whole and each eligible row alone: a few bad rows are dropped
+    and counted, while a bad body, a duplicate id or broad drift fails closed."""
     if len(body) > _MAX_BODY:
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
     try:
@@ -334,7 +337,8 @@ def _normalize(
             models.append(_catalog_model(row, observed_at))
         except (ValueError, ArithmeticError):
             dropped.append(model_id)
-    if len(eligible) != len(set(eligible)) or (dropped and not models):
+    drift = len(dropped) > max(_DROP_FLOOR, len(eligible) // _DROP_SHARE)
+    if len(eligible) != len(set(eligible)) or drift or (dropped and not models):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     if dropped:
         logger.warning(

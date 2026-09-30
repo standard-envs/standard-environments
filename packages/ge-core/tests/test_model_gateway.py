@@ -521,6 +521,55 @@ async def test_a_duplicate_id_behind_a_dropped_row_still_fails_closed() -> None:
     assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
 
 
+def _drifted_rows(count: int, broken: int) -> bytes:
+    """`count` eligible rows with the first `broken` priced `-1`, as schema drift."""
+    rows = [_minimal_row(f"vendor/model-{i:04d}") for i in range(count)]
+    for row in rows[:broken]:
+        row["pricing"]["prompt"] = "-1"
+    return json.dumps({"data": rows}).encode()
+
+
+async def test_a_mostly_dropped_body_fails_closed_like_the_old_contract() -> None:
+    """Review finding: drift that breaks most rows is a contract change, not a row."""
+    module = _gateway_module()
+
+    catalog = await _list_models(_drifted_rows(20, 19))
+
+    assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_a_mostly_dropped_refresh_keeps_serving_the_last_good_catalog() -> None:
+    """Review finding: a drifted refresh must not cache a tiny FRESH catalog
+    over the good one; the stale fallback keeps every model visible."""
+    module = _gateway_module()
+    from datetime import timedelta
+
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+
+    transport = _BodyTransport(_drifted_rows(20, 0))
+    now = [datetime(2026, 8, 23, tzinfo=UTC)]
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=transport,
+        resolver=_Resolver(),
+        clock=lambda: now[0],
+    )
+    ask = module.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    credential = _credential_ref()
+    first = await gateway.list_models(credential, ask)
+    transport.body = _drifted_rows(20, 19)
+    now[0] += timedelta(seconds=module.MODEL_LIST_REFRESH_SECONDS + 60)
+
+    second = await gateway.list_models(credential, ask)
+
+    assert first.freshness is module.CatalogFreshness.FRESH
+    assert transport.calls == 2
+    assert second.freshness is module.CatalogFreshness.STALE
+    assert len(second.models) == 20
+
+
 def _deeply_nested(payload: dict) -> None:
     nested: object = "leaf"
     for _ in range(40):
