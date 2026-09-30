@@ -103,12 +103,14 @@ export function ForkDialog({
       (choice === "existing" && benchmarkId !== "") ||
       (choice === "new" && benchmarkFieldsReady(fields, registry.data)));
 
+  /** The chosen destination: no benchmark, an existing one, or a new one. */
   function target(): ForkTarget {
     if (choice === "existing") return { kind: "existing", benchmarkId };
     if (choice === "new") return { kind: "new", fields };
     return { kind: "none" };
   }
 
+  /** Forks the ids in chunks, resuming from `prior`, and refreshes benchmarks and tasks after. */
   async function run(ids: readonly string[], prior?: ForkProgress) {
     setStatus({ kind: "forking", progress: prior ?? { forks: [], benchmark: null } });
     try {
@@ -128,6 +130,7 @@ export function ForkDialog({
     }
   }
 
+  /** Forks every candidate once the chosen destination is ready. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (ready) void run(candidates.map((task) => task.id));
@@ -290,6 +293,7 @@ export function ForkDialog({
   );
 }
 
+/** Links to the benchmark, the one fork, or My tasks, by what was made. */
 function ResultLink({ progress }: { progress: ForkProgress }) {
   const className = "font-mono text-[11.5px] underline";
   if (progress.benchmark) {

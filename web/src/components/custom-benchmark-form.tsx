@@ -46,6 +46,7 @@ export function benchmarkFieldsReady(
   });
 }
 
+/** One taxonomy axis: its chosen terms, the first marked primary, and a picker for more. */
 function AxisControl({
   axis,
   keys,
@@ -225,6 +226,7 @@ export function CustomBenchmarkForm({
   error?: string;
 }) {
   const registry = useTaxonomyRegistry();
+  /** Submits only when not busy and the fields satisfy the registry. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!busy && benchmarkFieldsReady(value, registry.data)) onSubmit(value);

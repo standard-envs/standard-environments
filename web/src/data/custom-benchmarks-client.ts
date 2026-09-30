@@ -19,6 +19,7 @@ export class CustomBenchmarkRequestError extends Error {
   }
 }
 
+/** Fetches an API path as JSON, throwing `CustomBenchmarkRequestError` on a non-2xx. */
 async function benchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
@@ -122,6 +123,7 @@ export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly updatedAt: string;
 }
 
+/** Maps a benchmark read to its camel-cased client shape. */
 function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): CustomBenchmark {
   return {
     benchmarkId: wire.benchmark_id,
@@ -141,6 +143,7 @@ function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): CustomBen
   };
 }
 
+/** The snake-cased create or update body for the benchmark's fields. */
 function fieldsBody(fields: CustomBenchmarkFields) {
   return {
     name: fields.name,
@@ -385,6 +388,7 @@ export async function forkInChunks(
 
 /* ── prefill ───────────────────────────────────────────────────────────── */
 
+/** The most common key, ties going to the first seen; null when none is set. */
 function mostFrequent(keys: readonly (string | null | undefined)[]): string | null {
   const counts = new Map<string, number>();
   for (const key of keys) if (key) counts.set(key, (counts.get(key) ?? 0) + 1);

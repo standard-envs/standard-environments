@@ -332,6 +332,7 @@ function BenchmarkDetailForDataset({
     });
   }
 
+  /** Opens the fork dialog on the selection, resolving the whole benchmark's ids only when needed. */
   function forkSelection() {
     const ids = [...selectedTaskIds];
     setForking({
