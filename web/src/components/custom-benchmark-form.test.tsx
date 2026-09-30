@@ -135,3 +135,23 @@ it("holds Cancel while a create is in flight", () => {
   );
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 });
+
+// Code review, PR 576: tags past the twentieth were dropped from what was sent.
+it("keeps every typed tag and holds the form past the 20-tag limit", async () => {
+  const wrapper = registryServer();
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper });
+
+  const typed = Array.from({ length: 21 }, (_, index) => `t${index + 1}`).join(",");
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "tags" }), typed);
+
+  const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
+  expect(last.tags).toHaveLength(21);
+  expect(screen.getByText(/At most 20 tags/)).toBeInTheDocument();
+  expect(
+    benchmarkFieldsReady(
+      { ...last, name: "Tuning set", domainKeys: ["software"], capabilityKeys: ["coding"] },
+      REGISTRY,
+    ),
+  ).toBe(false);
+});

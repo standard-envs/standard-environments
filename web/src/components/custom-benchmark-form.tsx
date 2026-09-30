@@ -40,20 +40,22 @@ export function benchmarkFieldsReady(
   fields: CustomBenchmarkFields,
   registry: TaxonomyRegistry | undefined,
 ): boolean {
-  if (!registry || fields.name.trim() === "") return false;
+  if (!registry || fields.name.trim() === "" || fields.tags.length > MAX_TAGS) return false;
   return registry.axes.every((axis) => {
     const field = AXIS_FIELDS[axis.axis];
     return field === undefined || !axis.requiresPrimary || fields[field].length > 0;
   });
 }
 
-/** Comma-separated text to tags: trimmed, blanks dropped, at most 20. */
+/** The API's limit on a benchmark's tags. */
+const MAX_TAGS = 20;
+
+/** Comma-separated text to tags: trimmed, blanks dropped, none cut off. */
 function parseTags(text: string): readonly string[] {
   return text
     .split(",")
     .map((tag) => tag.trim())
-    .filter(Boolean)
-    .slice(0, 20);
+    .filter(Boolean);
 }
 
 /** Whether two tag lists hold the same tags in the same order. */
@@ -219,6 +221,11 @@ export function CustomBenchmarkFieldsEditor({
           }}
         />
       </label>
+      {value.tags.length > MAX_TAGS ? (
+        <p role="alert" className="font-mono text-[11px] text-danger">
+          At most {MAX_TAGS} tags; remove {value.tags.length - MAX_TAGS} to save.
+        </p>
+      ) : null}
       <p className="font-mono text-[11px] text-faint">
         Visibility: private. Only you can see this benchmark and its tasks.
       </p>

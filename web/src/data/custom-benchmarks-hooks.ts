@@ -18,12 +18,12 @@ export const customBenchmarkKeys = {
   taxonomy: () => ["custom-benchmarks", "taxonomy"] as const,
 };
 
-/** The taxonomy registry, never refetched while cached (it changes only on deploy). */
+/** The taxonomy registry; it changes only on deploy, so it goes stale after 10 minutes. */
 export function useTaxonomyRegistry() {
   return useQuery({
     queryKey: customBenchmarkKeys.taxonomy(),
     queryFn: ({ signal }) => fetchTaxonomyRegistry(signal),
-    staleTime: Infinity,
+    staleTime: 10 * 60_000,
   });
 }
 
