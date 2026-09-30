@@ -111,7 +111,8 @@ whose `models` list appears more than once on the page (`model_catalog`,
 `models_ref` and an empty `models`; the full rows live once in
 `shared_models[models_ref]`. `choices` stay inline so selection never depends
 on the table, and a page with no repeats omits `shared_models`. The web client
-hydrates references in `fetchAgentRoster` and refuses a dangling one. Measured
+hydrates references in `fetchAgentModels` (the one-row full read) and refuses a
+dangling one; the verdict list reads no catalogs, so it ignores the table. Measured
 on the dev roster: 18.2 MB became 0.37 MB for 53 agents.
 
 ## Lazy Picker Reads (2026-09-29)
@@ -155,7 +156,11 @@ metadata, because full OpenRouter rows legitimately omit it (two keys and no
 default: `model_catalog` stays the bare default, pinned by
 `test_several_openrouter_keys_without_a_default_offer_a_choice`). A catalog
 that carries `models` is written only by `_live_catalog` in
-`services/agents.py`, which always sets its freshness and timestamps. Measured locally against
+`services/agents.py`, which always sets its freshness and timestamps. The
+web tests serve two recorded rows (`web/src/data/__fixtures__/`): `junie` as
+`GET /agents?defer_models=true` returned it on 2026-09-30, and `aider` dumped
+from that server test with `model_dump(mode="json", exclude_unset=True)`, its
+synthetic credential ids swapped for uuid4s as production issues. Measured locally against
 Cloud SQL: the deferred list takes 0.27–0.35 s warm and weighs 64 KB, against
 1.1 s and 467 KB for the full roster. A codex pick takes 5.1 s cold (the CLI
 run) and 0.61 s warm.

@@ -15,6 +15,7 @@ import type {
   AgentCatalogModel,
   AgentModelCatalog,
   AgentRosterEntry,
+  AgentCredentialOption,
   AgentVerdict,
   AgentVerdictList,
   CatalogFreshness,
@@ -403,6 +404,10 @@ const agentVerdictWireSchema = z.object({
   routing: harnessRoutingWireSchema,
 });
 // The model data only a full read carries; a new lazily loaded field goes here.
+// No OpenRouter metadata refine (review, PR 563): the server serves full OpenRouter
+// rows without it on purpose (two keys, no default: test_agents_roster.py
+// `test_several_openrouter_keys_without_a_default_offer_a_choice`), and only
+// `_live_catalog` writes a catalog with `models`, always with its freshness.
 const agentRosterWireSchema = agentVerdictWireSchema.extend({
   credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
   harness_versions: z
@@ -1085,7 +1090,34 @@ export async function fetchAgentModels(
 type AgentVerdictWire = z.infer<typeof agentVerdictWireSchema>;
 type AgentRosterWire = z.infer<typeof agentRosterWireSchema>;
 
+function agentCredentialOptionFromWire(
+  choice: z.infer<typeof agentCredentialOptionWireSchema>,
+): AgentCredentialOption {
+  return {
+    credentialId: choice.credential_id,
+    kind: choice.kind,
+    source: choice.source,
+    label: choice.label,
+    preferred: choice.preferred,
+    ...(choice.default_max_concurrency
+      ? { defaultMaxConcurrency: choice.default_max_concurrency }
+      : {}),
+  };
+}
+
 function agentVerdictFromWire(agent: AgentVerdictWire): AgentVerdict {
+  return {
+    ...agentVerdictFieldsFromWire(agent),
+    ...(agent.credential_choices.length > 0
+      ? { credentialChoices: agent.credential_choices.map(agentCredentialOptionFromWire) }
+      : {}),
+  };
+}
+
+/** Every verdict field but the credential choices, which each read maps its own way. */
+function agentVerdictFieldsFromWire(
+  agent: AgentVerdictWire,
+): Omit<AgentVerdict, "credentialChoices"> {
   return {
     name: agent.name,
     state: agent.state,
@@ -1096,20 +1128,6 @@ function agentVerdictFromWire(agent: AgentVerdictWire): AgentVerdict {
       : {}),
     ...(agent.satisfying_credential_source
       ? { satisfyingCredentialSource: agent.satisfying_credential_source }
-      : {}),
-    ...(agent.credential_choices.length > 0
-      ? {
-          credentialChoices: agent.credential_choices.map((choice) => ({
-            credentialId: choice.credential_id,
-            kind: choice.kind,
-            source: choice.source,
-            label: choice.label,
-            preferred: choice.preferred,
-            ...(choice.default_max_concurrency
-              ? { defaultMaxConcurrency: choice.default_max_concurrency }
-              : {}),
-          })),
-        }
       : {}),
     ...(agent.credential_choice_required ? { credentialChoiceRequired: true } : {}),
     ...(agent.credential_choice_overflow > 0
@@ -1158,13 +1176,12 @@ function agentRosterEntryFromWire(
   agent: AgentRosterWire,
   sharedModels: SharedModels,
 ): AgentRosterEntry {
-  const { credentialChoices: options = [], ...verdict } = agentVerdictFromWire(agent);
   return {
-    ...verdict,
-    ...(options.length > 0
+    ...agentVerdictFieldsFromWire(agent),
+    ...(agent.credential_choices.length > 0
       ? {
-          credentialChoices: agent.credential_choices.map((choice, index) => ({
-            ...options[index]!,
+          credentialChoices: agent.credential_choices.map((choice) => ({
+            ...agentCredentialOptionFromWire(choice),
             modelCatalog: modelCatalogFromWire(choice.model_catalog, sharedModels),
           })),
         }

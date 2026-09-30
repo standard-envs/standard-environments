@@ -3373,11 +3373,8 @@ describe("fetchOpenRouterModelSearch", () => {
   });
 });
 
-// Served bytes: `junie` from GET /agents?defer_models=true on 2026-09-30
-// (services/agents.py `_deferred_catalog`); `aider` from the server's own
-// test_several_openrouter_keys_without_a_default_offer_a_choice, dumped with
-// AgentRosterPage(...).model_dump(mode="json", exclude_unset=True), with its
-// synthetic credential ids swapped for uuid4s as production issues.
+// Served bytes; okf/schemas/agent-roster.md "Lazy Picker Reads" says where each
+// fixture came from.
 const junieDeferredRow = junieDeferredRowJson;
 const aiderTwoKeysRow = aiderTwoKeysRowJson;
 // A newer API's row: a routing class this bundle does not know yet.
@@ -3476,6 +3473,18 @@ describe("the picker's lazy roster reads", () => {
     expect(unreadable).toEqual([
       { name: "future-agent", error: expect.stringContaining("routing.classification") },
     ]);
+  });
+
+  it("names an unreadable row that carries no name by its position", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(page([row("codex"), { state: "available" }], { models_deferred: true })),
+    );
+
+    const { verdicts, unreadable } = await client.fetchAgentVerdicts();
+
+    expect(verdicts.map((agent) => agent.name)).toEqual(["codex"]);
+    expect(unreadable).toEqual([{ name: "row 2", error: expect.stringContaining("name") }]);
   });
 
   it("reads one picked agent in full, and refuses a page that is not that agent", async () => {
