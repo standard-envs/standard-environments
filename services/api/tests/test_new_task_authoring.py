@@ -725,6 +725,10 @@ class _FailingLayeredStorage:
         del digest
         return b""
 
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        del digest, max_bytes
+        return b""
+
     async def put_bytes(self, data: bytes, *, content_type: str | None = None):
         del data, content_type
         raise AssertionError("new draft should use put_dir_layered")

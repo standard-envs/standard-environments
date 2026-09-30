@@ -139,7 +139,6 @@ async def test_aws_preflight_freezes_task_resources_without_provider_calls(
         settings=settings,
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -171,7 +170,6 @@ async def test_aws_preflight_refuses_unpublished_sidecar_before_materialising(tm
                 task_id=uuid4(),
                 state=ReviewState.ACCEPTED,
             ),
-            bundle_root=tmp_path / "bundles",
             gateway=None,
         )
     assert not (tmp_path / "bundles").exists()
@@ -191,7 +189,6 @@ async def test_aws_preflight_refuses_a_draft_task(tmp_path):
                 task_id=None,
                 state=ReviewState.DRAFT,
             ),
-            bundle_root=tmp_path / "bundles",
             gateway=None,
         )
     assert not (tmp_path / "bundles").exists()
@@ -210,7 +207,6 @@ async def test_aws_preflight_refuses_an_unreviewed_uploaded_bundle(tmp_path):
                 task_id=uuid4(),
                 state=ReviewState.DRAFT,
             ),
-            bundle_root=tmp_path / "bundles",
             gateway=None,
         )
     assert not (tmp_path / "bundles").exists()
@@ -227,7 +223,6 @@ async def test_aws_disk_reservation_covers_recorded_image_bytes(tmp_path, sessio
         settings=settings,
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -250,7 +245,6 @@ async def test_aws_refuses_embedded_registry_digest_before_cloud_execution(tmp_p
             settings=configured(),
             storage=storage,
             task=task,
-            bundle_root=tmp_path / "bundles",
             gateway=None,
         )
 
@@ -264,7 +258,6 @@ async def test_missing_catalog_image_refuses_without_a_provider_map(tmp_path, se
             settings=configured(),
             storage=storage,
             task=task,
-            bundle_root=tmp_path / "bundles",
             gateway=None,
             session=session,
         )
@@ -284,7 +277,6 @@ async def test_embedded_central_digest_is_frozen_without_remapping(tmp_path, ses
         settings=configured(),
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -335,7 +327,6 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
         settings=settings,
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -365,7 +356,6 @@ async def test_unfederated_region_refuses_before_bundle_materialisation(tmp_path
                 task_id=uuid4(),
                 state=ReviewState.ACCEPTED,
             ),
-            bundle_root=tmp_path / "bundles",
             gateway=None,
         )
     assert not (tmp_path / "bundles").exists()
@@ -400,7 +390,6 @@ async def test_deleted_registry_image_refuses_single_and_group_submissions(
     kwargs = dict(
         settings=configured(),
         storage=storage,
-        bundle_root=tmp_path / "bundles",
         session=session,
         image_liveness=liveness,
     )
@@ -440,7 +429,6 @@ async def test_another_tasks_alias_cannot_replace_accepted_image(
         settings=configured(),
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -482,7 +470,6 @@ async def test_conflicting_task_image_bindings_refuse_instead_of_choosing_latest
             settings=configured(),
             storage=storage,
             task=task,
-            bundle_root=tmp_path / "bundles",
             gateway=None,
             session=session,
         )
@@ -508,7 +495,6 @@ async def test_pinned_central_source_base_is_staged_without_a_catalog_row(
         settings=configured(),
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -538,7 +524,6 @@ async def test_task_sidecar_alias_collision_refuses_before_catalog_lookup(
             settings=configured(),
             storage=storage,
             task=task,
-            bundle_root=tmp_path / "bundles",
             gateway=None,
         )
 
@@ -569,7 +554,6 @@ async def test_disk_size_uses_older_task_bound_digest(tmp_path, session, host_di
         settings=settings,
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )
@@ -648,7 +632,6 @@ async def test_unbound_pinned_ancillary_image_sizes_disk(
         settings=settings,
         storage=storage,
         task=task,
-        bundle_root=tmp_path / "bundles",
         gateway=None,
         session=session,
     )

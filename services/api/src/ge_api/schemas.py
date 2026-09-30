@@ -2517,6 +2517,8 @@ class AgentRosterPage(Page[AgentRosterRead]):
     """A roster page whose repeated model lists are sent once (PR 236)."""
 
     shared_models: dict[str, list[AgentCatalogModelRead]] = Field(default_factory=dict)
+    #: Set on a `defer_models` read: every model list is empty until its agent is read.
+    models_deferred: bool = False
 
 
 # --------------------------------------------------------------------------

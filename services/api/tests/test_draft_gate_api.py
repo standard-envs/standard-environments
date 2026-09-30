@@ -7,7 +7,6 @@ read path keeps old revision evidence addressable after the draft moves on.
 
 from __future__ import annotations
 
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -510,9 +509,9 @@ async def test_corrupt_materialised_revision_is_refused_without_enqueue(
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            await bundle_storage.materialise_dir(digest, target)
-            (target / "instruction.md").write_text("different bytes\n")
+        async def get_bytes(self, digest: str) -> bytes:
+            data = await bundle_storage.get_bytes(digest)
+            return data if data.startswith(b"{") else b"different bytes\n"
 
     api_app.dependency_overrides[get_object_storage] = lambda: _CorruptingStorage()
 

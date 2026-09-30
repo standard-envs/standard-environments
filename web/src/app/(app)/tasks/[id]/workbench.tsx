@@ -66,6 +66,7 @@ export function Workbench({
     roster,
     agentsLoading,
     agentsError,
+    loadAgentModels,
     vaultCredentials,
     endpoints,
     judgeChoices,
@@ -431,6 +432,7 @@ export function Workbench({
               target={chosenTargets?.[0] ?? null}
               onTargetChange={setTarget}
               onCredentialListingsChange={setCredentialListings}
+              loadAgentModels={loadAgentModels}
               devUserId={identity.userId}
               credentials={vaultCredentials}
               endpoints={endpoints}

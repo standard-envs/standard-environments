@@ -1298,7 +1298,6 @@ async def retry_grading_job(
     meter: CostMeter,
     principal: Principal,
     storage: ObjectStorage,
-    bundle_root: Path,
     judge_credential_id: UUID | None = None,
     env: Mapping[str, str] | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
@@ -1365,9 +1364,7 @@ async def retry_grading_job(
     if lane := lane_refusal(source.environment):
         raise JobSubmissionRefused(lane)
     refusal = task_regrade_refusal_reason(
-        await stored_task_regrade_reasons(
-            task, storage=storage, bundle_root=bundle_root
-        )
+        await stored_task_regrade_reasons(task, storage=storage)
     )
     if refusal is not None:
         raise JobSubmissionRefused(refusal)

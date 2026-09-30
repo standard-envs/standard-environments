@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import re
-import shutil
 import tempfile
 import tomllib
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -40,14 +40,22 @@ from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
 from ge_api.services.bundles import (
     BundleError,
     harbor_content_digest,
+    harbor_content_digest_from_entries,
     is_harbor_ignored_path,
     lock_task_identity,
     parse_bundle,
 )
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
-from ge_api.services.gate import materialise_bundle
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.visibility import may_edit, visible_to
+from ge_core.bundle import (
+    DIGEST_FILES,
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    derive_bundle,
+    open_bundle,
+    parse_view,
+)
 from ge_core.harbor.authoring import (
     AuthoringCompileError,
     ConfigOperation,
@@ -68,7 +76,7 @@ from ge_core.layer_manifest import (
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -85,6 +93,7 @@ _EDITABLE_DIRS = frozenset({"tests", "solution"})
 _PRESERVED_AUTHORING_DIRS = frozenset({"environment", "solution", "tests"})
 _STORAGE_CAPABILITIES = (
     "get_bytes",
+    "get_prefix",
     "put_bytes",
     "put_dir_layered",
     "materialise_dir",
@@ -586,13 +595,12 @@ async def create_or_resume_draft(
             "task bundle is indexed but absent from object storage"
         )
 
-    with tempfile.TemporaryDirectory(prefix="ge-authoring-seed-") as temporary:
-        source = await materialise_bundle(storage, task.archive_digest, Path(temporary))
-        if harbor_content_digest(source) != task.digest:
-            raise AuthoringValidationError(
-                "stored task bundle does not match its Harbor digest"
-            )
-        stored = await storage.put_dir_layered(source)
+    # The stored manifest is the draft's first revision: nothing is re-stored.
+    if await _stored_harbor_digest(storage, task.archive_digest) != task.digest:
+        raise AuthoringValidationError(
+            "stored task bundle does not match its Harbor digest"
+        )
+    seed_manifest = task.archive_digest
 
     draft_id, revision_id = uuid4(), uuid4()
     draft = TaskDraft(
@@ -608,7 +616,7 @@ async def create_or_resume_draft(
         draft_id=draft_id,
         parent_revision_id=None,
         sequence=1,
-        manifest_digest=stored.digest,
+        manifest_digest=seed_manifest,
         harbor_digest=task.digest,
         created_by=principal.user_id,
     )
@@ -727,23 +735,44 @@ async def _visible_fork_parent(
     return parent
 
 
-def _copy_fork_bundle(
-    source: Path,
-    root: Path,
+async def _stored_harbor_digest(storage: ObjectStorage, archive_digest: str) -> str:
+    """A stored bundle's Harbor digest from its manifest, reading `DIGEST_FILES`."""
+    try:
+        async with open_bundle(
+            storage, archive_digest, DIGEST_FILES, skeleton=True
+        ) as opened:
+            return harbor_content_digest_from_entries(opened.root, opened.entries)
+    except (CorruptBundleObject, LegacyTarballBundle) as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+
+
+async def _derive_fork_bundle(
+    storage: ObjectStorage,
+    archive_digest: str,
     *,
     parent_digest: str,
     qualified_name: str,
-) -> str:
-    if harbor_content_digest(source) != parent_digest:
-        raise AuthoringValidationError(
-            "stored parent bundle does not match its Harbor digest"
-        )
-    shutil.copytree(source, root, symlinks=True)
+) -> tuple[StoredObject, str]:
+    """The fork's manifest: the parent's entries with only `task.toml` renamed."""
     try:
-        rewrite_task_name(root / "task.toml", qualified_name)
-    except ForkRefused as exc:
+        async with open_bundle(
+            storage, archive_digest, ("task.toml", *DIGEST_FILES), skeleton=True
+        ) as opened:
+            parent = harbor_content_digest_from_entries(opened.root, opened.entries)
+            if parent != parent_digest:
+                raise AuthoringValidationError(
+                    "stored parent bundle does not match its Harbor digest"
+                )
+            try:
+                rewrite_task_name(opened.root / "task.toml", qualified_name)
+            except ForkRefused as exc:
+                raise AuthoringValidationError(str(exc)) from exc
+            stored, entries = await derive_bundle(
+                storage, opened.entries, opened.changes()
+            )
+            return stored, harbor_content_digest_from_entries(opened.root, entries)
+    except (CorruptBundleObject, LegacyTarballBundle) as exc:
         raise AuthoringValidationError(str(exc)) from exc
-    return harbor_content_digest(root)
 
 
 async def create_or_resume_fork_draft(
@@ -793,26 +822,17 @@ async def create_or_resume_fork_draft(
             created=False,
         )
 
-    with tempfile.TemporaryDirectory(prefix="ge-fork-draft-") as temporary:
-        try:
-            source = await materialise_bundle(
-                storage, parent_archive_digest, Path(temporary) / "parent"
-            )
-            root = Path(temporary) / "fork"
-            harbor_digest = await asyncio.to_thread(
-                _copy_fork_bundle,
-                source,
-                root,
-                parent_digest=parent_digest,
-                qualified_name=f"{resolved_org}/{resolved_name}",
-            )
-            stored = await storage.put_dir_layered(root)
-        except AuthoringValidationError:
-            raise
-        except OSError as exc:
-            raise AuthoringStorageUnavailable(
-                "parent bundle is unavailable for fork authoring"
-            ) from exc
+    try:
+        stored, harbor_digest = await _derive_fork_bundle(
+            storage,
+            parent_archive_digest,
+            parent_digest=parent_digest,
+            qualified_name=f"{resolved_org}/{resolved_name}",
+        )
+    except OSError as exc:
+        raise AuthoringStorageUnavailable(
+            "parent bundle is unavailable for fork authoring"
+        ) from exc
 
     parent = await _visible_fork_parent(
         session, principal, parent_task_id, for_update=True
@@ -920,18 +940,24 @@ async def seed_draft_gate_projection(
             current_revision_id=exc.current_revision_id,
         ) from exc
 
-    with tempfile.TemporaryDirectory(prefix="ge-draft-gate-static-") as temporary:
-        root = Path(temporary) / "bundle"
+    async with AsyncExitStack() as stack:
         try:
-            await storage.materialise_dir(revision.manifest_digest, root)
+            opened = await stack.enter_async_context(
+                parse_view(storage, revision.manifest_digest)
+            )
         except OSError as exc:
             raise AuthoringStorageUnavailable(
                 "layered authoring storage could not read the draft revision"
             ) from exc
-        if harbor_content_digest(root) != revision.harbor_digest:
+        except CorruptBundleObject as exc:
+            raise AuthoringConflict(
+                "draft revision digest no longer matches its bytes"
+            ) from exc
+        digest = harbor_content_digest_from_entries(opened.root, opened.entries)
+        if digest != revision.harbor_digest:
             raise AuthoringConflict("draft revision digest no longer matches its bytes")
         try:
-            metadata = parse_bundle(root)
+            metadata = parse_bundle(opened.root)
         except BundleError as exc:
             raise AuthoringValidationError(
                 "draft revision is not a valid Harbor bundle"
@@ -1137,10 +1163,7 @@ async def _append_manifest_revision(
         raise AuthoringValidationError(
             "object storage returned the wrong manifest digest"
         )
-    with tempfile.TemporaryDirectory(prefix="ge-authoring-digest-") as temporary:
-        root = Path(temporary) / "bundle"
-        await storage.materialise_dir(manifest_digest, root)
-        harbor_digest = harbor_content_digest(root)
+    harbor_digest = await _stored_harbor_digest(storage, manifest_digest)
     revision = DraftRevision(
         revision_id=uuid4(),
         draft_id=draft.draft_id,
@@ -1551,10 +1574,7 @@ async def compile_draft(
         raise AuthoringValidationError(
             "object storage returned the wrong manifest digest"
         )
-    with tempfile.TemporaryDirectory(prefix="ge-authoring-compile-") as temporary:
-        root = Path(temporary) / "bundle"
-        await storage.materialise_dir(manifest_digest, root)
-        harbor_digest = harbor_content_digest(root)
+    harbor_digest = await _stored_harbor_digest(storage, manifest_digest)
     locked_draft, locked_current = await _locked_revision(
         session, principal, draft_id, request.expected_revision_id
     )
@@ -1655,13 +1675,12 @@ async def revert_draft(
         return _snapshot(draft, current)
 
     await _manifest_entries(storage, target)
-    with tempfile.TemporaryDirectory(prefix="ge-authoring-revert-") as temporary:
-        root = Path(temporary) / "bundle"
-        await storage.materialise_dir(target.manifest_digest, root)
-        if harbor_content_digest(root) != target.harbor_digest:
-            raise AuthoringValidationError(
-                "target revision does not match its Harbor digest"
-            )
+    if await _stored_harbor_digest(storage, target.manifest_digest) != (
+        target.harbor_digest
+    ):
+        raise AuthoringValidationError(
+            "target revision does not match its Harbor digest"
+        )
     revision = DraftRevision(
         revision_id=uuid4(),
         draft_id=draft.draft_id,

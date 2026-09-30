@@ -654,6 +654,11 @@
             "title": "Limit",
             "type": "integer"
           },
+          "models_deferred": {
+            "default": false,
+            "title": "Models Deferred",
+            "type": "boolean"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -16020,6 +16025,7 @@
     },
     "/agents": {
       "get": {
+        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full once it is picked.",
         "operationId": "listAgents",
         "parameters": [
           {
@@ -16051,6 +16057,33 @@
             "schema": {
               "default": false,
               "title": "Compact Models",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "defer_models",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Defer Models",
               "type": "boolean"
             }
           }

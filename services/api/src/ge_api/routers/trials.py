@@ -837,9 +837,7 @@ async def get_trial(
                 else:
                     try:
                         reasons = await stored_task_regrade_reasons(
-                            task,
-                            storage=services.storage,
-                            bundle_root=services.settings.bundle_root,
+                            task, storage=services.storage
                         )
                     except RegradeEligibilityUnavailable:
                         logger.warning(
@@ -883,7 +881,6 @@ async def retry_trial_grading(
             meter=services.meter,
             principal=principal,
             storage=services.storage,
-            bundle_root=services.settings.bundle_root,
             judge_credential_id=request.judge_credential_id,
             env=request.env,
             gateway_route_lifecycle=services.gateway_route_lifecycle,

@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import PurePath
 from typing import Any
 from uuid import UUID
@@ -48,6 +49,8 @@ PUBLIC_REASONING_EFFORTS = frozenset(
     effort for provider in MODEL_PROVIDERS.values() for effort in provider.effort_values
 )
 JUDGE_ENV_NAMES = JOB_ENV_SELECTOR_NAMES
+# First full UTC day after the metadata and Compose host-control guards reached main.
+GCP_ROLE_ISOLATION_ENFORCED_AT = datetime(2026, 9, 22, tzinfo=UTC)
 _AGENT_CONTROL_DEFAULTS: dict[str, object] = {
     "import_path": None,
     "n_concurrent": None,
@@ -138,20 +141,24 @@ def _text(value: object) -> str | None:
 
 def judge_credential_exposed_to_agent(
     environment: str,
+    submitted_at: datetime,
     harbor_job_config: Mapping[str, object],
     *,
     has_distinct_judge_credential: bool,
 ) -> bool:
-    """Whether a GCP fresh-run secret exposes the judge role to the agent VM."""
-    if environment != "gcpbatch" or not has_distinct_judge_credential:
-        return False
+    """Whether a GCP run predates the agent-container isolation boundary."""
     source_jobs = harbor_job_config.get("source_jobs")
     grading_only = (
         isinstance(source_jobs, list)
         and bool(source_jobs)
         and not harbor_job_config.get("agents")
     )
-    return not grading_only
+    return (
+        environment == "gcpbatch"
+        and has_distinct_judge_credential
+        and submitted_at < GCP_ROLE_ISOLATION_ENFORCED_AT
+        and not grading_only
+    )
 
 
 def judge_model_exposed_to_agent(
@@ -195,13 +202,19 @@ def _is_canonical_uuid(value: str) -> bool:
         return False
 
 
+def _is_harbor_redacted_absolute_path(value: str) -> bool:
+    """Match Harbor's four-prefix, four-star, three-suffix redaction."""
+    return len(value) == 11 and value.startswith("/") and value[4:8] == "****"
+
+
 def _safe_runner_oauth_path(
     harness: str,
     name: str,
     value: str,
     credential_source: CredentialSource,
+    agent_credential_provider: CredentialProvider | None,
 ) -> bool:
-    """Recognize the exact job-local file shape minted by LocalHarborRunner."""
+    """Recognize a runner-owned credential file without retaining its path."""
     credential_file = next(
         (
             row
@@ -212,6 +225,14 @@ def _safe_runner_oauth_path(
     )
     if credential_file is None or credential_source is not CredentialSource.BYO_OAUTH:
         return False
+    provider = provider_row_for_harness(harness)
+    if (
+        agent_credential_provider is not None
+        and provider is not None
+        and provider.credential_provider is agent_credential_provider
+        and _is_harbor_redacted_absolute_path(value)
+    ):
+        return True
     path = PurePath(value)
     if not path.is_absolute() or ".." in path.parts or len(value) > 2048:
         return False
@@ -243,6 +264,7 @@ def _safe_retained_env(
     *,
     harness: str,
     credential_source: CredentialSource,
+    agent_credential_provider: CredentialProvider | None = None,
     channel: GatewayChannel | None = None,
     allow_runner_oauth_path: bool = False,
 ) -> bool:
@@ -264,7 +286,11 @@ def _safe_retained_env(
                 return False
             continue
         if allow_runner_oauth_path and _safe_runner_oauth_path(
-            harness, name, item, credential_source
+            harness,
+            name,
+            item,
+            credential_source,
+            agent_credential_provider,
         ):
             continue
         if channel is None or base_url is None:
@@ -391,6 +417,7 @@ def _safe_options(
     credential_source: CredentialSource,
     uses_gateway_route: bool,
     harness_version: str,
+    agent_credential_provider: CredentialProvider | None,
 ) -> tuple[dict[str, object], dict[str, object]] | None:
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
@@ -472,6 +499,7 @@ def _safe_options(
         env,
         harness=harness,
         credential_source=credential_source,
+        agent_credential_provider=agent_credential_provider,
         channel=agent_channel,
         allow_runner_oauth_path=True,
     ):
@@ -632,6 +660,7 @@ def evaluation_config(
     judge_model_quantization: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
+    agent_credential_provider: CredentialProvider | None = None,
     uses_gateway_route: bool = False,
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
@@ -667,7 +696,12 @@ def evaluation_config(
         return None
     model_provider, model_name = identity
     safe_options = _safe_options(
-        harness, config, credential_source, uses_gateway_route, harness_version
+        harness,
+        config,
+        credential_source,
+        uses_gateway_route,
+        harness_version,
+        agent_credential_provider,
     )
     if safe_options is None:
         return None

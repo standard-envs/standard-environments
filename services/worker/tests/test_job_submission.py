@@ -276,7 +276,11 @@ def controllable_clock(monkeypatch) -> Callable[[float], None]:
 async def ingested_task(session, users, bundle_storage, tmp_path):
     """One small task, in the index and in the store."""
     result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        write_bundle(tmp_path / "bundle"),
+        layered=True,
     )
     return result.task
 
@@ -346,6 +350,123 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         ).scalars()
     )
     assert [t.agent_name for t in trials] == ["nop"]
+
+
+async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """No-local-task-data U5: the bundle cache is bounded, oldest first, and a
+    bundle a pending or running job names is never the one evicted."""
+    from ge_api.settings import get_api_settings
+
+    capped = get_api_settings().model_copy(
+        update={"bundle_cache_max_bytes": 1, "bundle_cache_max_files": 1}
+    )
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: capped)
+    data_dir = tmp_path / "data"
+    stale = bundle_path(data_dir / "bundles", "sha256:" + "e" * 64)
+    (stale / "environment").mkdir(parents=True)
+    (stale / "environment" / "world.bin").write_bytes(b"x" * 4096)
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await drive(service)
+
+    assert not stale.exists()
+    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
+    assert (expected / "task.toml").is_file()
+    assert len(runner.submissions) == 1
+
+
+async def test_a_burst_of_local_launches_sweeps_the_bundle_cache_once(
+    session, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: every local launch walked and stat'ed the whole cache, 40 walks for a
+    40-task group; one sweep per interval bounds it the same."""
+    sweeps: list[object] = []
+    monkeypatch.setattr(
+        "ge_worker.service.evict_bundles", lambda *a, **k: sweeps.append(a) or []
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    for _ in range(40):
+        await service._bound_bundle_cache(session)
+    assert len(sweeps) == 1
+
+    service._bundle_sweep_after = 0.0  # the interval has passed
+    await service._bound_bundle_cache(session)
+    assert len(sweeps) == 2
+
+
+async def test_a_throttled_sweep_still_runs_once_the_interval_passes(
+    session, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: a sweep skipped inside the interval never ran if no launch followed,
+    so an idle worker kept a burst's bundles past the cap."""
+    sweeps: list[object] = []
+    monkeypatch.setattr(
+        "ge_worker.service.evict_bundles", lambda *a, **k: sweeps.append(a) or []
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._bundle_sweep_after = time.monotonic() + 0.05
+
+    await service._bound_bundle_cache(session)
+    await service._bound_bundle_cache(session)
+    assert sweeps == []
+
+    await asyncio.wait_for(service._bundle_sweep_later, timeout=5)
+    assert len(sweeps) == 1
+
+
+async def test_a_finished_local_job_sweeps_the_bundle_cache(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: only a launch swept, so a bundle a finished job released stayed until
+    the next launch."""
+    service = make_service(
+        session,
+        FakeRunner(job_result([rung_trial("nop", 0.0)])),
+        data_dir=tmp_path / "data",
+        storage=bundle_storage,
+    )
+    real = service._bound_bundle_cache
+    statuses: list[set[RunStatus]] = []
+
+    async def spy(active_session) -> None:
+        rows = await active_session.scalars(sa.select(JobSubmission.status))
+        statuses.append(set(rows))
+        await real(active_session)
+
+    monkeypatch.setattr(service, "_bound_bundle_cache", spy)
+    await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "data" / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await drive(service)
+
+    assert statuses[-1] == {RunStatus.SUCCEEDED}
+    await service.close()
 
 
 async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
@@ -968,6 +1089,51 @@ async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     assert job.failure_retryable is False
     assert "run `ge-ingest dataset-images publish acme`" in job.last_error
     assert runner.submissions == []
+
+
+async def test_a_completed_publish_remaps_from_the_admission_files_alone(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """No-local-task-data plan: the worker re-reads the held task's image refs
+    from its admission files, never by copying the whole bundle to disk."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_api.testing import WholeBundleGuard
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    guard = WholeBundleGuard(bundle_storage)
+    service = make_service(session, runner, data_dir=data_dir, storage=guard)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Completed:
+        async def poll_images(self, *_a, **_k):
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+    service._image_publish_client = Completed()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert guard.reads
+    assert not (data_dir / "bundles").exists()
 
 
 async def test_a_job_claimed_after_its_deadline_launches_when_the_publish_completed(
