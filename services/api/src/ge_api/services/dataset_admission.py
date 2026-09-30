@@ -2913,6 +2913,8 @@ def _agent_timeout_sec(context: _ValidationContext, task_identity: str) -> float
 
 
 def _is_long_horizon(context: _ValidationContext, task_ids: set[str]) -> bool:
+    # Cited tasks only, by design: nop and oracle already cover exactly these, and a
+    # review asked for whole-inventory scope (finding shown not to be a defect).
     return bool(task_ids) and all(
         task_id in context.task_identities
         and _agent_timeout_sec(context, task_id) >= _LONG_HORIZON_AGENT_TIMEOUT_SEC
