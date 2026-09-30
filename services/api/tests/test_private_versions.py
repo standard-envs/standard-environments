@@ -65,6 +65,7 @@ async def _fork(session, client, storage, tmp_path: Path, *, into: int = 0) -> d
 
 
 async def _edit(client, task_id: str, content: str, user: str = OWNER) -> dict:
+    """Open the task's draft and rewrite its instruction; returns the edited draft."""
     draft = await client.post(f"/tasks/{task_id}/drafts", headers=as_user(user))
     assert draft.status_code == 200, draft.text
     body = draft.json()
@@ -81,6 +82,7 @@ async def _edit(client, task_id: str, content: str, user: str = OWNER) -> dict:
 
 
 async def _save(client, draft: dict, user: str = OWNER):
+    """POST the draft's current revision as its next private version."""
     return await client.post(
         f"/drafts/{draft['draft_id']}/versions",
         json={"expected_revision_id": draft["current"]["revision_id"]},

@@ -44,6 +44,7 @@ async def _parent(
 
 
 async def _fork(client, task_ids, user=FORKER, **target):
+    """POST /forks for these ids as `user`, with any target fields."""
     return await client.post(
         "/forks",
         json={"task_ids": [str(task_id) for task_id in task_ids], **target},
@@ -52,6 +53,7 @@ async def _fork(client, task_ids, user=FORKER, **target):
 
 
 async def _task_count(session) -> int:
+    """How many task rows exist."""
     return await session.scalar(sa.select(sa.func.count()).select_from(Task)) or 0
 
 

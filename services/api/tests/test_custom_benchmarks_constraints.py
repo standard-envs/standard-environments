@@ -17,6 +17,7 @@ DIGEST = "sha256:" + "c" * 64
 
 @asynccontextmanager
 async def rejects(session, *, match: str):
+    """Expect the database to refuse the write inside, with `match` in its error."""
     savepoint = await session.begin_nested()
     try:
         yield
@@ -30,6 +31,7 @@ async def rejects(session, *, match: str):
 
 
 def _benchmark(owner: str, name: str = "mine", **overrides) -> CustomBenchmark:
+    """An unsaved benchmark row for `owner`, valid unless overridden."""
     values = {
         "owner_id": owner,
         "name": name,
@@ -42,6 +44,7 @@ def _benchmark(owner: str, name: str = "mine", **overrides) -> CustomBenchmark:
 
 
 async def _task(session, owner: str) -> Task:
+    """A saved task owned by `owner`, for a member row to point at."""
     task = Task(
         org=owner,
         name=f"fork-{uuid4().hex[:8]}",
@@ -58,6 +61,7 @@ async def _task(session, owner: str) -> Task:
 def _run_group(
     owner: str, *, dataset_id: UUID | None, custom_benchmark_id: UUID | None
 ) -> RunGroup:
+    """An unsaved run group naming whichever sources are given."""
     return RunGroup(
         dataset_id=dataset_id,
         custom_benchmark_id=custom_benchmark_id,

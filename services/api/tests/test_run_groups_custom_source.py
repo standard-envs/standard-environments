@@ -29,6 +29,7 @@ RUN = {"agents": ["nop"], "n_attempts": 2, "sandbox": {"provider": "docker"}}
 
 
 def _digest(seed: str) -> str:
+    """A well-formed sha256 digest derived from `seed`."""
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
 
@@ -90,6 +91,7 @@ async def _custom_benchmark(
 
 
 def _request(benchmark_id: UUID, selection: dict, key: str) -> dict:
+    """A launch request body over a custom benchmark."""
     return {
         "custom_benchmark_id": str(benchmark_id),
         "selection": selection,

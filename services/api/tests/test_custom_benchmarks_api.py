@@ -25,6 +25,7 @@ BODY = {
 
 
 async def _create(client, body=None, user=OWNER):
+    """Create a benchmark over the API and return its body; anything but 201 fails."""
     response = await client.post(
         "/custom-benchmarks", json=body or BODY, headers=as_user(user)
     )
@@ -33,6 +34,7 @@ async def _create(client, body=None, user=OWNER):
 
 
 async def _forks(session, owner: str, count: int) -> list[Task]:
+    """Add `count` forks of one parent under `owner`, as the fork service does."""
     parent = Task(
         org="acme",
         name=f"parent-{uuid4().hex[:8]}",
@@ -61,6 +63,7 @@ async def _forks(session, owner: str, count: int) -> list[Task]:
 
 
 async def _benchmark_with_forks(session, client, count: int):
+    """Create a benchmark holding `count` fresh forks; returns its id and the forks."""
     created = await _create(client)
     benchmark = await session.get(CustomBenchmark, created["benchmark_id"])
     forks = await _forks(session, OWNER, count)
