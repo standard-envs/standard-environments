@@ -333,6 +333,9 @@ function BenchmarkDetailForDataset({
   }
 
   /** Opens the fork dialog on the selection, resolving the whole benchmark's ids only when needed. */
+  // Reviewed (2026-09-30): a whole benchmark forks with no total cap by the
+  // principal's choice (catalog benchmarks reach 12k tasks); the server bounds
+  // each request at 50 ids, and the dialog sends them 25 at a time.
   function forkSelection() {
     const ids = [...selectedTaskIds];
     setForking({
