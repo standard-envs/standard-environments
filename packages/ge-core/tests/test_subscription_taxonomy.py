@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -232,8 +233,10 @@ async def test_run_process_feeds_stdin_and_rejects_an_oversized_argument() -> No
         b"x" * 300_000,
     )
     assert (code, out.strip()) == (0, b"300000")
+    # Past the whole argv limit: Linux caps one argument at 128 KiB, macOS does not.
+    oversized = "x" * (os.sysconf("SC_ARG_MAX") + 1)
     with pytest.raises(OSError):
-        await run_process([sys.executable, "-c", "pass", "x" * 300_000], Path.cwd(), 10)
+        await run_process([sys.executable, "-c", "pass", oversized], Path.cwd(), 10)
 
 
 async def test_routes_are_configurable_with_a_reasoning_effort_each() -> None:
