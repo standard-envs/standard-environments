@@ -628,7 +628,7 @@ def build_admission_report(
         if (
             decision != "pass"
             or type(long_horizon_real_runs) is not int
-            or long_horizon_real_runs < 1
+            or long_horizon_real_runs not in _LONG_HORIZON_REAL_AGENT_RUNS
         ):
             raise ValueError("long-horizon run count belongs to a passing report")
         document["long_horizon_real_runs"] = long_horizon_real_runs

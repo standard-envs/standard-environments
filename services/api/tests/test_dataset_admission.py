@@ -3564,7 +3564,9 @@ def test_a_long_horizon_report_blocked_by_a_later_validator_records_no_run_count
     assert b"long_horizon_real_runs" not in report.report_bytes
 
 
-@pytest.mark.parametrize("decision,runs", [("blocked", 1), ("pass", 0), ("pass", True)])
+@pytest.mark.parametrize(
+    "decision,runs", [("blocked", 1), ("pass", 0), ("pass", True), ("pass", 11)]
+)
 def test_the_long_horizon_run_count_is_a_positive_count_on_a_passing_report(
     decision: str, runs: int
 ) -> None:
