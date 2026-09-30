@@ -247,12 +247,8 @@ def _template_stem(database: str) -> str:
 
 
 def migrated_template(base_url: str) -> str:
-    """A migrated template owned by this base database, built once per migration set.
-
-    Named from the base (so each xdist worker clones only its own) and the
-    migrations' content hash; built under a scratch name and renamed only once
-    fully migrated, so an interrupted build is never cloned.
-    """
+    """A migrated template per base database and migrations hash, built under a
+    scratch name and renamed once fully migrated, so a partial build is never cloned."""
     base = sa.engine.make_url(base_url)
     if not base.database or re.fullmatch(r"ge_test[a-z0-9_]*", base.database) is None:
         raise ValueError("a migrated template requires a ge_test database")
