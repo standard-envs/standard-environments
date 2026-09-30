@@ -276,6 +276,36 @@ it("archives after confirming and returns to My tasks", async () => {
   expect(routerPush).toHaveBeenCalledWith("/tasks");
 });
 
+// Code review, PR 577: Keep hid the confirmation while the archive went on.
+it("holds Keep while an archive is in flight", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+
+  expect(screen.getByRole("button", { name: "Keep" })).toBeDisabled();
+});
+
+// Code review, PR 577: an edit made while the save was in flight was lost on refetch.
+it("locks move and remove while the order is saving", async () => {
+  serve([member(1), member(2), member(3)]);
+  vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+
+  for (const name of [/^Move task-/, /^Remove task-/]) {
+    for (const control of screen.getAllByRole("button", { name })) {
+      expect(control).toBeDisabled();
+    }
+  }
+});
+
 it("edits the fields with the shared form", async () => {
   serve([member(1)]);
   const update = vi

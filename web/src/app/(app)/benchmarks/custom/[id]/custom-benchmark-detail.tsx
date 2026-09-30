@@ -163,7 +163,12 @@ function CustomBenchmarkDetailView({
                   <Button size="sm" variant="danger" disabled={busy} onClick={() => void archive()}>
                     Archive
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmArchive(false)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => setConfirmArchive(false)}
+                  >
                     Keep
                   </Button>
                 </>
@@ -494,7 +499,7 @@ function MemberTable({
                     confirmRemove === id ? (
                       <span className="flex items-center gap-1.5">
                         <span className="font-mono text-[11px] text-muted">Remove?</span>
-                        <Button size="sm" variant="danger" onClick={() => remove(id)}>
+                        <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(id)}>
                           Remove {task.name}
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
@@ -507,7 +512,7 @@ function MemberTable({
                           size="sm"
                           variant="ghost"
                           aria-label={`Move ${task.name} up`}
-                          disabled={index === 0}
+                          disabled={saving || index === 0}
                           onClick={() => move(index, -1)}
                         >
                           ↑
@@ -516,7 +521,7 @@ function MemberTable({
                           size="sm"
                           variant="ghost"
                           aria-label={`Move ${task.name} down`}
-                          disabled={index === order.length - 1}
+                          disabled={saving || index === order.length - 1}
                           onClick={() => move(index, 1)}
                         >
                           ↓
@@ -525,6 +530,7 @@ function MemberTable({
                           size="sm"
                           variant="ghost"
                           aria-label={`Remove ${task.name}`}
+                          disabled={saving}
                           onClick={() => setConfirmRemove(id)}
                         >
                           ×
