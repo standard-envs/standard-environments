@@ -12,7 +12,7 @@ import * as api from "@/data/client";
 import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
 import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
 import { stubAgentRoster } from "@/data/roster.test-support";
-import type { RunGroup } from "@/data/run-groups-client";
+import { datasetSource, type RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
@@ -22,6 +22,7 @@ const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
 const EMPTY_GROUP_DETAIL = {
+  customBenchmarkId: null,
   totalTaskCount: 1,
   comparisonFingerprint: null,
   comparisonId: null,
@@ -221,7 +222,7 @@ async function renderLauncher(
   );
   const view = render(
     <BenchmarkRunLauncher
-      datasetId={datasetId}
+      source={datasetSource(datasetId)}
       devUserId={devUserId}
     />,
     { wrapper: Wrapper },
@@ -730,7 +731,7 @@ describe("BenchmarkRunLauncher", () => {
     render(
       <QueryClientProvider client={client}>
         <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
+          source={datasetSource(DATASET_ID)}
           devUserId="dev-contributor"
           taskSelection={{ mode: "subset", taskIds: [task(2).id, task(1).id] }}
           selectedTaskCount={2}
@@ -1040,7 +1041,7 @@ describe("BenchmarkRunLauncher", () => {
     const user = userEvent.setup();
     render(
       <QueryClientProvider client={client}>
-        <BenchmarkRunLauncher datasetId={DATASET_ID} devUserId="dev-contributor" />
+        <BenchmarkRunLauncher source={datasetSource(DATASET_ID)} devUserId="dev-contributor" />
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
@@ -1307,7 +1308,7 @@ describe("BenchmarkRunLauncher", () => {
     render(
       <QueryClientProvider client={client}>
         <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
+          source={datasetSource(DATASET_ID)}
           devUserId="dev-contributor"
           taskSelection={{
             mode: "subset",
@@ -1838,7 +1839,7 @@ describe("BenchmarkRunLauncher", () => {
     const controlled = (selected: number) => (
       <QueryClientProvider client={client}>
         <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
+          source={datasetSource(DATASET_ID)}
           devUserId="dev-contributor"
           taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
           selectedTaskCount={1}
@@ -1894,7 +1895,7 @@ describe("BenchmarkRunLauncher", () => {
     const controlled = (selected: number) => (
       <QueryClientProvider client={client}>
         <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
+          source={datasetSource(DATASET_ID)}
           devUserId="dev-contributor"
           taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
           selectedTaskCount={1}
@@ -1942,7 +1943,7 @@ describe("BenchmarkRunLauncher", () => {
     const controlled = (selected: number) => (
       <QueryClientProvider client={client}>
         <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
+          source={datasetSource(DATASET_ID)}
           devUserId="dev-contributor"
           taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
           selectedTaskCount={1}
@@ -3100,7 +3101,7 @@ describe("BenchmarkRunLauncher", () => {
 
     view.rerender(
       <BenchmarkRunLauncher
-        datasetId={OTHER_DATASET_ID}
+        source={datasetSource(OTHER_DATASET_ID)}
         devUserId="other-contributor"
       />,
     );
@@ -3126,7 +3127,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(submit.mock.calls[1]?.[0]).toMatchObject({
-      datasetId: OTHER_DATASET_ID,
+      source: datasetSource(OTHER_DATASET_ID),
       selection: { mode: "subset", taskIds: [task(901).id] },
       run: { nAttempts: 1 },
     });
@@ -3424,7 +3425,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     const expected = {
-      datasetId: DATASET_ID,
+      source: datasetSource(DATASET_ID),
       selection: {
         mode: "subset" as const,
         taskIds: [task(1).id, task(2).id, task(3).id],

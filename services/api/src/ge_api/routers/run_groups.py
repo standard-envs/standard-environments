@@ -45,6 +45,7 @@ from ge_api.schemas import (
     RunGroupRead,
     RunGroupResultRecoveryRead,
     RunGroupSubmitRequest,
+    require_one_task_source,
 )
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -135,11 +136,10 @@ async def list_run_groups_route(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[RunGroupRead]:
-    if (dataset_id is None) == (custom_benchmark_id is None):
-        raise HTTPException(
-            status_code=422,
-            detail="name exactly one of dataset_id or custom_benchmark_id",
-        )
+    try:
+        require_one_task_source(dataset_id, custom_benchmark_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     limit = min(limit, settings.max_page_size)
     groups, total = await list_run_groups(
         session,

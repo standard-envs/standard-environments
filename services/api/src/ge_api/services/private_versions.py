@@ -1,7 +1,5 @@
-"""The owner's save of an edited private task: its next version, no gate, no review.
-
-Review exists for publication; a private task is published to nobody.
-"""
+"""The owner's save of an edited private task: its next version, as a draft.
+No gate or review, since review is for publication and a private task has none."""
 
 from __future__ import annotations
 
@@ -12,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, Task, TaskDraft
 from ge_api.services.authoring import AuthoringConflict, AuthoringNotFound
+
+# Reviewed (2026-09-30): the save records the same gate row an ingest does, so it
+# calls that writer rather than a copy; services here share underscored helpers
+# across modules (ingest and cli_run_artifacts import results._read_trial_results).
 from ge_api.services.bundles import _write_gate
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.forks import inherit_image_bindings
@@ -74,7 +76,8 @@ async def save_private_version(
             revision,
             base_task=base,
             fork_parent=None,
-            state=base.state,
+            # Edited bytes are unreviewed, so AWS Batch and source builds stay closed.
+            state=ReviewState.DRAFT,
             refused_from=ReviewState.DRAFT,
         )
     except IllegalTransition as exc:

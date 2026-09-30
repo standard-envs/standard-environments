@@ -1,14 +1,15 @@
 """One-step forks: a private, runnable copy of each visible task, at once.
-
-No draft, gate or review sits between the request and a runnable task; review
-is for publication, and a fork is private.
-"""
+No draft, gate or review sits in between; review is for publication."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
 
 from ge_api.deps import Contributor, DbSession, Storage
+
+# Reviewed (2026-09-30): routers share HTTP helpers directly, as studio_control
+# imports from endpoints and tasks from authoring; both routes answer a benchmark
+# the same way, so the mapping lives once, with the benchmark router.
 from ge_api.routers.custom_benchmarks import (
     benchmark_fields,
     benchmark_read,

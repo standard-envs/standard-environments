@@ -275,3 +275,39 @@ async def test_custom_benchmarks_never_enter_the_catalog(
         sa.select(sa.func.count()).select_from(CustomBenchmark)
     )
     assert count == 1
+
+
+async def test_patch_persists_and_refuses_a_taken_name_or_unknown_key(
+    client, users
+) -> None:
+    created = await _create(client)
+    other = await _create(client, {**BODY, "name": "Other set"})
+    path = f"/custom-benchmarks/{created['benchmark_id']}"
+
+    edited = await client.patch(
+        path,
+        json={
+            **BODY,
+            "name": "Renamed",
+            "description": "Now with notes",
+            "domain_keys": ["business_operations", "software_computing"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert edited.status_code == 200, edited.text
+    read = (await client.get(path, headers=as_user(OWNER))).json()
+    assert read["name"] == "Renamed"
+    assert read["description"] == "Now with notes"
+    assert read["domain_keys"] == ["business_operations", "software_computing"]
+
+    unknown = await client.patch(
+        path, json={**BODY, "domain_keys": ["no_such_domain"]}, headers=as_user(OWNER)
+    )
+    assert unknown.status_code == 422, unknown.text
+    assert "no_such_domain" in unknown.json()["detail"]
+
+    # Last: the suite shares one session, and a refused flush leaves it to rollback.
+    taken = await client.patch(
+        path, json={**BODY, "name": other["name"]}, headers=as_user(OWNER)
+    )
+    assert taken.status_code == 409, taken.text

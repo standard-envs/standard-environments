@@ -45,7 +45,11 @@ from ge_api.services.dataset_filters import (
     matching_members,
     publication_conditions,
 )
-from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.run_visibility import (
+    HARBOR_RUN_KIND,
+    job_visible_to,
+    task_graded_run_count,
+)
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
@@ -287,17 +291,7 @@ async def list_publication_tasks(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(join).where(where)
     )
-    run_count = (
-        sa.select(sa.func.count(JobSubmission.job_id))
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.task_id == Task.task_id,
-            completed_graded_run(),
-            job_visible_to(principal),
-        )
-        .correlate(Task)
-        .scalar_subquery()
-    )
+    run_count = task_graded_run_count(principal)
     rows = await session.execute(
         sa.select(CanonicalDatasetTask, Task, run_count)
         .select_from(join)

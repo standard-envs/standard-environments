@@ -104,8 +104,10 @@ async def test_saving_mints_the_next_private_version(
     assert old.superseded_by_task_id == new.task_id
     assert new.visibility is TaskVisibility.PRIVATE
     assert new.forked_from_digest == old.forked_from_digest
-    # The same state its unedited version had, so it runs on the same lanes.
-    assert new.state is ReviewState.ACCEPTED
+    # Edited bytes are unreviewed: docker and gcpbatch run them, while AWS Batch
+    # and source builds (accepted tasks only) stay closed until review.
+    assert old.state is ReviewState.ACCEPTED
+    assert new.state is ReviewState.DRAFT
 
 
 async def test_saving_moves_every_benchmark_to_the_new_version(
@@ -179,3 +181,41 @@ async def test_nobody_else_can_save_it(
     draft = await _edit(client, forked["task"]["task_id"], "Mine.\n")
     stranger = await _save(client, draft, user="dev-reviewer")
     assert stranger.status_code == 404
+
+
+async def test_a_saved_version_keeps_only_the_images_it_still_references(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
+    from ge_api.services.sandbox import registry_image_bindings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    fork = await session.get(Task, forked["task"]["task_id"])
+    assert fork is not None and fork.runtime_image_references
+    kept = fork.runtime_image_references[0]
+    for reference in (kept, "acme/dropped:1"):
+        image = EnvironmentImage(
+            reference=reference,
+            repository=f"us-docker.pkg.dev/ge/central/{reference.split(':')[0]}",
+            registry_host="us-docker.pkg.dev",
+            tag="1",
+            resolved_digest="sha256:" + "e" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.IMPORTED,
+        )
+        session.add(image)
+        await session.flush()
+        session.add(TaskEnvironmentImage(task_id=fork.task_id, image_id=image.image_id))
+    await session.flush()
+
+    draft = await _edit(client, forked["task"]["task_id"], "Keep the images.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+    new_id = saved.json()["task_id"]
+
+    mapping, missing, _ = await registry_image_bindings(
+        session, [kept, "acme/dropped:1"], task_id=new_id
+    )
+    assert kept in mapping
+    assert missing == ["acme/dropped:1"]

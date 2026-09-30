@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-09-30T18:00:00Z"
+timestamp: "2026-09-30T19:00:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,8 +18,8 @@ sources:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
   by: "claude/custom-benchmarks"
-  at: "2026-09-30T18:00:00Z"
-  details: "New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
+  at: "2026-09-30T19:00:00Z"
+  details: "Custom benchmarks layer 1 review fixes (2026-09-30): a private save mints a draft (AWS Batch and source builds stay closed to unreviewed bytes); an unforkable parent refuses the request by id inside a savepoint; test_a_saved_version_keeps_only_the_images_it_still_references and test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written. Earlier: New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
   method: "Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_run_groups_custom_source.py and test_migrations.py."
   status: pass
 stale_after: "2027-09-30"
@@ -59,7 +59,9 @@ Batch and approved-source checks in `sandbox.py` treat it like its parent.
 `inherit_image_bindings` copies the parent's `TaskEnvironmentImage` rows, so the
 fork resolves the same registry images without a rebuild. A missing or invisible
 parent refuses the whole request with 404 and nothing is written; an archived or
-foreign benchmark is refused before any fork.
+foreign benchmark is refused before any fork. A parent whose stored bundle cannot
+be forked (a legacy tarball or a corrupt object) refuses the request with 409
+naming that task, and the savepoint undoes the request's other forks.
 
 ## Membership
 
@@ -82,9 +84,11 @@ Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
 `POST /drafts/{id}/versions` saves it as the task's next version with no gate,
 no submission and no review, because nothing private is published. It is refused
 for a new-task draft, a stale revision, and a base the caller does not own or
-that is not private. The new version keeps the base's state, inherits its image
-bindings for the references it still uses, and every benchmark holding the old
-version is moved to the new one.
+that is not private. The new version lands as `draft`: docker and gcpbatch run it
+with no review, while AWS Batch and source-image builds, which run accepted tasks
+only, stay closed to edited bytes until they are reviewed. It inherits the base's
+image bindings for the references it still uses, and every benchmark holding the
+old version is moved to the new one.
 
 ## Runs
 

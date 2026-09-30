@@ -1,8 +1,5 @@
 """Custom benchmarks: owner-only collections of the owner's own forks.
-
-Every read and write resolves the benchmark through `load_owned`, so another
-user's id is indistinguishable from a missing one.
-"""
+Every read and write goes through `load_owned`, so a foreign id reads as missing."""
 
 from __future__ import annotations
 
@@ -15,9 +12,10 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, JobSubmission, Task
-from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
-from ge_api.services.trial_policy import completed_graded_run
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.services.run_visibility import (
+    task_graded_run_count,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -350,17 +348,7 @@ async def list_members(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
     )
-    run_count = (
-        sa.select(sa.func.count(JobSubmission.job_id))
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.task_id == Task.task_id,
-            completed_graded_run(),
-            job_visible_to(principal),
-        )
-        .correlate(Task)
-        .scalar_subquery()
-    )
+    run_count = task_graded_run_count(principal)
     rows = await session.execute(
         query.add_columns(run_count).limit(limit).offset(offset)
     )

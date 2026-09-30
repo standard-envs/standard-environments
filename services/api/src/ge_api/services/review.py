@@ -461,9 +461,7 @@ async def mint_task_from_revision(
     refused_from: ReviewState,
 ) -> tuple[Task, BundleMetadata]:
     """Build the immutable task a draft revision describes and supersede its base.
-
-    Shared by the reviewed seal and the owner's private save; callers own the checks.
-    """
+    Shared by the reviewed seal and the owner's private save; callers own the checks."""
     await lock_task_identity(session, draft.org, draft.name)
     if await session.scalar(
         sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)

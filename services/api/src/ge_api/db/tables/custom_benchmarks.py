@@ -1,8 +1,5 @@
 """A user's own benchmark: an ordered, owner-only collection of their forks.
-
-Not a `Dataset` or `CanonicalDatasetPublication`: those pin an upstream source,
-converter and licence, and a collection of forks has none of them.
-"""
+Not a publication: forks have no upstream source, converter or licence to pin."""
 
 from __future__ import annotations
 

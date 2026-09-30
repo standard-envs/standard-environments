@@ -1,6 +1,7 @@
 "use client";
 
 import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
+import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 
 import { RunsActivity } from "./runs-activity";
@@ -8,24 +9,34 @@ import { RunGroupsTable } from "./run-groups-table";
 import { RunsTable } from "./runs-table";
 
 export function BenchmarkRuns({
-  datasetId,
+  source,
   initialGroupId,
 }: {
-  datasetId: string;
+  source: BenchmarkSource;
   initialGroupId?: string;
 }) {
   const { identity } = useIdentity();
-  const scope =
-    datasetId === DERIVED_CORPUS_ID
-      ? ({ grouped: false } as const)
-      : ({ dataset: datasetId, grouped: false } as const);
+  // Individual runs are filtered by publication membership; a custom benchmark has none.
+  if (source.kind === "custom") {
+    return (
+      <RunGroupsTable
+        devUserId={identity.userId}
+        source={source}
+        initialGroupId={initialGroupId}
+      />
+    );
+  }
+  const derived = source.id === DERIVED_CORPUS_ID;
+  const scope = derived
+    ? ({ grouped: false } as const)
+    : ({ dataset: source.id, grouped: false } as const);
 
   return (
     <div>
-      {datasetId === DERIVED_CORPUS_ID ? null : (
+      {derived ? null : (
         <RunGroupsTable
           devUserId={identity.userId}
-          datasetId={datasetId}
+          source={source}
           initialGroupId={initialGroupId}
         />
       )}

@@ -53,3 +53,18 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         .correlate(JobSubmission)
     )
     return sa.or_(own, public_task)
+
+
+def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
+    """Visible, completed, graded harbor runs of the outer query's `Task`."""
+    return (
+        sa.select(sa.func.count(JobSubmission.job_id))
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.task_id == Task.task_id,
+            completed_graded_run(),
+            job_visible_to(principal),
+        )
+        .correlate(Task)
+        .scalar_subquery()
+    )

@@ -285,3 +285,10 @@ def test_comparison_siblings_carry_the_custom_source() -> None:
         benchmark_id,
     ]
     assert all(sibling.dataset_id is None for sibling in siblings)
+
+
+async def test_listing_names_exactly_one_task_source(client, users) -> None:
+    for query in ("", f"?dataset_id={uuid4()}&custom_benchmark_id={uuid4()}"):
+        refused = await client.get(f"/run-groups{query}", headers=as_user(OWNER))
+        assert refused.status_code == 422
+        assert "exactly one" in refused.json()["detail"]

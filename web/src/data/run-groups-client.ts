@@ -82,7 +82,8 @@ const progressWireSchema = z.object({
 
 const groupWireSchema = z.object({
   group_id: z.string().uuid(),
-  dataset_id: z.string().uuid(),
+  dataset_id: z.string().uuid().nullable(),
+  custom_benchmark_id: z.string().uuid().nullable().default(null),
   dataset_manifest_digest: z.string(),
   task_set_digest: z.string(),
   comparison_fingerprint: z
@@ -294,9 +295,49 @@ export interface RunGroupProgress {
   readonly cancelledCount: number;
 }
 
+/** Where a run group's tasks come from: a canonical publication or a custom benchmark. */
+export type BenchmarkSource =
+  | { readonly kind: "dataset"; readonly id: string }
+  | { readonly kind: "custom"; readonly id: string };
+
+export function datasetSource(id: string): BenchmarkSource {
+  return { kind: "dataset", id };
+}
+
+export function customBenchmarkSource(id: string): BenchmarkSource {
+  return { kind: "custom", id };
+}
+
+/** The one request field that names the source; the other stays absent. */
+export function sourceField(
+  source: BenchmarkSource,
+): { dataset_id: string } | { custom_benchmark_id: string } {
+  return source.kind === "dataset"
+    ? { dataset_id: source.id }
+    : { custom_benchmark_id: source.id };
+}
+
+export function sourceHref(source: BenchmarkSource): string {
+  return source.kind === "dataset"
+    ? `/benchmarks/${source.id}`
+    : `/benchmarks/custom/${source.id}`;
+}
+
+/** Cache and storage key; a dataset keeps its bare id so existing keys hold. */
+export function sourceKey(source: BenchmarkSource): string {
+  return source.kind === "dataset" ? source.id : `custom:${source.id}`;
+}
+
+export function groupBelongsTo(group: RunGroup, source: BenchmarkSource): boolean {
+  return source.kind === "dataset"
+    ? group.datasetId === source.id
+    : group.customBenchmarkId === source.id;
+}
+
 export interface RunGroup {
   readonly groupId: string;
-  readonly datasetId: string;
+  readonly datasetId: string | null;
+  readonly customBenchmarkId: string | null;
   readonly datasetManifestDigest: string;
   readonly taskSetDigest: string;
   readonly comparisonFingerprint: {
@@ -470,7 +511,7 @@ export interface RetryRunGroupFailuresInput {
 }
 
 export interface SubmitRunGroupInput {
-  readonly datasetId: string;
+  readonly source: BenchmarkSource;
   readonly selection:
     | { readonly mode: "all" }
     | { readonly mode: "subset"; readonly taskIds: readonly string[] };
@@ -508,6 +549,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
   return {
     groupId: wire.group_id,
     datasetId: wire.dataset_id,
+    customBenchmarkId: wire.custom_benchmark_id,
     datasetManifestDigest: wire.dataset_manifest_digest,
     taskSetDigest: wire.task_set_digest,
     comparisonFingerprint: wire.comparison_fingerprint,
@@ -601,12 +643,12 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
 }
 
 export async function fetchRunGroups(
-  datasetId: string,
+  source: BenchmarkSource,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
 ): Promise<RunGroupPage> {
   const params = new URLSearchParams({
-    dataset_id: datasetId,
+    ...sourceField(source),
     limit: String(Math.min(page.limit ?? 50, 200)),
     offset: String(page.offset ?? 0),
   });
@@ -816,7 +858,7 @@ function selectionBody(selection: SubmitRunGroupInput["selection"]) {
 }
 
 export interface SubmitComparisonInput {
-  readonly datasetId: string;
+  readonly source: BenchmarkSource;
   readonly selection: SubmitRunGroupInput["selection"];
   readonly idempotencyKey: string;
   /** One launch per compared version; the server creates all of them or none. */
@@ -840,7 +882,7 @@ export async function submitComparison(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      dataset_id: input.datasetId,
+      ...sourceField(input.source),
       selection: selectionBody(input.selection),
       idempotency_key: input.idempotencyKey,
       runs: input.runs.map(runBody),
@@ -864,7 +906,7 @@ export async function submitRunGroup(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      dataset_id: input.datasetId,
+      ...sourceField(input.source),
       selection: selectionBody(input.selection),
       idempotency_key: input.idempotencyKey,
       run: runBody(input.run),

@@ -1812,7 +1812,7 @@ describe("BenchmarkDetail runs tab", () => {
       expect.anything(),
     );
     expect(runGroupsApi.fetchRunGroups).toHaveBeenCalledWith(
-      APEX_AGENTS_ID,
+      { kind: "dataset", id: APEX_AGENTS_ID },
       { limit: 50, offset: 0 },
       expect.anything(),
     );
@@ -1825,6 +1825,7 @@ describe("BenchmarkDetail runs tab", () => {
         {
           groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
           datasetId: APEX_AGENTS_ID,
+          customBenchmarkId: null,
           datasetManifestDigest: `sha256:${"a".repeat(64)}`,
           taskSetDigest: `sha256:${"b".repeat(64)}`,
           comparisonFingerprint: null,

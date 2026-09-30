@@ -184,3 +184,27 @@ async def test_someone_elses_or_an_archived_benchmark_is_refused(
 async def test_a_chunk_is_capped_at_fifty(client, users) -> None:
     response = await _fork(client, [uuid4() for _ in range(51)])
     assert response.status_code == 422
+
+
+async def test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    good = await _parent(session, bundle_storage, tmp_path, "widget")
+    legacy = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "legacy", name="acme/legacy"),
+            layered=False,
+        )
+    ).task
+    legacy.state = ReviewState.ACCEPTED
+    await session.flush()
+    before = await _task_count(session)
+
+    refused = await _fork(client, [good.task_id, legacy.task_id])
+
+    assert refused.status_code == 409, refused.text
+    assert str(legacy.task_id) in refused.json()["detail"]
+    assert await _task_count(session) == before

@@ -1,8 +1,5 @@
-"""Custom benchmarks: a user's private, ordered collections of their own forks.
-
-Owner-only throughout: another user's benchmark answers exactly like a missing
-one. Members arrive only through `POST /forks`; these routes reorder and drop.
-"""
+"""Custom benchmarks, owner-only: another user's answers like a missing one.
+Members arrive only through `POST /forks`; these routes reorder and drop them."""
 
 from __future__ import annotations
 

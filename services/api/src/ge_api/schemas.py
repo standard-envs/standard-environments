@@ -825,6 +825,14 @@ class RunGroupLaunchRequest(BaseModel):
         return self
 
 
+def require_one_task_source(
+    dataset_id: UUID | None, custom_benchmark_id: UUID | None
+) -> None:
+    """A run group launches over a publication or a custom benchmark, never both."""
+    if (dataset_id is None) == (custom_benchmark_id is None):
+        raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
+
+
 class RunGroupSubmitRequest(BaseModel):
     """Create one immutable benchmark selection and its child jobs."""
 
@@ -839,8 +847,7 @@ class RunGroupSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
-        if (self.dataset_id is None) == (self.custom_benchmark_id is None):
-            raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
         return self
 
     @field_validator("idempotency_key")
@@ -867,8 +874,7 @@ class RunGroupComparisonSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
-        if (self.dataset_id is None) == (self.custom_benchmark_id is None):
-            raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
         return self
 
     @field_validator("idempotency_key")

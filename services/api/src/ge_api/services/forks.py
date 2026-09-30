@@ -64,7 +64,12 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.visibility import visible_to
-from ge_core.bundle import derive_bundle, parse_view
+from ge_core.bundle import (
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    derive_bundle,
+    parse_view,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -193,9 +198,7 @@ async def inherit_image_bindings(
     references: Sequence[str] | None = None,
 ) -> None:
     """Bind the target to the source's images; the image rows themselves are shared.
-
-    Bindings are per task version, so a copy without them resolves no images.
-    """
+    Bindings are per task version, so a copy without them resolves no images."""
     query = sa.select(
         sa.literal(target_task_id, sa.Uuid),
         TaskEnvironmentImage.image_id,
@@ -352,11 +355,8 @@ async def fork_for_user(
     benchmark_id: UUID | None = None,
     new_benchmark: BenchmarkFields | None = None,
 ) -> ForkBatch:
-    """Fork visible tasks under the caller's own org, optionally into a benchmark.
-
-    Each fork keeps its parent's review state, so it runs on every lane its
-    parent runs on; one call is one transaction.
-    """
+    """Fork visible tasks under the caller's org, optionally into a benchmark.
+    Each fork keeps its parent's review state and lanes; one call is one savepoint."""
     parents = {
         task.task_id: task
         for task in await session.scalars(
@@ -367,25 +367,37 @@ async def fork_for_user(
     if missing:
         raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
 
-    benchmark: CustomBenchmark | None = None
-    if benchmark_id is not None:
-        benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
-        require_live(benchmark)
-    elif new_benchmark is not None:
-        benchmark = await create_custom_benchmark(session, principal, new_benchmark)
-
-    forks: list[Task] = []
-    for task_id in task_ids:
-        parent = parents[task_id]
-        name = await _free_fork_name(session, principal.user_id, parent.name)
-        fork = (
-            await fork_task(
-                session, storage, principal, parent, name=name, org=principal.user_id
+    # A savepoint, so a refused parent undoes this call's benchmark and forks.
+    async with session.begin_nested():
+        benchmark: CustomBenchmark | None = None
+        if benchmark_id is not None:
+            benchmark = await load_owned(
+                session, principal, benchmark_id, for_update=True
             )
-        ).task
-        fork.state = parent.state
-        forks.append(fork)
-    await session.flush()
-    if benchmark is not None:
-        await append_forks(session, benchmark, forks)
+            require_live(benchmark)
+        elif new_benchmark is not None:
+            benchmark = await create_custom_benchmark(session, principal, new_benchmark)
+
+        forks: list[Task] = []
+        for task_id in task_ids:
+            parent = parents[task_id]
+            name = await _free_fork_name(session, principal.user_id, parent.name)
+            try:
+                fork = (
+                    await fork_task(
+                        session,
+                        storage,
+                        principal,
+                        parent,
+                        name=name,
+                        org=principal.user_id,
+                    )
+                ).task
+            except (CorruptBundleObject, LegacyTarballBundle) as exc:
+                raise ForkRefused(f"cannot fork task {parent.task_id}: {exc}") from exc
+            fork.state = parent.state
+            forks.append(fork)
+        await session.flush()
+        if benchmark is not None:
+            await append_forks(session, benchmark, forks)
     return ForkBatch(forks=forks, benchmark=benchmark)
