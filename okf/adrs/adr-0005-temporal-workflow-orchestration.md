@@ -19,9 +19,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-25T20:00:00Z"
-  method: "Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
+  by: "grpc-log-noise"
+  at: "2026-09-30T22:26:38Z"
+  method: "gRPC log noise (2026-09-30): ge_orchestrator/__init__.py gained the GRPC_VERBOSITY default only; the decision and its consequences are unchanged; re-read against __init__.py. Earlier: Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
