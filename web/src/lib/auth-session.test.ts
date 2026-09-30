@@ -5,7 +5,7 @@ vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn(), signOut: vi.fn
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-ge-return-to": "/tasks/123?tab=history" })) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
 import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
-import { authenticatedIdentity, optionalIdentity } from "./auth-session";
+import { authenticatedIdentity } from "./auth-session";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -40,19 +40,10 @@ it.each([403, 503])("does not fall back to a development account when API return
   await expect(authenticatedIdentity()).rejects.toThrow("could not be verified");
 });
 
-it("ends the WorkOS session on a 401 instead of bouncing to sign-in, which AuthKit would answer with the same session (ticket 403)", async () => {
+it("hands a session GE rejects to the unverified route instead of signing out during render (ticket 403)", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
-  vi.stubEnv("GE_WEB_ORIGIN", "https://ge.test");
-  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
-  vi.mocked(signOut).mockImplementation(async (options) => { throw new Error(`signout:${options?.returnTo}`); });
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret", sessionId: "session_1" } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status: 401 })));
-  await expect(authenticatedIdentity()).rejects.toThrow("signout:https://ge.test/auth/signed-out?reason=unverified");
-});
-
-it("answers null for a visitor instead of redirecting to sign-in", async () => {
-  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
-  const fetcher = vi.fn();
-  vi.stubGlobal("fetch", fetcher);
-  await expect(optionalIdentity()).resolves.toBeNull();
-  expect(fetcher).not.toHaveBeenCalled();
+  await expect(authenticatedIdentity()).rejects.toThrow("redirect:/auth/unverified");
+  expect(signOut).not.toHaveBeenCalled();
 });

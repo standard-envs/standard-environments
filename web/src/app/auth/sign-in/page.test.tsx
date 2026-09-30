@@ -11,14 +11,18 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-it("says access is by invitation, continues to the WorkOS handoff with the return path and links back to benchmarks", async () => {
+it("says access is by invitation and continues to the WorkOS handoff with the return path", async () => {
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "/tasks/123?tab=history" }) }));
   expect(screen.getByRole("heading", { name: "Sign in to general environments" })).toBeInTheDocument();
   expect(screen.getByText(/Access is by invitation/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
     "href", `/auth/start?returnTo=${encodeURIComponent("/tasks/123?tab=history")}`,
   );
-  expect(screen.getByRole("link", { name: "Browse benchmarks" })).toHaveAttribute("href", "/benchmarks");
+});
+
+it("offers no way in without an account", async () => {
+  render(await SignIn({ searchParams: Promise.resolve({}) }));
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/auth/start?returnTo=%2Ftasks"]);
 });
 
 it("drops a hostile return path before it reaches the handoff link", async () => {

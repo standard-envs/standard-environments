@@ -9,9 +9,8 @@ import { CommandPalette, openCommandPalette } from "@/components/command-palette
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { ROLES } from "@/contracts";
-import { signInHref } from "@/lib/auth-config";
 import { useIdentity } from "@/lib/identity";
-import { homeHref, navHref, visibleNav } from "@/lib/nav";
+import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { signOutAccount } from "@/app/auth/actions";
 
@@ -24,7 +23,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">
       <header className="relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)] backdrop-blur-xl sm:gap-4 sm:px-4">
-        <Link href={homeHref(identity)} className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
+        <Link href="/tasks" className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
           <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">
             <Boxes size={16} strokeWidth={2.2} />
           </span>
@@ -37,7 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             return (
               <Link
                 key={item.href}
-                href={navHref(identity, item.href)}
+                href={item.href}
                 className={cn(
                   "relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-all duration-150",
                   active
@@ -87,9 +86,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Sparkles size={13} />
         </Button>}
 
-        {identity.visitor && <Link href={signInHref(pathname)} className="text-sm font-medium text-accent">Sign in</Link>}
-
-        {isDevelopment === false && !identity.visitor && <div className="flex items-center gap-3 text-sm">
+        {isDevelopment === false && <div className="flex items-center gap-3 text-sm">
           <Link href="/settings">{identity.displayName}</Link>
           <form action={signOutAccount}><button type="submit" className="text-muted">Sign out</button></form>
         </div>}
