@@ -33,11 +33,10 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     used = [str(m) for m in final.get("modelUsage") or {}]
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
-    try:
-        report = json.loads(final.get("result") or "")
-    except ValueError:
+    report = _report(final, events)
+    if report is None:
         return None, "the review report is not JSON"
-    if not isinstance(report, dict) or report.get("status") != "complete":
+    if report.get("status") != "complete":
         return None, "the review did not complete"
     scope = report.get("scope") or {}
     head = _full_sha(str(scope.get("head_sha") or ""))
@@ -47,11 +46,42 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         return None, "the review reviews no change: its head is the merge base"
     named = str(scope.get("base") or "")
     ref_base = _REF_BASE.fullmatch(named)
-    if not base or base not in {(named.split() or [""])[0], ref_base and ref_base[1]}:
+    reviewed = {(named.split() or [""])[0], ref_base[1] if ref_base else ""}
+    shas = {sha for sha in reviewed if re.fullmatch(r"[0-9a-f]{40}", sha)}
+    # Merging main into the branch moves the merge base past the one review's base.
+    if not base or not any(sha == base or _contains(base, sha) for sha in shas):
         return None, (
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )
     return head, ""
+
+
+def _report(final: dict, events: list) -> dict | None:
+    """The result's JSON report, else the session's own latest JSON message: a review
+    can end on a prose summary after emitting it. A subagent's message never counts."""
+    try:
+        stated = json.loads(str(final.get("result") or ""))
+    except ValueError:
+        stated = None  # a prose summary: read the session's own messages
+    else:
+        return stated if isinstance(stated, dict) else None
+    texts = [
+        str(block.get("text") or "")
+        for event in reversed(events)
+        if isinstance(event, dict)
+        and event.get("type") == "assistant"
+        and event.get("parent_tool_use_id") is None
+        for block in reversed((event.get("message") or {}).get("content") or [])
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    for text in texts:
+        try:
+            report = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(report, dict):
+            return report
+    return None
 
 
 def _full_sha(head: str) -> str:
@@ -78,7 +108,7 @@ def refusal(review_dir: Path, sha: str, base: str) -> str | None:
     reasons = []
     for receipt in receipts:
         head, why = reviewed_head(receipt, base)
-        if head is not None and _contains(sha, head) and _contains(head, base):
+        if head is not None and _contains(sha, head) and not _contains(base, head):
             return None
         if head is not None and not why:
             why = f"{head} is not in this push or is not ahead of the merge base"
