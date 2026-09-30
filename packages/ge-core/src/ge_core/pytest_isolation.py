@@ -1,0 +1,30 @@
+"""Test isolation every suite's conftest imports, so a fixture body is written once."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+# litellm's DEV-mode import runs load_dotenv(), which from a worktree reaches the
+# parent checkout's .env; only Settings may read .env (see ge_worker.live_cost).
+os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+
+#: Markers whose tests keep operator configuration (`.env`, the real data dir).
+LIVE_MARKERS = frozenset(("docker", "harbor", "apex", "gcs", "live"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_data_dir(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """`data_dir` defaults to `cwd/.ge-data`; each test writes under its own tmp."""
+    if any(request.node.get_closest_marker(marker) for marker in LIVE_MARKERS):
+        return
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path_factory.mktemp("ge-data")))
+
+
+__all__ = ["LIVE_MARKERS", "isolated_data_dir"]

@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.pytest_isolation import isolated_data_dir  # noqa: F401
+
 
 @pytest.fixture(scope="session")
 def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:

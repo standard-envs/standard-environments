@@ -204,3 +204,76 @@ def test_a_retry_skipped_under_its_groups_lock_waits_at_most_a_minute() -> None:
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
 
     assert rows["automatic-retry-sweep"].every <= timedelta(minutes=1)
+
+
+def test_the_secret_gc_is_scheduled_weekly_unless_disabled() -> None:
+    """Nothing scheduled `collect_orphaned_secrets`, so unreferenced vault material
+    only ever grew; one weekly row runs it, and 0 removes the row."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert rows["secret-gc"].every == timedelta(days=7)
+    assert rows["secret-gc"].method == "collect_orphaned_secrets"
+    disabled = housekeeping(WorkerSettings(secret_gc_interval_seconds=0))
+    assert "secret-gc" not in {row.schedule_id for row in disabled}
+
+
+async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
+    session, users, tmp_path
+) -> None:
+    """Run through the housekeeping activity as its Schedule runs it."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_api.db.tables import JobGatewayRoute
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.config import GcpBatchSettings, Settings
+    from ge_core.ports.secrets import SecretNotFound
+
+    store = LocalFileSecretStore(tmp_path / "vault")
+    # The platform worker key: only `GE_GCPBATCH__WORKER_CREDENTIAL_REF` names it.
+    worker_ref = await store.put("worker-service-account-key-material")
+    service = make_service(session, FakeRunner(), WorkerSettings(), secrets=store)
+    service._services = replace(
+        service._services,
+        settings=Settings(gcpbatch=GcpBatchSettings(worker_credential_ref=worker_ref)),
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        status=RunStatus.RUNNING,
+        submitted_by=users["contributor"],
+        harbor_job_config={},
+    )
+    # A route's deterministic ref (`LiteLlmRouteLifecycle._secret_ref_for`).
+    route_ref = store.reference_for(f"gateway:https://gateway.test:{job.job_id}")
+    await store.put_at(route_ref, "sk-funded-gateway-key")
+    job.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.test",
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        secret_ref=route_ref,
+    )
+    session.add(job)
+    await session.flush()
+    context = await record_job_log_redaction_context(
+        session, store, job.job_id, ["sk-injected-key-0123456789abcdef"]
+    )
+    await session.commit()
+    # What a capture whose transaction rolled back leaves (job_log_redaction.py).
+    orphan = await store.put('["sk-rolled-back-capture-0123456789"]')
+
+    activities = JobActivities(
+        service,
+        object(),
+        TemporalSettings(),
+        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
+    )
+    await activities.housekeeping("collect_orphaned_secrets")
+
+    with pytest.raises(SecretNotFound):
+        await store.get(orphan)
+    assert await store.get(worker_ref) == "worker-service-account-key-material"
+    assert await store.get(route_ref) == "sk-funded-gateway-key"
+    assert await store.get(context.secret_ref) == '["sk-injected-key-0123456789abcdef"]'

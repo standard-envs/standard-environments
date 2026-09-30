@@ -6,8 +6,12 @@ import asyncio
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live.vm import VmLivePublication
+
+pytestmark = pytest.mark.usefixtures("private_umask")
 
 
 class _FlakyPublication(VmLivePublication):

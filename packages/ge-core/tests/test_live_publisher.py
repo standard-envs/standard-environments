@@ -28,6 +28,8 @@ from ge_core.live_trajectory import (
 )
 from ge_core.scrubber import Scrubber
 
+pytestmark = pytest.mark.usefixtures("private_umask")
+
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
     return json.dumps(

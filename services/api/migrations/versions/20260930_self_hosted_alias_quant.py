@@ -10,7 +10,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
 revision: str = "20a1b2c3d4e5"
-down_revision: str | None = "1c2a3b4d5e6f"
+down_revision: str | None = "184c1d2e3f40"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

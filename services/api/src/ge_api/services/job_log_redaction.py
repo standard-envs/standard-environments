@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -55,6 +55,26 @@ def _encode_materials(materials: Sequence[str]) -> str:
     return payload
 
 
+async def refuse_revoked_credentials(
+    session: AsyncSession, credential_ids: Collection[UUID]
+) -> None:
+    """Under the registry lock, refuse a launch whose injected key was revoked."""
+    ids = set(credential_ids)
+    usable_ids = set(
+        await session.scalars(
+            sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(ids),
+                UserCredential.revoked_at.is_(None),
+            )
+        )
+    )
+    if usable_ids != ids:
+        raise JobLogRedactionUnavailable("injected credential is no longer available")
+
+
+# Review (2026-09-30): no production path writes contexts since runs keep no key copy,
+# but pre-2026-09-29 rows still exist; tests seed legacy captures through this
+# writer so their fixtures keep the exact shape production wrote.
 async def record_job_log_redaction_context(
     session: AsyncSession,
     secret_store: SecretStore,
@@ -72,16 +92,7 @@ async def record_job_log_redaction_context(
     )
     await lock_secret_registry(session)
     ids = set(credential_ids)
-    usable_ids = set(
-        await session.scalars(
-            sa.select(UserCredential.credential_id).where(
-                UserCredential.credential_id.in_(ids),
-                UserCredential.revoked_at.is_(None),
-            )
-        )
-    )
-    if usable_ids != ids:
-        raise JobLogRedactionUnavailable("injected credential is no longer available")
+    await refuse_revoked_credentials(session, ids)
     count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(JobLogRedactionContext)
@@ -174,21 +185,6 @@ async def load_job_log_redaction_materials(
             ) from None
         materials.update(values)
     return sorted(materials)
-
-
-async def load_job_log_redaction_credential_ids(
-    session: AsyncSession, job_id: UUID
-) -> set[UUID]:
-    """Carry source identities with inherited material under the registry lock."""
-    ids = await session.scalars(
-        sa.select(JobLogRedactionCredential.credential_id)
-        .join(JobLogRedactionContext)
-        .where(
-            JobLogRedactionContext.job_id == job_id,
-            JobLogRedactionCredential.credential_id.is_not(None),
-        )
-    )
-    return {credential_id for credential_id in ids if credential_id is not None}
 
 
 def _revoked_context() -> Exists:
