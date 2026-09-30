@@ -3687,10 +3687,12 @@ describe("usePickerRoster", () => {
     const models = vi
       .spyOn(api, "fetchAgentModels")
       .mockResolvedValue(row("codex", ["openai/gpt-5.6-sol"]) as never);
-    const { Wrapper } = wrapper();
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", []), {
-      wrapper: Wrapper,
-    });
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      ({ picked }: { picked: readonly string[] }) =>
+        usePickerRoster("dev-contributor", picked),
+      { wrapper: Wrapper, initialProps: { picked: [] as readonly string[] } },
+    );
     await waitFor(() => expect(mounted.result.current.data).toHaveLength(2));
     expect(models).not.toHaveBeenCalled();
 
@@ -3698,8 +3700,9 @@ describe("usePickerRoster", () => {
     await act(async () => {
       loaded = await mounted.result.current.loadAgentModels("codex");
     });
-
     expect(loaded).toMatchObject({ name: "codex" });
+    mounted.rerender({ picked: ["codex"] });
+
     await waitFor(() =>
       expect(mounted.result.current.data?.[0]).toMatchObject({
         name: "codex",
@@ -3718,5 +3721,36 @@ describe("usePickerRoster", () => {
       await mounted.result.current.loadAgentModels("codex");
     });
     expect(models.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("stops re-reading an agent once it is no longer picked (CodeRabbit, PR 554)", async () => {
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [{ ...row("codex"), modelsDeferred: true }],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    } as unknown as Page<never>);
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockResolvedValue(row("codex", ["openai/gpt-5.6-sol"]) as never);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      ({ picked }: { picked: readonly string[] }) =>
+        usePickerRoster("dev-contributor", picked),
+      { wrapper: Wrapper, initialProps: { picked: ["codex"] as readonly string[] } },
+    );
+    await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await mounted.result.current.loadAgentModels("codex");
+    });
+    mounted.rerender({ picked: [] });
+    const settled = models.mock.calls.length;
+
+    // A credential or endpoint write invalidates the whole roster key.
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.agents("dev-contributor") });
+    });
+
+    expect(models).toHaveBeenCalledTimes(settled);
   });
 });

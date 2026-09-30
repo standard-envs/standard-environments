@@ -630,15 +630,13 @@ function loadedAgentRows(
   );
 }
 
-/** The picker's roster: the deferred list, with each picked or requested agent's
- *  full row in its place. Model lists are read fresh on every pick. */
+/** The picker's roster: the deferred list, with each picked agent's full row in
+ *  its place. Model lists are read fresh on every pick. */
 export function usePickerRoster(devUserId: string, pickedNames: readonly string[]) {
   const list = useAgentRoster(devUserId);
-  const [requested, setRequested] = useState<readonly string[]>([]);
-  const names = useMemo(
-    () => Array.from(new Set([...pickedNames, ...requested])).sort(),
-    [pickedNames, requested],
-  );
+  // Only picked agents stay observed, so a roster invalidation never re-reads
+  // an agent that was loaded and then dropped (CodeRabbit, PR 554).
+  const names = useMemo(() => Array.from(new Set(pickedNames)).sort(), [pickedNames]);
   // A stable `combine` keeps this map's identity until a picked row changes.
   const loaded = useQueries({
     queries: names.map((name) => ({
@@ -655,15 +653,14 @@ export function usePickerRoster(devUserId: string, pickedNames: readonly string[
   );
   const queryClient = useQueryClient();
   const loadAgentModels = useCallback(
-    (name: string) => {
-      setRequested((prev) => (prev.includes(name) ? prev : [...prev, name]));
-      // Always a fresh read (staleTime 0); an in-flight one is shared.
-      return queryClient.fetchQuery({
+    // Always a fresh read (staleTime 0); an in-flight one is shared. The
+    // selector adds the target from the row this resolves with.
+    (name: string) =>
+      queryClient.fetchQuery({
         queryKey: queryKeys.agentModels(devUserId, name),
         queryFn: ({ signal }) => api.fetchAgentModels(name, signal),
         staleTime: 0,
-      });
-    },
+      }),
     [devUserId, queryClient],
   );
   return {
