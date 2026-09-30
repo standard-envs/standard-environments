@@ -202,3 +202,15 @@ def test_a_live_control_plane_is_released_with_its_socket_and_directory(tmp_path
 
     assert sock.fileno() == -1
     assert not root.exists()
+
+
+def test_an_in_process_runtime_url_still_finds_the_migrator(tmp_path):
+    """Review (in-process Cloud SQL): a host-less URL names no instance, so the
+    instance comes from GE_API_CLOUD_SQL_INSTANCE and discovery still runs."""
+    migrate = _load()
+    in_process = "postgresql+asyncpg://ge-dev-runtime%40proj.iam@/ge"
+    url, source = migrate.choose_database_url(
+        {}, PS_LINES, in_process, dev_dir=tmp_path, cloud_sql_instance=INSTANCE
+    )
+    assert source == "running migrator proxy"
+    assert url.startswith("postgresql+asyncpg://ge-dev-migrator%40proj.iam@/ge")

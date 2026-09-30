@@ -117,11 +117,13 @@ def choose_database_url(
     process_lines: Iterable[str],
     default: str,
     dev_dir: Path = CONTROL_PLANE_DEV,
+    cloud_sql_instance: str = "",
 ) -> tuple[str, str]:
-    """(url, source) in the module docstring's order; discovery only for Cloud SQL."""
+    """(url, source) in the module docstring's order; discovery only for Cloud SQL,
+    named by the socket URL or, for an in-process URL, `GE_API_CLOUD_SQL_INSTANCE`."""
     if env.get(MIGRATOR_URL_ENV):
         return env[MIGRATOR_URL_ENV], MIGRATOR_URL_ENV
-    instance = instance_of(default)
+    instance = instance_of(default) or cloud_sql_instance or None
     if instance is None:  # localhost or another plain host: never redirected
         return default, "GE_API_DATABASE_URL"
     database = make_url(default).database or "ge"
@@ -197,9 +199,18 @@ def main() -> int:
     except DatabaseNotConfigured as exc:
         print(exc, file=sys.stderr)
         return 2
-    url, source = choose_database_url(os.environ, _process_lines(), default)
+    from ge_api.settings import get_api_settings
+
+    instance = get_api_settings().cloud_sql_instance
+    url, source = choose_database_url(
+        os.environ, _process_lines(), default, cloud_sql_instance=instance
+    )
     target = make_url(url)
     host = target.host or target.query.get("host")
+    if not host:
+        # An in-process runtime URL: DDL needs the migrator identity, never the runtime.
+        print(refusal(target.username or "the runtime user"), file=sys.stderr)
+        return 2
     print(f"migrating {host}/{target.database} ({source})")
     user, allowed = schema_access(url)
     if not allowed:

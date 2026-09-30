@@ -138,7 +138,7 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
     events: list[str] = []
 
     class FailingListener:
-        def __init__(self, *_args) -> None:
+        def __init__(self, *_args, **_kwargs) -> None:
             return None
 
         async def start(self) -> None:
@@ -168,7 +168,7 @@ async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
     events: list[str] = []
 
     class Listener:
-        def __init__(self, *_args) -> None:
+        def __init__(self, *_args, **_kwargs) -> None:
             return None
 
         async def start(self) -> None:
@@ -453,7 +453,7 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
             type(self).closed = True
 
     class Listener:
-        def __init__(self, *_args) -> None:
+        def __init__(self, *_args, **_kwargs) -> None:
             return None
 
         async def start(self) -> None:

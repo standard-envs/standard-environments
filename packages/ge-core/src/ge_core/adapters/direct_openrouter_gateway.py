@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import math
 import socket
 from collections import OrderedDict
@@ -58,7 +59,12 @@ from ge_core.ports.model_gateway import (
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
+logger = logging.getLogger(__name__)
+
 _MAX_BODY = 2 * 1024 * 1024
+# Rows a refresh may drop before it reads as drift and keeps the last good catalog.
+_DROP_FLOOR = 5
+_DROP_SHARE = 10
 _FRESH = timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
 _STALE = timedelta(seconds=1800)
 #: Above OpenRouter's real catalog size (low thousands as of 2026, ticket 169).
@@ -209,7 +215,9 @@ class _ProviderModel(_Tolerant):
 
 
 class _ProviderResponse(_Tolerant):
-    data: Annotated[list[_ProviderModel], Field(max_length=_CATALOG_SAFETY_CEILING)]
+    """The envelope only: each row is validated alone, so one bad row costs itself."""
+
+    data: Annotated[list[dict[str, object]], Field(max_length=_CATALOG_SAFETY_CEILING)]
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -235,15 +243,8 @@ def _bounded(value: object, depth: int = 0) -> None:
 
 
 def _rate(raw: str) -> Decimal:
-    """Parse one provider price and hold it to the port's price scale.
-
-    Providers have started publishing rates with more precision than
-    `ModelPrice` accepts (Gemini quotes `input_cache_write` to 22 fractional
-    digits), and one such rate used to discard the whole catalog. Round up:
-    the error is under 1e-18 USD per token and never under-counts an estimate.
-    Anything unparseable, non-finite, or negative still raises, so the row --
-    and with it the catalog -- fails closed.
-    """
+    """One provider price, rounded up to the port's scale (481); an unparseable,
+    non-finite or negative one (OpenRouter's `-1` router price) drops its row."""
     value = Decimal(raw)
     if not value.is_finite() or value < 0:
         raise ValueError("provider price must be finite and nonnegative")
@@ -256,21 +257,20 @@ def _optional_rate(values: Mapping[str, Any], key: str) -> Decimal | None:
 
 
 def _price(item: _Pricing, observed_at: datetime) -> ModelPrice:
+    """A row's price; raises `ValueError` or `ArithmeticError` when the port
+    would refuse it, which drops that row alone."""
     values = item.model_dump()
-    try:
-        return ModelPrice(
-            input_usd_per_token=_rate(item.prompt),
-            output_usd_per_token=_rate(item.completion),
-            observed_at=observed_at,
-            request_usd=_optional_rate(values, "request"),
-            image_usd=_optional_rate(values, "image"),
-            web_search_usd=_optional_rate(values, "web_search"),
-            internal_reasoning_usd=_optional_rate(values, "internal_reasoning"),
-            input_cache_read_usd_per_token=_optional_rate(values, "input_cache_read"),
-            input_cache_write_usd_per_token=_optional_rate(values, "input_cache_write"),
-        )
-    except (ValueError, ArithmeticError) as exc:
-        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
+    return ModelPrice(
+        input_usd_per_token=_rate(item.prompt),
+        output_usd_per_token=_rate(item.completion),
+        observed_at=observed_at,
+        request_usd=_optional_rate(values, "request"),
+        image_usd=_optional_rate(values, "image"),
+        web_search_usd=_optional_rate(values, "web_search"),
+        internal_reasoning_usd=_optional_rate(values, "internal_reasoning"),
+        input_cache_read_usd_per_token=_optional_rate(values, "input_cache_read"),
+        input_cache_write_usd_per_token=_optional_rate(values, "input_cache_write"),
+    )
 
 
 def _catalog_eligible(model_id: str) -> bool:
@@ -284,33 +284,37 @@ def _catalog_eligible(model_id: str) -> bool:
     return True
 
 
+def _catalog_model(row: dict[str, object], observed_at: datetime) -> CatalogModel:
+    """One provider row as a catalog model; raises `ValueError` or
+    `ArithmeticError` when its schema or price is unusable."""
+    item = _ProviderModel.model_validate(row)
+    return CatalogModel(
+        provider_model_id=item.id,
+        harbor_model_name=f"openrouter/{item.id}",
+        provider="openrouter",
+        display_name=item.name,
+        context_length=item.context_length,
+        input_modalities=tuple(item.architecture.input_modalities),
+        output_modalities=tuple(item.architecture.output_modalities),
+        supported_parameters=tuple(item.supported_parameters),
+        price=_price(item.pricing, observed_at),
+    )
+
+
 def _normalize(
     body: bytes,
     credential: ModelCredentialRef | None,
     endpoint: str,
     observed_at: datetime,
 ) -> ModelCatalog:
+    """Validate the body whole and each eligible row alone: a few bad rows are dropped
+    and counted, while a bad body, a duplicate id or broad drift fails closed."""
     if len(body) > _MAX_BODY:
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
     try:
         raw = json.loads(body, object_pairs_hook=_unique_object)
         _bounded(raw)
         response = _ProviderResponse.model_validate(raw)
-        models = [
-            CatalogModel(
-                provider_model_id=item.id,
-                harbor_model_name=f"openrouter/{item.id}",
-                provider="openrouter",
-                display_name=item.name,
-                context_length=item.context_length,
-                input_modalities=tuple(item.architecture.input_modalities),
-                output_modalities=tuple(item.architecture.output_modalities),
-                supported_parameters=tuple(item.supported_parameters),
-                price=_price(item.pricing, observed_at),
-            )
-            for item in response.data
-            if _catalog_eligible(item.id)
-        ]
     except (
         ValueError,
         UnicodeDecodeError,
@@ -318,9 +322,32 @@ def _normalize(
         ValidationError,
     ) as exc:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
-    ids = [model.provider_model_id for model in models]
-    if len(ids) != len(set(ids)):
+    eligible: list[str] = []
+    dropped: list[str] = []
+    models: list[CatalogModel] = []
+    for row in response.data:
+        model_id = row.get("id")
+        if not isinstance(model_id, str):
+            dropped.append("<no id>")
+            continue
+        if not _catalog_eligible(model_id):
+            continue
+        eligible.append(model_id)
+        try:
+            models.append(_catalog_model(row, observed_at))
+        except (ValueError, ArithmeticError):
+            dropped.append(model_id)
+    drift = len(dropped) > max(_DROP_FLOOR, len(eligible) // _DROP_SHARE)
+    if len(eligible) != len(set(eligible)) or drift or (dropped and not models):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    if dropped:
+        logger.warning(
+            "OpenRouter catalog dropped %d of %d eligible rows it could not "
+            "parse or price: %s",
+            len(dropped),
+            len(eligible) + dropped.count("<no id>"),
+            ", ".join(sorted(dropped)[:10]),
+        )
     models.sort(key=lambda model: model.provider_model_id)
     total = len(models)
     # A ceiling breach already failed closed above via `_ProviderResponse`'s

@@ -33,6 +33,11 @@ _OPENROUTER_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/openrouter-v1-models-2026-09-08.json"
 )
+#: Recorded, trimmed `GET https://openrouter.ai/api/v1/models` body (2026-09-30):
+#: whole live rows incl. the `-1`-priced routers and two `pricing.overrides` rows.
+_OPENROUTER_FIXTURE_0930 = _OPENROUTER_FIXTURE.with_name(
+    "openrouter-v1-models-2026-09-30.json"
+)
 
 
 class _SecretStore:
@@ -117,6 +122,55 @@ async def test_catalog_omits_models_that_platform_admission_would_reject() -> No
     catalog = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
 
     assert rejected["id"] not in {model.provider_model_id for model in catalog.models}
+
+
+async def test_the_live_2026_09_30_body_yields_a_fresh_catalog_without_routers() -> (
+    None
+):
+    """R4: `typesafe/jev-router` priced `-1` costs that row, never the catalog."""
+    from decimal import Decimal
+
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE_0930.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+
+    catalog = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert catalog.reason is None
+    ids = {model.provider_model_id for model in catalog.models}
+    assert ids.isdisjoint({"typesafe/jev-router", "openrouter/auto", "openrouter/free"})
+    assert {"openai/gpt-6.1-sol", "tencent/hy4-preview"} <= ids
+    sol = next(m for m in catalog.models if m.provider_model_id == "openai/gpt-6.1-sol")
+    assert sol.price is not None
+    assert sol.price.input_usd_per_token == Decimal("0.000002")
+    assert sol.price.output_usd_per_token == Decimal("0.00001")
+    assert catalog.provider_total == 6  # 7 eligible rows, the router dropped
+
+
+async def test_a_dropped_row_is_counted_in_one_warning(caplog) -> None:
+    """KTD2: one warning names how many rows were dropped and which, never a key."""
+    import logging
+
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE_0930.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+
+    with caplog.at_level(
+        logging.WARNING, logger="ge_core.adapters.direct_openrouter_gateway"
+    ):
+        await gateway.list_models(_credential(), FreshnessRequirement.ADMISSION_FRESH)
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "ge_core.adapters.direct_openrouter_gateway"
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    message = records[0].getMessage()
+    assert "dropped 1 of 7" in message
+    assert "typesafe/jev-router" in message
+    assert "or-test-secret-never-render" not in message
+    assert "Bearer" not in message
 
 
 async def test_a_credentialed_fetch_still_sends_the_bearer_header() -> None:

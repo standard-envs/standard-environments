@@ -13,8 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import asyncpg
-from sqlalchemy.engine import make_url
 
+from ge_api.db.cloud_sql import connect_one
 from ge_worker.schema_gate import WorkerFailFast
 
 APPLICATION_PREFIX = "ge-control:"
@@ -81,11 +81,14 @@ async def acquire_control_lease(
     *,
     on_lost: Callable[[WorkerFailFast], None],
     watch_seconds: float = WATCH_SECONDS,
+    cloud_sql_instance: str = "",
+    cloud_sql_impersonate: str = "",
 ) -> ControlLease:
     """Take the deployment's lease or raise `ControlLeaseHeld` naming the holder."""
-    dsn = make_url(database_url).set(drivername="postgresql")
-    connection = await asyncpg.connect(
-        dsn.render_as_string(hide_password=False),
+    connection = await connect_one(
+        database_url,
+        instance=cloud_sql_instance,
+        impersonate=cloud_sql_impersonate,
         server_settings={"application_name": application_name()},
     )
     key = lease_key(deployment)
