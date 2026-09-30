@@ -1,5 +1,6 @@
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
+/** One of the caller's custom benchmarks, opening on its tasks or, with `?view=runs`, its runs. */
 export default async function CustomBenchmarkPage({
   params,
   searchParams,

@@ -15,6 +15,7 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
+/** Links to the caller's custom benchmarks, each with its task count and primary taxonomy. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {
