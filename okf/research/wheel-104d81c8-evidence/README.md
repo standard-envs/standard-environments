@@ -10,13 +10,14 @@ sources:
   - "okf/research/wheel-104d81c8-evidence/manifest.json"
   - "okf/research/wheel-104d81c8-evidence/trace-review.json"
 verified:
-  by: "codex/harbor-agents-16-registry"
-  at: "2026-09-11T19:05:00+00:00"
-  method: "Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
+  by: "claude/parity-wheels"
+  at: "2026-09-30T20:49:26Z"
+  method: "Harbor fork chain (2026-09-30): the What was built section now says the harbor wheel digest in wheel-hashes-104d81c8.json equals the archive hash prod's control-plane install recorded, checked against the probe value, and links okf/architectures/harbor-fork-chain.md; nothing else in the receipt was re-verified. Earlier: Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
   status: pass
 stale_after: "2027-03-09"
 related:
   - "okf/research/harbor-gateway-route-matrix.md"
+  - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 implements: []
 supersedes: []
@@ -64,7 +65,11 @@ are evidence of the inspected scope, not a guarantee that the fork has no bugs.
 Existing repository builders produced local `linux/amd64` images for GCP Batch,
 AWS Batch, and the verifier. Both runner targets contain Harbor/RewardKit wheels
 built from the exact commit; the verifier uses the matching RewardKit wheel.
-`wheel-hashes-104d81c8.json` records staged artifact hashes.
+`wheel-hashes-104d81c8.json` records staged artifact hashes. Its `harbor` digest
+(`5acc8b24…`) is the hash prod's control-plane install recorded on 2026-09-30:
+a rebuild at this commit produced the same wheel. The images prove their Harbor
+commit from that hash, as the [Harbor fork chain](../../architectures/harbor-fork-chain.md)
+describes.
 
 The local candidate helper used a shared local clone as the builder's source
 clone transport, then retained its normal exact-commit fetch/checkout and SHA

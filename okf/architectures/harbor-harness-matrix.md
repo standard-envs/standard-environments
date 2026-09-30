@@ -24,6 +24,7 @@ verified:
   status: pass
 stale_after: "2027-03-07"
 related:
+  - "okf/architectures/harbor-fork-chain.md"
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/self-hosted-model-relay.md"
   - "okf/schemas/agent-roster.md"
@@ -292,7 +293,9 @@ agent trace. A CLI exit code or a completed trial alone is insufficient. A route
 proof is exact to the pinned Harbor source and model; changing the pin requires
 new proofs. Historical ledger rows remain readable using their original mapping,
 so a changed model prefix cannot invalidate every other row. Only proofs matching
-the current pin can enable routes. This canary
+the current pin can enable routes. The installed commit comes from `vcs_info` on
+a git install, or from the build's wheel manifest on an image's wheel install, so
+both admit the same proofs ([Harbor fork chain](harbor-fork-chain.md)). This canary
 checks integration, not general benchmark quality or every model's capability.
 
 No database migration is introduced. Deployment requires the updated Python

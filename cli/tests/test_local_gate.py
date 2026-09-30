@@ -1047,6 +1047,93 @@ def test_harbor_commit_of_reads_the_binarys_own_interpreter(tmp_path):
     assert main_module._harbor_commit_of(str(no_shebang)) is None
 
 
+_PROBE_SITECUSTOMIZE = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+if {block_ge_core!r}:
+    class _NoGeCore:
+        def find_spec(self, name, path=None, target=None):
+            if name == "ge_core" or name.startswith("ge_core."):
+                raise ImportError(name)
+    sys.meta_path.insert(0, _NoGeCore())
+    import importlib.metadata
+    vcs = Path({vcs_record!r}).read_text()
+    importlib.metadata.distribution = lambda _name: SimpleNamespace(
+        read_text={{"direct_url.json": vcs}}.get
+    )
+else:
+    import ge_core.harbor.pin as pin
+    record = Path({record!r}).read_text()
+    pin.distribution = lambda _name: SimpleNamespace(
+        read_text={{"direct_url.json": record}}.get
+    )
+    pin.WHEEL_MANIFEST_PATH = Path({manifest!r})
+"""
+
+
+def _wheel_installed_interpreter(tmp_path, monkeypatch, *, block_ge_core=False):
+    """A `harbor` script whose interpreter sees a prod-shaped wheel install proven
+    for `c` * 40, or with ge-core hidden a git install recording `d` * 40."""
+    import hashlib
+    import sys
+
+    from ge_core.harbor.pin import HarborPin, write_wheel_manifest
+
+    wheel = tmp_path / "stage" / "harbor-0.22.0-py3-none-any.whl"
+    wheel.parent.mkdir()
+    wheel.write_bytes(b"harbor wheel")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    record = tmp_path / "direct_url.json"
+    # pip's record for `pip install /stage/<wheel>`, as prod's ge-api-1 holds it.
+    record.write_text(
+        json.dumps(
+            {
+                "archive_info": {
+                    "hash": f"sha256={digest}",
+                    "hashes": {"sha256": digest},
+                },
+                "url": f"file:///stage/{wheel.name}",
+            }
+        )
+    )
+    fork = HarborPin(kind="git", version=None, url="https://x.invalid", commit="c" * 40)
+    manifest = write_wheel_manifest(fork, [wheel], tmp_path)
+    vcs_record = tmp_path / "vcs_direct_url.json"
+    # uv's record for a git install, which a `uv tool` Harbor without ge-core holds.
+    vcs_record.write_text(
+        json.dumps({"url": "https://x.invalid", "vcs_info": {"commit_id": "d" * 40}})
+    )
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(
+        _PROBE_SITECUSTOMIZE.format(
+            block_ge_core=block_ge_core,
+            record=str(record),
+            manifest=str(manifest),
+            vcs_record=str(vcs_record),
+        )
+    )
+    monkeypatch.setenv("PYTHONPATH", str(site))
+    script = tmp_path / "harbor"
+    script.write_text(f"#!{sys.executable}\n")
+    return script
+
+
+def test_harbor_commit_of_reports_a_proven_wheel_install(tmp_path, monkeypatch):
+    """Images install Harbor from a wheel; the probe must ask pin.py, not vcs_info."""
+    script = _wheel_installed_interpreter(tmp_path, monkeypatch)
+
+    assert main_module._harbor_commit_of(str(script)) == "c" * 40
+
+
+def test_harbor_commit_of_falls_back_to_vcs_info_without_ge_core(tmp_path, monkeypatch):
+    """A `uv tool` Harbor has no ge-core; its own `direct_url.json` still answers."""
+    script = _wheel_installed_interpreter(tmp_path, monkeypatch, block_ge_core=True)
+
+    assert main_module._harbor_commit_of(str(script)) == "d" * 40
+
+
 def test_doctor_says_so_when_the_pin_itself_cannot_be_read(monkeypatch):
     def explode() -> str:
         raise PinUnreadable("ge-core declares no `harbor` extra")
