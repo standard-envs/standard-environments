@@ -31,6 +31,11 @@ def bound_price(value: Decimal) -> Decimal:
     )
 
 
+#: How long any provider's model list is reused before the next read re-fetches
+#: it: CLI, direct provider API and OpenRouter alike (2026-09-30).
+MODEL_LIST_REFRESH_SECONDS = 300
+
+
 class FreshnessRequirement(StrEnum):
     DISPLAY_ALLOW_STALE = "display_allow_stale"
     ADMISSION_FRESH = "admission_fresh"

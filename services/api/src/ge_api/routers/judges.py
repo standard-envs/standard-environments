@@ -18,6 +18,7 @@ from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.model_catalogs import (
+    borrowed_catalog,
     credential_scope,
     selected_account_catalog,
     surface_catalogs,
@@ -192,8 +193,13 @@ async def judge_model_catalogs(
             if (
                 provider not in platform_judges
                 and provider.credential_provider is selected.provider
-                and selected.kind in provider.catalog_credential_kinds
-                and served[provider.id].credential_id != selected.credential_id
+                and (
+                    (
+                        selected.kind in provider.catalog_credential_kinds
+                        and served[provider.id].credential_id != selected.credential_id
+                    )
+                    or borrowed_catalog(provider, served[provider.id], selected)
+                )
             ):
                 served[provider.id] = await selected_account_catalog(
                     session, catalogs, provider, selected

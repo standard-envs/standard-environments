@@ -415,10 +415,15 @@ def test_a_stop_during_the_write_still_saves_the_cursor(
         signal.raise_signal(signal.SIGINT)
 
     monkeypatch.setattr(mod, "append", append_then_ctrl_c)
+    # Ctrl-C must reach Python's own handler whatever a sibling test left behind.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    blocked = signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
     floor = mod.ns("2026-09-29T19:50:00Z")
     with pytest.raises(KeyboardInterrupt):
         mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON),
                  tmp_path, state)  # fmt: skip
+    signal.signal(signal.SIGINT, previous)
+    signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
     monkeypatch.setattr(mod, "append", write)
 
     mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON), tmp_path)

@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - hosting
-timestamp: "2026-09-27T22:00:00Z"
+timestamp: "2026-09-30T01:10:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
@@ -22,10 +22,10 @@ sources:
   - "infra/control-plane/dev/main_vm.tf"
   - "infra/main-vm/compose.yaml"
 verified:
-  by: "claude/main-vm-2-infra"
-  at: "2026-09-28T18:30:00Z"
+  by: "cli-subscription-models"
+  at: "2026-09-30T01:10:00Z"
   details: "Decision 4 and the vault consequence are amended by the main-VM plan: the VM is the e2-standard-2 main VM on hosted Temporal behind a Cloudflare tunnel, with the KMS vault; the rest of the decision stands."
-  method: "Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  method: "CLI subscription models (2026-09-30): mapped through a touched file; searched the body for refresh windows, catalog_refresh, enumeration_credential and the OAuth-borrows-the-key rule and read each hit against the change (one refresh constant, borrowed_catalog); nothing this note documents changed. Earlier: Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"

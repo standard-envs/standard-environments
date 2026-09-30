@@ -169,7 +169,7 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
         service = build_model_catalog_service(
             services.model_gateway,
             secret_store=services.secrets,
-            catalog_refresh_seconds=api.catalog_refresh_days * 86400,
+            catalog_refresh_seconds=api.catalog_refresh_seconds,
             catalog_keys=resolved_catalog_keys(api),
         )
         request.app.state.model_catalogs = service
