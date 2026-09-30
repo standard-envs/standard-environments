@@ -12,6 +12,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+import sqlalchemy as sa
 
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -2139,16 +2140,24 @@ def test_the_alias_check_constraint_is_rendered_from_the_one_pattern() -> None:
     from ge_api.db.tables import EndpointModel
     from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 
-    constraint = next(
-        c
+    checks = {
+        str(c.name).removeprefix("ck_endpoint_models_"): str(c.sqltext)
         for c in EndpointModel.__table__.constraints
-        if c.name is not None and "gateway_alias_shape" in str(c.name)
+        if isinstance(c, sa.CheckConstraint)
+    }
+    assert checks["gateway_alias_shape"] == (
+        f"gateway_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}'"
     )
-    assert str(constraint.sqltext) == f"gateway_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}'"
-    migration = Path(
-        "services/api/migrations/versions/20260902_1200_144_self_hosted_endpoints.py"
+    assert checks["legacy_gateway_alias_shape"] == (
+        f"legacy_gateway_alias IS NULL OR legacy_gateway_alias ~ "
+        f"'{SELF_HOSTED_ALIAS_PATTERN}'"
     )
-    assert migration.read_text().count(f"'{SELF_HOSTED_ALIAS_PATTERN}'") == 1
+    for name in (
+        "20260902_1200_144_self_hosted_endpoints.py",
+        "20260930_self_hosted_alias_quant.py",
+    ):
+        migration = Path("services/api/migrations/versions") / name
+        assert migration.read_text().count(f"'{SELF_HOSTED_ALIAS_PATTERN}'") == 1
 
 
 async def test_a_vanished_model_is_hidden_even_without_a_gateway(

@@ -51,6 +51,11 @@ class JobGatewayRoute(Base):
             name="judge_model_quantization_bounded",
         ),
         sa.CheckConstraint(
+            "model_default_reasoning_effort IS NULL OR "
+            "length(model_default_reasoning_effort) BETWEEN 1 AND 100",
+            name="model_default_reasoning_effort_bounded",
+        ),
+        sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name="protocol_supported",
         ),
@@ -86,6 +91,9 @@ class JobGatewayRoute(Base):
     judge_model: Mapped[str | None] = mapped_column(sa.Text)
     model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
+    #: The self-hosted model's reasoning facts, frozen with its quantization.
+    model_supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
+    model_default_reasoning_effort: Mapped[str | None] = mapped_column(sa.Text)
     protocol: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
     )
