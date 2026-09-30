@@ -1,12 +1,14 @@
 import "server-only";
 
-import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
+import { withAuth, type UserInfo } from "@workos-inc/authkit-nextjs";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ROLES, type Identity } from "@/contracts";
 import { authConfiguration, safeReturnPath, signInHref } from "@/lib/auth-config";
+
+type WorkosSession = Pick<UserInfo, "user" | "accessToken">;
 
 const principalSchema = z.object({
   user_id: z.string().min(1),
@@ -21,22 +23,22 @@ export async function requestedPath(): Promise<string> {
 }
 
 export async function authenticatedIdentity(): Promise<Identity> {
-  const identity = await optionalIdentity();
-  if (identity === null) redirect(signInHref(await requestedPath()));
+  const session = await withAuth();
+  if (!session.user || !session.accessToken) redirect(signInHref(await requestedPath()));
+  const identity = await verifiedIdentity(session);
+  // 401: GE no longer trusts this WorkOS session. Only a route handler may clear its
+  // cookies, and AuthKit re-issues it silently if we bounce to sign-in (ticket 403).
+  if (identity === null) redirect("/auth/unverified");
   return identity;
 }
 
-/** The verified account, or null for a visitor; never redirects to sign-in. */
-export async function optionalIdentity(): Promise<Identity | null> {
-  const session = await withAuth();
-  if (!session.user || !session.accessToken) return null;
+/** GE's account for a WorkOS session, or null when GE answers 401; other failures throw. */
+export async function verifiedIdentity(session: WorkosSession): Promise<Identity | null> {
   const response = await fetch(`${authConfiguration().upstream}/identity/current`, {
     headers: { Authorization: `Bearer ${session.accessToken}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  // 401: WorkOS still trusts a session GE no longer does (PR 241 reconciliation). End
-  // that session first, or AuthKit re-issues it silently and sign-in loops (ticket 403).
-  if (response.status === 401) await signOut({ returnTo: `${authConfiguration().origin}/auth/signed-out?reason=unverified` });
+  if (response.status === 401) return null;
   if (!response.ok) throw new Error("Your GE account could not be verified. Please try again.");
   const principal = principalSchema.parse(await response.json());
   return {

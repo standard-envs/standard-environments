@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest, forwardVisitorRequest } from "./api-transport";
+import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "./api-transport";
 
 const configuration = { origin: "https://ge.test", upstream: "https://api.internal.test" };
 
@@ -191,43 +191,4 @@ describe("dev-header bridge (ticket 403)", () => {
     expect((await forwardDevHeaderRequest(request, ["tasks"], configuration, "dev-admin", fetcher)).status).toBe(403);
     expect(fetcher).not.toHaveBeenCalled();
   });
-});
-
-describe("visitor bridge", () => {
-  it("forwards a read with no identity header at all, whatever the browser sent", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}"));
-    const request = new Request("https://ge.test/api/ge/datasets", { headers: {
-      Authorization: "Bearer forged", "X-Dev-User": "dev-admin", Cookie: "wos-session=secret",
-    }});
-    await forwardVisitorRequest(request, ["datasets"], configuration, fetcher);
-    const [, init] = fetcher.mock.calls[0];
-    expect(Object.fromEntries(new Headers(init?.headers))).toEqual({});
-  });
-
-  it("refuses a visitor mutation without calling the API", async () => {
-    const fetcher = vi.fn<typeof fetch>();
-    const request = new Request("https://ge.test/api/ge/jobs", { method: "POST", headers: { origin: "https://ge.test" }, body: "{}" });
-    expect((await forwardVisitorRequest(request, ["jobs"], configuration, fetcher)).status).toBe(401);
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-
-  it.each([["openapi.json"], ["docs"], ["health", "ready"], ["datasets", "abc", "tasks"], ["runs", "active"]])(
-    "keeps %j from a visitor without calling the API",
-    async (...path) => {
-      const fetcher = vi.fn<typeof fetch>();
-      const request = new Request(`https://ge.test/api/ge/${path.join("/")}`);
-      expect((await forwardVisitorRequest(request, path, configuration, fetcher)).status).toBe(401);
-      expect(fetcher).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([["datasets"], ["datasets", "facets"], ["datasets", "abc"], ["datasets", "abc", "leaderboard"], ["runs"]])(
-    "forwards the visitor read %j",
-    async (...path) => {
-      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}"));
-      const request = new Request(`https://ge.test/api/ge/${path.join("/")}`);
-      expect((await forwardVisitorRequest(request, path, configuration, fetcher)).status).toBe(200);
-      expect(fetcher).toHaveBeenCalledOnce();
-    },
-  );
 });
