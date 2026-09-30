@@ -241,15 +241,16 @@ def test_the_resolver_reads_the_configured_instance_itself(monkeypatch, tmp_path
 
 
 def test_a_host_less_url_without_an_instance_is_migrated_as_written(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, capsys
 ):
     """Codex (PR 583): a local Unix-socket URL was refused as if it were Cloud SQL."""
     from ge_api.settings import get_api_settings
 
     class ReachedPreflight(Exception):
-        pass
+        """The script got past the Cloud SQL refusal to its privilege check."""
 
     def preflight(url: str):
+        """Stop at the privilege check instead of connecting."""
         raise ReachedPreflight(url)
 
     migrate = _load()
@@ -263,5 +264,7 @@ def test_a_host_less_url_without_an_instance_is_migrated_as_written(
     try:
         with pytest.raises(ReachedPreflight):
             migrate.main()
+        out = capsys.readouterr().out
+        assert "migrating local socket/ge (GE_API_DATABASE_URL)" in out
     finally:
         get_api_settings.cache_clear()

@@ -93,16 +93,22 @@ def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(
     from ge_api.settings import get_api_settings
 
     seen: dict[str, object] = {}
+    queries: list[str] = []
 
     class _Connection:
+        """An asyncpg connection that answers the two status queries."""
+
         async def fetchval(self, sql: str) -> str | None:
-            seen.setdefault("sql", []).append(sql)
+            """The table's regclass, then the revision."""
+            queries.append(sql)
             return "public.alembic_version" if "to_regclass" in sql else "30b1c2d3e4f5"
 
         async def close(self) -> None:
+            """Record that the status read closed its connection."""
             seen["closed"] = True
 
     async def fake_connect_one(url: str, **kwargs: object) -> _Connection:
+        """Record what the status read asked `connect_one` for."""
         seen.update(kwargs, url=url)
         return _Connection()
 

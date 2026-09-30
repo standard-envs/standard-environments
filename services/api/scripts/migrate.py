@@ -219,7 +219,7 @@ def main() -> int:
         # An in-process runtime URL: DDL needs the migrator identity, never the runtime.
         print(refusal(target.username or "the runtime user"), file=sys.stderr)
         return 2
-    print(f"migrating {host}/{target.database} ({source})")
+    print(f"migrating {host or 'local socket'}/{target.database} ({source})")
     user, allowed = schema_access(url)
     if not allowed:
         print(refusal(user), file=sys.stderr)
