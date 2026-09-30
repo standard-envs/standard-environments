@@ -37,6 +37,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. The application database is Cloud SQL, named by `GE_API_DATABASE_URL` in the root `.env`; there is no default.
 2. The local Postgres on `5432` is for `ge_test*` databases only.
+3. Everything the app needs to start lives in this repo: settings in `.env` (no value names `/tmp`), connections made inside the app (Cloud SQL through `GE_API_CLOUD_SQL_INSTANCE`, never a side proxy), and nothing under `/tmp` or `~/.cache`.
 
 ## OKF
 

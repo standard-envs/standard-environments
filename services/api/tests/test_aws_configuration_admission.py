@@ -91,10 +91,12 @@ async def test_api_lifespan_serves_health_with_invalid_aws_estate(
     monkeypatch.setattr(
         main,
         "TaskShareAuthorizationListener",
-        lambda *args: SimpleNamespace(start=AsyncMock(), close=AsyncMock()),
+        lambda *args, **kwargs: SimpleNamespace(start=AsyncMock(), close=AsyncMock()),
     )
     monkeypatch.setattr(main, "schedule_platform_catalog_warm", lambda catalogs: [])
-    app = main.create_app(ApiSettings(_env_file=None))
+    app = main.create_app(
+        ApiSettings(_env_file=None, database_url="postgresql+asyncpg://ge@/ge")
+    )
     async with main.lifespan(app):
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"

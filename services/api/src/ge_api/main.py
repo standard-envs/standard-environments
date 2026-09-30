@@ -199,7 +199,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
         cache = TrialStreamAuthorizationCache()
         listener = TaskShareAuthorizationListener(
-            api_settings.required_database_url(), cache
+            api_settings.required_database_url(),
+            cache,
+            cloud_sql_instance=api_settings.cloud_sql_instance,
+            cloud_sql_impersonate=api_settings.cloud_sql_impersonate,
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener

@@ -10,9 +10,9 @@ from uuid import UUID
 
 import asyncpg
 import sqlalchemy as sa
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.cloud_sql import connect_one
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 
 TASK_SHARE_INVALIDATION_CHANNEL = "ge_task_share_invalidation"
@@ -38,9 +38,17 @@ async def publish_task_share_invalidation(
 class TaskShareAuthorizationListener:
     """Own one replica's dedicated PostgreSQL LISTEN connection."""
 
-    def __init__(self, database_url: str, cache: TrialStreamAuthorizationCache) -> None:
-        url = make_url(database_url).set(drivername="postgresql")
-        self._dsn = url.render_as_string(hide_password=False)
+    def __init__(
+        self,
+        database_url: str,
+        cache: TrialStreamAuthorizationCache,
+        *,
+        cloud_sql_instance: str = "",
+        cloud_sql_impersonate: str = "",
+    ) -> None:
+        self._database_url = database_url
+        self._cloud_sql_instance = cloud_sql_instance
+        self._cloud_sql_impersonate = cloud_sql_impersonate
         self._cache = cache
         self._connection: asyncpg.Connection | None = None
         self._connection_lock = asyncio.Lock()
@@ -67,8 +75,10 @@ class TaskShareAuthorizationListener:
             self._connection = None
             connection: asyncpg.Connection | None = None
             try:
-                connection = await asyncpg.connect(
-                    self._dsn,
+                connection = await connect_one(
+                    self._database_url,
+                    instance=self._cloud_sql_instance,
+                    impersonate=self._cloud_sql_impersonate,
                     server_settings={
                         "application_name": TASK_SHARE_INVALIDATION_APPLICATION
                     },
