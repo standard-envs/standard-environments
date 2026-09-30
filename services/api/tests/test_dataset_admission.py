@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -2837,8 +2838,27 @@ def test_full_validation_enforces_harbor_import_limits(
 
     assert any(
         detail in finding_detail
-        for finding_detail in _details(report, "output_inventory:task_count_mismatch")
+        for finding_detail in _details(report, "output_inventory:limit_exceeded")
     )
+    assert "output_inventory:task_count_mismatch" not in _codes(report)
+
+
+def test_full_validation_names_the_oversized_task_and_its_size(
+    tmp_path: Path,
+) -> None:
+    """The refusal names the task and bytes, not a generic task-count mismatch."""
+    definition, _ = _write_valid_catalog(tmp_path)
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_file_bytes=1024, max_task_bytes=8),
+    )
+
+    (detail,) = _details(report, "output_inventory:limit_exceeded")
+    assert detail.startswith("task enterpriseops/incident-1 exceeds max_task_bytes")
+    assert re.search(r"\d+ bytes > 8", detail)
 
 
 def test_full_validation_applies_max_job_bytes_across_multiple_tasks(
@@ -2928,7 +2948,7 @@ def test_full_validation_applies_max_job_bytes_across_multiple_tasks(
 
     assert any(
         "max_job_bytes" in detail
-        for detail in _details(report, "output_inventory:task_count_mismatch")
+        for detail in _details(report, "output_inventory:limit_exceeded")
     )
 
 

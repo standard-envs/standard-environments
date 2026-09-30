@@ -32,6 +32,9 @@ from ge_core.task_taxonomy import (
     parse_subscription_routes,
 )
 
+#: Per-task byte ceiling dataset admission and import enforce unless overridden.
+DEFAULT_MAX_TASK_BYTES = 8 * 1024**3
+
 
 class CredentialModelCatalog(BaseModel):
     """Selectable models proven for one exact credential pathway."""
@@ -121,6 +124,11 @@ class ApiSettings(BaseSettings):
     #: with EDQUOT (2026-09-10).
     dataset_import_snapshot_parent: Path = (
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
+    )
+    #: Hidden (`GE_API_DATASET_MAX_TASK_BYTES`): per-task byte limit for dataset
+    #: admission and import; the default is the narrowest, 8 GiB.
+    dataset_max_task_bytes: int = Field(
+        default=DEFAULT_MAX_TASK_BYTES, gt=0, exclude=True
     )
     #: Dedicated catalog-classification credential; never serialized or reused by jobs.
     taxonomy_openrouter_api_key: SecretStr | None = Field(default=None, exclude=True)

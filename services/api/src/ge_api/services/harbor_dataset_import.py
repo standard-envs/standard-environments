@@ -39,6 +39,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.image_spec import directory_digest
+from ge_api.settings import DEFAULT_MAX_TASK_BYTES
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 from ge_core.ports.identity import Principal
 
@@ -92,7 +93,7 @@ class ImportLimits:
     max_files_per_task: int = 100_000
     max_files_per_job: int = 10_000_000
     max_file_bytes: int = 4 * 1024**3
-    max_task_bytes: int = 8 * 1024**3
+    max_task_bytes: int = DEFAULT_MAX_TASK_BYTES
     max_job_bytes: int = 512 * 1024**3
     max_json_depth: int = 32
     max_string_bytes: int = 1024 * 1024
@@ -108,6 +109,15 @@ class ImportLimits:
     #: Aggregate ceiling on the sidecar scan (254-D): past it admission fails
     #: fast instead of indexing millions of appended rows.
     max_task_tree_manifest_bytes: int = 4 * 1024**3
+
+    @classmethod
+    def from_settings(cls, settings: object) -> ImportLimits:
+        """Defaults, with the operator's per-task byte limit when settings carry one."""
+        return cls(
+            max_task_bytes=getattr(
+                settings, "dataset_max_task_bytes", DEFAULT_MAX_TASK_BYTES
+            )
+        )
 
     def __post_init__(self) -> None:
         if not 0 <= self.tree_content_spot_check_files <= 1024:

@@ -143,6 +143,7 @@ _APPROVED_BLOCKER_CODES = frozenset(
         "conversion_contract:unaccounted_field",
         "conversion_index:coverage_mismatch",
         "output_inventory:task_count_mismatch",
+        "output_inventory:limit_exceeded",
         "output_inventory:required_file_missing",
         "metadata:title_missing",
         "metadata:summary_missing",
@@ -1655,17 +1656,20 @@ def _validate_conversion_index(
 
 
 def _output_finding(
-    detail: str, evidence_path: str, *, required: bool = False
+    detail: str,
+    evidence_path: str,
+    *,
+    required: bool = False,
+    limit: bool = False,
 ) -> AdmissionFinding:
-    return AdmissionFinding(
-        code=(
-            "output_inventory:required_file_missing"
-            if required
-            else "output_inventory:task_count_mismatch"
-        ),
-        detail=detail,
-        evidence_path=evidence_path,
-    )
+    """One output-inventory finding; `limit` marks an import limit, not a count."""
+    if required:
+        code = "output_inventory:required_file_missing"
+    elif limit:
+        code = "output_inventory:limit_exceeded"
+    else:
+        code = "output_inventory:task_count_mismatch"
+    return AdmissionFinding(code=code, detail=detail, evidence_path=evidence_path)
 
 
 def _task_identity_set_digest(task_identities: set[str]) -> str:
@@ -2385,7 +2389,9 @@ def _validate_output_inventory(
         context.limits.max_tasks is not None
         and len(manifest_identities) > context.limits.max_tasks
     ):
-        findings.append(_output_finding("output exceeds max_tasks", manifest_path))
+        findings.append(
+            _output_finding("output exceeds max_tasks", manifest_path, limit=True)
+        )
     index_by_name = {str(row["name"]): row for row in task_index_rows}
     for conversion_row in context.conversion_rows:
         indexed = index_by_name.get(conversion_row.harbor_name)
@@ -2530,18 +2536,21 @@ def _validate_output_inventory(
                 _output_finding(
                     "task exceeds max_file_bytes",
                     task_index_path,
+                    limit=True,
                 )
             )
         if task_bytes > context.limits.max_task_bytes:
             findings.append(
                 _output_finding(
-                    "task exceeds max_task_bytes",
+                    f"task {task_identity} exceeds max_task_bytes "
+                    f"({task_bytes} bytes > {context.limits.max_task_bytes})",
                     task_index_path,
+                    limit=True,
                 )
             )
     if job_bytes > context.limits.max_job_bytes:
         findings.append(
-            _output_finding("output exceeds max_job_bytes", task_index_path)
+            _output_finding("output exceeds max_job_bytes", task_index_path, limit=True)
         )
     declared_modes = context.receipt.output_inventory.verifier_modes
     if (

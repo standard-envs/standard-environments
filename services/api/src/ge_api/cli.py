@@ -1515,7 +1515,7 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             principal=principal,
             reader=LocalManifestReader(),
             publisher=publisher,
-            limits=ImportLimits(),
+            limits=ImportLimits.from_settings(get_api_settings()),
         )
         canonical_report = await importer.import_harbor_dataset(
             ManifestLocation(root=args.path),
@@ -1719,7 +1719,11 @@ async def _run_dataset_pipeline_sync(args: argparse.Namespace) -> int:
     settings = get_api_settings()
     catalog = args.catalog or settings.dataset_catalog_root
     try:
-        snapshot = await asyncio.to_thread(load_catalog_snapshot, catalog)
+        snapshot = await asyncio.to_thread(
+            load_catalog_snapshot,
+            catalog,
+            ImportLimits.from_settings(settings),
+        )
     except CatalogCheckoutRefused as exc:
         print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
         return 4

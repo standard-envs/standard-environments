@@ -289,11 +289,13 @@ def _curate_candidate(
     context: _Context,
     admission_report: AdmissionReport,
     attempt_root: Path,
+    limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
     metadata = admission_report.product_metadata
     envelope = curate_dataset(
         context.source_root,
         attempt_root,
+        limits=limits,
         source_tasks_path=context.source_tasks_path,
         source_upstream=source_upstream_url(context.definition.source_id),
         source_published_at=_approved_source_published_at(
@@ -335,7 +337,9 @@ def _curate_candidate(
 
 
 def _expected_manifest_digest(
-    context: _Context, admission_report: AdmissionReport
+    context: _Context,
+    admission_report: AdmissionReport,
+    limits: ImportLimits | None = None,
 ) -> str:
     attempt_root = context.envelope_root.with_name(
         f".{context.envelope_root.name}.revalidating"
@@ -343,7 +347,7 @@ def _expected_manifest_digest(
     _prepare_attempt_root(attempt_root)
     try:
         return _curate_candidate(
-            context, admission_report, attempt_root
+            context, admission_report, attempt_root, limits
         ).manifest_digest
     finally:
         if (
@@ -355,14 +359,16 @@ def _expected_manifest_digest(
 
 
 def _curate_atomically(
-    context: _Context, admission_report: AdmissionReport
+    context: _Context,
+    admission_report: AdmissionReport,
+    limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
     """Build outside the final path so a retry never adopts partial output."""
     final_root = context.envelope_root
     attempt_root = final_root.with_name(f".{final_root.name}.curating")
     _prepare_attempt_root(attempt_root)
     try:
-        envelope = _curate_candidate(context, admission_report, attempt_root)
+        envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
         if final_root.exists() or final_root.is_symlink():
@@ -564,7 +570,7 @@ class DatasetActivities:
             self._settings.dataset_catalog_root,
             admission_definition,
             mode="full",
-            limits=ImportLimits(),
+            limits=ImportLimits.from_settings(self._settings),
         )
         force_add = getattr(getattr(context, "run", None), "force_add", False)
         force_eligible = (
@@ -718,7 +724,10 @@ class DatasetActivities:
             await self._require_retained_report(context, admission_report)
             try:
                 expected_digest = await asyncio.to_thread(
-                    _expected_manifest_digest, context, admission_report
+                    _expected_manifest_digest,
+                    context,
+                    admission_report,
+                    ImportLimits.from_settings(self._settings),
                 )
             except CurationRefused as exc:
                 raise ApplicationError(
@@ -761,7 +770,10 @@ class DatasetActivities:
             )
         try:
             envelope = await asyncio.to_thread(
-                _curate_atomically, context, admission_report
+                _curate_atomically,
+                context,
+                admission_report,
+                ImportLimits.from_settings(self._settings),
             )
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
@@ -1045,7 +1057,7 @@ class DatasetActivities:
         )
         if snapshot_parent is not None:
             await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
-        default_limits = ImportLimits()
+        default_limits = ImportLimits.from_settings(self._settings)
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
@@ -1173,7 +1185,9 @@ class DatasetActivities:
     async def catalog_sync(self) -> CatalogSyncResult:
         try:
             snapshot = await asyncio.to_thread(
-                load_catalog_snapshot, self._settings.dataset_catalog_root
+                load_catalog_snapshot,
+                self._settings.dataset_catalog_root,
+                ImportLimits.from_settings(self._settings),
             )
         except CatalogCheckoutRefused as exc:
             raise ApplicationError(
