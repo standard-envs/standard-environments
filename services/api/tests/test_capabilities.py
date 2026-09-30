@@ -53,8 +53,8 @@ def quiet_lifespan(monkeypatch, tmp_path: Path):
     class Listener:
         """Stands in for the Postgres LISTEN connection."""
 
-        def __init__(self, *_args) -> None:
-            """Accept and ignore the DSN and cache."""
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Accept and ignore the DSN, cache and Cloud SQL instance."""
 
         async def start(self) -> None:
             """Nothing to start."""
