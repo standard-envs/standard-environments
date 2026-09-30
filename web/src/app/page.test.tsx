@@ -8,10 +8,10 @@ import Home from "./page";
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
-it("sends a visitor to the benchmarks", async () => {
+it("sends a signed-out visitor to /tasks, whose layout asks for sign-in", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
   vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
-  await expect(Home()).rejects.toThrow("redirect:/benchmarks");
+  await expect(Home()).rejects.toThrow("redirect:/tasks");
 });
 
 it("sends a signed-in user to their tasks", async () => {

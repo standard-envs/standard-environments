@@ -247,12 +247,12 @@ holds the run. To migrate by hand, run
 ## Knowledge base (OKF)
 
 `okf/` is the maintained description of the system: architectures, ADRs, runbooks,
-schemas and dataset specs in the OKF v0.2 format, plus a generated graph
-(`okf/graph.json`, `okf/GRAPH_REPORT.md`). `okf/coverage-policy.json` maps source files
+schemas and dataset specs in the OKF v0.2 format. `okf/coverage-policy.json` maps source files
 to the notes that cover them. A change that touches covered code updates those notes
 in the same PR, and `make contracts` enforces this with `ge-okf impact` and
-`ge-okf freshness`. Regenerate the graph with
-`uv run ge-okf graph okf/ -o okf/ --format all`.
+`ge-okf freshness`. The graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,
+`GRAPH_REPORT.md`) are git-ignored: generate them locally with
+`uv run ge-okf graph okf/ -o okf/ --format all` and never commit them.
 
 Good starting points:
 

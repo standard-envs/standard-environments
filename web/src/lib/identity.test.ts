@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Identity, Role } from "@/contracts";
 
-import { VISITOR, capabilitiesFor } from "./identity";
+import { capabilitiesFor } from "./identity";
 
 /**
  * `capabilitiesFor` is the single translation between "who you are" and "what
@@ -53,11 +53,5 @@ describe("capabilitiesFor", () => {
   /** Admin is unconditional -- an admin row with a stale flag still reviews. */
   it("grants an admin review regardless of the stored flag", () => {
     expect(capabilitiesFor(identity("admin", false)).canReview).toBe(true);
-  });
-});
-
-describe("a visitor", () => {
-  it("holds no capability at all", () => {
-    expect(capabilitiesFor(VISITOR)).toEqual({ canWrite: false, canReview: false, isAdmin: false, isOwner: false });
   });
 });
