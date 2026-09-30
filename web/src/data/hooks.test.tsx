@@ -3710,6 +3710,38 @@ describe("usePickerRoster", () => {
     expect(models.mock.calls.length).toBeGreaterThan(before);
   });
 
+  it("reads a picked agent once per pick, and a later pick re-reads no other agent", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex"), verdict("aider")],
+      unreadable: [],
+    });
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockImplementation(async (name) => row(name, ["one"]) as never);
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      ({ picked }: { picked: readonly string[] }) =>
+        usePickerRoster("dev-contributor", picked),
+      { wrapper: Wrapper, initialProps: { picked: [] as readonly string[] } },
+    );
+    await waitFor(() => expect(mounted.result.current.verdicts).toHaveLength(2));
+
+    // The selector reads the row, then the target lands and the hook observes it.
+    await act(async () => {
+      await mounted.result.current.loadAgentModels("codex");
+    });
+    mounted.rerender({ picked: ["codex"] });
+    await waitFor(() => expect(mounted.result.current.rows.has("codex")).toBe(true));
+    await act(async () => {
+      await mounted.result.current.loadAgentModels("aider");
+    });
+    mounted.rerender({ picked: ["codex", "aider"] });
+    await waitFor(() => expect(mounted.result.current.rows.has("aider")).toBe(true));
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+
+    expect(models.mock.calls.map(([name]) => name)).toEqual(["codex", "aider"]);
+  });
+
   it("reports a picked agent whose full read failed and never hands its verdict to the gate", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
       verdicts: [verdict("codex")],

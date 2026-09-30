@@ -659,6 +659,8 @@ export function usePickerRoster(devUserId: string, pickedNames: readonly string[
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api.fetchAgentModels(name, signal),
       staleTime: 0,
+      // The pick has just read this row; observing it must not read it again.
+      refetchOnMount: false,
     })),
     combine,
   });
