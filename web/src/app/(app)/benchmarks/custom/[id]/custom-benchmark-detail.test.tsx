@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -192,6 +192,26 @@ it("keeps the configured launcher mounted through an order edit or an empty sele
 
   expect(screen.getByTestId("launch")).toBe(launcher);
   expect(launcher).toBeVisible();
+});
+
+// Code review, PR 577: a saved order changed the table key and remounted the
+// launcher, dropping the selection and every run setting.
+it("keeps the launcher and selection through a saved order", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  const launcher = screen.getByTestId("launch");
+  await user.click(screen.getByRole("button", { name: "Move task-1-fork down" }));
+  serve([member(2), member(1)]);
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save order" })).toBeNull());
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  expect(screen.getByTestId("launch")).toBe(launcher);
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {

@@ -279,8 +279,6 @@ function CustomBenchmarkDetailView({
             <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
           ) : (
             <MemberTable
-              // Remount only when the saved order changes, so a refetch keeps local edits.
-              key={members.data.map((member) => member.task.id).join()}
               benchmark={data}
               members={members.data}
               editable={editable}
@@ -328,6 +326,15 @@ function MemberTable({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
+  // A new saved order re-seeds the local one in place; the launcher and selection stay.
+  const savedKey = saved.join();
+  const [seenKey, setSeenKey] = useState(savedKey);
+  if (seenKey !== savedKey) {
+    setSeenKey(savedKey);
+    setOrder(saved);
+    setSelected(new Set([...selected].filter((id) => byId.has(id))));
+    setSaving(false);
+  }
   const dirty = order.length !== saved.length || order.some((id, index) => id !== saved[index]);
 
   /** Moves one member up or down in the local order. */
@@ -361,6 +368,7 @@ function MemberTable({
     try {
       await setCustomBenchmarkOrder(benchmark.benchmarkId, order, saved);
       await onSaved();
+      setSaving(false);
     } catch (error) {
       setSaveError(errorText(error, "Save failed"));
       setSaving(false);
