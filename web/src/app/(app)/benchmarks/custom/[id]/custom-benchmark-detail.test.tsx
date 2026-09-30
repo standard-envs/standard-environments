@@ -47,6 +47,7 @@ vi.mock("../../../runs/benchmark-runs", () => ({
 
 const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
 
+/** A member row for fork `index`, shaped as the members endpoint returns it. */
 function member(index: number): CustomBenchmarkMember {
   const task: CorpusTask = {
     id: `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`,
@@ -69,6 +70,7 @@ function member(index: number): CustomBenchmarkMember {
   return { ordinal: index - 1, runCount: 0, task };
 }
 
+/** Renders the detail page on a view, returning its query client. */
 function renderDetail(view: "tasks" | "runs" = "tasks") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -76,11 +78,15 @@ function renderDetail(view: "tasks" | "runs" = "tasks") {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView={view} />, {
-    wrapper: Wrapper,
-  });
+  return {
+    client,
+    ...render(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView={view} />, {
+      wrapper: Wrapper,
+    }),
+  };
 }
 
+/** Answers the benchmark and its members reads with these rows. */
 function serve(members: readonly CustomBenchmarkMember[], archived = false) {
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
     customBenchmark({
@@ -96,6 +102,7 @@ function serve(members: readonly CustomBenchmarkMember[], archived = false) {
   });
 }
 
+/** The fork names in the member table, top to bottom. */
 function rowNames(): string[] {
   const table = screen.getByRole("table", { name: "Benchmark tasks" });
   return within(table)
@@ -212,6 +219,26 @@ it("keeps the launcher and selection through a saved order", async () => {
   expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
   expect(screen.getByTestId("launch")).toBe(launcher);
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+});
+
+// Code review, PR 577: a failed member refetch unmounted the table and its launcher
+// even though the cached rows were still good.
+it("keeps the table and launcher when a member refetch fails, with a Retry", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  const launcher = screen.getByTestId("launch");
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
+    new Error("Custom benchmark request failed with status 503"),
+  );
+  await client.invalidateQueries();
+
+  expect(await screen.findByText(/status 503/)).toBeInTheDocument();
+  expect(screen.getByTestId("launch")).toBe(launcher);
+  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {

@@ -22,6 +22,7 @@ export const TEST_TAXONOMY: TaxonomyRegistry = {
   ],
 };
 
+/** A custom benchmark as the client reads it, with any field overridden. */
 export function customBenchmark(overrides: Partial<CustomBenchmark> = {}): CustomBenchmark {
   return {
     benchmarkId: "5d0c1e2f-0000-4000-8000-00000000c0de",

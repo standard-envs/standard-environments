@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { queryKeys } from "@/data/hooks";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -198,6 +199,26 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(JSON.parse(call[1].body as string)).toEqual({
       expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
     });
+  });
+
+  // Code review, PR 577: the superseded version's cached preview kept its Edit.
+  it("marks the superseded version's cached preview stale after a save", async () => {
+    privateForkServer();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const baseKey = queryKeys.previewWorkspace(BASE_TASK_ID, "dev-contributor");
+    client.setQueryData(baseKey, { cached: true });
+
+    render(
+      <QueryClientProvider client={client}>
+        <DraftWorkbench draftId={DRAFT_ID} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Save version" }));
+
+    await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/${SAVED_TASK_ID}`));
+    expect(client.getQueryState(baseKey)?.isInvalidated).toBe(true);
   });
 
   it("shows why a save was refused", async () => {

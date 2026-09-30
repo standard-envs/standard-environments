@@ -312,6 +312,10 @@ function DraftRunControls({
   const save = useMutation({
     mutationFn: () => savePrivateVersion(workspace),
     onSuccess: (taskId) => {
+      // The version this draft replaced is superseded, so its cached Edit is stale.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.previewWorkspace(workspace.baseTaskId ?? undefined, identity.userId),
+      });
       void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
       void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
       router.push(`/tasks/${taskId}`);

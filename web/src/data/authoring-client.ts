@@ -90,9 +90,14 @@ const taskWireSchema = z.object({
   digest,
   state: reviewState,
   provenance: z.enum(["contributed", "benchmark_reference"]),
-  visibility: z
-    .enum(["private", "shared", "collaborative", "rfq_submitted", "benchmark", "listed"])
-    .optional(),
+  visibility: z.enum([
+    "private",
+    "shared",
+    "collaborative",
+    "rfq_submitted",
+    "benchmark",
+    "listed",
+  ]),
   contributor_id: z.string().min(1),
   title: z.string().min(1),
   domain: z.string().min(1).nullable(),
@@ -483,9 +488,9 @@ export async function openTaskDraft(taskId: string): Promise<string> {
 export async function fetchDraftBase(
   taskId: string,
   signal?: AbortSignal,
-): Promise<{ readonly visibility: string | null; readonly contributorId: string }> {
+): Promise<{ readonly visibility: string; readonly contributorId: string }> {
   const wire = taskWireSchema.parse(await authoringJson(`/tasks/${taskId}`, { signal }));
-  return { visibility: wire.visibility ?? null, contributorId: wire.contributor_id };
+  return { visibility: wire.visibility, contributorId: wire.contributor_id };
 }
 
 /** Mints the private task's next version from this revision; returns its task id. */

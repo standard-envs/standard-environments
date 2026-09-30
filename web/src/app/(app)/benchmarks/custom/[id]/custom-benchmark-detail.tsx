@@ -271,20 +271,37 @@ function CustomBenchmarkDetailView({
 
           {view === "runs" ? (
             <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
-          ) : members.error ? (
-            <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-              {members.error.message}
-            </p>
           ) : !members.data ? (
-            <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+            members.error ? (
+              <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+                {members.error.message}
+              </p>
+            ) : (
+              <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+            )
           ) : (
-            <MemberTable
-              benchmark={data}
-              members={members.data}
-              editable={editable}
-              devUserId={identity.userId}
-              onSaved={refresh}
-            />
+            <>
+              {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
+              {members.error ? (
+                <p role="alert" className="px-4 pt-3 font-mono text-[11.5px] text-err">
+                  {members.error.message}{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => void members.refetch()}
+                  >
+                    Retry
+                  </button>
+                </p>
+              ) : null}
+              <MemberTable
+                benchmark={data}
+                members={members.data}
+                editable={editable}
+                devUserId={identity.userId}
+                onSaved={refresh}
+              />
+            </>
           )}
         </>
       )}
