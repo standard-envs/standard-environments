@@ -1352,6 +1352,38 @@ def test_review_receipt_refuses_a_review_behind_the_merge_base(
     assert refused is not None and "is not ahead of the merge base" in refused
 
 
+def test_review_receipt_survives_merging_main_into_the_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one review ran against an older main; merging main moved the merge base,
+    and the hook refused every such branch until it was reviewed again."""
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    run = lambda *args: subprocess.run(  # noqa: E731
+        [*git, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    for name in ("old-main", "branch", "new-main"):
+        if name == "branch":
+            run("checkout", "-qb", "feature")
+        if name == "new-main":
+            run("checkout", "-q", "main")
+        (tmp_path / name).write_text(name)
+        run("add", ".")
+        run("commit", "-qm", name)
+    old_main, reviewed, new_main = (
+        run("rev-parse", ref) for ref in ("main~1", "feature", "main")
+    )
+    run("checkout", "-q", "feature")
+    run("merge", "-q", "--no-edit", "main")
+    pushed = run("rev-parse", "HEAD")
+    review = tmp_path / ".review"
+    review.mkdir()
+    (review / "one.json").write_text(_review_receipt(reviewed, old_main))
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().refusal(review, pushed, new_main) is None
+
+
 def _load_review_receipt():
     path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
     spec = importlib.util.spec_from_file_location("review_receipt", path)

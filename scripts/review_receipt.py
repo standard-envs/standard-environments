@@ -46,7 +46,10 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         return None, "the review reviews no change: its head is the merge base"
     named = str(scope.get("base") or "")
     ref_base = _REF_BASE.fullmatch(named)
-    if not base or base not in {(named.split() or [""])[0], ref_base and ref_base[1]}:
+    reviewed = {(named.split() or [""])[0], ref_base[1] if ref_base else ""}
+    shas = {sha for sha in reviewed if re.fullmatch(r"[0-9a-f]{40}", sha)}
+    # Merging main into the branch moves the merge base past the one review's base.
+    if not base or not any(sha == base or _contains(base, sha) for sha in shas):
         return None, (
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )
@@ -105,7 +108,7 @@ def refusal(review_dir: Path, sha: str, base: str) -> str | None:
     reasons = []
     for receipt in receipts:
         head, why = reviewed_head(receipt, base)
-        if head is not None and _contains(sha, head) and _contains(head, base):
+        if head is not None and _contains(sha, head) and not _contains(base, head):
             return None
         if head is not None and not why:
             why = f"{head} is not in this push or is not ahead of the merge base"
