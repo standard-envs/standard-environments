@@ -1,0 +1,255 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import type { CustomBenchmarkMember } from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import type { CorpusTask } from "@/data/dataset-client";
+import type { BenchmarkSource } from "@/data/run-groups-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
+
+const routerPush = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush, replace: vi.fn() }),
+}));
+
+/* Both run surfaces have their own suites; here they only echo their props. */
+vi.mock("../../../runs/benchmark-run-launcher", () => ({
+  BenchmarkRunLauncher: (props: {
+    source: BenchmarkSource;
+    taskSelection: unknown;
+    selectedTaskCount: number;
+    totalTaskCount: number;
+  }) => (
+    <section aria-label="Launch benchmark">
+      <pre data-testid="launch">
+        {JSON.stringify({
+          source: props.source,
+          selection: props.taskSelection,
+          count: `${props.selectedTaskCount}/${props.totalTaskCount}`,
+        })}
+      </pre>
+    </section>
+  ),
+}));
+vi.mock("../../../runs/benchmark-runs", () => ({
+  BenchmarkRuns: (props: { source: BenchmarkSource }) => (
+    <p>runs for {props.source.kind} {props.source.id}</p>
+  ),
+}));
+
+const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+
+function member(index: number): CustomBenchmarkMember {
+  const task: CorpusTask = {
+    id: `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`,
+    org: "dev-contributor",
+    name: `task-${index}-fork`,
+    title: `Task ${index}`,
+    domain: "finance",
+    category: null,
+    difficulty: null,
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${"a".repeat(64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-09-30T12:00:00Z",
+    provenance: "benchmark_reference",
+    primaryDomainKey: null,
+    primaryCapabilityKey: null,
+  };
+  return { ordinal: index - 1, runCount: 0, task };
+}
+
+function renderDetail(view: "tasks" | "runs" = "tasks") {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView={view} />, {
+    wrapper: Wrapper,
+  });
+}
+
+function serve(members: readonly CustomBenchmarkMember[], archived = false) {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({
+      taskCount: members.length,
+      archivedAt: archived ? "2026-09-30T13:00:00Z" : null,
+    }),
+  );
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: members,
+    total: members.length,
+    limit: 500,
+    offset: 0,
+  });
+}
+
+function rowNames(): string[] {
+  const table = screen.getByRole("table", { name: "Benchmark tasks" });
+  return within(table)
+    .getAllByRole("link")
+    .map((link) => link.textContent?.match(/task-\d+-fork/)?.[0] ?? "");
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  routerPush.mockReset();
+});
+
+it("moves a task down and saves the full order", async () => {
+  serve([member(1), member(2), member(3)]);
+  const order = vi
+    .spyOn(customBenchmarksApi, "setCustomBenchmarkOrder")
+    .mockResolvedValue(undefined);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork", "task-3-fork"]);
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+  expect(order).toHaveBeenCalledWith(
+    BENCHMARK_ID,
+    [member(2).task.id, member(1).task.id, member(3).task.id],
+    [member(1).task.id, member(2).task.id, member(3).task.id],
+  );
+});
+
+it("removes a task only after confirming, then saves without it", async () => {
+  serve([member(1), member(2)]);
+  const order = vi
+    .spyOn(customBenchmarksApi, "setCustomBenchmarkOrder")
+    .mockResolvedValue(undefined);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Remove task-1-fork" }));
+  expect(rowNames()).toEqual(["task-1-fork", "task-2-fork"]);
+  await user.click(screen.getByRole("button", { name: "Remove task-1-fork" }));
+
+  expect(rowNames()).toEqual(["task-2-fork"]);
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+  expect(order).toHaveBeenCalledWith(
+    BENCHMARK_ID,
+    [member(2).task.id],
+    [member(1).task.id, member(2).task.id],
+  );
+});
+
+it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
+  serve([member(1), member(2), member(3)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 3" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toEqual({
+    source: { kind: "custom", id: BENCHMARK_ID },
+    selection: { mode: "subset", taskIds: [member(1).task.id, member(3).task.id] },
+    count: "2/3",
+  });
+  await user.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
+    selection: { mode: "all" },
+    count: "3/3",
+  });
+
+  await user.click(screen.getByRole("button", { name: "Move task-1-fork down" }));
+  expect(screen.queryByTestId("launch")).not.toBeInTheDocument();
+  expect(screen.getByText("Save or discard the order before launching.")).toBeInTheDocument();
+});
+
+it("tells an empty benchmark how to fill it and offers no launch", async () => {
+  serve([]);
+
+  renderDetail();
+
+  expect(await screen.findByText(/No tasks yet\. Fork tasks from a/)).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
+});
+
+it("shows an archived benchmark read-only, with its runs", async () => {
+  serve([member(1)], true);
+  const user = userEvent.setup();
+
+  renderDetail();
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Archived.");
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  for (const name of [/^Edit$/, /^Archive/, /Move/, /Remove/]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Runs" }));
+  expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
+});
+
+it("archives after confirming and returns to My tasks", async () => {
+  serve([member(1)]);
+  const archive = vi
+    .spyOn(customBenchmarksApi, "archiveCustomBenchmark")
+    .mockResolvedValue(customBenchmark({ archivedAt: "2026-09-30T13:00:00Z" }));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+
+  expect(archive).toHaveBeenCalledWith(BENCHMARK_ID);
+  expect(routerPush).toHaveBeenCalledWith("/tasks");
+});
+
+it("edits the fields with the shared form", async () => {
+  serve([member(1)]);
+  const update = vi
+    .spyOn(customBenchmarksApi, "updateCustomBenchmark")
+    .mockResolvedValue(customBenchmark({ name: "Renamed" }));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const form = screen.getByRole("region", { name: "Edit benchmark" });
+  const name = within(form).getByRole("textbox", { name: "name" });
+  await user.clear(name);
+  await user.type(name, "Renamed");
+  await within(form).findByRole("list", { name: "Domain selections" });
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  expect(update).toHaveBeenCalledWith(
+    BENCHMARK_ID,
+    expect.objectContaining({ name: "Renamed", domainKeys: ["software_computing"] }),
+  );
+});
+
+it("says so when the benchmark is not the caller's", async () => {
+  const missing = new customBenchmarksApi.CustomBenchmarkRequestError(
+    `no custom benchmark ${BENCHMARK_ID}`,
+    404,
+  );
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(missing);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(missing);
+
+  renderDetail();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    `no custom benchmark ${BENCHMARK_ID}`,
+  );
+});

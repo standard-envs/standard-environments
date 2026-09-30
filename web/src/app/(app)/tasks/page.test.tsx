@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -76,6 +78,8 @@ beforeEach(() => {
   // Every render mounts the drafts strip's query; default it to empty so
   // task-list tests stay about the task list.
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
 });
 
 afterEach(() => {
@@ -133,6 +137,62 @@ describe("TasksPage", () => {
     );
   });
 
+
+  it("lists my benchmarks, or says how to make one", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([customBenchmark({ taskCount: 12 })]);
+
+    const first = renderPage();
+    expect(
+      await screen.findByText(/No custom benchmarks yet/),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    renderPage();
+    const section = await screen.findByRole("region", { name: "My benchmarks" });
+    expect(await screen.findByRole("link", { name: /Tuning set/ })).toHaveTextContent(
+      "12 tasks",
+    );
+    expect(section).toHaveTextContent("1");
+  });
+
+  it("creates a custom benchmark and opens it", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const create = vi
+      .spyOn(customBenchmarksApi, "createCustomBenchmark")
+      .mockResolvedValue(customBenchmark());
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    const submit = within(form).getByRole("button", { name: "Create benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    expect(submit).toBeDisabled();
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(submit);
+
+    expect(create).toHaveBeenCalledWith({
+      name: "Tuning set",
+      description: "",
+      domainKeys: ["software_computing"],
+      capabilityKeys: ["coding_software_maintenance"],
+      environmentKeys: [],
+      tags: [],
+    });
+    expect(routerPush).toHaveBeenCalledWith(
+      "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+  });
 
   it("lists the caller's drafts above the task table", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));

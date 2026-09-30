@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StateChip } from "@/components/state-chip";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
-import { submitTaskForReview } from "@/data/authoring-client";
+import { openTaskDraft, submitTaskForReview } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -153,6 +153,8 @@ export function Workbench({
   const [configuring, setConfiguring] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [openingDraft, setOpeningDraft] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
   const startRun = useCallback(() => {
@@ -191,6 +193,11 @@ export function Workbench({
     task?.authorRunStatus === "completed" ||
     task?.authorRunStatus === "not_applicable";
   const taskIsSubmittable = task?.state === "draft";
+  /* The owner's private task (a fork) is edited in a draft and saved without review. */
+  const editsPrivately =
+    capabilities.canWrite &&
+    task?.visibility === "private" &&
+    task.contributorId === identity.userId;
 
   /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
      free rung. It is offered while any rung has never run (principal,
@@ -297,6 +304,23 @@ export function Workbench({
             disabled={run.isCancelling}
           >
             {run.isCancelling ? "Cancelling…" : "Cancel"}
+          </Button>
+        ) : null}
+        {editsPrivately ? (
+          <Button
+            disabled={openingDraft}
+            onClick={() => {
+              setOpeningDraft(true);
+              setDraftError(null);
+              void openTaskDraft(task.id)
+                .then((draftId) => router.push(`/tasks/drafts/${draftId}`))
+                .catch((cause: unknown) => {
+                  setDraftError(cause instanceof Error ? cause.message : "Request failed");
+                  setOpeningDraft(false);
+                });
+            }}
+          >
+            {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
         <Button
@@ -483,6 +507,11 @@ export function Workbench({
         onRunGate={runGate}
         runError={run.error?.message ?? null}
       />
+      {draftError ? (
+        <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
+          Could not open a draft: {draftError}
+        </p>
+      ) : null}
       {submissionError ? (
         <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
           Submission failed: {submissionError}

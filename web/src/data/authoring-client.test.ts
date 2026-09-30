@@ -186,6 +186,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "apps",
     "authorRunStatus",
     "baseImageId",
+    "baseTaskId",
     "config",
     "contributorId",
     "criteria",
@@ -211,6 +212,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
   expect(JSON.stringify(workspace)).not.toMatch(/root-secret|nested-secret|title/);
   expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
   expect(workspace.baseImageId).toBe("b6358f8c-d839-40f9-8139-55d00397e304");
+  expect(workspace.baseTaskId).toBe(TASK_ID);
   expect(fetch).toHaveBeenCalledWith(
     apiUrl(`/drafts/${DRAFT_ID}/workspace`),
     {

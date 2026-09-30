@@ -10,7 +10,10 @@ import { apiUrl } from "@/data/test-support";
 import { DraftWorkbench } from "./workbench";
 
 const replaceRoute = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: replaceRoute }) }));
+const pushRoute = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: replaceRoute, push: pushRoute }),
+}));
 
 const DRAFT_ID = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
 
@@ -109,10 +112,125 @@ function workspaceResponse(
   );
 }
 
+const BASE_TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const SAVED_TASK_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+
+/** `TaskRead` as `GET /tasks/{id}` and `POST /drafts/{id}/versions` return it. */
+function taskResponse(taskId: string, overrides: Record<string, unknown> = {}, status = 200) {
+  return new Response(
+    JSON.stringify({
+      task_id: taskId,
+      org: "dev-contributor",
+      name: "my-private-fork",
+      version: 1,
+      digest: `sha256:${"e".repeat(64)}`,
+      archive_digest: `sha256:${"e".repeat(64)}`,
+      state: "accepted",
+      provenance: "benchmark_reference",
+      visibility: "private",
+      contributor_id: "dev-contributor",
+      forked_from_digest: `sha256:${"a".repeat(64)}`,
+      title: "My private fork",
+      summary: null,
+      domain: null,
+      category: null,
+      domains: [],
+      capabilities: [],
+      environments: [],
+      difficulty: null,
+      tags: [],
+      profile_version: null,
+      task_format_version: null,
+      has_structured_prompt: false,
+      has_golden_trajectory: false,
+      app_slugs: [],
+      created_at: "2026-09-30T12:00:00Z",
+      superseded_by_task_id: null,
+      author_run_status: null,
+      ...overrides,
+    }),
+    { status, headers: { "content-type": "application/json" } },
+  );
+}
+
+/**
+ * Serves a successor draft's workspace as production does (a base task, no fork
+ * parent), its base task, and `POST /versions`.
+ */
+function privateForkServer(
+  base: Record<string, unknown> = {},
+  save: () => Response = () => taskResponse(SAVED_TASK_ID, { version: 2 }, 201),
+) {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === apiUrl(`/tasks/${BASE_TASK_ID}`)) return taskResponse(BASE_TASK_ID, base);
+    if (url === apiUrl(`/drafts/${DRAFT_ID}/versions`)) return save();
+    return workspaceResponse(undefined, undefined, undefined, false);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
 afterEach(() => {
+  pushRoute.mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("DraftWorkbench saving a private fork", () => {
+  it("saves the next version with no gate or authored run, and opens it", async () => {
+    const fetchMock = privateForkServer();
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const save = await screen.findByRole("button", { name: "Save version" });
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+    expect(screen.getByText("authored revision: not run")).toBeInTheDocument();
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+
+    await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/${SAVED_TASK_ID}`));
+    const call = fetchMock.mock.calls.find(
+      ([url]) => url === apiUrl(`/drafts/${DRAFT_ID}/versions`),
+    ) as unknown as [string, RequestInit];
+    expect(call[1]).toMatchObject({ method: "POST" });
+    expect(JSON.parse(call[1].body as string)).toEqual({
+      expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+    });
+  });
+
+  it("shows why a save was refused", async () => {
+    privateForkServer(
+      {},
+      () =>
+        new Response(
+          JSON.stringify({ detail: "draft changed since it was read; reload before saving" }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "Save version" }));
+
+    expect(
+      await screen.findByText(
+        "Save failed: draft changed since it was read; reload before saving",
+      ),
+    ).toHaveRole("alert");
+    expect(pushRoute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a shared base", { visibility: "shared" }],
+    ["someone else's base", { contributor_id: "dev-reviewer" }],
+  ])("keeps Submit for %s", async (_label, base) => {
+    privateForkServer(base);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
+  });
 });
 
 describe("DraftWorkbench", () => {

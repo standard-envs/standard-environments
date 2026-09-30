@@ -1,0 +1,491 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
+import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
+import { StateChip } from "@/components/state-chip";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
+import {
+  archiveCustomBenchmark,
+  setCustomBenchmarkOrder,
+  updateCustomBenchmark,
+  type CustomBenchmark,
+  type CustomBenchmarkFields,
+  type CustomBenchmarkMember,
+} from "@/data/custom-benchmarks-client";
+import {
+  customBenchmarkKeys,
+  useCustomBenchmark,
+  useCustomBenchmarkMembers,
+} from "@/data/custom-benchmarks-hooks";
+import { customBenchmarkSource } from "@/data/run-groups-client";
+import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
+
+import { BenchmarkRunLauncher } from "../../../runs/benchmark-run-launcher";
+import { BenchmarkRuns } from "../../../runs/benchmark-runs";
+
+type View = "tasks" | "runs";
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+/** One private benchmark: its fields, its ordered forks, and runs over them. */
+export function CustomBenchmarkDetail({
+  benchmarkId,
+  initialView = "tasks",
+  initialGroupId,
+}: {
+  benchmarkId: string;
+  initialView?: View;
+  initialGroupId?: string;
+}) {
+  const { identity, capabilities } = useIdentity();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const label = useTaxonomyLabels();
+  const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
+  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId);
+  const source = customBenchmarkSource(benchmarkId);
+  const [view, setView] = useState<View>(initialView);
+  const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+
+  function selectView(nextView: View) {
+    setView(nextView);
+    const url = new URL(document.URL);
+    if (nextView === "runs") url.searchParams.set("view", "runs");
+    else {
+      url.searchParams.delete("view");
+      url.searchParams.delete("group");
+    }
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  }
+
+  async function refresh() {
+    await queryClient.invalidateQueries({
+      queryKey: customBenchmarkKeys.all(identity.userId),
+    });
+  }
+
+  async function saveFields(fields: CustomBenchmarkFields) {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await updateCustomBenchmark(benchmarkId, fields);
+      await refresh();
+      setEditing(null);
+    } catch (error) {
+      setActionError(errorText(error, "Save failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function archive() {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await archiveCustomBenchmark(benchmarkId);
+      await refresh();
+      router.push("/tasks");
+    } catch (error) {
+      setActionError(errorText(error, "Archive failed"));
+      setBusy(false);
+    }
+  }
+
+  const data = benchmark.data;
+  const archived = data?.archivedAt != null;
+  const editable = capabilities.canWrite && !archived;
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <WorkspaceHeader
+        eyebrow={
+          <Link href="/tasks" className="hover:text-text">
+            my benchmark / detail
+          </Link>
+        }
+        title={data?.name ?? "Custom benchmark"}
+        description={data?.description || "A private benchmark of your forks."}
+        meta={
+          <>
+            <Chip>private</Chip>
+            {archived ? <Chip tone="warn">archived</Chip> : null}
+          </>
+        }
+        actions={
+          editable && data && !editing ? (
+            <>
+              <Button size="sm" onClick={() => setEditing(fieldsOf(data))}>
+                Edit
+              </Button>
+              {confirmArchive ? (
+                <>
+                  <span className="font-mono text-[11px] text-muted">Archive it?</span>
+                  <Button size="sm" variant="danger" disabled={busy} onClick={() => void archive()}>
+                    Archive
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmArchive(false)}>
+                    Keep
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => setConfirmArchive(true)}>
+                  Archive…
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
+      />
+
+      {benchmark.error ? (
+        <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+          {benchmark.error.message}
+        </p>
+      ) : !data ? (
+        <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+      ) : (
+        <>
+          {archived ? (
+            <p
+              role="status"
+              className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn"
+            >
+              Archived. Its tasks and runs stay readable; it can no longer be edited or run.
+            </p>
+          ) : null}
+          {actionError ? (
+            <p role="alert" className="px-4 py-2 font-mono text-[11.5px] text-err">
+              {actionError}
+            </p>
+          ) : null}
+
+          {editing ? (
+            <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
+              <CustomBenchmarkForm
+                value={editing}
+                onChange={setEditing}
+                onSubmit={(fields) => void saveFields(fields)}
+                onCancel={() => setEditing(null)}
+                submitLabel={busy ? "Saving…" : "Save"}
+                busy={busy}
+              />
+            </section>
+          ) : (
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 border-b border-border-soft px-4 py-3 font-mono text-[11.5px]">
+              <dt className="text-faint">domain</dt>
+              <dd>{data.domainKeys.map(label).join(", ")}</dd>
+              <dt className="text-faint">capability</dt>
+              <dd>{data.capabilityKeys.map(label).join(", ")}</dd>
+              {data.environmentKeys.length > 0 ? (
+                <>
+                  <dt className="text-faint">environment</dt>
+                  <dd>{data.environmentKeys.map(label).join(", ")}</dd>
+                </>
+              ) : null}
+              {data.tags.length > 0 ? (
+                <>
+                  <dt className="text-faint">tags</dt>
+                  <dd className="flex flex-wrap gap-1">
+                    {data.tags.map((tag) => (
+                      <Chip key={tag}>{tag}</Chip>
+                    ))}
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+          )}
+
+          <div
+            role="tablist"
+            aria-label="Benchmark views"
+            className="flex items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
+          >
+            {(
+              [
+                ["tasks", `Tasks · ${data.taskCount}`],
+                ["runs", "Runs"],
+              ] as const
+            ).map(([id, text]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={view === id}
+                onClick={() => selectView(id)}
+                className={cn(
+                  "rounded px-2 py-1 font-mono text-[11.5px]",
+                  view === id
+                    ? "bg-accent-dim text-accent"
+                    : "text-faint hover:bg-elev hover:text-muted",
+                )}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+
+          {view === "runs" ? (
+            <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
+          ) : members.error ? (
+            <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+              {members.error.message}
+            </p>
+          ) : !members.data ? (
+            <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+          ) : (
+            <MemberTable
+              // Remount only when the saved order changes, so a refetch keeps local edits.
+              key={members.data.map((member) => member.task.id).join()}
+              benchmark={data}
+              members={members.data}
+              editable={editable}
+              devUserId={identity.userId}
+              onSaved={refresh}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function fieldsOf(benchmark: CustomBenchmark): CustomBenchmarkFields {
+  return {
+    name: benchmark.name,
+    description: benchmark.description,
+    domainKeys: benchmark.domainKeys,
+    capabilityKeys: benchmark.capabilityKeys,
+    environmentKeys: benchmark.environmentKeys,
+    tags: benchmark.tags,
+  };
+}
+
+/** The ordered members; reorders and removals stay local until Save order. */
+function MemberTable({
+  benchmark,
+  members,
+  editable,
+  devUserId,
+  onSaved,
+}: {
+  benchmark: CustomBenchmark;
+  members: readonly CustomBenchmarkMember[];
+  editable: boolean;
+  devUserId: string;
+  onSaved: () => Promise<void>;
+}) {
+  const saved = members.map((member) => member.task.id);
+  const byId = new Map(members.map((member) => [member.task.id, member]));
+  const [order, setOrder] = useState<readonly string[]>(saved);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+  const dirty = order.length !== saved.length || order.some((id, index) => id !== saved[index]);
+
+  function move(index: number, delta: -1 | 1) {
+    const next = [...order];
+    const [id] = next.splice(index, 1);
+    if (id === undefined) return;
+    next.splice(index + delta, 0, id);
+    setOrder(next);
+  }
+
+  function remove(id: string) {
+    setOrder(order.filter((other) => other !== id));
+    setSelected(new Set([...selected].filter((other) => other !== id)));
+    setConfirmRemove(null);
+  }
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  }
+
+  async function saveOrder() {
+    setSaving(true);
+    setSaveError(undefined);
+    try {
+      await setCustomBenchmarkOrder(benchmark.benchmarkId, order, saved);
+      await onSaved();
+    } catch (error) {
+      setSaveError(errorText(error, "Save failed"));
+      setSaving(false);
+    }
+  }
+
+  if (members.length === 0) {
+    return (
+      <p className="p-4 font-mono text-[11.5px] text-faint">
+        No tasks yet. Fork tasks from a{" "}
+        <Link href="/benchmarks" className="underline">
+          benchmark
+        </Link>{" "}
+        and add them to this one.
+      </p>
+    );
+  }
+
+  const allSelected = selected.size === order.length;
+  return (
+    <>
+      {editable && dirty ? (
+        <div className="flex items-center gap-2 border-b border-border-soft px-3.5 py-2">
+          <span className="font-mono text-[11px] text-warn">Unsaved order.</span>
+          <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveOrder()}>
+            {saving ? "Saving…" : "Save order"}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setOrder(saved)}>
+            Discard
+          </Button>
+          {saveError ? (
+            <span role="alert" className="font-mono text-[11px] text-err">
+              {saveError}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {editable && selected.size > 0 ? (
+        dirty ? (
+          <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
+            Save or discard the order before launching.
+          </p>
+        ) : (
+          <BenchmarkRunLauncher
+            source={customBenchmarkSource(benchmark.benchmarkId)}
+            devUserId={devUserId}
+            taskSelection={
+              allSelected
+                ? { mode: "all" }
+                : { mode: "subset", taskIds: order.filter((id) => selected.has(id)) }
+            }
+            selectedTaskCount={selected.size}
+            totalTaskCount={order.length}
+          />
+        )
+      ) : null}
+
+      <table aria-label="Benchmark tasks" className="w-full border-collapse text-[12.5px]">
+        <thead>
+          <tr className="border-b border-border-soft text-left">
+            <th className="section-label px-3.5 py-2 font-semibold">
+              {editable ? (
+                <input
+                  type="checkbox"
+                  aria-label="Select every task"
+                  checked={allSelected}
+                  onChange={() => setSelected(allSelected ? new Set() : new Set(order))}
+                />
+              ) : null}
+            </th>
+            {["#", "Task", "Domain", "Capability", "Runs", ""].map((heading, index) => (
+              <th key={heading || `actions-${index}`} className="section-label px-3.5 py-2 font-semibold">
+                {heading}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {order.map((id, index) => {
+            const member = byId.get(id);
+            if (!member) return null;
+            const { task } = member;
+            return (
+              <tr key={id} className="border-b border-border-soft hover:bg-elev">
+                <td className="px-3.5 py-2.5">
+                  {editable ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${task.title}`}
+                      checked={selected.has(id)}
+                      onChange={() => toggle(id)}
+                    />
+                  ) : null}
+                </td>
+                <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">{index + 1}</td>
+                <td className="px-3.5 py-2.5">
+                  <Link href={`/tasks/${task.id}`} className="block">
+                    <span className="font-mono text-[12px] text-faint">{task.org}/</span>
+                    <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
+                    <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>
+                    <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+                      {task.title}
+                      <StateChip state={task.state} provenance={task.provenance} />
+                    </div>
+                  </Link>
+                </td>
+                <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                  {task.domain ?? <span className="text-faint">—</span>}
+                </td>
+                <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                  {task.category ?? <span className="text-faint">—</span>}
+                </td>
+                <td className="px-3.5 py-2.5 font-mono text-[11.5px]">{member.runCount}</td>
+                <td className="px-3.5 py-2.5">
+                  {editable ? (
+                    confirmRemove === id ? (
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-muted">Remove?</span>
+                        <Button size="sm" variant="danger" onClick={() => remove(id)}>
+                          Remove {task.name}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
+                          Keep
+                        </Button>
+                      </span>
+                    ) : (
+                      <span className="flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Move ${task.name} up`}
+                          disabled={index === 0}
+                          onClick={() => move(index, -1)}
+                        >
+                          ↑
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Move ${task.name} down`}
+                          disabled={index === order.length - 1}
+                          onClick={() => move(index, 1)}
+                        >
+                          ↓
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Remove ${task.name}`}
+                          onClick={() => setConfirmRemove(id)}
+                        >
+                          ×
+                        </Button>
+                      </span>
+                    )
+                  ) : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </>
+  );
+}

@@ -14,10 +14,10 @@ import * as runGroupsApi from "@/data/run-groups-client";
 
 import { RunDataPending, Workbench } from "./workbench";
 
-const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
+const navigation = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: navigation.replace }),
+  useRouter: () => ({ push: navigation.push, replace: navigation.replace }),
 }));
 
 const LANES = [
@@ -28,6 +28,7 @@ const LANES = [
 
 beforeEach(() => {
   navigation.replace.mockClear();
+  navigation.push.mockClear();
   vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
   // Registry rows as the API returns them (RunGroupLaneReadinessRead).
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
@@ -189,6 +190,75 @@ describe("workbench run actions", () => {
     expect(runActions).toHaveLength(2);
     expect(runActions[0]).toBeDisabled();
     expect(runActions[1]).toBeDisabled();
+  });
+});
+
+describe("editing a private fork", () => {
+  function forkTask(overrides: Partial<Task> = {}): Task {
+    return {
+      id: "5d0c1e2f-0000-4000-8000-0000000f0f0f",
+      org: "dev-contributor",
+      name: "apex-0001-fork",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Forked task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "accepted",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-09-30T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+      visibility: "private",
+      ...overrides,
+    };
+  }
+
+  function renderTask(task: Task) {
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Workbench taskId={task.id} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("opens the owner's draft of their private task", async () => {
+    const open = vi
+      .spyOn(authoringApi, "openTaskDraft")
+      .mockResolvedValue("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd");
+    renderTask(forkTask());
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    expect(open).toHaveBeenCalledWith("5d0c1e2f-0000-4000-8000-0000000f0f0f");
+    expect(navigation.push).toHaveBeenCalledWith(
+      "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+    );
+  });
+
+  it.each([
+    ["a benchmark task", { visibility: "benchmark" as const }],
+    ["someone else's private task", { contributorId: "dev-reviewer" }],
+  ])("offers no Edit on %s", async (_label, overrides) => {
+    renderTask(forkTask(overrides));
+
+    expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 });
 

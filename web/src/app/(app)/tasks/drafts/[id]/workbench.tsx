@@ -12,9 +12,11 @@ import { Chip } from "@/components/ui/chip";
 import type { AuthorRunStatus } from "@/contracts";
 import {
   AuthoringRequestError,
+  fetchDraftBase,
   loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
   replaceDraftAppSelection,
+  savePrivateVersion,
   submitDraftForReview,
   writeDraftInstruction,
 } from "@/data/authoring-client";
@@ -296,6 +298,23 @@ function DraftRunControls({
         queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
       }),
   });
+  /* A draft of the caller's own private task saves its next version with no
+     review; everything else is published through Submit. */
+  const base = useQuery({
+    queryKey: ["draft-base", workspace.baseTaskId ?? "", identity.userId],
+    queryFn: ({ signal }) => fetchDraftBase(workspace.baseTaskId as string, signal),
+    enabled: workspace.baseTaskId !== null,
+  });
+  const savesPrivately =
+    base.data?.visibility === "private" && base.data.contributorId === identity.userId;
+  const save = useMutation({
+    mutationFn: () => savePrivateVersion(workspace),
+    onSuccess: (taskId) => {
+      void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
+      router.push(`/tasks/${taskId}`);
+    },
+  });
   const active = run.job?.status === "pending" || run.job?.status === "running";
   useEffect(() => {
     const job = run.job;
@@ -337,23 +356,39 @@ function DraftRunControls({
             {run.isCancelling ? "Cancelling…" : "Cancel"}
           </Button>
         ) : null}
-        <Button
-          variant="primary"
-          disabled={!canSubmit || submit.isPending}
-          title={
-            workspace.state !== "draft"
-              ? "This revision has already been submitted"
-              : workspace.authorRunStatus !== "completed"
-              ? "Run this exact authored revision before submitting"
-              : canSubmit
-                ? "Submit this revision for review"
-                : "Validity gate must pass first"
-          }
-          onClick={() => void submit.mutateAsync().catch(() => undefined)}
-        >
-          {submit.isPending ? "Submitting…" : "Submit"}
-        </Button>
+        {savesPrivately ? (
+          <Button
+            variant="primary"
+            disabled={!capabilities.canWrite || workspace.state !== "draft" || save.isPending}
+            title="Save this revision as your task's next private version; nothing private is reviewed"
+            onClick={() => void save.mutateAsync().catch(() => undefined)}
+          >
+            {save.isPending ? "Saving…" : "Save version"}
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={!canSubmit || submit.isPending}
+            title={
+              workspace.state !== "draft"
+                ? "This revision has already been submitted"
+                : workspace.authorRunStatus !== "completed"
+                ? "Run this exact authored revision before submitting"
+                : canSubmit
+                  ? "Submit this revision for review"
+                  : "Validity gate must pass first"
+            }
+            onClick={() => void submit.mutateAsync().catch(() => undefined)}
+          >
+            {submit.isPending ? "Submitting…" : "Submit"}
+          </Button>
+        )}
       </div>
+      {save.error ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          Save failed: {save.error.message}
+        </p>
+      ) : null}
       {submit.error ? (
         <p role="alert" className="mx-3 mt-2 text-xs text-err">
           Submission failed: {submit.error.message}

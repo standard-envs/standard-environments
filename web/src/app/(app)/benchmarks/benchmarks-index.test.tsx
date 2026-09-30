@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
@@ -70,6 +72,8 @@ function collection(...items: DatasetSummary[]) {
 beforeEach(() => {
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
@@ -94,6 +98,33 @@ describe("BenchmarksPage", () => {
     // No sector-first grouping — there is nothing tallying "domain" here.
     expect(screen.queryByRole("group", { name: "Sectors" })).not.toBeInTheDocument();
     expect(screen.queryByText("uncategorized")).not.toBeInTheDocument();
+  });
+
+  it("shows my private benchmarks apart from the catalog, and only when I have some", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
+      customBenchmark(),
+    ]);
+
+    const view = renderPage();
+
+    const mine = await screen.findByRole("region", { name: "Mine" });
+    const card = await screen.findByRole("link", { name: /Tuning set/ });
+    expect(mine).toContainElement(card);
+    expect(card).toHaveAttribute(
+      "href",
+      "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+    expect(await screen.findByText(/Software & Computing/)).toBeInTheDocument();
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    expect(headings.map((heading) => heading.textContent)).toEqual(["Apex Agents"]);
+    expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
+    view.unmount();
+
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+    renderPage();
+    await screen.findByText("Apex Agents");
+    expect(screen.queryByRole("region", { name: "Mine" })).not.toBeInTheDocument();
   });
 
   it("derives a pretty display name from the benchmark slug", async () => {
