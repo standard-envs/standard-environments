@@ -87,8 +87,8 @@ for a new-task draft, a stale revision, and a base the caller does not own or
 that is not private. The new version lands as `draft`: docker and gcpbatch run it
 with no review, while AWS Batch and source-image builds, which run accepted tasks
 only, stay closed to edited bytes until they are reviewed. It inherits the base's
-image bindings for the references it still uses, and every benchmark holding the
-old version is moved to the new one.
+image bindings for the references it still uses, and each of the owner's
+benchmarks holding the old version is moved to the new one.
 
 ## Runs
 
