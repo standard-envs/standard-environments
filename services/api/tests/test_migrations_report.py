@@ -83,3 +83,41 @@ def test_the_real_tree_has_one_head_matching_the_schema_constant() -> None:
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
     assert merges == ["149a1b2c3d4e"]  # ticket 149's merge revision, the only one
+
+
+def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(
+    monkeypatch, tmp_path
+) -> None:
+    """Codex (PR 583): with no migrator proxy the status read dialled a local socket."""
+    from ge_api.db import cloud_sql
+    from ge_api.settings import get_api_settings
+
+    seen: dict[str, object] = {}
+
+    class _Connection:
+        async def fetchval(self, sql: str) -> str | None:
+            seen.setdefault("sql", []).append(sql)
+            return "public.alembic_version" if "to_regclass" in sql else "30b1c2d3e4f5"
+
+        async def close(self) -> None:
+            seen["closed"] = True
+
+    async def fake_connect_one(url: str, **kwargs: object) -> _Connection:
+        seen.update(kwargs, url=url)
+        return _Connection()
+
+    runtime = "postgresql+asyncpg://ge-dev-runtime%40proj.iam@/ge"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", "proj:us-east1:ge-dev-pg")
+    monkeypatch.setenv(
+        "GE_API_CLOUD_SQL_IMPERSONATE", "ge-dev-runtime@proj.iam.gserviceaccount.com"
+    )
+    monkeypatch.setattr(cloud_sql, "connect_one", fake_connect_one)
+    get_api_settings.cache_clear()
+    try:
+        assert _load().database_revision(runtime) == "30b1c2d3e4f5"
+    finally:
+        get_api_settings.cache_clear()
+    assert seen["instance"] == "proj:us-east1:ge-dev-pg"
+    assert seen["impersonate"] == "ge-dev-runtime@proj.iam.gserviceaccount.com"
+    assert seen["closed"] is True

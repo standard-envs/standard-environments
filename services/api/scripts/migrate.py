@@ -43,6 +43,19 @@ def instance_of(url: str) -> str | None:
     return host.rsplit("/", 1)[-1] if isinstance(host, str) and ":" in host else None
 
 
+def in_process_instance(url: str, configured: str | None = None) -> str | None:
+    """The Cloud SQL instance a host-less URL reaches in-process, from
+    `GE_API_CLOUD_SQL_INSTANCE` unless given; None for a URL naming a host or socket."""
+    parsed = make_url(url)
+    if parsed.host or parsed.query.get("host"):
+        return None
+    if configured is None:
+        from ge_api.settings import get_api_settings
+
+        configured = get_api_settings().cloud_sql_instance
+    return configured or None
+
+
 def read_env_file(path: Path) -> dict[str, str]:
     """KEY=value lines written with bash `%q` quoting (prepare/proxy tasks)."""
     if not path.is_file():
@@ -117,13 +130,13 @@ def choose_database_url(
     process_lines: Iterable[str],
     default: str,
     dev_dir: Path = CONTROL_PLANE_DEV,
-    cloud_sql_instance: str = "",
+    cloud_sql_instance: str | None = None,
 ) -> tuple[str, str]:
     """(url, source) in the module docstring's order; discovery only for Cloud SQL,
-    named by the socket URL or, for an in-process URL, `GE_API_CLOUD_SQL_INSTANCE`."""
+    named by the socket URL or, for a host-less URL, `in_process_instance`."""
     if env.get(MIGRATOR_URL_ENV):
         return env[MIGRATOR_URL_ENV], MIGRATOR_URL_ENV
-    instance = instance_of(default) or cloud_sql_instance or None
+    instance = instance_of(default) or in_process_instance(default, cloud_sql_instance)
     if instance is None:  # localhost or another plain host: never redirected
         return default, "GE_API_DATABASE_URL"
     database = make_url(default).database or "ge"
@@ -199,15 +212,10 @@ def main() -> int:
     except DatabaseNotConfigured as exc:
         print(exc, file=sys.stderr)
         return 2
-    from ge_api.settings import get_api_settings
-
-    instance = get_api_settings().cloud_sql_instance
-    url, source = choose_database_url(
-        os.environ, _process_lines(), default, cloud_sql_instance=instance
-    )
+    url, source = choose_database_url(os.environ, _process_lines(), default)
     target = make_url(url)
     host = target.host or target.query.get("host")
-    if not host:
+    if in_process_instance(url):
         # An in-process runtime URL: DDL needs the migrator identity, never the runtime.
         print(refusal(target.username or "the runtime user"), file=sys.stderr)
         return 2
