@@ -3439,6 +3439,194 @@ def test_full_validation_requires_three_to_ten_real_agent_diagnostics(
     assert "execution_evidence:real_agent_incomplete" in _codes(report)
 
 
+def _with_real_agent_runs(
+    tmp_path: Path, definition, receipt: dict[str, object], *, runs: int, timeout
+):
+    if timeout is not None:
+        definition = _rewrite_task_toml(
+            tmp_path,
+            definition,
+            receipt,
+            _task_toml() + f"\n[agent]\ntimeout_sec = {timeout}\n".encode(),
+        )
+    evidence = receipt["execution_evidence"]
+    assert isinstance(evidence, dict)
+    references = evidence["real_agents"]
+    assert isinstance(references, list)
+    evidence["real_agents"] = references[:runs]
+    return _rewrite_receipt(tmp_path, definition, receipt)
+
+
+@pytest.mark.parametrize(
+    "timeout,runs,admitted",
+    [
+        (28800, 1, True),
+        (28800.0, 2, True),
+        (86400, 1, True),
+        (28799.9, 1, False),
+        (28799.9, 2, False),
+        (None, 1, False),
+        (28800, 0, False),
+        (28800, 3, True),
+        (10**400, 1, True),
+        (28799.9, 3, True),
+    ],
+)
+def test_full_validation_admits_long_horizon_datasets_with_fewer_real_runs(
+    tmp_path: Path, timeout: float | None, runs: int, admitted: bool
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=runs, timeout=timeout
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert (
+        "execution_evidence:real_agent_incomplete" not in _codes(report)
+    ) is admitted
+    long_horizon = runs > 0 and timeout is not None and timeout >= 28800
+    assert report.long_horizon_real_runs == (runs if long_horizon else None)
+    assert (b"long_horizon_real_runs" in report.report_bytes) is long_horizon
+
+
+def test_long_horizon_report_round_trips_through_the_persisted_document(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+    assert report.decision == "pass"
+
+    restored = admission_report_from_document(json.loads(report.report_bytes))
+
+    assert restored.long_horizon_real_runs == 1
+    assert restored.report_bytes == report.report_bytes
+    with pytest.raises(AdmissionReportCorrupt):
+        admission_report_from_document(
+            {**json.loads(report.report_bytes), "long_horizon_real_runs": "1"}
+        )
+
+
+def test_long_horizon_single_run_still_needs_every_declared_subtype(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["environment_subtypes"] = ["browser", "terminal"]
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "execution_evidence:real_agent_incomplete" in _codes(report)
+
+
+def test_a_blocked_long_horizon_report_does_not_claim_the_rule_admitted_it(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["environment_subtypes"] = ["browser", "terminal"]
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert report.long_horizon_real_runs is None
+    assert b"long_horizon_real_runs" not in report.report_bytes
+
+
+def test_a_long_horizon_report_blocked_by_a_later_validator_records_no_run_count(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+    (tmp_path / "enterpriseops" / "README.md").write_text("x", encoding="utf-8")
+    receipt["license_evidence"] = [
+        {"path": "enterpriseops/README.md", "digest": "sha256:" + "0" * 64}
+    ]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert _codes(report) == ["license_evidence:digest_mismatch"]
+    assert report.long_horizon_real_runs is None
+    assert b"long_horizon_real_runs" not in report.report_bytes
+
+
+@pytest.mark.parametrize(
+    "decision,runs", [("blocked", 1), ("pass", 0), ("pass", True), ("pass", 11)]
+)
+def test_the_long_horizon_run_count_is_a_positive_count_on_a_passing_report(
+    decision: str, runs: int
+) -> None:
+    findings = () if decision == "pass" else (AdmissionFinding(code="x:y", detail="d"),)
+    with pytest.raises(ValueError):
+        build_admission_report(
+            decision=decision,  # type: ignore[arg-type]
+            receipt_path=None,
+            receipt_digest=None,
+            findings=findings,
+            long_horizon_real_runs=runs,
+        )
+
+
+def test_long_horizon_reads_the_timeout_output_validation_saw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=60
+    )
+    task_toml = tmp_path / "enterpriseops" / "tasks" / "incident-1" / "task.toml"
+    validate_output = admission_module._validate_output_inventory
+
+    def validate_then_swap(context):
+        findings = validate_output(context)
+        task_toml.write_bytes(_task_toml() + b"\n[agent]\ntimeout_sec = 28800\n")
+        return findings
+
+    monkeypatch.setattr(
+        admission_module, "_validate_output_inventory", validate_then_swap
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "execution_evidence:real_agent_incomplete" in _codes(report)
+    assert report.long_horizon_real_runs is None
+
+
+def test_long_horizon_single_run_still_needs_gate_coverage(tmp_path: Path) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+    nop = _nop_summary()
+    nop["task_ids"] = []
+    nop_bytes = _canonical_bytes(nop)
+    (tmp_path / "enterpriseops" / "evidence" / "nop.json").write_bytes(nop_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    nop_reference = execution["nop"]
+    assert isinstance(nop_reference, dict)
+    nop_reference["digest"] = _digest(nop_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "execution_evidence:nop_incomplete" in _codes(report)
+
+
 def test_full_validation_requires_distinct_real_agent_diagnostics(
     tmp_path: Path,
 ) -> None:
