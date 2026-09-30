@@ -477,9 +477,9 @@ export async function submitDraftForReview(
 }
 
 /** Opens (or resumes) the caller's draft of an existing task's next version. */
-export async function openTaskDraft(taskId: string): Promise<string> {
+export async function openTaskDraft(taskId: string, signal?: AbortSignal): Promise<string> {
   const wire = draftWireSchema.parse(
-    await authoringJson(`/tasks/${taskId}/drafts`, { method: "POST" }),
+    await authoringJson(`/tasks/${taskId}/drafts`, { method: "POST", signal }),
   );
   return wire.draft_id;
 }

@@ -161,7 +161,8 @@ function taskResponse(taskId: string, overrides: Record<string, unknown> = {}, s
  */
 function privateForkServer(
   base: Record<string, unknown> = {},
-  save: () => Response = () => taskResponse(SAVED_TASK_ID, { version: 2 }, 201),
+  save: () => Response | Promise<Response> = () =>
+    taskResponse(SAVED_TASK_ID, { version: 2 }, 201),
 ) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url === apiUrl(`/tasks/${BASE_TASK_ID}`)) return taskResponse(BASE_TASK_ID, base);
@@ -219,6 +220,21 @@ describe("DraftWorkbench saving a private fork", () => {
 
     await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/${SAVED_TASK_ID}`));
     expect(client.getQueryState(baseKey)?.isInvalidated).toBe(true);
+  });
+
+  // Code review, PR 577: an edit made while a save was in flight became a newer
+  // revision the saved version never held, and the save then opened that version.
+  it("locks every draft editor while a version is saving", async () => {
+    privateForkServer({}, () => new Promise<Response>(() => {}));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    const textboxes = await screen.findAllByRole("textbox");
+    expect(textboxes.some((box) => !(box as HTMLTextAreaElement).disabled)).toBe(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Save version" }));
+
+    await waitFor(() => {
+      for (const box of screen.getAllByRole("textbox")) expect(box).toBeDisabled();
+    });
   });
 
   it("shows why a save was refused", async () => {

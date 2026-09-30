@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
@@ -66,6 +66,8 @@ export function DraftWorkbench({
       loadDraftAuthoringWorkspace(draftId, signal),
     retry: false,
   });
+  // An edit landing mid-save would be a revision the saved version never held.
+  const saving = useIsMutating({ mutationKey: savingVersionKey(draftId) }) > 0;
   const catalog = useQuery({
     queryKey: queryKeys.appSelectionCatalog(identity.userId),
     queryFn: ({ signal }) => loadAppSelectionCatalog(signal),
@@ -171,44 +173,46 @@ export function DraftWorkbench({
               : `Draft save failed: ${writeInstruction.error.message}`}
           </p>
         ) : null}
-        <ModuleHost
-          layout={draftInstructionLayout}
-          slot="author"
-          resources={{
-            authoringDocument: draft.document,
-            criteria: draft.criteria,
-          }}
-          actions={{
-            "authoringDocument.setInstruction": async (instruction) => {
-              await writeInstruction.mutateAsync(instruction);
-            },
-          }}
-          capabilities={capabilities}
-        />
-        <HarborAuthoringEditor
-          workspace={draft}
-          principalId={identity.userId}
-        />
-        {catalog.data ? (
-          <AppSelector
-            key={`${draft.revisionId}:${draft.baseImageId ?? ""}:${draft.apps.map((app) => app.id).join(",")}`}
-            catalog={catalog.data}
-            selectedSlugs={draft.apps.map((app) => app.id)}
-            initialBaseImageId={draft.baseImageId}
-            pending={selectApps.isPending}
-            onApply={async (baseImageId, appIds, wireStateDumps) => {
-              await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
+        <fieldset disabled={saving} className="contents">
+          <ModuleHost
+            layout={draftInstructionLayout}
+            slot="author"
+            resources={{
+              authoringDocument: draft.document,
+              criteria: draft.criteria,
             }}
+            actions={{
+              "authoringDocument.setInstruction": async (instruction) => {
+                await writeInstruction.mutateAsync(instruction);
+              },
+            }}
+            capabilities={capabilities}
           />
-        ) : catalog.isPending ? (
-          <p className="border-t border-border p-3 font-mono text-[11px] text-faint">
-            Loading app catalog…
-          </p>
-        ) : (
-          <p role="alert" className="border-t border-border p-3 text-xs text-err">
-            App catalog unavailable: {catalog.error?.message ?? "unknown error"}
-          </p>
-        )}
+          <HarborAuthoringEditor
+            workspace={draft}
+            principalId={identity.userId}
+          />
+          {catalog.data ? (
+            <AppSelector
+              key={`${draft.revisionId}:${draft.baseImageId ?? ""}:${draft.apps.map((app) => app.id).join(",")}`}
+              catalog={catalog.data}
+              selectedSlugs={draft.apps.map((app) => app.id)}
+              initialBaseImageId={draft.baseImageId}
+              pending={selectApps.isPending}
+              onApply={async (baseImageId, appIds, wireStateDumps) => {
+                await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
+              }}
+            />
+          ) : catalog.isPending ? (
+            <p className="border-t border-border p-3 font-mono text-[11px] text-faint">
+              Loading app catalog…
+            </p>
+          ) : (
+            <p role="alert" className="border-t border-border p-3 text-xs text-err">
+              App catalog unavailable: {catalog.error?.message ?? "unknown error"}
+            </p>
+          )}
+        </fieldset>
         {selectApps.error ? (
           <p role="alert" className="m-3 rounded border border-err p-2 text-xs text-err">
             {selectApps.error instanceof AuthoringRequestError &&
@@ -226,6 +230,11 @@ export function DraftWorkbench({
       </footer>
     </div>
   );
+}
+
+/** The mutation key of a draft's Save version, so the editors can lock while it runs. */
+function savingVersionKey(draftId: string) {
+  return ["draft-save-version", draftId] as const;
 }
 
 function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
@@ -310,6 +319,7 @@ function DraftRunControls({
   // Submit is offered only once the base is known not to be the caller's private task.
   const baseKnown = workspace.baseTaskId === null || base.isSuccess;
   const save = useMutation({
+    mutationKey: savingVersionKey(workspace.draftId),
     mutationFn: () => savePrivateVersion(workspace),
     onSuccess: (taskId) => {
       // The version this draft replaced is superseded, so its cached Edit is stale.

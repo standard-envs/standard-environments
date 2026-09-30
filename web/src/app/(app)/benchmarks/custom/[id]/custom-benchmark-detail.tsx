@@ -349,21 +349,27 @@ function MemberTable({
   const saved = members.map((member) => member.task.id);
   const byId = new Map(members.map((member) => [member.task.id, member]));
   const [order, setOrder] = useState<readonly string[]>(saved);
+  // The server order the local edits started from; Save is checked against it.
+  const [base, setBase] = useState<readonly string[]>(saved);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
-  // A new saved order re-seeds the local one in place; the launcher and selection stay.
+  const dirty = order.length !== base.length || order.some((id, index) => id !== base[index]);
+  // A new saved order re-seeds a clean local one in place; unsaved edits are kept.
   const savedKey = saved.join();
   const [seenKey, setSeenKey] = useState(savedKey);
   if (seenKey !== savedKey) {
     setSeenKey(savedKey);
-    setOrder(saved);
+    if (!dirty) {
+      setOrder(saved);
+      setBase(saved);
+    }
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
     setSaving(false);
   }
-  const dirty = order.length !== saved.length || order.some((id, index) => id !== saved[index]);
+  const membersMoved = dirty && base.join() !== savedKey;
 
   /** Moves one member up or down in the local order. */
   function move(index: number, delta: -1 | 1) {
@@ -389,12 +395,13 @@ function MemberTable({
     setSelected(next);
   }
 
-  /** Saves the local order against the order last read, so a member added since is never dropped. */
+  /** Saves the local order against the order it started from, so a member added since is never dropped. */
   async function saveOrder() {
     setSaving(true);
     setSaveError(undefined);
     try {
-      await setCustomBenchmarkOrder(benchmark.benchmarkId, order, saved);
+      await setCustomBenchmarkOrder(benchmark.benchmarkId, order, base);
+      setBase(order);
       await onSaved();
       setSaving(false);
     } catch (error) {
@@ -424,11 +431,23 @@ function MemberTable({
     <>
       {editable && dirty ? (
         <div className="flex items-center gap-2 border-b border-border-soft px-3.5 py-2">
-          <span className="font-mono text-[11px] text-warn">Unsaved order.</span>
+          <span className="font-mono text-[11px] text-warn">
+            {membersMoved
+              ? "Unsaved order. The members changed since you began; Discard to reload them."
+              : "Unsaved order."}
+          </span>
           <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveOrder()}>
             {saving ? "Saving…" : "Save order"}
           </Button>
-          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setOrder(saved)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={saving}
+            onClick={() => {
+              setOrder(saved);
+              setBase(saved);
+            }}
+          >
             Discard
           </Button>
           {saveError ? (

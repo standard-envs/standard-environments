@@ -154,6 +154,9 @@ export function Workbench({
   const [submitting, setSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [openingDraft, setOpeningDraft] = useState(false);
+  // Leaving the page aborts a pending Edit, so it never navigates the reader back.
+  const draftController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => draftController.current?.abort(), []);
   const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
@@ -311,17 +314,21 @@ export function Workbench({
           <Button
             disabled={openingDraft}
             onClick={() => {
+              const controller = new AbortController();
+              draftController.current?.abort();
+              draftController.current = controller;
               setOpeningDraft(true);
               setDraftError(null);
-              void openTaskDraft(task.id)
+              void openTaskDraft(task.id, controller.signal)
                 .then((draftId) => {
                   // My tasks lists drafts; the one just opened may be new.
                   void queryClient.invalidateQueries({
                     queryKey: queryKeys.draftList(identity.userId),
                   });
-                  router.push(`/tasks/drafts/${draftId}`);
+                  if (!controller.signal.aborted) router.push(`/tasks/drafts/${draftId}`);
                 })
                 .catch((cause: unknown) => {
+                  if (controller.signal.aborted) return;
                   setDraftError(cause instanceof Error ? cause.message : "Request failed");
                   setOpeningDraft(false);
                 });

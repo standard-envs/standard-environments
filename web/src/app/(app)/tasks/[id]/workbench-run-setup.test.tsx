@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -195,6 +195,7 @@ describe("workbench run actions", () => {
 });
 
 describe("editing a private fork", () => {
+  /** The caller's own private fork, as the task preview reads it. */
   function forkTask(overrides: Partial<Task> = {}): Task {
     return {
       id: "5d0c1e2f-0000-4000-8000-0000000f0f0f",
@@ -220,6 +221,7 @@ describe("editing a private fork", () => {
     };
   }
 
+  /** Renders the task workbench over this task, returning its query client. */
   function renderTask(task: Task) {
     vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
       task,
@@ -248,10 +250,33 @@ describe("editing a private fork", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
 
-    expect(open).toHaveBeenCalledWith("5d0c1e2f-0000-4000-8000-0000000f0f0f");
+    expect(open).toHaveBeenCalledWith(
+      "5d0c1e2f-0000-4000-8000-0000000f0f0f",
+      expect.any(AbortSignal),
+    );
     expect(navigation.push).toHaveBeenCalledWith(
       "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
     );
+  });
+
+  // Code review, PR 577: a slow Edit that finished after the reader left still
+  // pulled them onto the draft.
+  it("drops a pending Edit's navigation once the page unmounts", async () => {
+    let finish: (draftId: string) => void = () => undefined;
+    const open = vi.spyOn(authoringApi, "openTaskDraft").mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderTask(forkTask());
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    cleanup();
+    finish("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(navigation.push).not.toHaveBeenCalled();
+    expect(open.mock.calls[0]?.[1]?.aborted).toBe(true);
   });
 
   // Code review, PR 577: My tasks' cached draft list missed the draft Edit made.

@@ -260,6 +260,30 @@ it("keeps the page mounted when a benchmark refetch fails, with a Retry", async 
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
 });
 
+// Code review, PR 577: a membership refetch re-seeded the table and silently
+// dropped an unsaved reorder; Save must then meet the stale check, not dodge it.
+it("keeps an unsaved order through a membership change, and saves against what it read", async () => {
+  serve([member(1), member(2)]);
+  const save = vi
+    .spyOn(customBenchmarksApi, "setCustomBenchmarkOrder")
+    .mockResolvedValue(undefined);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  serve([member(1), member(2), member(3)]);
+  await client.invalidateQueries();
+
+  expect(await screen.findByText(/members changed/i)).toBeInTheDocument();
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+  expect(save).toHaveBeenCalledWith(
+    BENCHMARK_ID,
+    [member(2).task.id, member(1).task.id],
+    [member(1).task.id, member(2).task.id],
+  );
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);
