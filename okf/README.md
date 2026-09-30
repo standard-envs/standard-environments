@@ -128,6 +128,7 @@ Operational procedures, validation checklists, and execution workflows:
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
 - [Canonical Harbor Task Shape Specification](datasets/harbor-task-shape.md)
 - [Dataset Taxonomy and Publication Pipeline](datasets/dataset-taxonomy-publication.md)
+- [Custom Benchmarks and One-Step Forks](datasets/custom-benchmarks.md)
 - [Supported Benchmark Suites and Corpus Inventory](datasets/benchmark-suites.md)
 - [APEX Benchmark Adapter and Conversion Specification](datasets/apex-adapter.md)
 

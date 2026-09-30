@@ -33,12 +33,21 @@ from __future__ import annotations
 import logging
 import re
 import tomllib
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    EnvironmentImage,
+    Task,
+    TaskDraft,
+    TaskEnvironmentImage,
+)
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
@@ -47,6 +56,14 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     parse_bundle,
 )
+from ge_api.services.custom_benchmarks import (
+    BenchmarkFields,
+    append_forks,
+    create_custom_benchmark,
+    load_owned,
+    require_live,
+)
+from ge_api.services.visibility import visible_to
 from ge_core.bundle import derive_bundle, parse_view
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -168,6 +185,34 @@ def fork_identity(
     return resolved_org, name
 
 
+async def inherit_image_bindings(
+    session: AsyncSession,
+    source_task_id: UUID,
+    target_task_id: UUID,
+    *,
+    references: Sequence[str] | None = None,
+) -> None:
+    """Bind the target to the source's images; the image rows themselves are shared.
+
+    Bindings are per task version, so a copy without them resolves no images.
+    """
+    query = sa.select(
+        sa.literal(target_task_id, sa.Uuid),
+        TaskEnvironmentImage.image_id,
+        TaskEnvironmentImage.role,
+    ).where(TaskEnvironmentImage.task_id == source_task_id)
+    if references is not None:
+        query = query.join(
+            EnvironmentImage,
+            EnvironmentImage.image_id == TaskEnvironmentImage.image_id,
+        ).where(EnvironmentImage.reference.in_(list(references)))
+    await session.execute(
+        sa.insert(TaskEnvironmentImage).from_select(
+            ["task_id", "image_id", "role"], query
+        )
+    )
+
+
 async def fork_task(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -244,6 +289,8 @@ async def fork_task(
             "this fork's"
         )
 
+    await inherit_image_bindings(session, parent.task_id, result.task.task_id)
+
     # Read the row back before handing it out. `Task.visibility` has a
     # Python-side default (`default_visibility_for_new_tasks`, today
     # `benchmark`) and the privatising trigger runs BEFORE INSERT inside the
@@ -262,3 +309,83 @@ async def fork_task(
         result.digest,
     )
     return result
+
+
+class ForkSourceMissing(LookupError):
+    """A requested parent is absent or not visible to the caller."""
+
+
+@dataclass(frozen=True, slots=True)
+class ForkBatch:
+    forks: list[Task]
+    benchmark: CustomBenchmark | None
+
+
+async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> str:
+    """`<name>-fork`, then `-fork-2` and up, skipping any identity already held."""
+    for attempt in range(1, 1000):
+        suffix = "-fork" if attempt == 1 else f"-fork-{attempt}"
+        candidate = parent_name[: 128 - len(suffix)] + suffix
+        taken = await session.scalar(
+            sa.select(sa.literal(True)).where(
+                sa.or_(
+                    sa.exists().where(Task.org == org, Task.name == candidate),
+                    sa.exists().where(
+                        TaskDraft.org == org,
+                        TaskDraft.name == candidate,
+                        TaskDraft.base_task_id.is_(None),
+                    ),
+                )
+            )
+        )
+        if not taken:
+            return candidate
+    raise ForkRefused(f"no free fork name for {org}/{parent_name}")
+
+
+async def fork_for_user(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    benchmark_id: UUID | None = None,
+    new_benchmark: BenchmarkFields | None = None,
+) -> ForkBatch:
+    """Fork visible tasks under the caller's own org, optionally into a benchmark.
+
+    Each fork keeps its parent's review state, so it runs on every lane its
+    parent runs on; one call is one transaction.
+    """
+    parents = {
+        task.task_id: task
+        for task in await session.scalars(
+            sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
+        )
+    }
+    missing = [str(task_id) for task_id in task_ids if task_id not in parents]
+    if missing:
+        raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
+
+    benchmark: CustomBenchmark | None = None
+    if benchmark_id is not None:
+        benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+        require_live(benchmark)
+    elif new_benchmark is not None:
+        benchmark = await create_custom_benchmark(session, principal, new_benchmark)
+
+    forks: list[Task] = []
+    for task_id in task_ids:
+        parent = parents[task_id]
+        name = await _free_fork_name(session, principal.user_id, parent.name)
+        fork = (
+            await fork_task(
+                session, storage, principal, parent, name=name, org=principal.user_id
+            )
+        ).task
+        fork.state = parent.state
+        forks.append(fork)
+    await session.flush()
+    if benchmark is not None:
+        await append_forks(session, benchmark, forks)
+    return ForkBatch(forks=forks, benchmark=benchmark)

@@ -540,3 +540,50 @@ async def test_forking_the_same_task_twice_is_refused_not_silently_reused(
             parent,
             name="widget-fork",
         )
+
+
+async def test_a_fork_resolves_its_parents_registry_images(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Bindings are per task version; a fork without its parent's has no images."""
+    from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
+    from ge_api.services.sandbox import registry_image_bindings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    image = EnvironmentImage(
+        reference="acme/widget-env:1",
+        repository="us-docker.pkg.dev/ge/central/widget-env",
+        registry_host="us-docker.pkg.dev",
+        tag="1",
+        resolved_digest="sha256:" + "f" * 64,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        image_origin=ImageOrigin.IMPORTED,
+    )
+    session.add(image)
+    await session.flush()
+    session.add(TaskEnvironmentImage(task_id=parent.task_id, image_id=image.image_id))
+    await session.flush()
+
+    fork = (
+        await fork_task(
+            session, bundle_storage, CONTRIBUTOR, parent, name="widget-images"
+        )
+    ).task
+
+    mapping, missing, _ = await registry_image_bindings(
+        session, ["acme/widget-env:1"], task_id=fork.task_id
+    )
+    assert missing == []
+    assert mapping == {
+        "acme/widget-env:1": "us-docker.pkg.dev/ge/central/widget-env@sha256:"
+        + "f" * 64
+    }

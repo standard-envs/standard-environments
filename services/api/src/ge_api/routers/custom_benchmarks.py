@@ -1,0 +1,268 @@
+"""Custom benchmarks: a user's private, ordered collections of their own forks.
+
+Owner-only throughout: another user's benchmark answers exactly like a missing
+one. Members arrive only through `POST /forks`; these routes reorder and drop.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, status
+
+from ge_api.db.tables import CustomBenchmark
+from ge_api.deps import ApiConfig, Contributor, CurrentUser, DbSession
+from ge_api.schemas import (
+    CustomBenchmarkOrder,
+    CustomBenchmarkRead,
+    CustomBenchmarkTaskRead,
+    CustomBenchmarkWrite,
+    Page,
+    TaxonomyAxisRead,
+    TaxonomyRegistryRead,
+    TaxonomyTermRead,
+)
+from ge_api.services.custom_benchmarks import (
+    BenchmarkFields,
+    CustomBenchmarkConflict,
+    CustomBenchmarkInvalid,
+    CustomBenchmarkNotFound,
+    archive_custom_benchmark,
+    create_custom_benchmark,
+    list_members,
+    list_owned,
+    owned_detail,
+    set_member_order,
+    update_custom_benchmark,
+)
+from ge_api.services.task_reads import task_reads
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY
+
+router = APIRouter(prefix="/custom-benchmarks", tags=["custom-benchmarks"])
+
+_ERRORS: dict[int | str, dict[str, str]] = {
+    404: {"description": "No custom benchmark with this id that the caller owns"},
+    409: {"description": "The benchmark is archived or the change conflicts"},
+    422: {"description": "A field names a value the benchmark cannot hold"},
+}
+
+
+def http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, CustomBenchmarkNotFound):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, CustomBenchmarkConflict):
+        return HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+
+
+def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
+    return BenchmarkFields(
+        name=body.name,
+        description=body.description,
+        domain_keys=tuple(body.domain_keys),
+        capability_keys=tuple(body.capability_keys),
+        environment_keys=tuple(body.environment_keys),
+        tags=tuple(body.tags),
+        visibility=body.visibility,
+    )
+
+
+def benchmark_read(benchmark: CustomBenchmark, task_count: int) -> CustomBenchmarkRead:
+    return CustomBenchmarkRead(
+        benchmark_id=benchmark.benchmark_id,
+        owner_id=benchmark.owner_id,
+        name=benchmark.name,
+        description=benchmark.description,
+        visibility=benchmark.visibility,
+        domain_keys=list(benchmark.domain_keys),
+        capability_keys=list(benchmark.capability_keys),
+        environment_keys=list(benchmark.environment_keys),
+        taxonomy_version=benchmark.taxonomy_version,
+        tags=list(benchmark.tags),
+        task_count=task_count,
+        archived_at=benchmark.archived_at,
+        created_at=benchmark.created_at,
+        updated_at=benchmark.updated_at,
+    )
+
+
+@router.get(
+    "/taxonomy",
+    response_model=TaxonomyRegistryRead,
+    summary="The controlled taxonomy a custom benchmark's fields choose from",
+)
+async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
+    return TaxonomyRegistryRead(
+        version=TAXONOMY_REGISTRY.version,
+        axes=[
+            TaxonomyAxisRead(
+                axis=policy.axis.value,
+                max_selections=policy.max_selections,
+                requires_primary=policy.requires_primary,
+                terms=[
+                    TaxonomyTermRead(
+                        key=term.key, label=term.label, definition=term.definition
+                    )
+                    for term in sorted(
+                        TAXONOMY_REGISTRY.terms_for(policy.axis),
+                        key=lambda term: term.sort_order,
+                    )
+                ],
+            )
+            for policy in TAXONOMY_REGISTRY.policies
+        ],
+    )
+
+
+@router.get("", response_model=list[CustomBenchmarkRead], summary="My live benchmarks")
+async def list_custom_benchmarks(
+    principal: CurrentUser, session: DbSession
+) -> list[CustomBenchmarkRead]:
+    return [
+        benchmark_read(row.benchmark, row.task_count)
+        for row in await list_owned(session, principal)
+    ]
+
+
+@router.post(
+    "",
+    response_model=CustomBenchmarkRead,
+    status_code=status.HTTP_201_CREATED,
+    responses=_ERRORS,
+    summary="Create a private custom benchmark",
+)
+async def create_benchmark(
+    body: CustomBenchmarkWrite, principal: Contributor, session: DbSession
+) -> CustomBenchmarkRead:
+    try:
+        benchmark = await create_custom_benchmark(
+            session, principal, benchmark_fields(body)
+        )
+    except (CustomBenchmarkInvalid, CustomBenchmarkConflict) as exc:
+        raise http_error(exc) from exc
+    await session.commit()
+    return benchmark_read(benchmark, 0)
+
+
+@router.get(
+    "/{benchmark_id}",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="One of my custom benchmarks, archived included",
+)
+async def read_benchmark(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> CustomBenchmarkRead:
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    return benchmark_read(row.benchmark, row.task_count)
+
+
+@router.patch(
+    "/{benchmark_id}",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="Replace a custom benchmark's name, description, taxonomy and tags",
+)
+async def update_benchmark(
+    benchmark_id: UUID,
+    body: CustomBenchmarkWrite,
+    principal: Contributor,
+    session: DbSession,
+) -> CustomBenchmarkRead:
+    try:
+        await update_custom_benchmark(
+            session, principal, benchmark_id, benchmark_fields(body)
+        )
+        row = await owned_detail(session, principal, benchmark_id)
+    except (
+        CustomBenchmarkNotFound,
+        CustomBenchmarkInvalid,
+        CustomBenchmarkConflict,
+    ) as exc:
+        raise http_error(exc) from exc
+    await session.commit()
+    return benchmark_read(row.benchmark, row.task_count)
+
+
+@router.post(
+    "/{benchmark_id}/archive",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="Archive a custom benchmark; its runs stay readable",
+)
+async def archive_benchmark(
+    benchmark_id: UUID, principal: Contributor, session: DbSession
+) -> CustomBenchmarkRead:
+    try:
+        await archive_custom_benchmark(session, principal, benchmark_id)
+        row = await owned_detail(session, principal, benchmark_id)
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
+        raise http_error(exc) from exc
+    await session.commit()
+    return benchmark_read(row.benchmark, row.task_count)
+
+
+@router.get(
+    "/{benchmark_id}/tasks",
+    response_model=Page[CustomBenchmarkTaskRead],
+    responses=_ERRORS,
+    summary="A custom benchmark's members, in order",
+)
+async def list_benchmark_tasks(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[CustomBenchmarkTaskRead]:
+    limit = min(limit, settings.max_page_size)
+    try:
+        rows, total = await list_members(
+            session, principal, benchmark_id, limit=limit, offset=offset
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    reads = await task_reads(session, (row.task for row in rows))
+    return Page(
+        items=[
+            CustomBenchmarkTaskRead(
+                ordinal=row.membership.ordinal, run_count=row.run_count, task=read
+            )
+            for row, read in zip(rows, reads, strict=True)
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.put(
+    "/{benchmark_id}/tasks",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="Reorder or remove members; forking is the only way to add one",
+)
+async def order_benchmark_tasks(
+    benchmark_id: UUID,
+    body: CustomBenchmarkOrder,
+    principal: Contributor,
+    session: DbSession,
+) -> CustomBenchmarkRead:
+    try:
+        await set_member_order(
+            session, principal, benchmark_id, body.task_ids, body.expected_task_ids
+        )
+        row = await owned_detail(session, principal, benchmark_id)
+    except (
+        CustomBenchmarkNotFound,
+        CustomBenchmarkInvalid,
+        CustomBenchmarkConflict,
+    ) as exc:
+        raise http_error(exc) from exc
+    await session.commit()
+    return benchmark_read(row.benchmark, row.task_count)

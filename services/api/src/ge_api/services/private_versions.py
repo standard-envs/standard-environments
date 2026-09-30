@@ -1,0 +1,91 @@
+"""The owner's save of an edited private task: its next version, no gate, no review.
+
+Review exists for publication; a private task is published to nobody.
+"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import DraftRevision, Task, TaskDraft
+from ge_api.services.authoring import AuthoringConflict, AuthoringNotFound
+from ge_api.services.bundles import _write_gate
+from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.forks import inherit_image_bindings
+from ge_api.services.review import IllegalTransition, mint_task_from_revision
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+
+async def save_private_version(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    *,
+    expected_revision_id: UUID,
+) -> Task:
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(
+            TaskDraft.draft_id == draft_id,
+            TaskDraft.contributor_id == principal.user_id,
+        )
+        .with_for_update()
+    )
+    if draft is None:
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    if draft.base_task_id is None:
+        raise AuthoringConflict("a new task is published through review")
+    if draft.current_revision_id != expected_revision_id:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before saving",
+            current_revision_id=draft.current_revision_id,
+        )
+    base = await session.scalar(
+        sa.select(Task).where(Task.task_id == draft.base_task_id).with_for_update()
+    )
+    if (
+        base is None
+        or base.contributor_id != principal.user_id
+        or base.visibility is not TaskVisibility.PRIVATE
+    ):
+        raise AuthoringConflict("only your own private task saves without review")
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    if revision is None:
+        raise AuthoringNotFound(f"no current revision for draft {draft_id}")
+    if await session.scalar(
+        sa.select(Task.task_id).where(
+            Task.source_draft_revision_id == revision.revision_id
+        )
+    ):
+        raise AuthoringConflict("this revision is already saved")
+
+    try:
+        task, metadata = await mint_task_from_revision(
+            session,
+            storage,
+            draft,
+            revision,
+            base_task=base,
+            fork_parent=None,
+            state=base.state,
+            refused_from=ReviewState.DRAFT,
+        )
+    except IllegalTransition as exc:
+        raise AuthoringConflict("the draft no longer matches its task") from exc
+    await _write_gate(session, task, metadata)
+    await inherit_image_bindings(
+        session,
+        base.task_id,
+        task.task_id,
+        references=task.runtime_image_references or [],
+    )
+    await repoint_members(session, principal.user_id, base, task)
+    await session.flush()
+    return task

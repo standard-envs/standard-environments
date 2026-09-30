@@ -48,6 +48,7 @@ from ge_api.services.authored_runs import (
 )
 from ge_api.services.bundles import (
     BundleError,
+    BundleMetadata,
     harbor_content_digest_from_entries,
     lock_task_identity,
     parse_bundle,
@@ -448,6 +449,103 @@ async def decide(
     return review
 
 
+async def mint_task_from_revision(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    draft: TaskDraft,
+    revision: DraftRevision,
+    *,
+    base_task: Task | None,
+    fork_parent: Task | None,
+    state: ReviewState,
+    refused_from: ReviewState,
+) -> tuple[Task, BundleMetadata]:
+    """Build the immutable task a draft revision describes and supersede its base.
+
+    Shared by the reviewed seal and the owner's private save; callers own the checks.
+    """
+    await lock_task_identity(session, draft.org, draft.name)
+    if await session.scalar(
+        sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
+    ):
+        raise IllegalTransition(refused_from, ReviewState.ACCEPTED)
+    if draft.base_task_id is None:
+        if await session.scalar(
+            sa.select(Task.task_id).where(
+                Task.org == draft.org, Task.name == draft.name
+            )
+        ):
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        version = 1
+    else:
+        if (
+            base_task is None
+            or base_task.superseded_by_task_id is not None
+            or (base_task.org, base_task.name) != (draft.org, draft.name)
+            or base_task.contributor_id != draft.contributor_id
+        ):
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        version = base_task.version + 1
+    async with parse_view(storage, revision.manifest_digest) as opened:
+        digest = harbor_content_digest_from_entries(opened.root, opened.entries)
+        if digest != revision.harbor_digest:
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        try:
+            metadata = parse_bundle(opened.root)
+        except BundleError as exc:
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED) from exc
+    if (metadata.org, metadata.name) != (draft.org, draft.name):
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    provenance = (
+        base_task.provenance
+        if base_task
+        else (
+            fork_parent.provenance
+            if fork_parent is not None
+            else TaskProvenance.CONTRIBUTED
+        )
+    )
+    visibility = base_task.visibility if base_task else TaskVisibility.PRIVATE
+    task = Task(
+        org=draft.org,
+        name=draft.name,
+        version=version,
+        digest=revision.harbor_digest,
+        archive_digest=revision.manifest_digest,
+        source_draft_revision_id=revision.revision_id,
+        forked_from_digest=(
+            draft.forked_from_digest
+            if draft.forked_from_digest is not None
+            else base_task.forked_from_digest
+            if base_task is not None
+            else None
+        ),
+        state=state,
+        provenance=provenance,
+        visibility=visibility,
+        contributor_id=draft.contributor_id,
+        title=metadata.title,
+        summary=metadata.summary,
+        domain=metadata.domain,
+        difficulty=metadata.difficulty,
+        tags=metadata.tags,
+        profile_version=metadata.profile_version,
+        task_format_version=metadata.task_format_version,
+        has_structured_prompt=metadata.has_structured_prompt,
+        has_golden_trajectory=metadata.has_golden_trajectory,
+        app_slugs=metadata.app_slugs,
+        runtime_verifier_environment_mode=metadata.runtime_verifier_environment_mode,
+        runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
+        runtime_image_references=metadata.runtime_image_references,
+        runtime_image_policy=metadata.runtime_image_policy,
+    )
+    session.add(task)
+    await session.flush()
+    if base_task is not None:
+        base_task.superseded_by_task_id = task.task_id
+    return task, metadata
+
+
 async def _seal_draft_submission(
     session: AsyncSession,
     submission: Submission,
@@ -549,85 +647,16 @@ async def _seal_draft_submission(
         )
     ):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-    await lock_task_identity(session, draft.org, draft.name)
-    if await session.scalar(
-        sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
-    ):
-        raise IllegalTransition(locked.state, ReviewState.ACCEPTED)
-    if draft.base_task_id is None:
-        if await session.scalar(
-            sa.select(Task.task_id).where(
-                Task.org == draft.org, Task.name == draft.name
-            )
-        ):
-            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-        version = 1
-    else:
-        if (
-            base_task is None
-            or base_task.superseded_by_task_id is not None
-            or (base_task.org, base_task.name) != (draft.org, draft.name)
-            or base_task.contributor_id != draft.contributor_id
-        ):
-            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-        version = base_task.version + 1
-    async with parse_view(storage, revision.manifest_digest) as opened:
-        digest = harbor_content_digest_from_entries(opened.root, opened.entries)
-        if digest != revision.harbor_digest:
-            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-        try:
-            metadata = parse_bundle(opened.root)
-        except BundleError as exc:
-            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED) from exc
-    if (metadata.org, metadata.name) != (draft.org, draft.name):
-        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-    provenance = (
-        base_task.provenance
-        if base_task
-        else (
-            fork_parent.provenance
-            if fork_parent is not None
-            else TaskProvenance.CONTRIBUTED
-        )
-    )
-    visibility = base_task.visibility if base_task else TaskVisibility.PRIVATE
-    task = Task(
-        org=draft.org,
-        name=draft.name,
-        version=version,
-        digest=revision.harbor_digest,
-        archive_digest=revision.manifest_digest,
-        source_draft_revision_id=revision.revision_id,
-        forked_from_digest=(
-            draft.forked_from_digest
-            if draft.forked_from_digest is not None
-            else base_task.forked_from_digest
-            if base_task is not None
-            else None
-        ),
+    task, _metadata = await mint_task_from_revision(
+        session,
+        storage,
+        draft,
+        revision,
+        base_task=base_task,
+        fork_parent=fork_parent,
         state=ReviewState.ACCEPTED,
-        provenance=provenance,
-        visibility=visibility,
-        contributor_id=draft.contributor_id,
-        title=metadata.title,
-        summary=metadata.summary,
-        domain=metadata.domain,
-        difficulty=metadata.difficulty,
-        tags=metadata.tags,
-        profile_version=metadata.profile_version,
-        task_format_version=metadata.task_format_version,
-        has_structured_prompt=metadata.has_structured_prompt,
-        has_golden_trajectory=metadata.has_golden_trajectory,
-        app_slugs=metadata.app_slugs,
-        runtime_verifier_environment_mode=metadata.runtime_verifier_environment_mode,
-        runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
-        runtime_image_references=metadata.runtime_image_references,
-        runtime_image_policy=metadata.runtime_image_policy,
+        refused_from=locked.state,
     )
-    session.add(task)
-    await session.flush()
-    if base_task is not None:
-        base_task.superseded_by_task_id = task.task_id
     history.task_id = task.task_id
     session.add(
         ValidityGateResult(

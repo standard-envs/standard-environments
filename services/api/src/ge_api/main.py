@@ -40,9 +40,11 @@ from ge_api.routers import (
     authoring,
     bundles,
     catalog,
+    custom_benchmarks,
     dataset_pipelines,
     datasets,
     diagnostics,
+    forks,
     health,
     identity,
     jobs,
@@ -501,6 +503,8 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(bundles.router)
     app.include_router(tasks.router)
     app.include_router(datasets.router)
+    app.include_router(custom_benchmarks.router)
+    app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)

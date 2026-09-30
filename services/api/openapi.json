@@ -3042,6 +3042,222 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "CustomBenchmarkOrder": {
+        "additionalProperties": false,
+        "description": "The full member list in its new order; omitted members are removed.",
+        "properties": {
+          "expected_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Expected Task Ids",
+            "type": "array"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_ids",
+          "expected_task_ids"
+        ],
+        "title": "CustomBenchmarkOrder",
+        "type": "object"
+      },
+      "CustomBenchmarkRead": {
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "capability_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capability Keys",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "domain_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Keys",
+            "type": "array"
+          },
+          "environment_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Environment Keys",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "taxonomy_version": {
+            "title": "Taxonomy Version",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "owner_id",
+          "name",
+          "description",
+          "visibility",
+          "domain_keys",
+          "capability_keys",
+          "environment_keys",
+          "taxonomy_version",
+          "tags",
+          "task_count",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CustomBenchmarkRead",
+        "type": "object"
+      },
+      "CustomBenchmarkTaskRead": {
+        "properties": {
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "task": {
+            "$ref": "#/components/schemas/TaskRead"
+          }
+        },
+        "required": [
+          "ordinal",
+          "run_count",
+          "task"
+        ],
+        "title": "CustomBenchmarkTaskRead",
+        "type": "object"
+      },
+      "CustomBenchmarkWrite": {
+        "additionalProperties": false,
+        "description": "A custom benchmark's identity; taxonomy keys come from the registry.",
+        "properties": {
+          "capability_keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Capability Keys",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Description",
+            "type": "string"
+          },
+          "domain_keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Domain Keys",
+            "type": "array"
+          },
+          "environment_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Environment Keys",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Tags",
+            "type": "array"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "domain_keys",
+          "capability_keys"
+        ],
+        "title": "CustomBenchmarkWrite",
+        "type": "object"
+      },
       "DatasetCatalogSyncRead": {
         "properties": {
           "active": {
@@ -6541,6 +6757,76 @@
         "title": "ForkDraftLineageRead",
         "type": "object"
       },
+      "ForkRequest": {
+        "additionalProperties": false,
+        "description": "Fork visible tasks under the caller's org, optionally into one benchmark.",
+        "properties": {
+          "benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Id"
+          },
+          "new_benchmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomBenchmarkWrite"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_ids"
+        ],
+        "title": "ForkRequest",
+        "type": "object"
+      },
+      "ForkResult": {
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomBenchmarkRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "forks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskRead"
+            },
+            "title": "Forks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "forks",
+          "benchmark"
+        ],
+        "title": "ForkResult",
+        "type": "object"
+      },
       "ForkTaskLineageRead": {
         "properties": {
           "contributor_id": {
@@ -8783,6 +9069,37 @@
         "title": "Page[ComponentRead]",
         "type": "object"
       },
+      "Page_CustomBenchmarkTaskRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomBenchmarkTaskRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[CustomBenchmarkTaskRead]",
+        "type": "object"
+      },
       "Page_DatasetPipelineDefinitionRead_": {
         "properties": {
           "items": {
@@ -9227,6 +9544,22 @@
           "capabilities"
         ],
         "title": "PrincipalRead",
+        "type": "object"
+      },
+      "PrivateVersionCreate": {
+        "additionalProperties": false,
+        "description": "Save the exact revision the owner saw as their private task's next version.",
+        "properties": {
+          "expected_revision_id": {
+            "format": "uuid",
+            "title": "Expected Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision_id"
+        ],
+        "title": "PrivateVersionCreate",
         "type": "object"
       },
       "ProjectedTranscriptAgent": {
@@ -10030,10 +10363,29 @@
         "additionalProperties": false,
         "description": "Create every sibling group of one harness-version comparison, all or none.",
         "properties": {
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "idempotency_key": {
             "maxLength": 190,
@@ -10063,7 +10415,6 @@
           }
         },
         "required": [
-          "dataset_id",
           "selection",
           "idempotency_key",
           "runs"
@@ -10791,10 +11142,29 @@
             "title": "Created At",
             "type": "string"
           },
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "dataset_manifest_digest": {
             "title": "Dataset Manifest Digest",
@@ -11012,10 +11382,29 @@
         "additionalProperties": false,
         "description": "Create one immutable benchmark selection and its child jobs.",
         "properties": {
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "idempotency_key": {
             "maxLength": 200,
@@ -11039,7 +11428,6 @@
           }
         },
         "required": [
-          "dataset_id",
           "selection",
           "idempotency_key",
           "run"
@@ -13791,6 +14179,81 @@
           "can_edit"
         ],
         "title": "TaskWorkspaceRead",
+        "type": "object"
+      },
+      "TaxonomyAxisRead": {
+        "properties": {
+          "axis": {
+            "title": "Axis",
+            "type": "string"
+          },
+          "max_selections": {
+            "title": "Max Selections",
+            "type": "integer"
+          },
+          "requires_primary": {
+            "title": "Requires Primary",
+            "type": "boolean"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyTermRead"
+            },
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "axis",
+          "max_selections",
+          "requires_primary",
+          "terms"
+        ],
+        "title": "TaxonomyAxisRead",
+        "type": "object"
+      },
+      "TaxonomyRegistryRead": {
+        "properties": {
+          "axes": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyAxisRead"
+            },
+            "title": "Axes",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "axes"
+        ],
+        "title": "TaxonomyRegistryRead",
+        "type": "object"
+      },
+      "TaxonomyTermRead": {
+        "properties": {
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "definition"
+        ],
+        "title": "TaxonomyTermRead",
         "type": "object"
       },
       "TrialAnalysisRead": {
@@ -17028,6 +17491,338 @@
         ]
       }
     },
+    "/custom-benchmarks": {
+      "get": {
+        "operationId": "listCustomBenchmarks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CustomBenchmarkRead"
+                  },
+                  "title": "Response Listcustombenchmarks",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "My live benchmarks",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "post": {
+        "operationId": "createBenchmark",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomBenchmarkWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Create a private custom benchmark",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/taxonomy": {
+      "get": {
+        "operationId": "readTaxonomy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxonomyRegistryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The controlled taxonomy a custom benchmark's fields choose from",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}": {
+      "get": {
+        "operationId": "readBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "One of my custom benchmarks, archived included",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "patch": {
+        "operationId": "updateBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomBenchmarkWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Replace a custom benchmark's name, description, taxonomy and tags",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/archive": {
+      "post": {
+        "operationId": "archiveBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Archive a custom benchmark; its runs stay readable",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/tasks": {
+      "get": {
+        "operationId": "listBenchmarkTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CustomBenchmarkTaskRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "A custom benchmark's members, in order",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "put": {
+        "operationId": "orderBenchmarkTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomBenchmarkOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Reorder or remove members; forking is the only way to add one",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/dataset-pipelines": {
       "get": {
         "operationId": "getDatasetPipelines",
@@ -19191,6 +19986,116 @@
         ]
       }
     },
+    "/drafts/{draft_id}/versions": {
+      "post": {
+        "operationId": "savePrivateTaskVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivateVersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Contributor required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Save an edited private task as its next version, without review",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
     "/drafts/{draft_id}/workspace": {
       "get": {
         "operationId": "readDraftWorkspace",
@@ -19278,6 +20183,46 @@
         "summary": "Read one coherent visible draft workspace",
         "tags": [
           "authoring"
+        ]
+      }
+    },
+    "/forks": {
+      "post": {
+        "operationId": "createForks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForkResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "A task or the named benchmark is not visible"
+          },
+          "409": {
+            "description": "A fork or the benchmark change was refused"
+          },
+          "422": {
+            "description": "The new benchmark's fields are invalid"
+          }
+        },
+        "summary": "Fork visible tasks into private runnable copies",
+        "tags": [
+          "forks"
         ]
       }
     },
@@ -20285,11 +21230,35 @@
           {
             "in": "query",
             "name": "dataset_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Dataset Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "custom_benchmark_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Custom Benchmark Id"
             }
           },
           {

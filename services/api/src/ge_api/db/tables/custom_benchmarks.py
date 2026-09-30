@@ -1,0 +1,95 @@
+"""A user's own benchmark: an ordered, owner-only collection of their forks.
+
+Not a `Dataset` or `CanonicalDatasetPublication`: those pin an upstream source,
+converter and licence, and a collection of forks has none of them.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, created_at, digest_check
+
+#: Only `private` is user-settable; `public` exists so publishing needs no migration.
+CUSTOM_BENCHMARK_VISIBILITIES = ("private", "public")
+
+
+class CustomBenchmark(Base):
+    """One user's benchmark: identity, taxonomy and privacy, never membership."""
+
+    __tablename__ = "custom_benchmarks"
+    __table_args__ = (
+        sa.CheckConstraint("length(btrim(name)) > 0", name="name_nonblank"),
+        sa.CheckConstraint(
+            "visibility IN ('private', 'public')", name="visibility_closed"
+        ),
+        sa.Index(
+            "uq_custom_benchmarks_owner_name_live",
+            "owner_id",
+            "name",
+            unique=True,
+            postgresql_where=sa.text("archived_at IS NULL"),
+        ),
+    )
+
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    owner_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    description: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
+    visibility: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default="private"
+    )
+    #: Ordered controlled-registry keys; the first of each axis is its primary.
+    domain_keys: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)
+    capability_keys: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)
+    environment_keys: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    taxonomy_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    tags: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at()
+
+
+class CustomBenchmarkTask(Base):
+    """One member, pinned to exact bytes like `canonical_dataset_tasks`."""
+
+    __tablename__ = "custom_benchmark_tasks"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("task_id", "task_digest"),
+            ("tasks.task_id", "tasks.digest"),
+            name="fk_custom_benchmark_task_exact",
+            ondelete="RESTRICT",
+        ),
+        sa.UniqueConstraint("benchmark_id", "task_id"),
+        sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
+        sa.Index("ix_custom_benchmark_tasks_task_id", "task_id"),
+        digest_check("task_digest"),
+    )
+
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)

@@ -1,0 +1,370 @@
+"""Custom benchmarks: owner-only collections of the owner's own forks.
+
+Every read and write resolves the benchmark through `load_owned`, so another
+user's id is indistinguishable from a missing one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, JobSubmission, Task
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.trial_policy import completed_graded_run
+from ge_api.services.visibility import visible_to
+from ge_core.ports.identity import Principal
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+
+
+class CustomBenchmarkNotFound(LookupError):
+    """No benchmark with this id that the caller owns."""
+
+
+class CustomBenchmarkInvalid(ValueError):
+    """The request names a value the benchmark cannot hold."""
+
+
+class CustomBenchmarkConflict(RuntimeError):
+    """The benchmark's current state refuses the change."""
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkFields:
+    name: str
+    description: str
+    domain_keys: tuple[str, ...]
+    capability_keys: tuple[str, ...]
+    environment_keys: tuple[str, ...]
+    tags: tuple[str, ...]
+    visibility: str = "private"
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedBenchmark:
+    benchmark: CustomBenchmark
+    task_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class MemberRow:
+    membership: CustomBenchmarkTask
+    task: Task
+    run_count: int
+
+
+def _axis_keys(axis: TaxonomyAxis, keys: Sequence[str]) -> tuple[str, ...]:
+    """Validate one axis against the registry: known keys, cap, required primary."""
+    ordered = tuple(dict.fromkeys(key.strip() for key in keys if key.strip()))
+    policy = TAXONOMY_REGISTRY.policy_for(axis)
+    unknown = [key for key in ordered if TAXONOMY_REGISTRY.term(axis, key) is None]
+    if unknown:
+        raise CustomBenchmarkInvalid(f"unknown {axis.value} keys: {', '.join(unknown)}")
+    if len(ordered) > policy.max_selections:
+        raise CustomBenchmarkInvalid(
+            f"at most {policy.max_selections} {axis.value} keys"
+        )
+    if policy.requires_primary and not ordered:
+        raise CustomBenchmarkInvalid(f"a primary {axis.value} is required")
+    return ordered
+
+
+def validate_fields(fields: BenchmarkFields) -> BenchmarkFields:
+    """Normalize and check every field before any row is written."""
+    name = fields.name.strip()
+    if not name:
+        raise CustomBenchmarkInvalid("name is required")
+    if fields.visibility != "private":
+        raise CustomBenchmarkInvalid("public custom benchmarks are not available yet")
+    return BenchmarkFields(
+        name=name,
+        description=fields.description.strip(),
+        domain_keys=_axis_keys(TaxonomyAxis.DOMAIN, fields.domain_keys),
+        capability_keys=_axis_keys(TaxonomyAxis.CAPABILITY, fields.capability_keys),
+        environment_keys=_axis_keys(TaxonomyAxis.ENVIRONMENT, fields.environment_keys),
+        tags=tuple(dict.fromkeys(tag.strip() for tag in fields.tags if tag.strip())),
+    )
+
+
+async def _flush_named(session: AsyncSession) -> None:
+    try:
+        async with session.begin_nested():
+            await session.flush()
+    except IntegrityError as exc:
+        if "uq_custom_benchmarks_owner_name_live" in str(exc):
+            raise CustomBenchmarkConflict(
+                "you already have a benchmark with that name"
+            ) from exc
+        raise
+
+
+async def create_custom_benchmark(
+    session: AsyncSession, principal: Principal, fields: BenchmarkFields
+) -> CustomBenchmark:
+    valid = validate_fields(fields)
+    benchmark = CustomBenchmark(
+        owner_id=principal.user_id,
+        name=valid.name,
+        description=valid.description,
+        visibility="private",
+        domain_keys=list(valid.domain_keys),
+        capability_keys=list(valid.capability_keys),
+        environment_keys=list(valid.environment_keys),
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        tags=list(valid.tags),
+    )
+    session.add(benchmark)
+    await _flush_named(session)
+    return benchmark
+
+
+async def load_owned(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    for_update: bool = False,
+) -> CustomBenchmark:
+    query = sa.select(CustomBenchmark).where(
+        CustomBenchmark.benchmark_id == benchmark_id
+    )
+    if not principal.is_admin:
+        query = query.where(CustomBenchmark.owner_id == principal.user_id)
+    if for_update:
+        query = query.with_for_update()
+    benchmark = await session.scalar(query)
+    if benchmark is None:
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    return benchmark
+
+
+def require_live(benchmark: CustomBenchmark) -> None:
+    if benchmark.archived_at is not None:
+        raise CustomBenchmarkConflict("this custom benchmark is archived")
+
+
+def _task_count() -> sa.ScalarSelect[int]:
+    return (
+        sa.select(sa.func.count())
+        .where(CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id)
+        .correlate(CustomBenchmark)
+        .scalar_subquery()
+    )
+
+
+async def list_owned(
+    session: AsyncSession, principal: Principal
+) -> list[OwnedBenchmark]:
+    """The caller's live benchmarks, most recently changed first."""
+    rows = await session.execute(
+        sa.select(CustomBenchmark, _task_count())
+        .where(
+            CustomBenchmark.owner_id == principal.user_id,
+            CustomBenchmark.archived_at.is_(None),
+        )
+        .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
+    )
+    return [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()]
+
+
+async def owned_detail(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> OwnedBenchmark:
+    benchmark = await load_owned(session, principal, benchmark_id)
+    count = await session.scalar(
+        sa.select(sa.func.count()).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        )
+    )
+    return OwnedBenchmark(benchmark, count or 0)
+
+
+async def update_custom_benchmark(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    fields: BenchmarkFields,
+) -> CustomBenchmark:
+    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    require_live(benchmark)
+    valid = validate_fields(fields)
+    benchmark.name = valid.name
+    benchmark.description = valid.description
+    benchmark.domain_keys = list(valid.domain_keys)
+    benchmark.capability_keys = list(valid.capability_keys)
+    benchmark.environment_keys = list(valid.environment_keys)
+    benchmark.taxonomy_version = TAXONOMY_REGISTRY.version
+    benchmark.tags = list(valid.tags)
+    benchmark.updated_at = datetime.now(UTC)
+    await _flush_named(session)
+    return benchmark
+
+
+async def archive_custom_benchmark(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> CustomBenchmark:
+    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    require_live(benchmark)
+    benchmark.archived_at = datetime.now(UTC)
+    benchmark.updated_at = benchmark.archived_at
+    await session.flush()
+    return benchmark
+
+
+async def _rewrite_members(
+    session: AsyncSession, benchmark_id: UUID, tasks: Sequence[tuple[UUID, str]]
+) -> None:
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        )
+    )
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark_id,
+            ordinal=ordinal,
+            task_id=task_id,
+            task_digest=digest,
+        )
+        for ordinal, (task_id, digest) in enumerate(tasks)
+    )
+    await session.flush()
+
+
+async def set_member_order(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    task_ids: Sequence[UUID],
+    expected_task_ids: Sequence[UUID],
+) -> CustomBenchmark:
+    """Reorder or drop members; a benchmark gains members only by forking."""
+    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    require_live(benchmark)
+    if len(set(task_ids)) != len(task_ids):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    current = {
+        row.task_id: row.task_digest
+        for row in await session.scalars(
+            sa.select(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id
+            )
+        )
+    }
+    if set(expected_task_ids) != set(current):
+        raise CustomBenchmarkConflict(
+            "the benchmark's members changed since they were read; reload before saving"
+        )
+    strangers = [str(task_id) for task_id in task_ids if task_id not in current]
+    if strangers:
+        raise CustomBenchmarkConflict(
+            f"not members of this benchmark: {', '.join(strangers)}"
+        )
+    await _rewrite_members(
+        session, benchmark_id, [(task_id, current[task_id]) for task_id in task_ids]
+    )
+    benchmark.updated_at = datetime.now(UTC)
+    await session.flush()
+    return benchmark
+
+
+async def append_forks(
+    session: AsyncSession, benchmark: CustomBenchmark, forks: Sequence[Task]
+) -> None:
+    """Add the owner's own forks at the end, in the order given."""
+    require_live(benchmark)
+    for fork in forks:
+        if fork.contributor_id != benchmark.owner_id or fork.forked_from_digest is None:
+            raise CustomBenchmarkConflict(
+                f"{fork.qualified_name} is not a fork this benchmark's owner made"
+            )
+    start = await session.scalar(
+        sa.select(
+            sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0)
+        ).where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+    )
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=(start or 0) + offset,
+            task_id=fork.task_id,
+            task_digest=fork.digest,
+        )
+        for offset, fork in enumerate(forks)
+    )
+    benchmark.updated_at = datetime.now(UTC)
+    await session.flush()
+
+
+async def repoint_members(
+    session: AsyncSession, owner_id: str, old: Task, new: Task
+) -> None:
+    """Move the owner's benchmarks from a superseded version to its successor."""
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(
+            CustomBenchmarkTask.task_id == old.task_id,
+            CustomBenchmarkTask.benchmark_id.in_(
+                sa.select(CustomBenchmark.benchmark_id).where(
+                    CustomBenchmark.owner_id == owner_id
+                )
+            ),
+        )
+        .values(task_id=new.task_id, task_digest=new.digest)
+    )
+
+
+def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:
+    """Members joined to their exact task version, in benchmark order."""
+    return (
+        sa.select(CustomBenchmarkTask, Task)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CustomBenchmarkTask.task_id,
+                Task.digest == CustomBenchmarkTask.task_digest,
+            ),
+        )
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id, visible_to(principal))
+        .order_by(CustomBenchmarkTask.ordinal.asc())
+    )
+
+
+async def list_members(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[MemberRow], int]:
+    await load_owned(session, principal, benchmark_id)
+    query = member_rows_query(benchmark_id, principal)
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
+    )
+    run_count = (
+        sa.select(sa.func.count(JobSubmission.job_id))
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.task_id == Task.task_id,
+            completed_graded_run(),
+            job_visible_to(principal),
+        )
+        .correlate(Task)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        query.add_columns(run_count).limit(limit).offset(offset)
+    )
+    return (
+        [MemberRow(membership, task, count) for membership, task, count in rows.all()],
+        total or 0,
+    )

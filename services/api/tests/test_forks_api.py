@@ -1,0 +1,186 @@
+"""`POST /forks`: runnable private copies at once, optionally into a benchmark."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+FORKER = "dev-contributor"
+STRANGER = "dev-reviewer"
+NEW_BENCHMARK = {
+    "name": "Tuning set",
+    "domain_keys": ["software_computing"],
+    "capability_keys": ["coding_software_maintenance"],
+}
+
+
+async def _parent(
+    session, storage, tmp_path: Path, name: str, *, state=ReviewState.ACCEPTED
+) -> Task:
+    """An imported benchmark task, as `harbor-dataset import` leaves one."""
+    principal = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(
+            session,
+            storage,
+            principal,
+            write_bundle(tmp_path / name, name=f"acme/{name}"),
+            layered=True,
+        )
+    ).task
+    task.state = state
+    await session.flush()
+    return task
+
+
+async def _fork(client, task_ids, user=FORKER, **target):
+    return await client.post(
+        "/forks",
+        json={"task_ids": [str(task_id) for task_id in task_ids], **target},
+        headers=as_user(user),
+    )
+
+
+async def _task_count(session) -> int:
+    return await session.scalar(sa.select(sa.func.count()).select_from(Task)) or 0
+
+
+async def test_a_fork_is_private_runnable_and_under_the_forkers_org(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    parent = await _parent(session, bundle_storage, tmp_path, "widget")
+    response = await _fork(client, [parent.task_id])
+    assert response.status_code == 201, response.text
+    (read,) = response.json()["forks"]
+    assert response.json()["benchmark"] is None
+
+    fork = await session.get(Task, read["task_id"])
+    assert fork is not None
+    await session.refresh(fork)
+    assert fork.org == FORKER
+    assert fork.name == "widget-fork"
+    assert fork.contributor_id == FORKER
+    assert fork.visibility is TaskVisibility.PRIVATE
+    assert fork.forked_from_digest == parent.digest
+    # Both the AWS Batch and the approved-source checks in services/sandbox.py
+    # read exactly this: a fork of an accepted task must be accepted too.
+    assert fork.state is ReviewState.ACCEPTED
+
+
+async def test_a_fork_of_a_draft_parent_stays_draft(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    parent = await _parent(
+        session, bundle_storage, tmp_path, "rough", state=ReviewState.DRAFT
+    )
+    response = await _fork(client, [parent.task_id])
+    fork = await session.get(Task, response.json()["forks"][0]["task_id"])
+    assert fork is not None and fork.state is ReviewState.DRAFT
+
+
+async def test_repeat_forks_take_the_next_free_name(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    parent = await _parent(session, bundle_storage, tmp_path, "widget")
+    first = await _fork(client, [parent.task_id])
+    second = await _fork(client, [parent.task_id])
+    assert first.json()["forks"][0]["name"] == "widget-fork"
+    assert second.json()["forks"][0]["name"] == "widget-fork-2"
+
+
+async def test_a_chunk_can_create_a_benchmark_and_fill_it_in_order(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    parents = [
+        await _parent(session, bundle_storage, tmp_path, name)
+        for name in ("alpha", "beta", "gamma")
+    ]
+    response = await _fork(
+        client,
+        [parent.task_id for parent in reversed(parents)],
+        new_benchmark=NEW_BENCHMARK,
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["benchmark"]["task_count"] == 3
+    members = (
+        await session.scalars(
+            sa.select(CustomBenchmarkTask)
+            .where(
+                CustomBenchmarkTask.benchmark_id == body["benchmark"]["benchmark_id"]
+            )
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    ).all()
+    assert [str(member.task_id) for member in members] == [
+        fork["task_id"] for fork in body["forks"]
+    ]
+    assert [fork["name"] for fork in body["forks"]] == [
+        "gamma-fork",
+        "beta-fork",
+        "alpha-fork",
+    ]
+
+    more = await _fork(
+        client,
+        [parents[0].task_id],
+        benchmark_id=body["benchmark"]["benchmark_id"],
+    )
+    assert more.json()["benchmark"]["task_count"] == 4
+
+
+async def test_an_invisible_task_refuses_the_whole_chunk(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    parent = await _parent(session, bundle_storage, tmp_path, "widget")
+    before = await _task_count(session)
+    response = await _fork(
+        client, [parent.task_id, uuid4()], new_benchmark=NEW_BENCHMARK
+    )
+    assert response.status_code == 404
+    assert await _task_count(session) == before
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(CustomBenchmark))
+        == 0
+    )
+
+
+async def test_someone_elses_or_an_archived_benchmark_is_refused(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    parent = await _parent(session, bundle_storage, tmp_path, "widget")
+    theirs = await client.post(
+        "/custom-benchmarks", json=NEW_BENCHMARK, headers=as_user(STRANGER)
+    )
+    before = await _task_count(session)
+    refused = await _fork(
+        client, [parent.task_id], benchmark_id=theirs.json()["benchmark_id"]
+    )
+    assert refused.status_code == 404
+
+    mine = await client.post(
+        "/custom-benchmarks", json=NEW_BENCHMARK, headers=as_user(FORKER)
+    )
+    await client.post(
+        f"/custom-benchmarks/{mine.json()['benchmark_id']}/archive",
+        headers=as_user(FORKER),
+    )
+    archived = await _fork(
+        client, [parent.task_id], benchmark_id=mine.json()["benchmark_id"]
+    )
+    assert archived.status_code == 409
+    assert await _task_count(session) == before
+
+
+async def test_a_chunk_is_capped_at_fifty(client, users) -> None:
+    response = await _fork(client, [uuid4() for _ in range(51)])
+    assert response.status_code == 422
