@@ -213,10 +213,18 @@ export function ForkDialog({
                   onChange={() => setChoice("existing")}
                 />
                 Add to one of my benchmarks
-                {liveBenchmarks.length === 0 ? (
+                {benchmarks.isSuccess && liveBenchmarks.length === 0 ? (
                   <span className="font-mono text-[10.5px] text-faint">(none yet)</span>
                 ) : null}
               </label>
+              {benchmarks.isError ? (
+                <p role="alert" className="ml-6 flex items-center gap-2 font-mono text-[11px] text-danger">
+                  Could not load your benchmarks.
+                  <Button type="button" onClick={() => void benchmarks.refetch()}>
+                    Retry
+                  </Button>
+                </p>
+              ) : null}
               {choice === "existing" ? (
                 <select
                   aria-label="Benchmark"
@@ -305,16 +313,9 @@ export function ForkDialog({
   );
 }
 
-/** Links to the benchmark, the one fork, or My tasks, by what was made. */
+/** Links to the one fork, or to My tasks when several were made. */
 function ResultLink({ progress }: { progress: ForkProgress }) {
   const className = "font-mono text-[11.5px] underline";
-  if (progress.benchmark) {
-    return (
-      <Link href={`/benchmarks/custom/${progress.benchmark.benchmarkId}`} className={className}>
-        Open {progress.benchmark.name}
-      </Link>
-    );
-  }
   const [only] = progress.forks;
   if (progress.forks.length === 1 && only) {
     return (

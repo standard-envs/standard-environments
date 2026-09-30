@@ -115,12 +115,21 @@ function server({
   benchmarks = [] as unknown[],
   failForkCall,
   takenName,
-}: { benchmarks?: unknown[]; failForkCall?: number; takenName?: string } = {}) {
+  failBenchmarkLists = 0,
+}: {
+  benchmarks?: unknown[];
+  failForkCall?: number;
+  takenName?: string;
+  failBenchmarkLists?: number;
+} = {}) {
   let forkCalls = 0;
   let members = 0;
+  let listCalls = 0;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
     if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
+      listCalls += 1;
+      if (listCalls <= failBenchmarkLists) return json(503, { detail: "unavailable" });
       return json(200, { items: benchmarks, total: benchmarks.length, limit: 200, offset: 0 });
     }
     if (url === apiUrl("/forks")) {
@@ -219,10 +228,9 @@ it("creates a prefilled benchmark on the first chunk and fills it in order", asy
     benchmark_id: BENCHMARK_ID,
   });
   expect(bodies[2]).toMatchObject({ benchmark_id: BENCHMARK_ID });
-  expect(screen.getByRole("link", { name: "Open Tuning set" })).toHaveAttribute(
-    "href",
-    `/benchmarks/custom/${BENCHMARK_ID}`,
-  );
+  // The custom benchmark page lands with the next layer; until then, My tasks.
+  expect(screen.queryByRole("link", { name: "Open Tuning set" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Open My tasks" })).toHaveAttribute("href", "/tasks");
 });
 
 it("stops on a failed chunk, names the task, and retries the rest", async () => {
@@ -243,7 +251,7 @@ it("stops on a failed chunk, names the task, and retries the rest", async () => 
   );
   expect(screen.getByRole("status")).toHaveTextContent("25 of 60 forked.");
   expect(forkBodies(fetchMock)).toHaveLength(2);
-  expect(screen.getByRole("link", { name: "Open Tuning set" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open My tasks" })).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Retry remaining" }));
 
@@ -313,4 +321,22 @@ it("returns to the form, fields kept, when the server refuses the new benchmark"
   await user.type(name, "Fresh");
   await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
   expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
+});
+
+// Code review, PR 576: a failed list read as "none yet", inviting a duplicate.
+it("says the benchmark list failed instead of none yet, and retries it", async () => {
+  server({ benchmarks: [benchmarkWire(0)], failBenchmarkLists: 1 });
+  const user = userEvent.setup();
+  renderDialog([candidate(1)]);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not load your benchmarks",
+  );
+  expect(screen.queryByText("(none yet)")).toBeNull();
+  expect(screen.getByRole("radio", { name: /Add to one of my benchmarks/ })).toBeDisabled();
+
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(screen.getByRole("radio", { name: /Add to one of my benchmarks/ })).toBeEnabled(),
+  );
 });

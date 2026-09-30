@@ -8,6 +8,7 @@ import type { CustomBenchmarkFields, TaxonomyRegistry } from "@/data/custom-benc
 
 import {
   CustomBenchmarkFieldsEditor,
+  CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
   benchmarkFieldsReady,
 } from "./custom-benchmark-form";
@@ -84,4 +85,53 @@ it("keeps the comma while tags are typed", async () => {
   expect(onChange).toHaveBeenLastCalledWith(
     expect.objectContaining({ tags: ["alpha", "beta"] }),
   );
+});
+
+/** A query wrapper over an empty taxonomy registry. */
+function registryServer() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ version: "v1", axes: [] }))),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  return Wrapper;
+}
+
+// Code review, PR 576: the API stores any tag, so a stored "alpha,beta" re-split on
+// every render and reset the text forever.
+it("shows a stored tag that holds a comma, and still follows a new prefill", () => {
+  const wrapper = registryServer();
+  const stored = { ...EMPTY_BENCHMARK_FIELDS, tags: ["alpha,beta"] };
+  const { rerender } = render(
+    <CustomBenchmarkFieldsEditor value={stored} onChange={vi.fn()} />,
+    { wrapper },
+  );
+  expect(screen.getByRole("textbox", { name: "tags" })).toHaveValue("alpha,beta");
+
+  rerender(
+    <CustomBenchmarkFieldsEditor
+      value={{ ...EMPTY_BENCHMARK_FIELDS, tags: ["gamma"] }}
+      onChange={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("textbox", { name: "tags" })).toHaveValue("gamma");
+});
+
+// Code review, PR 577: Cancel hid the form while the create went on and navigated.
+it("holds Cancel while a create is in flight", () => {
+  render(
+    <CustomBenchmarkForm
+      value={EMPTY_BENCHMARK_FIELDS}
+      onChange={vi.fn()}
+      onSubmit={vi.fn()}
+      onCancel={vi.fn()}
+      submitLabel="Creating…"
+      busy
+    />,
+    { wrapper: registryServer() },
+  );
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 });

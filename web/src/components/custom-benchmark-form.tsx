@@ -56,6 +56,11 @@ function parseTags(text: string): readonly string[] {
     .slice(0, 20);
 }
 
+/** Whether two tag lists hold the same tags in the same order. */
+function sameTags(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((tag, index) => tag === right[index]);
+}
+
 /** One taxonomy axis: its chosen terms, the first marked primary, and a picker for more. */
 function AxisControl({
   axis,
@@ -148,10 +153,12 @@ export function CustomBenchmarkFieldsEditor({
   disabled?: boolean;
 }) {
   const registry = useTaxonomyRegistry();
-  // The raw text keeps a trailing comma while typing; a prefill or reset replaces it.
+  // The raw text keeps a trailing comma while typing; tags from outside replace it.
+  // Compared with the tags last shown, since a stored tag may itself hold a comma.
   const [tagText, setTagText] = useState(value.tags.join(", "));
-  const typedTags = parseTags(tagText);
-  if (typedTags.join("\u0000") !== value.tags.join("\u0000")) {
+  const [shownTags, setShownTags] = useState(value.tags);
+  if (!sameTags(shownTags, value.tags)) {
+    setShownTags(value.tags);
     setTagText(value.tags.join(", "));
   }
   return (
@@ -205,8 +212,10 @@ export function CustomBenchmarkFieldsEditor({
           placeholder="comma separated"
           disabled={disabled}
           onChange={(event) => {
+            const tags = parseTags(event.target.value);
             setTagText(event.target.value);
-            onChange({ ...value, tags: parseTags(event.target.value) });
+            setShownTags(tags);
+            onChange({ ...value, tags });
           }}
         />
       </label>
@@ -258,7 +267,7 @@ export function CustomBenchmarkForm({
           {submitLabel}
         </Button>
         {onCancel ? (
-          <Button type="button" onClick={onCancel}>
+          <Button type="button" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
         ) : null}
