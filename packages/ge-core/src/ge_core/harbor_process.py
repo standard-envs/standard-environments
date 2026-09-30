@@ -48,6 +48,13 @@ _PROCESS_WAIT_POLL_SECONDS = 0.1
 _FORWARDED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
 
+def _harbor_umask() -> int:
+    """Keep a stricter umask, but never let Harbor's files be group-writable."""
+    current = os.umask(0)
+    os.umask(current)
+    return current | 0o022
+
+
 def _load_channel(path: Path | None) -> RoleCredentialChannel:
     if path is None:
         return RoleCredentialChannel()
@@ -302,6 +309,10 @@ def main() -> int:
                     # Give Harbor its own group so launch failures can terminate
                     # its complete child tree without signalling this supervisor.
                     start_new_session=True,
+                    # The live watcher rejects group-writable Harbor output.
+                    # Review finding shown invalid: container-written files keep the
+                    # container's umask, which predates this change and is not ours.
+                    umask=_harbor_umask(),
                 )
                 if received_signal is not None:
                     _signal_process_group(process, received_signal)

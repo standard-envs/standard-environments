@@ -380,3 +380,16 @@ def test_a_deployed_stack_reaches_the_hosted_temporal(hermetic: Path) -> None:
     )
 
     assert settings.temporal.endpoint == "ge-temporal:7233"
+
+
+async def test_a_default_settings_vault_file_lands_under_tmp_not_the_checkout() -> None:
+    """Run alone this suite never loads the root conftest, and `data_dir`
+    defaults to `cwd/.ge-data`: a test's vault file must still land in its tmp."""
+    from ge_core.adapters.factory import build_secret_store
+
+    settings = Settings()
+    ref = await build_secret_store(settings).put("sk-test-hermetic-data-dir-0123456789")
+    written = settings.secrets_root / ref.split(":", 1)[1]
+
+    assert written.is_file()
+    assert (Path.cwd() / ".ge-data").resolve() not in written.resolve().parents

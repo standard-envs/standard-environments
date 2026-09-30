@@ -1694,13 +1694,13 @@ def test_source_builder_setup_failure_enters_bounded_group_retry(phase, stage):
 @pytest.mark.parametrize(
     "lineage", ["verified", "historical", "mismatched", "unlinked"]
 )
-async def test_automatic_grader_retry_inherits_only_verified_log_context(
+async def test_automatic_grader_retry_launch_keeps_no_key_copy_for_any_lineage(
     client, session, users, tmp_path, lineage
 ) -> None:
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
+    from ge_api.db.tables import JobLogRedactionContext
     from ge_api.services.job_log_redaction import (
-        JobLogRedactionUncertified,
         load_job_log_redaction_materials,
         record_job_log_redaction_context,
     )
@@ -1768,15 +1768,16 @@ async def test_automatic_grader_retry_inherits_only_verified_log_context(
 
     await service._capture_log_redaction_context(session, job, spec)
 
-    if lineage == "verified":
-        assert await load_job_log_redaction_materials(
-            session, services.secrets, job.job_id
-        ) == sorted([original, judge])
-    else:
-        with pytest.raises(JobLogRedactionUncertified):
-            await load_job_log_redaction_materials(
-                session, services.secrets, job.job_id
-            )
+    # No lineage inherits a copy any more (2026-09-29); the source's stays readable.
+    assert job.log_redaction_by_pattern
+    assert not await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobLogRedactionContext)
+        .where(JobLogRedactionContext.job_id == job.job_id)
+    )
+    assert await load_job_log_redaction_materials(
+        session, services.secrets, source.job_id
+    ) == (None if lineage == "historical" else [original])
 
 
 def test_sandbox_disk_gb_is_gcpbatch_only_and_bounded() -> None:

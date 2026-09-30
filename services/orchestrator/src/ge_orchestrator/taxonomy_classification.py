@@ -229,9 +229,13 @@ async def classify_evidence(
         return (
             assignments,
             FallbackReason.LOW_CONFIDENCE_BEST_GUESS,
-            (JEV_MODEL, FALLBACK_MODEL)[index],
+            (JEV_MODEL, fallback_response.resolved_model or FALLBACK_MODEL)[index],
         )
-    return second.assignments, first.fallback_reason, FALLBACK_MODEL
+    return (
+        second.assignments,
+        first.fallback_reason,
+        fallback_response.resolved_model or FALLBACK_MODEL,
+    )
 
 
 async def _classify_batch(
@@ -673,6 +677,7 @@ def require_report_matches_manifest(
 
 __all__ = [
     "CACHE_DIRNAME",
+    "FALLBACK_MODEL",
     "ClassificationTally",
     "REPORT_NAME",
     "PROGRESS_NAME",

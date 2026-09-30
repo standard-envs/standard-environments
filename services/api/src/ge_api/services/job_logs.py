@@ -43,7 +43,7 @@ from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
 from ge_core.live_relay import LOG_TAIL_BYTES, LiveRelayReader, complete_lines
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key, scrub
 
@@ -115,16 +115,19 @@ async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
     captured = await load_job_log_redaction_materials(session, store, job.job_id)
-    if captured is not None:
+    by_pattern = job.log_redaction_by_pattern
+    if captured is not None and not by_pattern:
         return scrubber_for_materials(captured)
     ids = {
         bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
     }
-    materials = []
+    materials = list(captured or [])
     if job.gateway_route is not None:
         if job.gateway_route.job_id != job.job_id:
             raise ValueError("gateway route does not belong to this job")
-        materials.append(await store.get(job.gateway_route.secret_ref))
+        materials.extend(
+            await _vault_material(store, job.gateway_route.secret_ref, by_pattern)
+        )
     if not job.submitted_by:
         if ids:
             raise ValueError("bound credentials have no owner")
@@ -133,15 +136,34 @@ async def credential_scrubber(
         credential = await session.get(UserCredential, credential_id)
         if credential is None or credential.user_id != job.submitted_by:
             raise ValueError("bound credential is unavailable")
-        if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+        # A run keeping no copy is scrubbed by patterns plus the current blob.
+        if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION and not by_pattern:
             raise LogPreviewWithheld()
-        materials.append(await store.get(credential.secret_ref))
+        # Revoking deletes the blob, so a key with no known shape could not be masked.
+        if by_pattern and credential.revoked_at is not None:
+            raise LogPreviewWithheld()
+        materials.extend(
+            await _vault_material(store, credential.secret_ref, by_pattern)
+        )
     materials.extend(
         await live_secrets(
             session, store, user_id=job.submitted_by, include_revoked=True
         )
     )
     return scrubber_for_materials(materials)
+
+
+async def _vault_material(
+    store: SecretStore, secret_ref: str, best_effort: bool
+) -> list[str]:
+    """The material behind `secret_ref`; a missing one refuses the read unless
+    the run is scrubbed by pattern, where it is simply not masked by value."""
+    try:
+        return [await store.get(secret_ref)]
+    except SecretNotFound:
+        if best_effort:
+            return []
+        raise
 
 
 def scrubber_for_materials(materials: list[str]) -> tuple[Scrubber, str]:
