@@ -13,6 +13,8 @@ import {
   useRunSetupController,
 } from "@/components/run-setup";
 import * as api from "@/data/client";
+import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
+import { stubAgentRoster } from "@/data/roster.test-support";
 import * as hooks from "@/data/hooks";
 import {
   judgeEnvironment,
@@ -371,7 +373,7 @@ describe("shared run setup judge gating", () => {
     const agent = liveAgent("aider");
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -392,7 +394,7 @@ describe("shared run setup judge gating", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
     act(() => {
       result.current.setTarget({
         harness: "aider",
@@ -401,6 +403,8 @@ describe("shared run setup judge gating", () => {
         credentialSource: agent.satisfyingCredentialSource,
       });
     });
+    // The target is judged once its full row has been read.
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
 
     expect(result.current.targetRefusal).toBe(
       "Wait for the judge catalog to load.",
@@ -413,7 +417,7 @@ describe("shared run setup judge gating", () => {
     const agent = liveAgent("aider");
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -443,7 +447,7 @@ describe("shared run setup judge gating", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
     act(() => {
       result.current.setTarget({
         harness: "aider",
@@ -452,6 +456,8 @@ describe("shared run setup judge gating", () => {
         credentialSource: agent.satisfyingCredentialSource,
       });
     });
+    // The target is judged once its full row has been read.
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
 
     expect(result.current.targetRefusal).toBe(
       "Wait for the judge catalog to load.",
@@ -462,7 +468,7 @@ describe("shared run setup judge gating", () => {
     const agent = liveAgent("aider", "9a9e3327-38ae-451e-a486-cebc7ce60ff5");
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -492,7 +498,7 @@ describe("shared run setup judge gating", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
     act(() => {
       result.current.setTarget({
         harness: "aider",
@@ -501,6 +507,8 @@ describe("shared run setup judge gating", () => {
         credentialSource: agent.satisfyingCredentialSource,
       });
     });
+    // The target is judged once its full row has been read.
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
 
     expect(result.current.targetRefusal).toBe(
       "The selected credential is no longer available.",
@@ -511,7 +519,7 @@ describe("shared run setup judge gating", () => {
     const agent = liveAgent("aider");
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -540,7 +548,7 @@ describe("shared run setup judge gating", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
     act(() => {
       result.current.setTarget({
         harness: "aider",
@@ -551,10 +559,89 @@ describe("shared run setup judge gating", () => {
       result.current.pickJudgeBackend("codex");
       result.current.pickJudgeModel("judge/model");
     });
+    // The target is judged once its full row has been read.
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
 
     expect(result.current.targetRefusal).toBe("Choose a judge credential.");
     act(() => result.current.start());
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("a target judged before its full row arrives", () => {
+  const credential = aiderTwoKeysRow.credential_choices[0]!;
+  // The list read's aider row: `_deferred_catalog` placeholders (services/agents.py).
+  const placeholder = { state: aiderTwoKeysRow.model_catalog.state, choices: [] };
+  const deferredAider = {
+    ...aiderTwoKeysRow,
+    model_catalog: placeholder,
+    credential_choices: aiderTwoKeysRow.credential_choices.map((choice) => ({
+      ...choice,
+      model_catalog: placeholder,
+    })),
+  };
+
+  function serveAgents(full: () => Promise<Response>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const query = new URL(url, "http://api.test");
+        if (!query.pathname.endsWith("/agents")) return Response.json({}, { status: 404 });
+        if (query.searchParams.get("agent")) return full();
+        return Response.json({
+          items: [deferredAider],
+          total: 1,
+          limit: 500,
+          offset: 0,
+          models_deferred: true,
+        });
+      }),
+    );
+  }
+
+  async function chooseAider() {
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.agentsLoading).toBe(false));
+    act(() => {
+      result.current.setTarget({
+        harness: "aider",
+        providerModelId: "openai/gpt-4.1",
+        credentialId: credential.credential_id,
+        credentialSource: "byo_api_key",
+      });
+    });
+    return result;
+  }
+
+  it("says the target is loading instead of calling its model delisted", async () => {
+    serveAgents(() => new Promise<Response>(() => undefined));
+    const result = await chooseAider();
+
+    await waitFor(() =>
+      expect(result.current.targetRefusal).toBe("Loading aider's models…"),
+    );
+    expect(result.current.selectedTargets).toEqual([]);
+  });
+
+  it("names the failed read as the target's refusal", async () => {
+    serveAgents(async () => Response.json({ detail: "catalog outage" }, { status: 503 }));
+    const result = await chooseAider();
+
+    await waitFor(() =>
+      expect(result.current.targetRefusal).toBe("aider: catalog outage"),
+    );
   });
 });
 
@@ -595,7 +682,7 @@ describe("studio load gating (ticket 421)", () => {
     };
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -657,7 +744,7 @@ describe("studio load gating (ticket 421)", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
     act(() => {
       result.current.setTarget({
         harness: "goose",
@@ -665,6 +752,8 @@ describe("studio load gating (ticket 421)", () => {
         gateway: "litellm",
       });
     });
+    // The target is judged once its full row has been read.
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
 
     await waitFor(() => expect(result.current.targetRefusal).toBeNull());
     expect(result.current.targetStudioLoadNotices).toEqual([
@@ -713,7 +802,7 @@ describe("studio load gating (ticket 421)", () => {
     };
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+    stubAgentRoster({
       items: [agent],
       total: 1,
       limit: 100,
@@ -732,7 +821,7 @@ describe("studio load gating (ticket 421)", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
     act(() => {
       result.current.setTarget({
         harness: "goose",
@@ -740,6 +829,8 @@ describe("studio load gating (ticket 421)", () => {
         gateway: "litellm",
       });
     });
+    // The target is judged once its full row has been read.
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
 
     await waitFor(() =>
       expect(result.current.targetRefusal).toMatch(/could not be loaded.*endpoints down/),

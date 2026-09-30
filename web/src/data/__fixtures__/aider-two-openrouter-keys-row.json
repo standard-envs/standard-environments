@@ -1,0 +1,167 @@
+{
+  "name": "aider",
+  "state": "available",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+    "api_key"
+  ],
+  "satisfying_credential_id": null,
+  "satisfying_credential_source": null,
+  "reason": null,
+  "model_catalog": {
+    "state": "credential_derived",
+    "choices": []
+  },
+  "credential_choices": [
+    {
+      "credential_id": "5a1f2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c55",
+      "kind": "api_key",
+      "source": "byo_api_key",
+      "label": "key-5",
+      "preferred": false,
+      "model_catalog": {
+        "state": "credential_derived",
+        "choices": [
+          "openrouter/openai/gpt-4.1"
+        ],
+        "freshness": "fresh",
+        "reason": null,
+        "models": [
+          {
+            "provider_model_id": "openai/gpt-4.1",
+            "harbor_model_name": "openrouter/openai/gpt-4.1",
+            "display_name": "GPT 4.1",
+            "context_length": null,
+            "input_modalities": [],
+            "output_modalities": [],
+            "supported_parameters": [],
+            "price": null,
+            "efforts": [],
+            "default_effort": null,
+            "is_free": false,
+            "available": true,
+            "availability_reason": null,
+            "provider": null
+          }
+        ],
+        "observed_at": "2026-09-14T15:00:00Z",
+        "fresh_until": "2026-09-14T15:05:00Z",
+        "stale_until": "2026-09-14T15:30:00Z",
+        "provider_total": 1,
+        "truncated": false
+      },
+      "default_max_concurrency": null
+    },
+    {
+      "credential_id": "4b2e3f4a-5b6c-4d7e-8f90-a1b2c3d4e544",
+      "kind": "api_key",
+      "source": "byo_api_key",
+      "label": "key-4",
+      "preferred": false,
+      "model_catalog": {
+        "state": "credential_derived",
+        "choices": [
+          "openrouter/openai/gpt-4.1"
+        ],
+        "freshness": "fresh",
+        "reason": null,
+        "models": [
+          {
+            "provider_model_id": "openai/gpt-4.1",
+            "harbor_model_name": "openrouter/openai/gpt-4.1",
+            "display_name": "GPT 4.1",
+            "context_length": null,
+            "input_modalities": [],
+            "output_modalities": [],
+            "supported_parameters": [],
+            "price": null,
+            "efforts": [],
+            "default_effort": null,
+            "is_free": false,
+            "available": true,
+            "availability_reason": null,
+            "provider": null
+          }
+        ],
+        "observed_at": "2026-09-14T15:00:00Z",
+        "fresh_until": "2026-09-14T15:05:00Z",
+        "stale_until": "2026-09-14T15:30:00Z",
+        "provider_total": 1,
+        "truncated": false
+      },
+      "default_max_concurrency": null
+    }
+  ],
+  "credential_choice_required": true,
+  "credential_choice_overflow": 0,
+  "launch_options": [
+    {
+      "name": "thinking_tokens",
+      "kind": "int",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    },
+    {
+      "name": "cache_prompts",
+      "kind": "bool",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    },
+    {
+      "name": "auto_lint",
+      "kind": "bool",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    },
+    {
+      "name": "auto_test",
+      "kind": "bool",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    },
+    {
+      "name": "stream",
+      "kind": "bool",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    },
+    {
+      "name": "map_tokens",
+      "kind": "int",
+      "choices": [],
+      "default": null,
+      "source": "cli_flag",
+      "catalog_field": null
+    }
+  ],
+  "accepts_model_effort": false,
+  "routing": {
+    "classification": "shared-routing",
+    "routing_mechanism": "resolved_model_connection",
+    "accepted_providers": [],
+    "model_name_separator": null,
+    "credential_channel": "undetermined",
+    "source_sha256": null,
+    "gateway_blocker": null,
+    "gateway_smoke_proven": false,
+    "gateway_smoke_model": null,
+    "self_hosted_smoke_proven": false,
+    "self_hosted_smoke_model": null,
+    "evidence_freshness": "unavailable",
+    "evidence_error": "retained harness registry not supplied"
+  },
+  "gateway_models": null,
+  "self_hosted_models": null,
+  "model_routes": [],
+  "harness_versions": null
+}

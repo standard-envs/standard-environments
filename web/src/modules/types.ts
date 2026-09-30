@@ -30,7 +30,7 @@
 import type { ComponentType } from "react";
 import type { z } from "zod";
 import type {
-  AgentRosterEntry,
+  AgentVerdict,
   AtifTrajectory,
   AuthoringDocument,
   Credential,
@@ -102,7 +102,7 @@ export interface ResourceMap {
    *  what the server uses to advertise which provider/kind pairs satisfy a
    *  harness, so the add form's options follow the server instead of a table
    *  the web app maintains by hand. */
-  agentRoster: readonly AgentRosterEntry[];
+  agentRoster: readonly AgentVerdict[];
   /** The caller's registered self-hosted model servers (ticket 144).
    *  Metadata only, like `credentials`: no token is ever readable back. */
   endpoints: readonly ModelEndpoint[];

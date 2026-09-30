@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { EndpointModel, ModelEndpoint } from "@/contracts";
 
 import { EmptyRun } from "./run-setup";
+import { modelsFrom, pickerOf } from "@/data/roster.test-support";
 
 const ENDPOINT_ID = "1a2b3c4d-0000-4000-8000-000000000001";
 const JUDGE_ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -58,7 +59,8 @@ function endpoint(loaded: boolean): ModelEndpoint {
 function renderEmptyRun(judgeModel: string, loaded: boolean) {
   return render(
     <EmptyRun
-      agents={[]}
+      picker={pickerOf([])}
+      loadAgentModels={modelsFrom([])}
       agentsLoading={false}
       agentsError={null}
       target={null}

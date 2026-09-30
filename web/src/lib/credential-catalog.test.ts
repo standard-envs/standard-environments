@@ -211,7 +211,6 @@ describe("a provider named after a prototype member", () => {
             credentialChannel: "undetermined",
             evidenceFreshness: "unavailable",
           },
-          modelCatalog: { state: "unknown", choices: [] },
         },
       ]),
     ).toEqual([
