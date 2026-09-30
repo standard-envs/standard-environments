@@ -94,6 +94,11 @@ class RunGroup(Base):
     aws_admission_deadline: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
+    #: Set once by a group cancel: queued trials stop, in-flight ones finish and
+    #: grade, and no failure after it is retried.
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     selected_task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     total_task_count: Mapped[int | None] = mapped_column(sa.Integer)
     target_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)

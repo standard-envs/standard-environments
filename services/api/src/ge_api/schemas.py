@@ -1037,6 +1037,8 @@ class RunGroupRead(BaseModel):
     planned_trial_count: int
     submitted_by: str
     created_at: datetime
+    #: Set by a group cancel: queued trials stopped, launched ones finish and grade.
+    cancel_requested_at: datetime | None = None
     environment: str
     root_error: str | None = None
     targets: list[RunGroupTargetRead]

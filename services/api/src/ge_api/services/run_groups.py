@@ -1121,6 +1121,18 @@ async def read_run_group_cohort(
     )
 
 
+def _has_started(job: JobSubmission) -> bool:
+    """Its agent container runs, or it has moved on to grading; a Batch trial still
+    placing, waiting on quota or booting its agent VM has not."""
+    if job.external_ref is None:
+        return False
+    placed = run_group_phase_stage(job.environment, job.status, job.external_ref)
+    if placed is None:
+        return False
+    phase, stage = placed
+    return phase == "grader" or stage is SandboxStage.RUNNING
+
+
 async def cancel_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
@@ -1146,11 +1158,15 @@ async def cancel_run_group(
         )
     )
     requested_at = datetime.now(UTC)
+    group.cancel_requested_at = group.cancel_requested_at or requested_at
     for job in jobs:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
         )
-        if job.status not in _TERMINAL or failed:
+        # A trial whose agent runs or that reached its grader finishes and grades;
+        # the group's own timestamp keeps it from being retried if it fails.
+        unstarted = job.status not in _TERMINAL and not _has_started(job)
+        if unstarted or failed:
             job.cancel_requested_at = job.cancel_requested_at or requested_at
     await session.commit()
     return await read_run_group(session, group_id, principal)
@@ -1671,6 +1687,7 @@ async def _run_group_reads(
             planned_trial_count=group.planned_trial_count,
             submitted_by=group.submitted_by,
             created_at=group.created_at,
+            cancel_requested_at=group.cancel_requested_at,
             environment=group.environment,
             parallelism=group.parallelism,
             max_concurrency=group.max_concurrency,

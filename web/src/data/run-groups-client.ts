@@ -96,6 +96,7 @@ const groupWireSchema = z.object({
   planned_trial_count: z.number().int().positive(),
   submitted_by: z.string(),
   created_at: z.string().datetime({ offset: true }),
+  cancel_requested_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   environment: z.string(),
   root_error: z.string().nullable().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
@@ -311,6 +312,8 @@ export interface RunGroup {
   readonly plannedTrialCount: number;
   readonly submittedBy: string;
   readonly createdAt: string;
+  /** Set by a group cancel: queued trials stopped; launched ones finish and grade. */
+  readonly cancelRequestedAt?: string | null;
   readonly environment: string;
   readonly rootError?: string | null;
   /** A user-set cap on concurrent trials for a subscription-routed run
@@ -516,6 +519,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     plannedTrialCount: wire.planned_trial_count,
     submittedBy: wire.submitted_by,
     createdAt: wire.created_at,
+    cancelRequestedAt: wire.cancel_requested_at,
     environment: wire.environment,
     rootError: wire.root_error,
     maxConcurrency: wire.max_concurrency,
