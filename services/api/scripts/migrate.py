@@ -20,6 +20,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 MIGRATOR_URL_ENV = "GE_MIGRATE_DATABASE_URL"
+#: The source naming the app's runtime URL, the only one read as in-process Cloud SQL.
+RUNTIME_SOURCE = "GE_API_DATABASE_URL"
 CONTROL_PLANE_DEV = (
     Path(__file__).resolve().parents[3] / "infra" / "control-plane" / "dev"
 )
@@ -138,7 +140,7 @@ def choose_database_url(
         return env[MIGRATOR_URL_ENV], MIGRATOR_URL_ENV
     instance = instance_of(default) or in_process_instance(default, cloud_sql_instance)
     if instance is None:  # localhost or another plain host: never redirected
-        return default, "GE_API_DATABASE_URL"
+        return default, RUNTIME_SOURCE
     database = make_url(default).database or "ge"
     from_files = migrator_url_from_control_plane(dev_dir, database, instance)
     if from_files:
@@ -146,7 +148,7 @@ def choose_database_url(
     from_ps = migrator_url_from_processes(process_lines, database, instance)
     if from_ps:
         return from_ps, "running migrator proxy"
-    return default, "GE_API_DATABASE_URL"
+    return default, RUNTIME_SOURCE
 
 
 def alembic_url(url: str) -> str:
@@ -215,7 +217,10 @@ def main() -> int:
     url, source = choose_database_url(os.environ, _process_lines(), default)
     target = make_url(url)
     host = target.host or target.query.get("host")
-    if in_process_instance(url):
+    # A host-less URL with no instance is a local socket, migrated as written just as
+    # before PR 583; the stale local `ge` is renamed ge_retired_20260904 (CONNECTION
+    # LIMIT 0), and a localhost TCP URL was never limited to ge_test* here either.
+    if source == RUNTIME_SOURCE and in_process_instance(url):
         # An in-process runtime URL: DDL needs the migrator identity, never the runtime.
         print(refusal(target.username or "the runtime user"), file=sys.stderr)
         return 2

@@ -113,9 +113,9 @@ async def _in_process_revision(url: str, instance: str) -> str | None:
         await conn.close()
 
 
-def database_revision(url: str) -> str | None:
-    """`alembic_version.version_num`, or None when the table does not exist yet."""
-    instance = _migrate_module().in_process_instance(url)
+def database_revision(url: str, instance: str | None = None) -> str | None:
+    """`alembic_version.version_num`, or None when the table does not exist yet;
+    read in-process when `instance` names the Cloud SQL instance behind the URL."""
     if instance:
         return asyncio.run(_in_process_revision(url, instance))
     parsed = make_url(
@@ -166,7 +166,10 @@ def main(argv: list[str] | None = None) -> int:
                 os.environ, migrate._process_lines(), default
             )
         try:
-            current = database_revision(migrate.alembic_url(url))
+            # Only the runtime URL means in-process Cloud SQL; --url is read as written.
+            runtime = source == migrate.RUNTIME_SOURCE
+            instance = migrate.in_process_instance(url) if runtime else None
+            current = database_revision(migrate.alembic_url(url), instance)
             applied = applied_revisions(scripts, current)
             print(f"database ({source}): {current or 'no alembic_version table'}")
         except ValueError as exc:
