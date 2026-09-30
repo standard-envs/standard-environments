@@ -76,7 +76,7 @@ an operator-level friend must not be able to spend them.
 
    **Reversed for the site (2026-09-30).** The principal wants sign-in required:
    every app page sends a signed-out visitor to `/auth/sign-in`, the root goes to
-   `/tasks`, and the web bridge answers a call without a session 401 and forwards
+   `/benchmarks`, and the web bridge answers a call without a session 401 and forwards
    nothing; `isPublicPath`, `isVisitorApiPath` and the visitor identity are gone.
    Benchmarks is also the default after sign-in from the coming-soon page, which
    supplies no return path; explicit task and run links keep their destination.
