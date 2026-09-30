@@ -2904,6 +2904,7 @@ def _agent_timeout_sec(context: _ValidationContext, task_identity: str) -> float
         return 0.0
     agent = document.get("agent")
     timeout = agent.get("timeout_sec") if isinstance(agent, dict) else None
+    # An `inf` timeout counts: an unbounded agent run is long-horizon by definition.
     if isinstance(timeout, bool) or not isinstance(timeout, int | float):
         return 0.0
     return float(timeout)
@@ -2964,8 +2965,6 @@ def _validate_execution_evidence(
     long_horizon = _is_long_horizon(context, real_task_ids)
     runs = _LONG_HORIZON_REAL_AGENT_RUNS if long_horizon else _REAL_AGENT_RUNS
     complete = len(references) in runs
-    if long_horizon:
-        context.long_horizon_real_runs = len(references)
     complete = complete and len({item.path for item in references}) == len(references)
     observed_subtypes: set[str] = set()
     observed_agents: set[str] = set()
@@ -3004,6 +3003,8 @@ def _validate_execution_evidence(
                 "real-agent diagnostics are incomplete",
             )
         )
+    elif long_horizon:
+        context.long_horizon_real_runs = len(references)
     return findings
 
 

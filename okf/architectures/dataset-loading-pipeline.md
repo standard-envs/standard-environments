@@ -147,7 +147,7 @@ The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [.
 A dataset is long-horizon when every task the cited real-agent evidence ran on
 carries `[agent] timeout_sec` of at least 8 hours (`_LONG_HORIZON_AGENT_TIMEOUT_SEC`
 in `dataset_admission.py`, read from that task's `task.toml`); it then needs one to
-ten real-agent summaries and the report records `long_horizon_real_runs` with the
+ten real-agent summaries and a passing report records `long_horizon_real_runs` with the
 run count. Other datasets keep three to ten, and gate coverage and environment
 subtypes are checked the same way for both.
 

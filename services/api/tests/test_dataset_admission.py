@@ -3525,6 +3525,24 @@ def test_long_horizon_single_run_still_needs_every_declared_subtype(
     assert "execution_evidence:real_agent_incomplete" in _codes(report)
 
 
+def test_a_blocked_long_horizon_report_does_not_claim_the_rule_admitted_it(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["environment_subtypes"] = ["browser", "terminal"]
+    definition = _with_real_agent_runs(
+        tmp_path, definition, receipt, runs=1, timeout=28800
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert report.long_horizon_real_runs is None
+    assert b"long_horizon_real_runs" not in report.report_bytes
+
+
 def test_long_horizon_single_run_still_needs_gate_coverage(tmp_path: Path) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     definition = _with_real_agent_runs(
