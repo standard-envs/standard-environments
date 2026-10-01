@@ -73,7 +73,7 @@ entire Beast environment: it includes operator secrets and host-specific paths.
 | `GE_API_CLOUD_SQL_IMPERSONATE` | Runtime service account when using personal ADC plus database-only impersonation; empty when ADC already acts as the runtime account |
 | `GE_STORAGE__BACKEND=gcs`, `GE_STORAGE__BUCKET`, `GE_STORAGE__PROJECT`, `GE_STORAGE__SIGNING_SERVICE_ACCOUNT` | Shared artifact bucket, project and signing account supplied by the owner |
 | `GE_SECRETS__BACKEND=kms`, `GE_SECRETS__KMS_KEY`, `GE_SECRETS__VAULT_BUCKET` | Shared vault resource names supplied by the owner; these are not exported encryption keys |
-| `GE_IDENTITY__BACKEND=oidc`, `GE_IDENTITY__WORKOS_CLIENT_ID`, `GE_IDENTITY__OIDC_ISSUER` | Existing staging WorkOS client; exact issuer is `https://api.workos.com/user_management/<client-id>` |
+| `GE_IDENTITY__BACKEND=oidc`, `GE_IDENTITY__WORKOS_CLIENT_ID`, `GE_IDENTITY__OIDC_ISSUER` | Existing staging WorkOS client; exact issuer is `https://api.workos.com/user_management/<client-id>`; leave `GE_IDENTITY__OIDC_AUDIENCE` absent from both env files and the shell |
 | `GE_TEMPORAL__ENDPOINT=localhost:7233`, `GE_TEMPORAL__NAMESPACE=default` | Local Temporal, started with `mise run temporal`; no hosted certificates |
 
 The application opens Cloud SQL in-process. An application database proxy,
