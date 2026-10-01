@@ -22,6 +22,7 @@ import {
   useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
+  GRADED_RESULTS_POLL_INTERVAL_MS,
 } from "@/data/hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
@@ -862,7 +863,6 @@ function BenchmarkDetailForDataset({
 
 const GRADED_RUN_PAGE_SIZE = 20;
 const BATCH_GRADED_RUN_PAGE_SIZE = 5;
-const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
 function TaskRunExpansion({
   taskId,

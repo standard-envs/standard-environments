@@ -589,6 +589,9 @@ export function useBenchmarkTaxonomyFacets(
   });
 }
 
+/** How often a benchmark's Tasks view rereads its members' per-task run counts. */
+export const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
+
 /** One benchmark's membership and grade counts; refresh only when its caller opts in. */
 export function useBenchmarkTaskNames(
   datasetId: string,

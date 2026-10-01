@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import type { CustomBenchmarkMember } from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import type { CorpusTask } from "@/data/dataset-client";
 import type { BenchmarkSource } from "@/data/run-groups-client";
+import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
 import * as identityStore from "@/lib/identity-store";
 
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
@@ -531,6 +532,44 @@ it("archives without reading the members again", async () => {
 
   await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tasks"));
   expect(vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls).toHaveLength(reads);
+});
+
+// Code review, PR 577: archiving over an unsaved order kept the old membership and
+// made the benchmark read-only, silently dropping the edit.
+it("holds Archive while the order has unsaved edits", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+
+  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.getByRole("button", { name: "Archive…" })).toBeEnabled();
+});
+
+// Code review, PR 577: run counts were read once, so runs finishing while Tasks was
+// open never showed; members are polled there, as the catalog page polls its own.
+it("polls the members while Tasks is open, and not on Runs", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([member(1)]);
+    renderDetail();
+    await screen.findByRole("table", { name: "Benchmark tasks" });
+    const reads = () => vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length;
+    const before = reads();
+
+    await act(() => vi.advanceTimersByTimeAsync(GRADED_RESULTS_POLL_INTERVAL_MS + 100));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+
+    fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
+    const onRuns = reads();
+    await act(() => vi.advanceTimersByTimeAsync(GRADED_RESULTS_POLL_INTERVAL_MS * 2));
+    expect(reads()).toBe(onRuns);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {

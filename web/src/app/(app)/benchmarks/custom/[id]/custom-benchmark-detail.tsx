@@ -26,6 +26,7 @@ import {
   useCustomBenchmarkMembers,
 } from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
+import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
@@ -82,13 +83,21 @@ function CustomBenchmarkDetailView({
   const source = customBenchmarkSource(benchmarkId);
   const [view, selectView] = useUrlView(initialView);
   // The Runs view never shows members, so they are read only once Tasks opens.
-  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
+  // Polled on Tasks, as the catalog page polls its own, so finished runs reach the counts.
+  const members = useCustomBenchmarkMembers(
+    identity.userId,
+    benchmarkId,
+    view === "tasks",
+    view === "tasks" ? GRADED_RESULTS_POLL_INTERVAL_MS : false,
+  );
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
   // An order save or a launch pending in the table holds the header's actions too.
   const [tablePending, setTablePending] = useState(false);
   const held = busy || tablePending;
+  // Archiving freezes the membership, so an unsaved order must be saved or discarded first.
+  const [orderDirty, setOrderDirty] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
   /** Refetches every custom benchmark query for this user. */
@@ -170,7 +179,7 @@ function CustomBenchmarkDetailView({
               {confirmArchive ? (
                 <>
                   <span className="font-mono text-[11px] text-muted">Archive it?</span>
-                  <Button size="sm" variant="danger" disabled={held} onClick={() => void archive()}>
+                  <Button size="sm" variant="danger" disabled={held || orderDirty} onClick={() => void archive()}>
                     Archive
                   </Button>
                   <Button
@@ -183,7 +192,13 @@ function CustomBenchmarkDetailView({
                   </Button>
                 </>
               ) : (
-                <Button size="sm" variant="ghost" disabled={held} onClick={() => setConfirmArchive(true)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={held || orderDirty}
+                  title={orderDirty ? "Save or discard the order first" : undefined}
+                  onClick={() => setConfirmArchive(true)}
+                >
                   Archive…
                 </Button>
               )}
@@ -309,6 +324,7 @@ function CustomBenchmarkDetailView({
                     devUserId={identity.userId}
                     onSaved={refresh}
                     onPendingChange={setTablePending}
+                    onDirtyChange={setOrderDirty}
                   />
                 </>
               )}
@@ -352,6 +368,7 @@ function MemberTable({
   devUserId,
   onSaved,
   onPendingChange,
+  onDirtyChange,
 }: {
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
@@ -360,6 +377,8 @@ function MemberTable({
   onSaved: () => Promise<void>;
   /** Told while an order save or a launch is pending, so the page holds its header. */
   onPendingChange?: (pending: boolean) => void;
+  /** Told while the local order differs from the saved one. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const saved = members.map((member) => member.task.id);
   const byId = new Map(members.map((member) => [member.task.id, member]));
@@ -377,10 +396,14 @@ function MemberTable({
   }, [saving, launching, onPendingChange]);
   // A table that goes away leaves nothing pending behind it.
   useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   // Rows render a page at a time; order, selection and moves stay over the whole list.
   const [page, setPage] = useState(0);
   const pageStart = Math.min(page, Math.max(0, Math.ceil(order.length / MEMBER_PAGE_SIZE) - 1)) * MEMBER_PAGE_SIZE;
   const dirty = order.length !== base.length || order.some((id, index) => id !== base[index]);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
   // A new saved order re-seeds a clean local one in place; unsaved edits are kept,
   // unless they hold members and none is left. An order emptied on purpose is kept.
   const savedKey = saved.join();

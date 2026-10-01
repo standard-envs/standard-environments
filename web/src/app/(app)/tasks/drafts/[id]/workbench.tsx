@@ -56,8 +56,10 @@ export function DraftWorkbench({
   draftId: string;
   initialJobId?: string;
 }) {
-  // Staged Harbor edits are local to the editor until compiled; Save version waits.
-  const [staged, setStaged] = useState(false);
+  // Staged Harbor edits and app choices are local until compiled or applied; Save version waits.
+  const [harborStaged, setHarborStaged] = useState(false);
+  const [appsStaged, setAppsStaged] = useState(false);
+  const staged = harborStaged || appsStaged;
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
@@ -196,7 +198,7 @@ export function DraftWorkbench({
           <HarborAuthoringEditor
             workspace={draft}
             principalId={identity.userId}
-            onStagedChange={setStaged}
+            onStagedChange={setHarborStaged}
           />
           {catalog.data ? (
             <AppSelector
@@ -205,6 +207,7 @@ export function DraftWorkbench({
               selectedSlugs={draft.apps.map((app) => app.id)}
               initialBaseImageId={draft.baseImageId}
               pending={selectApps.isPending}
+              onStagedChange={setAppsStaged}
               onApply={async (baseImageId, appIds, wireStateDumps) => {
                 await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
               }}
@@ -395,7 +398,7 @@ function DraftRunControls({
             }
             title={
               staged
-                ? "Save or discard the staged Harbor changes first"
+                ? "Save or discard the staged Harbor and app changes first"
                 : "Save this revision as your task's next private version; nothing private is reviewed"
             }
             onClick={() => {

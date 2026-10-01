@@ -49,10 +49,12 @@ export function useCustomBenchmarkMembers(
   devUserId: string,
   benchmarkId: string,
   enabled = true,
+  refetchInterval: number | false = false,
 ) {
   return useQuery({
     queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
     enabled,
+    refetchInterval,
     queryFn: async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {

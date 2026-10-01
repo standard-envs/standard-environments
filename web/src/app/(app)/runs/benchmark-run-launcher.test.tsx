@@ -779,6 +779,37 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() => expect(launching).toHaveBeenLastCalledWith(true));
   });
 
+  // Code review, PR 577: a launcher unmounted mid-launch never said it stopped, so
+  // its page kept the launch lock (and Edit and Archive held) until a reload.
+  it("releases its page's launch lock when it unmounts mid-launch", async () => {
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockReturnValue(new Promise(() => undefined));
+    const launching = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          source={datasetSource(DATASET_ID)}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(1).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={2}
+          onLaunchingChange={launching}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(launching).toHaveBeenLastCalledWith(true));
+
+    unmount();
+
+    expect(launching).toHaveBeenLastCalledWith(false);
+  });
+
   it("refuses a launch with no harness card left (Codex, PR 491 r7)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

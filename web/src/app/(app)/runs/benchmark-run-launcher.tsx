@@ -210,6 +210,8 @@ function BenchmarkRunLauncherIntent({
   useEffect(() => {
     onLaunchingChange?.(isSubmitting);
   }, [isSubmitting, onLaunchingChange]);
+  // An unmounted launcher can no longer report its outcome, so it releases the lock.
+  useEffect(() => () => onLaunchingChange?.(false), [onLaunchingChange]);
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);

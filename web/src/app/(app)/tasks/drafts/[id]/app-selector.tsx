@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { AppSelectionCatalog } from "@/data/authoring-client";
@@ -15,6 +15,8 @@ interface AppSelectorProps {
     appIds: readonly string[],
     wireStateDumps: boolean,
   ) => Promise<void>;
+  /** Told while a base image, app or state-dump choice differs from the draft, unapplied. */
+  readonly onStagedChange?: (staged: boolean) => void;
 }
 
 export function AppSelector({
@@ -23,6 +25,7 @@ export function AppSelector({
   initialBaseImageId,
   pending,
   onApply,
+  onStagedChange,
 }: AppSelectorProps) {
   const selectedIdsFromDraft = useMemo(() => {
     const slugs = new Set(selectedSlugs);
@@ -36,6 +39,17 @@ export function AppSelector({
   const [domain, setDomain] = useState("all");
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(selectedIdsFromDraft);
   const [wireStateDumps, setWireStateDumps] = useState(true);
+  // Compared with the choices this selector opened on, so a fallback base is not staged.
+  const [initial] = useState(() => ({ baseImageId, selectedIds }));
+  const staged =
+    baseImageId !== initial.baseImageId ||
+    !wireStateDumps ||
+    selectedIds.length !== initial.selectedIds.length ||
+    selectedIds.some((id) => !initial.selectedIds.includes(id));
+  useEffect(() => {
+    onStagedChange?.(staged);
+  }, [staged, onStagedChange]);
+  useEffect(() => () => onStagedChange?.(false), [onStagedChange]);
 
   const domains = useMemo(
     () => [...new Set(catalog.apps.flatMap((app) => app.domains))].sort(),
