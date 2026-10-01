@@ -3,7 +3,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
@@ -56,6 +56,8 @@ export function DraftWorkbench({
   draftId: string;
   initialJobId?: string;
 }) {
+  // Staged Harbor edits are local to the editor until compiled; Save version waits.
+  const [staged, setStaged] = useState(false);
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
@@ -194,6 +196,7 @@ export function DraftWorkbench({
           <HarborAuthoringEditor
             workspace={draft}
             principalId={identity.userId}
+            onStagedChange={setStaged}
           />
           {catalog.data ? (
             <AppSelector
@@ -225,7 +228,7 @@ export function DraftWorkbench({
               : `App selection failed: ${selectApps.error.message}`}
           </p>
         ) : null}
-        <DraftRunControls workspace={draft} initialJobId={initialJobId} />
+        <DraftRunControls workspace={draft} initialJobId={initialJobId} staged={staged} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
@@ -249,8 +252,11 @@ function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
 function DraftRunControls({
   workspace,
   initialJobId,
+  staged = false,
 }: {
   initialJobId?: string;
+  /** Harbor edits staged in the editor and not yet compiled; Save version waits. */
+  staged?: boolean;
   workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
 }) {
   const { identity, capabilities } = useIdentity();
@@ -385,9 +391,13 @@ function DraftRunControls({
           <Button
             variant="primary"
             disabled={
-              !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing
+              !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing || staged
             }
-            title="Save this revision as your task's next private version; nothing private is reviewed"
+            title={
+              staged
+                ? "Save or discard the staged Harbor changes first"
+                : "Save this revision as your task's next private version; nothing private is reviewed"
+            }
             onClick={() => {
               // Read at click time: the blur that flushes typed text starts its write
               // in the same gesture, before `writing` can re-render this button.

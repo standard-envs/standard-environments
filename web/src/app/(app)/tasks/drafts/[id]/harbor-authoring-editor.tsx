@@ -289,9 +289,12 @@ function Diagnostics({ diagnostics }: { diagnostics: readonly AuthoringDiagnosti
 export function HarborAuthoringEditor({
   workspace,
   principalId,
+  onStagedChange,
 }: {
   workspace: DraftAuthoringWorkspace;
   principalId: string;
+  /** Told while config operations or a file edit are staged but not yet compiled. */
+  onStagedChange?: (staged: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.draftAuthoring(workspace.draftId, principalId);
@@ -320,6 +323,9 @@ export function HarborAuthoringEditor({
   const [newPath, setNewPath] = useState("");
   const [fileContent, setFileContent] = useState("");
   const [fileDirty, setFileDirty] = useState(false);
+  useEffect(() => {
+    onStagedChange?.(operations.length > 0 || fileDirty);
+  }, [operations.length, fileDirty, onStagedChange]);
   const schemaMatches = schema.data !== undefined && workspace.schemaDigest === schema.data.schemaDigest;
 
   const file = useQuery({

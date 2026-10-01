@@ -311,6 +311,24 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(calls.some(([, init]) => init?.method === "PUT")).toBe(true);
   });
 
+  // Code review, PR 577: staged Harbor edits live only in the editor, so Save version
+  // minted the older revision and its redirect discarded them.
+  it("holds Save version while Harbor edits are staged", async () => {
+    const fetchMock = privateForkServer();
+    const user = userEvent.setup();
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    const save = await screen.findByRole("button", { name: "Save version" });
+    expect(save).toBeEnabled();
+    await user.type(screen.getByRole("textbox", { name: "New text file path" }), "notes.md");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(save).toBeDisabled();
+    await user.click(save);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit?][];
+    expect(calls.some(([url]) => String(url).endsWith("/versions"))).toBe(false);
+  });
+
   it("shows why a save was refused", async () => {
     privateForkServer(
       {},
