@@ -1,0 +1,228 @@
+---
+type: runbook
+title: "Runbook: Local WorkOS Setup"
+description: "Configure matching API and web WorkOS settings privately in one developer checkout."
+resource: "scripts/setup_local_workos.py"
+tags: [runbook, workos, onboarding, local-development]
+timestamp: "2026-10-02T03:45:00Z"
+verified:
+  by: "claude/cli-model-lists"
+  at: "2026-10-02T03:45:00Z"
+  method: "Attestation only (agy release pins, 2026-10-02): this branch moves only the harbor and harbor-rewardkit entries in uv.lock and adds an agy digest test to test_jobs_api.py; no WorkOS setup step, API-name rule or platform-spend claim here reads either, re-read against both diffs."
+  details: "Earlier: API-name/acceptance follow-up: 21 regressions failed before canonical GE_API_ validation and the bounded acceptance correction; all 207 helper tests passed after. Local OIDC platform spend: seven policy/HTTP regressions failed before the fix; the full policy/jobs API suites passed 229 tests after it, including owner and personal-credential paths. 207 setup tests under the root hermetic pytest configuration and five real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie/source loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  status: pass
+sources:
+  - resource: "services/api/src/ge_api/services/platform_spend.py"
+  - resource: "services/api/tests/test_platform_spend.py"
+  - resource: "services/api/tests/test_jobs_api.py"
+  - resource: "scripts/setup_local_workos.py"
+  - resource: "mise.toml"
+  - resource: "pyproject.toml"
+  - resource: "uv.lock"
+  - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
+  - resource: "web/src/lib/auth-config.ts"
+  - resource: "web/src/lib/workos-public-client.test.ts"
+  - resource: "web/vitest.config.mts"
+  - resource: "https://github.com/workos/workos-node#public-client-mode-browsermobilecli"
+  - resource: "packages/ge-core/src/ge_core/config.py"
+  - resource: "services/api/src/ge_api/settings.py"
+  - resource: "https://github.com/workos/authkit-nextjs/blob/main/README.md"
+related:
+  - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/runbooks/isolated-worktree-dev-stack.md"
+---
+
+# Runbook: Local WorkOS Setup
+
+Run `mise run dev:workos` to configure public-client WorkOS authentication in
+one local checkout. It writes auth settings to the root `.env` and
+`web/.env.local`, with permissions `0600`. Existing infrastructure settings
+stay in place. The helper accepts only local environments and HTTP loopback
+origins matching the IPv4 launch commands. API and web need different ports;
+IPv6 loopback origins are refused. The default API origin is
+`http://127.0.0.1:8001`; a custom API `localhost` flag is normalized to
+`127.0.0.1` to avoid Node fetch depending on DNS family order. Check requires
+that explicit IPv4 API address. Public PKCE sign-in and refresh require no administrative API key.
+
+## Before setup
+
+Ask the owner for repository access, your own WorkOS invitation, and the
+existing staging application's public client ID. Use the same application as
+`dev.general-environments.ai` so hosted and local login identify the same GE
+account against the shared database. Developers' model API keys and OAuth
+tokens belong in **Settings → Credentials** after sign-in.
+Local OIDC users need the owner role to spend platform model keys. Developers
+launch with their own provider credentials; only local `dev_header` fixtures
+retain the laptop spend exemption.
+
+The shared staging server API key is owner-only. It can manage WorkOS
+invitations directly; GE's Owner-only invitation routes, loopback URLs and
+`0600` file permissions do not restrict a key holder's WorkOS authority.
+Do not distribute that key as contributor onboarding material. Public setup
+and check refuse a nonempty `WORKOS_API_KEY` in either env file or the shell;
+remove that assignment and unset the export before retrying.
+Case-variant API and auth setting names are refused in every source, including
+API database exports and administrative key aliases that Python's
+case-insensitive settings would otherwise accept.
+
+Create a regular root `.env` with the owner-supplied database, Cloud SQL, GCS,
+KMS vault and local Temporal settings. Configure approved GCP ADC/IAM access
+separately. Give each worker checkout its own `GE_DEPLOYMENT_NAME`. The helper
+does not provision infrastructure, grant IAM access, or validate database and
+vault connectivity. It requires a literal, nonempty `GE_API_DATABASE_URL`;
+`${...}` interpolation is refused because the API expands it before loading
+settings. Ask the owner for the complete URL through private tooling.
+
+Use `web/.env.local` as the only web dev env file. Setup/check refuse
+`web/.env.development.local`, `web/.env.development` and `web/.env`, which Next
+also loads and which can override or supplement the helper's configuration.
+Consolidate reviewed values into `.env.local` before retrying. The helper never
+deletes those files or copies their values.
+
+Do not symlink either env file or the web directory to another checkout.
+The helper refuses symlinks,
+malformed env files, case-insensitive root duplicates or non-uppercase GE
+aliases, aggregate `GE_IDENTITY` settings, mismatched existing WorkOS client
+IDs, and exported variables that disagree with file settings. Unset a reported
+export before retrying; process exports take precedence over env files. Use
+uppercase `GE_IDENTITY__...` leaf settings and unset aggregate or case-variant
+identity exports, matching Python settings parsing.
+
+On 2026-10-01 the owner approved and registered these staging URLs in WorkOS,
+preserving the hosted defaults and invite-only access:
+
+- Callback: `http://localhost:3000/auth/callback`
+- Sign-out: `http://localhost:3000/auth/signed-out`
+- Validation callback: `http://localhost:3028/auth/callback`
+- Validation sign-out: `http://localhost:3028/auth/signed-out`
+
+Keep the hosted initiate-login URL at its `/auth/start`. Accept an invitation
+through that hosted app, then sign in from the local app. Custom ports require
+matching callback and sign-out registrations. Open the browser at the exact
+configured host; `localhost` and `127.0.0.1` have different cookie origins.
+
+## Configure and verify
+
+From the checkout root:
+
+```bash
+mise run dev:workos -- --client-id <owner-provided-client-id>
+mise run dev:workos -- --check
+```
+
+The default uses AuthKit's existing sealed PKCE verifier for authorization,
+code exchange and session refresh. It writes `WORKOS_API_KEY=''` to keep the
+Node SDK in public-client mode. No server API key is requested or copied.
+
+An owner who needs administrative server-key mode can explicitly pass
+`--owner-api-key` and either supply a private `--key-file` (current user owned,
+permissions `0600`), export the key through private tooling, or use the hidden
+prompt. That mode never silently adopts a key already stored in the web file.
+Pass `--owner-api-key --check` to check it. Do not give contributors the key.
+If the root already has an active backend administrative key, it must match
+the supplied staging web key. The helper does not provision backend keys;
+an absent or empty root key leaves local invitation administration unconfigured.
+
+Setup switches this checkout from `dev_header` to `oidc`. It generates a cookie
+password if none exists and preserves an existing valid password on repeat
+runs. Passwords must have at least 32 characters using letters, digits,
+`_`, `-`, `+`, `/` or `=`. This supports base64 and URL-safe generated secrets
+as literal bytes in both Python and Next dotenv loaders. Interpolation,
+quotes, backslashes and whitespace are refused; replace an unsupported
+existing password through private local tooling before retrying.
+It sets `WORKOS_COOKIE_MAX_AGE=28800` (eight hours) when absent, preserves
+a valid shorter duration, and refuses values outside 1..28800 seconds. It never copies provider credentials. It changes only the checkout
+where it is invoked.
+Both env files are staged before replacement; if the second write fails, the
+first is restored only while it still contains the helper-written bytes.
+Rollback leaves a changed, deleted or symlinked destination alone. After a
+failed setup, inspect both env files before retrying. Temporary files have
+private permissions and ignored names.
+`--check` reads both files without writing or printing configuration values.
+
+Setup derives `GE_IDENTITY__OIDC_ISSUER` as
+`https://api.workos.com/user_management/<client-id>`, matching the deployed
+staging application. It refuses a different existing issuer because GE
+identity mappings include the exact issuer. Leave `GE_IDENTITY__OIDC_AUDIENCE`
+unset for this staging application. Setup and check refuse it in either env
+file or the shell, including empty assignments; remove the assignment and
+unset the exported variable before retrying.
+
+The check verifies local auth settings, matching client IDs and issuer,
+the absence of administrative keys (or staging key shape in owner mode),
+literal cookie password grammar, length and lifetime, callback origin,
+distinct IPv4 server ports, exported-variable consistency,
+the absence of alternate Next dev env files, and file permissions.
+It does not contact WorkOS, prove that a key belongs to
+the client, or check registered dashboard URLs. In owner mode, use a key from
+the same staging environment as the client ID
+and keep its administrative authority owner-only.
+
+Restart the API and Next.js after configuration; the web embeds auth mode in
+its client bundle at startup/build time. For the default ports, use
+`mise run dev` and `mise run web` in separate terminals. For a worktree using
+other ports:
+
+```bash
+mise run dev:workos -- --client-id <owner-provided-client-id> \
+  --web-origin http://localhost:3117 --api-origin http://127.0.0.1:8117
+mise run clis
+export PATH="$PWD/.ge-data/tools/clis/bin:$PATH"
+uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8117 --reload
+# In a separate terminal:
+cd web
+pnpm dev --port 3117
+```
+
+The `mise run web` task pins its API URL to port `8001`; use the explicit
+command above for a different pair. Follow the
+[worktree runbook](isolated-worktree-dev-stack.md) for CORS and trial services.
+Do not run migrations against the shared database as part of auth setup.
+
+Open the chosen local origin, sign in, and confirm the account identity and
+Settings access. Check that it is the same account used on the hosted app,
+register personal model credentials, and verify sign-out. First login does not automatically
+adopt `dev-admin` credentials; existing approved identity mappings are honored. Follow the
+[foundation runbook](workos-auth-foundation.md) for account roles and auth flow.
+
+## Verification status
+
+The synthetic helper tests cover private writes, preserved infrastructure,
+repeat setup, check-mode refusals, custom ports, env parsing, key redaction,
+client/issuer mismatches, stale or empty file/shell audiences, exported
+overrides, cookie interpolation/grammar, cookie lifetime bounds, distinct IPv4
+server ports and settings casing/aggregate boundaries, symlink refusal,
+and rollback
+after a partial write.
+Source-boundary regressions load actual `ApiSettings` and prove an
+interpolated required URL becomes empty, reject mismatched owner backend keys,
+and preserve concurrent root edits during rollback. A real Next
+`loadEnvConfig` test verifies its dev-file precedence and stale higher-priority
+auth values; setup/check refuse the alternate sources before either file changes.
+On 2026-10-01 the owner signed in through the staging Google login at
+`http://localhost:3028`, reached `/benchmarks`, and opened Settings. The account
+matched the existing shared owner mapping and showed 10 credential metadata
+rows. API readiness reported healthy database and object storage. Sign-out
+returned to `http://localhost:3028/auth/signed-out`.
+
+This acceptance used a dedicated worktree on API port `8028` and web port `3028`.
+The main checkout's existing dev-header stack was unchanged. Each new developer
+must still verify their own invited identity and register their own provider
+credentials.
+
+On 2026-10-01, after public setup with API port 8028/web port 3028 and a cold
+Next.js restart, the owner completed a new PKCE sign-in without a WorkOS API
+key. The callback opened `/benchmarks`, Settings returned ten credential
+metadata rows for the existing shared account, database/object-storage readiness
+passed, and sign-out returned the local `/auth/signed-out` route. Both env files
+were `0600`; the web API key was empty and no backend/admin key was supplied.
+The real AuthKit transport regression exercises its sealed PKCE callback and
+refresh with the installed Node SDK, verifies neither request sends
+`client_secret` or an Authorization header, and proves invitation creation is
+rejected before any HTTP request when no API key is available.
+The Next dotenv regression confirms that a quoted interpolation placeholder
+expands to an empty password and that supported base64/URL-safe passwords
+retain their exact bytes. Setup refuses that placeholder before either env
+file changes. Python settings regressions confirm case-variant root and shell
+administrative aliases reach `ApiSettings`, then require setup/check to refuse
+them.

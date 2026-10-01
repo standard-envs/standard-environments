@@ -5,17 +5,24 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
+from types import MappingProxyType
+from typing import Any
 
 __all__ = [
     "HARNESS_RELEASES",
+    "CatalogRelease",
     "HarnessRelease",
+    "ReleaseArtifact",
     "ReleaseSource",
     "VersionCheck",
+    "admits_release_digests",
     "check_reported_version",
     "harness_release",
     "pinned_version",
+    "release_digests_value",
 ]
 
 #: Installers splice the version into shell unquoted; never trust a shape alone.
@@ -26,6 +33,58 @@ _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 
 class ReleaseSource(StrEnum):
     NPM = "npm"
+    GITHUB = "github"
+
+
+#: Linux platforms a trial container may be, keyed as Harbor's installers select them.
+LINUX_PLATFORMS = frozenset(
+    ("linux_x64", "linux_x64_musl", "linux_arm64", "linux_arm64_musl")
+)
+#: The platform the main VM lists on (glibc x86_64, measured 2026-10-01).
+LISTING_PLATFORM = "linux_x64"
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseArtifact:
+    """Where a release's linux build lives at its source: an npm platform build
+    (`<version><suffix>`) or GitHub assets by platform; `member` is the binary."""
+
+    member: str
+    npm_platform_suffix: str | None = None
+    github_assets: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+    def __post_init__(self) -> None:
+        """Refuse a member outside the archive, zero or two source recipes, or
+        GitHub assets that are not linux platforms including the listing host."""
+        if not self.member or self.member.startswith("/") or ".." in self.member:
+            raise ValueError("an artifact member must be a path inside the archive")
+        if (self.npm_platform_suffix is None) == (not self.github_assets):
+            raise ValueError("an artifact names exactly one source recipe")
+        if self.github_assets and (
+            not set(self.github_assets) <= LINUX_PLATFORMS
+            or LISTING_PLATFORM not in self.github_assets
+        ):
+            raise ValueError(
+                f"github assets must be linux platforms including {LISTING_PLATFORM}"
+            )
+        object.__setattr__(
+            self, "github_assets", MappingProxyType(dict(self.github_assets))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogRelease:
+    """One stable release as its source lists it, ready for `harness_releases`."""
+
+    version: str
+    published_at: datetime
+    #: True when the source reports the release deprecated or retracted.
+    deprecated: bool
+    #: `{url, digest, member[, platform_digests]}` for the listing host, or None
+    #: when the release has no linux build there.
+    artifact: Mapping[str, Any] | None = None
 
 
 class VersionCheck(StrEnum):
@@ -45,6 +104,11 @@ class HarnessRelease:
     version_shape: str
     #: The trajectory carries the CLI's own version report, not an echo of the request.
     self_reports_version: bool
+    #: How the main VM installs a release to list its models; None lists without one.
+    artifact: ReleaseArtifact | None = None
+    #: Harbor kwarg carrying the release's per-platform digests, for installers
+    #: that verify a pinned download themselves.
+    digests_kwarg: str | None = None
 
     def __post_init__(self) -> None:
         if not self.version_kwarg:
@@ -53,6 +117,10 @@ class HarnessRelease:
             )
         if not self.package:
             raise ValueError("a release row needs its source package")
+        if self.digests_kwarg is not None and (
+            self.artifact is None or not self.artifact.github_assets
+        ):
+            raise ValueError("a digests kwarg needs per-platform github assets")
         if not (
             self.version_shape.startswith("^") and self.version_shape.endswith("$")
         ):
@@ -65,10 +133,50 @@ class HarnessRelease:
             raise ValueError("a version shape must refuse unsafe shell characters")
 
     def admits(self, version: str) -> bool:
+        """True when `version` is a safe, anchored release of this row's shape."""
         return bool(
             _SAFE_VERSION.fullmatch(version)
             and re.fullmatch(self.version_shape, version)
         )
+
+    @property
+    def pin_kwargs(self) -> tuple[str, ...]:
+        """The Harbor kwargs a version pin writes: the version, then its digests."""
+        return (self.version_kwarg,) + (
+            (self.digests_kwarg,) if self.digests_kwarg is not None else ()
+        )
+
+
+_DIGEST_ENTRY = re.compile(r"^(linux_(?:x64|arm64)(?:_musl)?)=(sha256:[0-9a-f]{64})$")
+
+
+def release_digests_value(
+    release: HarnessRelease, platform_digests: Mapping[str, str]
+) -> str | None:
+    """The `digests_kwarg` value for a pinned launch: each row platform's recorded
+    digest; None when the row takes none or the listing platform's is missing."""
+    if release.digests_kwarg is None or release.artifact is None:
+        return None
+    platforms = sorted(set(release.artifact.github_assets) & set(platform_digests))
+    if LISTING_PLATFORM not in platforms:
+        return None
+    return ",".join(f"{p}={platform_digests[p]}" for p in platforms)
+
+
+def admits_release_digests(release: HarnessRelease, value: object) -> bool:
+    """True when `value` names only the row's platforms, once each, by sha256; the
+    installer splices it into shell, so nothing else may pass."""
+    if release.artifact is None or not isinstance(value, str) or not value:
+        return False
+    seen: set[str] = set()
+    for entry in value.split(","):
+        match = _DIGEST_ENTRY.fullmatch(entry)
+        if match is None or match[1] in seen:
+            return False
+        if match[1] not in release.artifact.github_assets:
+            return False
+        seen.add(match[1])
+    return True
 
 
 HARNESS_RELEASES: dict[str, HarnessRelease] = {
@@ -89,6 +197,29 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@openai/codex",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
+            # The build `npm install -g @openai/codex@<v>` resolves on linux x64.
+            artifact=ReleaseArtifact(
+                member="package/vendor/x86_64-unknown-linux-musl/bin/codex",
+                npm_platform_suffix="-linux-x64",
+            ),
+        ),
+        HarnessRelease(
+            harness="antigravity-cli",
+            version_kwarg="version",
+            source=ReleaseSource.GITHUB,
+            package="google-antigravity/antigravity-cli",
+            version_shape=_NPM_STABLE,
+            # Its trajectory echoes `self.version()`, the request, not the CLI's report.
+            self_reports_version=False,
+            # Releases ship glibc builds only; a musl container is refused by name.
+            artifact=ReleaseArtifact(
+                member="antigravity",
+                github_assets={
+                    "linux_x64": "agy_cli_linux_x64.tar.gz",
+                    "linux_arm64": "agy_cli_linux_arm64.tar.gz",
+                },
+            ),
+            digests_kwarg="version_digests",
         ),
         HarnessRelease(
             harness="gemini-cli",

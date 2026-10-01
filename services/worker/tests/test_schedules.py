@@ -321,6 +321,13 @@ async def test_the_harness_release_sweep_catalogs_the_newest_codex(
     }
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.github.com":
+            # agy's releases as GitHub returned them on 2026-10-01, one page.
+            recorded = fixtures.parent / "cli_listing" / "agy-github-releases.json"
+            first = request.url.params.get("page") == "1"
+            return httpx.Response(
+                200, json=json.loads(recorded.read_text()) if first else []
+            )
         body = json.loads((fixtures / packuments[str(request.url)]).read_text())
         return httpx.Response(200, json=body)
 
@@ -375,6 +382,13 @@ async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
     def respond(request: httpx.Request) -> httpx.Response:
         if str(request.url).endswith("/@openai/codex"):
             return httpx.Response(503)
+        if request.url.host == "api.github.com":
+            # agy's releases as GitHub returned them on 2026-10-01, one page.
+            recorded = fixtures.parent / "cli_listing" / "agy-github-releases.json"
+            first = request.url.params.get("page") == "1"
+            return httpx.Response(
+                200, json=json.loads(recorded.read_text()) if first else []
+            )
         name = str(request.url).rsplit("/", 1)[-1]
         body = json.loads((fixtures / f"{name}-packument.json").read_text())
         return httpx.Response(200, json=body)

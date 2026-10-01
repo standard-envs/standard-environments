@@ -70,7 +70,7 @@ from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.testing import allow_only_lanes, as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.config import MeterSettings, Settings
+from ge_core.config import IdentityBackend, MeterSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
@@ -941,6 +941,24 @@ def _hosted(api_app) -> None:
     )
 
 
+def _local_oidc(api_app) -> None:
+    """Select local OIDC spend policy with existing authenticated-principal fixtures."""
+    services = api_app.state.services
+    identity = services.settings.identity.model_copy(
+        update={
+            "backend": IdentityBackend.OIDC,
+            "workos_client_id": "client_synthetic_spend",
+            "oidc_issuer": "https://api.workos.com/user_management/client_synthetic_spend",
+        }
+    )
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"environment_name": "local", "identity": identity}
+        ),
+    )
+
+
 def _platform_gateway_app(api_app, tmp_path: Path) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
     _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
@@ -960,10 +978,14 @@ _PLATFORM_RUN = {
 
 
 @pytest.mark.parametrize("user", ["dev-dev", "dev-contributor"])
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_only_the_owner_spends_the_platform_key_when_identities_are_real(
-    client, api_app, session, task, tmp_path, user
+    client, api_app, session, task, tmp_path, user, local_oidc
 ) -> None:
+    """Real local and hosted identities cannot borrow the owner's model key."""
     _platform_gateway_app(api_app, tmp_path)
+    if local_oidc:
+        _local_oidc(api_app)
 
     refused = await client.post(
         "/jobs",
@@ -979,10 +1001,14 @@ async def test_only_the_owner_spends_the_platform_key_when_identities_are_real(
     )
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_the_owner_spends_the_platform_key_when_identities_are_real(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
+    """The owner keeps platform funding on local and hosted OIDC stacks."""
     _platform_gateway_app(api_app, tmp_path)
+    if local_oidc:
+        _local_oidc(api_app)
 
     response = await client.post(
         "/jobs",
@@ -995,11 +1021,15 @@ async def test_the_owner_spends_the_platform_key_when_identities_are_real(
     assert route is not None and route.funding_route == "platform"
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_launches_on_their_own_key_when_identities_are_real(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
+    """Local and hosted OIDC developers can fund launches with their own keys."""
     credential = await _with_deepseek_byok(api_app, session, tmp_path)
     _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
 
     response = await client.post(
         "/jobs",
@@ -8121,6 +8151,72 @@ async def test_a_single_job_freezes_the_newest_harness_release(
     assert "not a cataloged codex release" in refused.text
 
 
+async def test_an_agy_job_carries_its_release_digests_or_is_refused(
+    client, api_app, session, users, task
+) -> None:
+    """Harbor's agy installer checks the pinned download against these digests."""
+    from dataclasses import replace as _replace
+
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    x64 = "sha256:074ff4f732a750ad727aeed5fc82ed34b1fb72fda2a6ceba6c8e652ffd0a94b0"
+    arm = "sha256:789420d2937393498eb158c4af8321d78c387e31c861db0c79627879509aa8a8"
+    now = datetime.now(UTC)
+    # The artifact shape adapters/github_releases._artifact records.
+    recorded = {
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/"
+        "download/1.1.28/agy_cli_linux_x64.tar.gz",
+        "digest": x64,
+        "member": "antigravity",
+        "platform_digests": {"linux_x64": x64, "linux_arm64": arm},
+    }
+    for version, days_old, artifact in (("1.1.28", 1, recorded), ("1.0.4", 30, None)):
+        session.add(
+            HarnessReleaseRow(
+                harness="antigravity-cli",
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="github",
+                first_seen_at=now,
+                last_seen_at=now,
+                artifact=artifact,
+            )
+        )
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.services = _replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+
+    newest = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["antigravity-cli"]},
+        headers=as_user("dev-contributor"),
+    )
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["antigravity-cli"],
+            "harness_versions": {"antigravity-cli": "1.0.4"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert newest.status_code == 202, newest.text
+    job = await session.get(JobSubmission, newest.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"][0]["kwargs"] == {
+        "version": "1.1.28",
+        "version_digests": f"linux_arm64={arm},linux_x64={x64}",
+    }
+    assert refused.status_code == 409, refused.text
+    assert "no recorded release digests" in refused.text
+
+
 async def test_a_refused_version_pick_never_resolves_the_sandbox(
     client, session, users, task, monkeypatch
 ) -> None:
@@ -8250,8 +8346,9 @@ async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
         assert after == before
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
-    client, api_app, session, users, task, tmp_path
+    client, api_app, session, users, task, tmp_path, local_oidc
 ) -> None:
     """Review of the invite-friends branch (P1): the judge switch minted a
     platform-funded route with no owner check, bypassing the picker's gate."""
@@ -8263,6 +8360,8 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
     )
     _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
     response = await client.post(
@@ -8277,8 +8376,9 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
     assert after == before
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
     """Review P1, second path: an agent retry clones the source's platform route."""
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
@@ -8306,6 +8406,8 @@ async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
     source.finished_at = datetime.now(UTC)
     await session.flush()
     _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
 
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")

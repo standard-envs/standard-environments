@@ -794,6 +794,23 @@ def test_a_pinned_release_stays_comparable_under_its_version() -> None:
     assert projected[1] == resolved_config(payload())[1]  # type: ignore[index]
 
 
+def test_an_agy_pin_and_its_digests_are_identity_not_options() -> None:
+    """agy's pin writes `version_digests` beside `version` (Harbor b881e89d)."""
+    trial = payload(effort=None, version="1.1.28")
+    trial["agent_info"]["name"] = "antigravity-cli"
+    trial["config"]["agent"]["name"] = "antigravity-cli"
+    trial["config"]["agent"]["kwargs"] = {
+        "version": "1.1.28",
+        "version_digests": "linux_x64=sha256:" + "0" * 64,
+    }
+
+    projected = resolved_config(trial)
+
+    assert projected is not None
+    assert projected[0]["harness_version"] == "1.1.28"
+    assert projected[0]["agent_options"] == {}
+
+
 @pytest.mark.parametrize(
     ("pinned", "observed"),
     (("1.2.4", "1.2.3"), ("1.2.3; id", "1.2.3; id"), (123, "123")),

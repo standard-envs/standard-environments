@@ -13,6 +13,7 @@ dependencies = [
     "ge-worker",
     "ge-orchestrator",
     "ge-cli",
+    "python-dotenv==1.2.3",
     # Un-parked 2026-08-17: the converted corpus exists, so the loader is real.
     "ge-adapter-apex",
     "ge-okf",
