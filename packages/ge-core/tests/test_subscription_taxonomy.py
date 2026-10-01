@@ -142,6 +142,18 @@ async def test_agy_failure_falls_over_to_codex() -> None:
     assert not schema.exists()  # the scratch directory is removed after the call
 
 
+async def test_subscription_prompt_carries_every_axis_interpretation() -> None:
+    """Subscription fallback distinguishes the subject from tools and formatting."""
+    clis = FakeClis(agy=OSError("use Codex"), codex=json.dumps(_output()))
+    await _classifier(clis).classify(_evidence())
+    prompt = clis.stdin[1]
+    assert prompt is not None
+    for axis in TaxonomyAxis:
+        definition = TAXONOMY_REGISTRY.policy_for(axis).definition
+        assert definition
+        assert definition.encode() in prompt
+
+
 @pytest.mark.parametrize(
     "agy",
     [
