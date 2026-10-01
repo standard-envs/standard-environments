@@ -357,6 +357,37 @@ it("creates a prefilled benchmark on the first chunk and fills it in order", asy
   expect(screen.getByRole("link", { name: "Open My tasks" })).toHaveAttribute("href", "/tasks");
 });
 
+// Code review, PR 576: a chosen benchmark archived meanwhile was refused, the list
+// refreshed without it, and the form stayed ready to send the same refusal again.
+it("holds the fork once the chosen benchmark leaves the refreshed list", async () => {
+  let lists = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === apiUrl("/custom-benchmarks/taxonomy")) return json(200, TAXONOMY);
+      if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
+        lists += 1;
+        const items = lists === 1 ? [benchmarkWire(0)] : [];
+        return json(200, { items, total: items.length, limit: 200, offset: 0 });
+      }
+      return json(409, { detail: "this benchmark is archived" });
+    }),
+  );
+  const user = userEvent.setup();
+  renderDialog([candidate(1)]);
+
+  await user.click(await screen.findByRole("radio", { name: "Add to one of my benchmarks" }));
+  await user.selectOptions(
+    await screen.findByRole("combobox", { name: "Benchmark" }),
+    BENCHMARK_ID,
+  );
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByText(/this benchmark is archived/)).toBeInTheDocument();
+  await waitFor(() => expect(lists).toBeGreaterThan(1));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeDisabled());
+});
+
 it("stops on a failed chunk, names the task, and retries the rest", async () => {
   const fetchMock = server({ benchmarks: [benchmarkWire(0)], failForkCall: 2 });
   const user = userEvent.setup();

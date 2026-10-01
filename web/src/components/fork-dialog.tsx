@@ -112,7 +112,8 @@ export function ForkDialog({
     status.kind === "choosing" &&
     total > 0 &&
     (choice === "none" ||
-      (choice === "existing" && benchmarkId !== "") ||
+      // Checked against the live list, so one archived meanwhile is never resent.
+      (choice === "existing" && liveBenchmarks.some((item) => item.benchmarkId === benchmarkId)) ||
       (choice === "new" && benchmarkFieldsReady(fields, registry.data)));
 
   /** The chosen destination: no benchmark, an existing one, or a new one. */
