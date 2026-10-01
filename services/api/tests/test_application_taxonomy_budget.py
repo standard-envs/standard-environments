@@ -1,0 +1,291 @@
+"""Shared-key taxonomy accounting survives interruption and stage changes."""
+
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from ge_api.services.application_taxonomy_budget import (
+    ApplicationTaxonomyBudget,
+    BudgetedTaxonomyClassifier,
+    TaxonomyBudgetExhausted,
+)
+from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyAccountingBlocked,
+)
+from ge_core.task_taxonomy import (
+    ClassificationError,
+    ClassifierResponse,
+    ClassifierUsage,
+    TaxonomyEvidence,
+)
+
+
+class Answer:
+    """A counted provider response without network access."""
+
+    def __init__(self, response: ClassifierResponse) -> None:
+        """Retain the response and initialize the call count."""
+        self.response = response
+        self.calls = 0
+
+    async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
+        """Count the request and return the configured response."""
+        self.calls += 1
+        return self.response
+
+
+def evidence(name: str = "one") -> TaxonomyEvidence:
+    """Build distinct deterministic evidence for accounting tests."""
+    return TaxonomyEvidence(task_id=name, benchmark_id="sample", instructions=name)
+
+
+async def test_shared_budget_survives_stages_and_replays_completed_requests(tmp_path):
+    """A second stage pays only for new evidence and retains cumulative spend."""
+    path = tmp_path / "budget.jsonl"
+    answer = Answer(
+        ClassifierResponse(
+            usage=ClassifierUsage(
+                input_tokens=127,
+                output_tokens=4,
+                cost_usd=Decimal("0.6"),
+                model="jev",
+                request_id="r1",
+            )
+        )
+    )
+    first = ApplicationTaxonomyBudget(
+        path, limit=Decimal("1"), identity={"model": "jev"}
+    )
+    await BudgetedTaxonomyClassifier(answer, first, route="jev", paid=True).classify(
+        evidence()
+    )
+    second = ApplicationTaxonomyBudget(
+        path, limit=Decimal("1"), identity={"model": "jev"}
+    )
+    wrapper = BudgetedTaxonomyClassifier(answer, second, route="jev", paid=True)
+    replay = await wrapper.classify(evidence())
+    assert replay.usage.cost_usd == 0
+    assert replay.usage.input_tokens == 0
+    assert replay.usage.output_tokens == 0
+    assert replay.usage.request_id is None
+    assert replay.usage.model == "jev"
+    assert replay.replayed is True
+    assert answer.calls == 1
+    assert second.spent == Decimal("0.6")
+    await wrapper.classify(evidence("two"))
+    assert second.spent == Decimal("1.2")
+    with pytest.raises(TaxonomyBudgetExhausted):
+        await wrapper.classify(evidence("three"))
+    assert answer.calls == 2
+
+
+async def test_subscription_fallback_does_not_consume_paid_budget(tmp_path):
+    """A logged-in subscription may finish the last paid decision at the cap."""
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "budget.jsonl", limit=Decimal("0.1"), identity={}
+    )
+    paid = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.1"))))
+    await BudgetedTaxonomyClassifier(paid, budget, route="jev", paid=True).classify(
+        evidence()
+    )
+    subscription = Answer(
+        ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal(0)))
+    )
+    await BudgetedTaxonomyClassifier(
+        subscription, budget, route="codex/gpt-6-luna:medium", paid=False
+    ).classify(evidence())
+    assert budget.spent == Decimal("0.1")
+    assert subscription.calls == 1
+
+
+async def test_missing_charge_blocks_new_requests_and_resume(tmp_path):
+    """An unknown paid charge is never cleared by reopening the ledger."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    wrapper = BudgetedTaxonomyClassifier(
+        Answer(ClassifierResponse()), budget, route="jev", paid=True
+    )
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        await wrapper.classify(evidence())
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+
+
+async def test_crash_after_intent_blocks_and_crash_after_response_recovers(tmp_path):
+    """A durable response repairs its pending intent without another paid call."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    request = budget.start("digest", "jev", paid=True)
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    budget.write_response(
+        request, ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.2")))
+    )
+    recovered = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    assert recovered.spent == Decimal("0.2")
+
+
+async def test_rate_limit_can_retry_without_debit_or_cached_error(tmp_path):
+    """A rejected request costs zero and is attempted again on resume."""
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "budget.jsonl", limit=Decimal(1), identity={}
+    )
+    answer = Answer(ClassifierResponse(error=ClassificationError.RATE_LIMIT))
+    wrapper = BudgetedTaxonomyClassifier(answer, budget, route="jev", paid=True)
+    await wrapper.classify(evidence())
+    answer.response = replace(
+        answer.response, error=None, usage=ClassifierUsage(cost_usd=Decimal("0.1"))
+    )
+    await wrapper.classify(evidence())
+    assert answer.calls == 2
+    assert budget.spent == Decimal("0.1")
+
+
+async def test_free_schema_error_is_retried_and_known_paid_schema_is_reused(tmp_path):
+    """A malformed subscription answer can recover without repaying the primary."""
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "budget.jsonl", limit=Decimal(1), identity={}
+    )
+    for paid, expected in [(True, 1), (False, 2)]:
+        answer = Answer(
+            ClassifierResponse(
+                error=ClassificationError.SCHEMA,
+                usage=ClassifierUsage(cost_usd=Decimal("0.01")),
+            )
+        )
+        wrapper = BudgetedTaxonomyClassifier(answer, budget, route=str(paid), paid=paid)
+        await wrapper.classify(evidence())
+        await wrapper.classify(evidence())
+        assert answer.calls == expected
+
+
+async def test_unknown_charge_can_only_resume_with_explicit_cost_and_evidence(tmp_path):
+    """Reconciliation retains the unknown request's charge without repeating it."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    wrapper = BudgetedTaxonomyClassifier(
+        Answer(ClassifierResponse(error=ClassificationError.TRANSPORT)),
+        budget,
+        route="jev",
+        paid=True,
+    )
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        await wrapper.classify(evidence())
+    request_id = next(iter(budget.pending))
+    reconciled = ApplicationTaxonomyBudget(
+        path,
+        limit=Decimal(1),
+        identity={},
+        reconciliation=(request_id, Decimal("0.05"), "provider request receipt"),
+    )
+    assert reconciled.spent == Decimal("0.05")
+    assert not reconciled.pending
+    reopened = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    assert reopened.spent == Decimal("0.05")
+
+
+async def test_reconciliation_flags_resume_after_durable_reconciliation(tmp_path):
+    """The exact reconciliation command resumes after a crash before finish."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    request = budget.start("digest", "jev", paid=True)
+    cost = Decimal("0.05")
+    evidence_text = "provider request receipt"
+    budget.reconcile(request, cost, evidence_text)
+
+    resumed = ApplicationTaxonomyBudget(
+        path,
+        limit=Decimal(1),
+        identity={},
+        reconciliation=(request["id"], cost, evidence_text),
+    )
+
+    assert resumed.spent == cost
+    assert not resumed.pending
+    completed = ApplicationTaxonomyBudget(
+        path,
+        limit=Decimal(1),
+        identity={},
+        reconciliation=(request["id"], cost, evidence_text),
+    )
+    assert completed.spent == cost
+
+
+async def test_reconciliation_replay_rejects_changed_receipt_or_cost(tmp_path):
+    """A request cannot be reconciled with a different receipt or amount."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    request = budget.start("digest", "jev", paid=True)
+    budget.reconcile(request, Decimal("0.05"), "provider request receipt")
+
+    for cost, evidence_text in [
+        (Decimal("0.06"), "provider request receipt"),
+        (Decimal("0.05"), "different receipt"),
+    ]:
+        with pytest.raises(ControlledTaxonomyAccountingBlocked, match="reconcil"):
+            ApplicationTaxonomyBudget(
+                path,
+                limit=Decimal(1),
+                identity={},
+                reconciliation=(request["id"], cost, evidence_text),
+            )
+
+
+async def test_stage_ceiling_allows_cached_replay_and_blocks_new_paid_call(tmp_path):
+    """A stage ceiling permits replay before rejecting another paid request."""
+    path = tmp_path / "budget.jsonl"
+    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.1"))))
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    await BudgetedTaxonomyClassifier(answer, budget, route="jev", paid=True).classify(
+        evidence()
+    )
+    stage = BudgetedTaxonomyClassifier(
+        answer,
+        budget,
+        route="jev",
+        paid=True,
+        max_spend_usd=Decimal("0.1"),
+    )
+
+    replay = await stage.classify(evidence())
+    assert replay.replayed is True
+    with pytest.raises(TaxonomyBudgetExhausted, match="stage"):
+        await stage.classify(evidence("fresh"))
+    assert answer.calls == 1
+
+
+async def test_provider_exception_and_partial_or_tampered_ledger_block(tmp_path):
+    """Neither a process exception nor incomplete records can reset paid spend."""
+
+    class Failure:
+        """A provider interruption after intent storage."""
+
+        async def classify(self, request):
+            """Raise before a response can be retained."""
+            raise RuntimeError("connection lost")
+
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    wrapper = BudgetedTaxonomyClassifier(Failure(), budget, route="jev", paid=True)
+    with pytest.raises(RuntimeError):
+        await wrapper.classify(evidence())
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        await wrapper.classify(evidence())
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    path.write_bytes(path.read_bytes()[:-1])
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unreadable"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+
+
+def test_budget_cannot_be_reset_or_change_classifier_identity(tmp_path):
+    """Changing the budget or classifier does not reset a ledger's spend."""
+    path = tmp_path / "budget.jsonl"
+    ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={"model": "jev"})
+    for limit, identity in [
+        (Decimal(2), {"model": "jev"}),
+        (Decimal(1), {"model": "other"}),
+    ]:
+        with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
+            ApplicationTaxonomyBudget(path, limit=limit, identity=identity)

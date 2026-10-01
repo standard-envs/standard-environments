@@ -5,6 +5,51 @@ tasks. A deployed migration creates the tables; it does not classify the
 existing corpus. Completion requires the strict status command, API checks, and
 browser checks below.
 
+## Existing shared key on Beast
+
+Use `--budget-mode application` for the existing Beast protocol: Jev primary,
+then `codex/gpt-6-luna:medium` on the logged-in subscription. Load the checkout's
+`.env` and `~/.config/ge/orchestrator.env`; keep key values out of logs and shell
+arguments. This mode does not require another key or a provider-side cap.
+Run from a separate merged checkout, leaving `~/ge-release` to the dataset worker.
+
+Pass the same `--budget-ledger` and `--total-cost-usd 10` to every stage. Each stage
+keeps its own `--report-json` and `--max-cost-usd`; request-level costs in the shared
+ledger enforce the cumulative allowance across sampling, retries and restarts.
+Only accepted tasks consume a stage's task quota; unresolved attempts remain
+pending. Resumes process fresh tasks first; `--retry-unresolved` retries prior
+unresolved tasks after fresh work is exhausted. Cached answers retain provenance
+while recording zero new calls, tokens or cost.
+Use the 200-task current sample with a $1 stage allowance, then the 100-task
+canary in 25-task batches with another $1 allowance, then current and historical
+passes with the remaining allowance and 100-task batches. Retain the quality,
+backup and acceptance gates below. Sampling answers are reused when their exact
+evidence appears in apply stages.
+
+```bash
+uv run ge-ingest controlled-taxonomy-backfill \
+  --budget-mode application \
+  --budget-ledger "$TAXONOMY_EVIDENCE_DIR/budget.jsonl" \
+  --total-cost-usd 10 \
+  --report-json "$TAXONOMY_EVIDENCE_DIR/dry-run.jsonl" \
+  --max-tasks 200 --batch-size 25 --max-cost-usd 1 \
+  --concurrency 4 --seed 20261001 --current-only \
+  --commit-sha "$TAXONOMY_COMMIT_SHA" --as-user dev-admin
+```
+
+The ledger records intent before each call and the response before its charge.
+A crash after response storage recovers without another paid call. A pending paid
+request without a readable response, or a response without a known charge, stops
+the operation with accounting status 7. Do not clear or replace the ledger to
+resume. After establishing the exact request charge, rerun the same stage with
+`--reconcile-request <ledger-request-id> --reconciled-cost-usd <known-cost>` and
+`--reconciliation-evidence <receipt-reference>`. The CLI appends the evidence and
+charge before resuming; it refuses changes to already-known costs. Shared-key usage cannot establish that
+request's charge. Budget exhaustion stops scheduling, with at most the cost of the
+already-started decision beyond the allowance. Report any overshoot.
+
+The dedicated capped-key instructions below apply to the default `provider` mode.
+
 ## Evidence and safety setup
 
 Run from the merged commit in a clean isolated worktree. Record the exact web
@@ -109,8 +154,9 @@ classification run and restore the same decision.
 ```bash
 jq -sr \
   '(["task_id", "classification_id"] | @csv),
-   ([.[] | if .type == "batch_classified" then
+   ([.[] | if .type == "batch_classified" or .type == "batch" then
        .report.tasks[] | select(.status == "accepted")
+       | select(.classification_id != null)
        | {task_id, classification_id}
      elif .type == "batch_reconciled" then
        .accepted_classifications[]
@@ -120,6 +166,25 @@ jq -sr \
     | @csv)' \
   "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
   >"$TAXONOMY_EVIDENCE_DIR/canary-assignment-ids.csv"
+```
+
+For an application stage that recovered a commit without its batch report,
+export from its recorded operation IDs instead; this includes the recovered rows.
+
+```bash
+jq -sr '(["operation_id"] | @csv),
+  (.[] | select(.type == "started") | [.operation_id] | @csv)' \
+  "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
+  >"$TAXONOMY_EVIDENCE_DIR/canary-operation-ids.csv"
+```
+
+Run the export statements below in one `psql` session on the application
+database; they share a temporary operation table.
+
+```sql
+CREATE TEMP TABLE taxonomy_canary_operations (operation_id uuid PRIMARY KEY);
+\copy taxonomy_canary_operations FROM '<canary-operation-ids.csv>' CSV HEADER
+\copy (SELECT run.task_id, run.classification_id FROM task_taxonomy_classification_runs AS run JOIN taxonomy_canary_operations AS operation ON operation.operation_id = run.rollout_operation_id WHERE run.status = 'accepted') TO '<canary-assignment-ids.csv>' CSV HEADER
 ```
 
 ```sql
