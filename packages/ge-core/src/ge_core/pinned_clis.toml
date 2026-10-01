@@ -28,6 +28,8 @@ env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
 signin_file = ".gemini/antigravity-cli/antigravity-oauth-token"
 # agy 1.2.14's stderr when it cannot use that sign-in (measured 2026-09-30).
 signin_refusal = "Please sign in"
+# agy also saves its token through the OS keyring (a macOS keychain dialog otherwise).
+keyring = true
 
 [cli.artifacts.linux-x86_64]
 url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.2.14-4571742832820224/linux-x64/cli_linux_x64.tar.gz"

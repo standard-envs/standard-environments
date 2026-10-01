@@ -75,6 +75,8 @@ class PinnedCli:
     signin_file: str | None = None
     #: Text on stderr meaning the CLI refused the seeded sign-in.
     signin_refusal: str | None = None
+    #: The CLI saves its sign-in through the OS keyring, so a macOS home gets its own.
+    keyring: bool = False
 
 
 def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
@@ -109,6 +111,9 @@ def _row(raw: Mapping[str, object]) -> PinnedCli:
     if not isinstance(env, dict):
         raise ValueError(f"{name}: env must be a table")
     refusal = raw.get("signin_refusal")
+    keyring = raw.get("keyring", False)
+    if not isinstance(keyring, bool):
+        raise ValueError(f"{name}: keyring must be true or false")
     return PinnedCli(
         name=name,
         version=version,
@@ -121,6 +126,7 @@ def _row(raw: Mapping[str, object]) -> PinnedCli:
         env=MappingProxyType({str(k): str(v) for k, v in env.items()}),
         signin_file=None if signin is None else str(signin),
         signin_refusal=None if refusal is None else str(refusal),
+        keyring=keyring,
     )
 
 
@@ -255,13 +261,16 @@ def private_keychain(home: Path) -> None:
         ("list-keychains", "-d", "user", "-s"),
         ("unlock-keychain", "-p", ""),
     ):
-        subprocess.run(
-            [_SECURITY, *args, str(keychain)],
-            env=env,
-            check=True,
-            capture_output=True,
-            timeout=30,
-        )
+        try:
+            subprocess.run(
+                [_SECURITY, *args, str(keychain)],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        except subprocess.SubprocessError as exc:  # callers map OSError to unavailable
+            raise OSError(f"security {args[0]} failed for the CLI home") from exc
 
 
 def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
@@ -272,7 +281,7 @@ def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
     home = Path(tempfile.mkdtemp(prefix=HOME_PREFIX, dir=root))
     try:
         (home / "tmp").mkdir(mode=0o700)
-        if sys.platform == "darwin":
+        if cli.keyring and sys.platform == "darwin":
             private_keychain(home)
         if secret is not None:
             if cli.signin_file is None:

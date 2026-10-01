@@ -394,3 +394,40 @@ def test_the_real_keychain_lands_in_the_home_and_leaves_the_users_alone(
         ["/usr/bin/security", "default-keychain"], capture_output=True, text=True
     ).stdout
     assert after == before
+
+
+def test_a_cli_without_a_keyring_gets_no_keychain_on_macos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a row that declares `keyring` pays for the keychain; codex does not."""
+    monkeypatch.setattr(pinned_clis.sys, "platform", "darwin")
+    monkeypatch.setattr(pinned_clis.subprocess, "run", pytest.fail)
+    codex = pinned_clis.pinned_cli("codex")
+    assert codex is not None and not codex.keyring
+    home = make_home(tmp_path / "cli-homes", codex)
+    assert not (home / "Library").exists()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.CalledProcessError(1, ["/usr/bin/security"]),
+        subprocess.TimeoutExpired(["/usr/bin/security"], 30),
+    ],
+)
+def test_a_failing_keychain_step_is_an_oserror_and_leaves_no_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """Catalog callers map OSError to unavailable; the half-built home is removed."""
+
+    def run(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(pinned_clis.sys, "platform", "darwin")
+    monkeypatch.setattr(pinned_clis.subprocess, "run", run)
+    agy = pinned_clis.pinned_cli("agy")
+    assert agy is not None
+    root = tmp_path / "cli-homes"
+    with pytest.raises(OSError):
+        make_home(root, agy, '{"token": {}}')
+    assert list(root.iterdir()) == []

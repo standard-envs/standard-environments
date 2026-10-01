@@ -4,12 +4,14 @@ import asyncio
 import functools
 import json
 import os
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+from ge_core.adapters import model_catalogs
 from ge_core.adapters.model_catalogs import (
     AgyCliCatalog,
     ClaudeCliCatalog,
@@ -1153,7 +1155,8 @@ def _seen_home(kwargs: dict) -> dict:
         "files": {
             str(p.relative_to(home)): (p.read_text(), p.stat().st_mode & 0o777)
             for p in home.rglob("*")
-            if p.is_file()
+            # agy's macOS home also holds its own throwaway keychain (pinned_clis).
+            if p.is_file() and p.relative_to(home).parts[0] != "Library"
         },
         "env": dict(kwargs["env"]),
         "kwargs": kwargs,
@@ -1195,6 +1198,32 @@ async def test_agy_runs_in_a_fresh_0700_home_holding_only_the_callers_token(
     assert not call["home"].exists()
     assert catalog.freshness is CatalogFreshness.FRESH
     assert catalog.credential_id == ref.credential_id
+
+
+async def test_the_cli_home_is_built_off_the_event_loop(monkeypatch, tmp_path) -> None:
+    """make_home runs `security` on macOS, so it must not block the loop thread."""
+    ref = _agy_ref()
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    real = model_catalogs.make_home
+
+    def make_home(*args, **kwargs):
+        """Record the thread, then build the real home."""
+        threads.append(threading.get_ident())
+        return real(*args, **kwargs)
+
+    async def spawn(*args, **kwargs):
+        """Stand in for `asyncio.create_subprocess_exec`."""
+        return _CompletedProcess(_AGY_MODELS_FIXTURE.read_bytes())
+
+    monkeypatch.setattr(model_catalogs, "make_home", make_home)
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    await AgyCliCatalog(
+        MODEL_PROVIDERS["agy"],
+        _VaultStore({ref.secret_ref: _agy_token("one")}),
+        home_root=tmp_path / "cli-homes",
+    ).list_models(ref, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert threads and threads[0] != loop_thread
 
 
 def _hanging_process():

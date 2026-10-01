@@ -305,7 +305,8 @@ class _CachedCliCatalog:
         env; the home and every process in its group are gone when this returns."""
         if self._cli is None or self._home_root is None:
             raise _NoHomeRoot(f"{self.ENDPOINT}: no declared CLI home root")
-        home = make_home(self._home_root, self._cli, secret)
+        # make_home runs `security` on macOS; keep that off the event loop.
+        home = await asyncio.to_thread(make_home, self._home_root, self._cli, secret)
         proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
