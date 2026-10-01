@@ -287,7 +287,7 @@ def test_secret_staging_files_are_ignored_and_private(setup):
     [
         ("http://LOCALHOST:3000", "http://localhost:3000"),
         ("http://localhost:80/", "http://localhost"),
-        ("http://[::1]:3117/", "http://[::1]:3117"),
+        ("http://127.0.0.1:3117/", "http://127.0.0.1:3117"),
     ],
 )
 def test_origin_matches_url_canonicalization(setup, supplied, expected):
@@ -503,3 +503,113 @@ def test_owner_mode_does_not_reuse_existing_key_silently(setup, monkeypatch):
     monkeypatch.setenv("WORKOS_API_KEY", KEY)
     setup.configure(args(owner_api_key=True))
     setup.configure(args(owner_api_key=True, check=True))
+
+
+@pytest.mark.parametrize("api", ["http://127.0.0.1:3000", "http://localhost:3000"])
+@pytest.mark.parametrize("check", [False, True])
+def test_loopback_aliases_require_distinct_server_ports(setup, api, check):
+    """Supported Next and API commands bind IPv4 regardless of URL host aliases."""
+    setup.configure(args())
+    if check:
+        path = setup.REPO_ROOT / "web/.env.local"
+        path.write_text(setup.render(path.read_text(), {"GE_API_INTERNAL_URL": api}))
+    with pytest.raises(setup.SetupError, match="distinct"):
+        setup.configure(args(check=check, api_origin=api))
+
+
+@pytest.mark.parametrize("target", ["web", "api"])
+@pytest.mark.parametrize("check", [False, True])
+def test_ipv6_origins_refused_for_ipv4_launch_commands(setup, target, check):
+    """An IPv6 origin cannot claim consistency with the documented IPv4 binds."""
+    setup.configure(args())
+    value = "http://[::1]:" + ("3000" if target == "web" else "8001")
+    updates = {"web_origin" if target == "web" else "api_origin": value}
+    if check:
+        path = setup.REPO_ROOT / "web/.env.local"
+        key = "GE_WEB_ORIGIN" if target == "web" else "GE_API_INTERNAL_URL"
+        path.write_text(setup.render(path.read_text(), {key: value}))
+    with pytest.raises(setup.SetupError, match="loopback"):
+        setup.configure(args(check=check, **updates))
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_root_case_variant_duplicates_refused_before_runtime_override(setup, check):
+    """Pydantic's case-insensitive env parsing cannot override the helper's view."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / ".env"
+    with path.open("a") as handle:
+        handle.write("ge_identity__backend=dev_header\n")
+    before = path.read_bytes()
+    with pytest.raises(setup.SetupError, match="Duplicate"):
+        setup.configure(args(check=check))
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_root_noncanonical_ge_alias_refused_before_render(setup, check):
+    """A single lowercase spelling must not survive beside generated GE settings."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / ".env"
+    path.write_text(
+        path.read_text().replace("GE_IDENTITY__BACKEND", "ge_identity__backend")
+    )
+    with pytest.raises(setup.SetupError, match="uppercase"):
+        setup.configure(args(check=check))
+
+
+@pytest.mark.parametrize("source", [".env", "web/.env.local", "export"])
+@pytest.mark.parametrize("name", ["GE_IDENTITY", "ge_identity"])
+@pytest.mark.parametrize("check", [False, True])
+def test_aggregate_identity_refused_in_every_source(
+    setup, monkeypatch, source, name, check
+):
+    """Aggregate JSON must not inject identity settings beyond the leaf contract."""
+    setup.configure(args())
+    value = '{"backend":"dev_header","oidc_audience":"stale"}'
+    if source == "export":
+        monkeypatch.setenv(name, value)
+    else:
+        path = setup.REPO_ROOT / source
+        path.write_text(setup.render(path.read_text(), {name: value}))
+    with pytest.raises(setup.SetupError, match="GE_IDENTITY|uppercase"):
+        setup.configure(args(check=check))
+
+
+@pytest.mark.parametrize("name", ["ge_identity__backend", "Ge_Identity__oidc_audience"])
+@pytest.mark.parametrize("check", [False, True])
+def test_case_variant_identity_exports_refused(setup, monkeypatch, name, check):
+    """Shell aliases cannot bypass consistency checks against generated leaf names."""
+    setup.configure(args())
+    monkeypatch.setenv(name, "stale-synthetic-value")
+    with pytest.raises(setup.SetupError, match="case-variant"):
+        setup.configure(args(check=check))
+
+
+def test_default_api_uses_documented_ipv4_bind(setup, monkeypatch):
+    """CLI defaults produce an explicit IPv4 upstream for Node's server fetch."""
+    monkeypatch.setattr(setup.sys, "argv", [str(SCRIPT), "--client-id", CLIENT])
+    assert setup.main() == 0
+    assert (
+        setup.read_env(setup.REPO_ROOT / "web/.env.local")[1]["GE_API_INTERNAL_URL"]
+        == "http://127.0.0.1:8001"
+    )
+
+
+def test_custom_localhost_api_is_pinned_to_ipv4_upstream(setup):
+    """A localhost flag cannot leave the server bridge dependent on DNS family order."""
+    setup.configure(args(api_origin="http://LOCALHOST:8117/"))
+    assert (
+        setup.read_env(setup.REPO_ROOT / "web/.env.local")[1]["GE_API_INTERNAL_URL"]
+        == "http://127.0.0.1:8117"
+    )
+
+
+def test_check_refuses_api_hostname_alias(setup):
+    """Read-only validation requires an upstream matching the IPv4 API bind."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / "web/.env.local"
+    path.write_text(
+        setup.render(path.read_text(), {"GE_API_INTERNAL_URL": "http://localhost:8001"})
+    )
+    with pytest.raises(setup.SetupError, match="IPv4"):
+        setup.configure(args(check=True))
