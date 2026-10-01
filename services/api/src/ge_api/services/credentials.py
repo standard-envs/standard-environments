@@ -126,7 +126,9 @@ __all__ = [
     "lock_credential_admission_scope",
     "live_secrets",
     "preferred_credential",
+    "publish_rotated_sign_in",
     "read_credential",
+    "refresh_subscription_credential_if_due",
     "reject_duplicate_credential",
     "register_credential",
     "validate_credential_material",
@@ -545,6 +547,53 @@ async def refresh_subscription_credential(
         session, store, credential_id=credential_id, user_id=user_id, http=http, now=now
     )
     assert staged is not None
+    return await _publish_credential_refresh(session, store, staged)
+
+
+async def refresh_subscription_credential_if_due(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    within: timedelta,
+    http: httpx.AsyncClient | None = None,
+) -> UserCredential | None:
+    """Rotate the token when it expires inside `within`; None when it is not due.
+    Holds the credential's refresh lock for the rest of the transaction."""
+    staged = await _stage_credential_refresh(
+        session,
+        store,
+        credential_id=credential_id,
+        user_id=user_id,
+        http=http,
+        now=None,
+        within=within,
+    )
+    if staged is None:
+        return None
+    return await _publish_credential_refresh(session, store, staged)
+
+
+async def publish_rotated_sign_in(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    source_ref: str,
+    blob: str,
+) -> UserCredential:
+    """Store a sign-in a CLI rotated while it ran from `source_ref`; refused when
+    the credential was revoked or its secret replaced meanwhile."""
+    staged = _StagedCredentialRefresh(
+        credential_id,
+        user_id,
+        source_ref,
+        RefreshedAuth(
+            blob=blob, expires_at=_token_expiry(blob), refreshed_at=datetime.now(UTC)
+        ),
+    )
     return await _publish_credential_refresh(session, store, staged)
 
 
