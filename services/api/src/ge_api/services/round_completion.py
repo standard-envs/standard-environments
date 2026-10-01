@@ -33,7 +33,11 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.harbor.harness_releases import harness_release
-from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialRole,
+    subscription_max_concurrency_default,
+)
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -270,8 +274,27 @@ async def _replayed_launch(
             }
         ),
         sandbox=SandboxSelection(provider=snapshot.environment),
+        max_concurrency=await _subscription_cap(
+            session,
+            [
+                credentials.get(CredentialRole.AGENT),
+                credentials.get(CredentialRole.JUDGE),
+            ],
+        ),
         harness_versions={harness: harness_version},
     )
+
+
+async def _subscription_cap(
+    session: AsyncSession, source_ids: list[UUID | None]
+) -> int | None:
+    """The launcher's pre-filled cap for the first subscription route (agent, then
+    judge), or `None`: one account's rate limit is shared by every trial."""
+    for source_id in source_ids:
+        source = await session.get(UserCredential, source_id) if source_id else None
+        if source is not None and source.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            return subscription_max_concurrency_default(source.provider, source.kind)
+    return None
 
 
 async def _own_credential(

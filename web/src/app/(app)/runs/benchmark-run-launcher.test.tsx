@@ -1486,7 +1486,7 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
-  it("offers a max-concurrency control only for a subscription-routed target, pre-filled from the registry row (429)", async () => {
+  it("offers a blank max-concurrency control for an API-key target and pre-fills a subscription target from the registry row (429)", async () => {
     const subscriptionCredentialId = "9f6c1a2e-2b5a-4c3f-8e7d-6b1a2c3d4e5f";
     const subscriptionRoster: AgentRosterEntry = {
       ...rosterEntry(),
@@ -1545,8 +1545,8 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     expect(
-      screen.queryByRole("spinbutton", { name: "Max concurrent trials" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("spinbutton", { name: "Max concurrent trials" }),
+    ).toHaveValue(null);
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Harness" }),
@@ -1563,6 +1563,10 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0]).toMatchObject({
       run: { maxConcurrency: 2 },
     });
+
+    // An untouched prefill follows its source, so an API-key target is uncapped again.
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    expect(cap).toHaveValue(null);
   });
 
   it("says the concurrency cap is shared across compared versions (PR 499)", async () => {
@@ -1680,7 +1684,7 @@ describe("BenchmarkRunLauncher", () => {
       JUDGE_CREDENTIAL_ID,
     );
   });
-  it("offers the max-concurrency control when only the judge rides a subscription (433 review)", async () => {
+  it("explains the subscription rate limit once only the judge rides a subscription (433 review)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -1702,8 +1706,9 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     expect(
-      screen.queryByRole("spinbutton", { name: "Max concurrent trials" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("spinbutton", { name: "Max concurrent trials" }),
+    ).toHaveValue(null);
+    expect(screen.queryByText(/shares one account's rate limit/)).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
     await user.selectOptions(
@@ -1719,9 +1724,30 @@ describe("BenchmarkRunLauncher", () => {
       JUDGE_CREDENTIAL_ID,
     );
 
-    expect(
-      await screen.findByRole("spinbutton", { name: "Max concurrent trials" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/shares one account's rate limit/)).toBeInTheDocument();
+  });
+
+  it("sends a cap typed for an API-key target, so a launch need not start every trial at once", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ nAttempts: 1 }));
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+
+    await user.type(screen.getByRole("spinbutton", { name: "Max concurrent trials" }), "3");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({ run: { maxConcurrency: 3 } });
   });
 
   it("pre-fills the cap from the judge credential's own registry default, with no roster listing it (442)", async () => {
@@ -2434,7 +2460,10 @@ describe("BenchmarkRunLauncher", () => {
     ]);
 
     expect(await screen.findByText(/judge credential: late judge credential/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    // The late credential's judge catalog loads after its label renders.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled(),
+    );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
     expect(submit.mock.calls[0]?.[0].run.judgeCredentialId).toBe(
