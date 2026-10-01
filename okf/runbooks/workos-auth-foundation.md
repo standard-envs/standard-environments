@@ -83,7 +83,7 @@ Set these in the API and worker environments for the checkout:
 |---|---|
 | `GE_IDENTITY__BACKEND` | `oidc` |
 | `GE_IDENTITY__WORKOS_CLIENT_ID` | The same GE staging application client ID used by the hosted app |
-| `GE_IDENTITY__OIDC_ISSUER` | Exact token issuer, including trailing slash when present; normally `https://api.workos.com/` |
+| `GE_IDENTITY__OIDC_ISSUER` | Exact hosted token issuer: `https://api.workos.com/user_management/<client-id>`; do not substitute the API base URL |
 | `GE_IDENTITY__OIDC_AUDIENCE` | Only when the application's verified token contract supplies an audience |
 | `GE_ENVIRONMENT_NAME` | The intended environment name; dev-header identity is rejected outside `local` |
 

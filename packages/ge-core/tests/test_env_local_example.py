@@ -14,7 +14,8 @@ EXAMPLE = Path(__file__).resolve().parents[3] / ".env.local.example"
 # What an operator fills in for the blanks and <placeholders>.
 FILLED = {
     "GE_API_DATABASE_URL": "postgresql+asyncpg://runtime%40p.iam@/ge",
-    "GE_IDENTITY__WORKOS_CLIENT_ID": "client_local_test",
+    "GE_IDENTITY__WORKOS_CLIENT_ID": "client_localtest",
+    "GE_IDENTITY__OIDC_ISSUER": "https://api.workos.com/user_management/client_localtest",
     "GE_SECRETS__KMS_KEY": (
         "projects/p/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault"
     ),
@@ -85,7 +86,7 @@ def test_copying_the_example_defaults_to_personal_workos_identity(
         monkeypatch.setenv(key, FILLED.get(key, value or ""))
     settings = Settings(data_dir=tmp_path)
     assert settings.identity.backend is IdentityBackend.OIDC
-    assert settings.identity.workos_client_id == "client_local_test"
+    assert settings.identity.workos_client_id == "client_localtest"
     assert settings.secrets.backend.value == "kms"
     assert settings.storage.backend.value == "gcs"
     assert settings.temporal.endpoint == "localhost:7233"

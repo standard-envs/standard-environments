@@ -75,6 +75,11 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 
 ## Developer access
 
+The control-plane and Beast templates require the exact client-specific WorkOS
+issuer, `https://api.workos.com/user_management/<workos-client-id>`, matching the
+configured client ID. The deployed control-plane value was checked on 2026-10-01;
+the API base URL with a trailing slash is not the token issuer.
+
 New contributors use WorkOS on the hosted app and locally; follow
 [Contributing](../../CONTRIBUTING.md) for the shared database, GCS/KMS and optional
 Beast setup. Local stacks use loopback Temporal and unique deployment names.
