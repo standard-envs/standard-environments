@@ -365,10 +365,35 @@ def test_contracts_terraform_is_the_mise_pin_unless_ci_overrides_it() -> None:
     ]
 
     assert (
-        "TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS=$(CURDIR) mise exec -- terraform"
-        in (makefile)
+        'TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform'
+        in makefile
     )
     assert lint["env"]["TERRAFORM"] == "terraform"
+
+
+def test_contracts_terraform_survives_a_checkout_path_with_a_space(
+    tmp_path: Path,
+) -> None:
+    """Make pastes $(CURDIR) into the shell, so the trusted path must stay one word."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "mise"
+    fake.write_text('#!/bin/sh\necho "trust=$MISE_TRUSTED_CONFIG_PATHS args=$*"\n')
+    fake.chmod(0o755)
+    checkout = tmp_path / "my checkout"
+    checkout.mkdir()
+    probe = tmp_path / "probe.mk"
+    probe.write_text(f"include {ROOT / 'Makefile'}\nprobe:\n\t$(TERRAFORM) version\n")
+
+    result = subprocess.run(
+        ["make", "-s", "-f", str(probe), "-C", str(checkout), "probe"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"trust={checkout} args=exec -- terraform version"
 
 
 def _contracts_recipe() -> list[str]:

@@ -12,7 +12,7 @@ check-full: check
 
 # Terraform comes from mise.lock, never PATH, trusting this checkout's mise.toml; CI's
 # runner has no mise, so its lint job installs the same pin and sets TERRAFORM=terraform.
-TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS=$(CURDIR) mise exec -- terraform
+TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
 # Review note: a pushed tree cut before this pin has no mise entry and requires 1.16.0,
 # so the shared hook falls through to PATH's Terraform there; that tree already fails
 # against Homebrew's 1.16.4 without this change, and merging main gives it the pin.
