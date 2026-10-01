@@ -93,17 +93,28 @@ def _json(text: str) -> object:
 
 
 def _bare_objects(text: str) -> list[dict]:
-    """Each top-level JSON object in prose, in order; a nested one is never its own."""
-    decoder, objects, start = json.JSONDecoder(), [], text.find("{")
-    while start != -1:
-        try:
-            value, end = decoder.raw_decode(text, start)
-        except ValueError:
-            start = text.find("{", start + 1)
-            continue
-        if isinstance(value, dict):
-            objects.append(value)
-        start = text.find("{", end)
+    """Each outermost brace span in prose that parses as an object, in order; an
+    object nested in a span that does not parse is never read on its own."""
+    objects: list[dict] = []
+    depth, start, in_string, escaped = 0, 0, False, False
+    for index, char in enumerate(text):
+        if in_string:
+            escaped, in_string = (
+                (False, True) if escaped else (char == "\\", char != '"')
+            )
+        elif char == '"' and depth:
+            in_string = True
+        elif char == "{":
+            depth, start = depth + 1, index if depth == 0 else start
+        elif char == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                try:
+                    value = json.loads(text[start : index + 1])
+                except ValueError:
+                    continue
+                if isinstance(value, dict):
+                    objects.append(value)
     return objects
 
 

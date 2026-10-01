@@ -1500,6 +1500,27 @@ def test_review_receipt_reads_a_bare_report_after_a_prose_line(tmp_path: Path) -
     assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
+def test_review_receipt_refuses_a_status_object_inside_a_malformed_wrapper(
+    tmp_path: Path,
+) -> None:
+    """Only an outermost object counts: a report nested in broken JSON is not one."""
+    report = json.dumps(
+        {"status": "complete", "scope": {"base": BASE, "head_sha": HEAD}}
+    )
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(
+            HEAD, BASE, prose_after=f"Report wrapper: {{not valid: {report}}}"
+        )
+    )
+    events = json.loads(path.read_text())
+    path.write_text(json.dumps([e for e in events if e.get("type") != "assistant"]))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
 def test_review_receipt_reads_the_sha_of_an_annotated_base(tmp_path: Path) -> None:
     """The review writes `<sha> (merge-base of HEAD and origin/main)` (PR 520)."""
     accepted, refused = tmp_path / "accepted.json", tmp_path / "refused.json"
