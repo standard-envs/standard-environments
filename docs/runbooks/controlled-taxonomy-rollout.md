@@ -17,8 +17,9 @@ Pass the same `--budget-ledger` and `--total-cost-usd 10` to every stage. Each s
 keeps its own `--report-json` and `--max-cost-usd`; request-level costs in the shared
 ledger enforce the cumulative allowance across sampling, retries and restarts.
 Only accepted tasks consume a stage's task quota; unresolved attempts remain
-eligible after resuming. Cached answers retain provenance while recording zero
-new calls, tokens or cost.
+pending. Resumes process fresh tasks first; `--retry-unresolved` retries prior
+unresolved tasks after fresh work is exhausted. Cached answers retain provenance
+while recording zero new calls, tokens or cost.
 Use the 200-task current sample with a $1 stage allowance, then the 100-task
 canary in 25-task batches with another $1 allowance, then current and historical
 passes with the remaining allowance and 100-task batches. Retain the quality,
@@ -153,8 +154,9 @@ classification run and restore the same decision.
 ```bash
 jq -sr \
   '(["task_id", "classification_id"] | @csv),
-   ([.[] | if .type == "batch_classified" then
+   ([.[] | if .type == "batch_classified" or .type == "batch" then
        .report.tasks[] | select(.status == "accepted")
+       | select(.classification_id != null)
        | {task_id, classification_id}
      elif .type == "batch_reconciled" then
        .accepted_classifications[]
@@ -164,6 +166,25 @@ jq -sr \
     | @csv)' \
   "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
   >"$TAXONOMY_EVIDENCE_DIR/canary-assignment-ids.csv"
+```
+
+For an application stage that recovered a commit without its batch report,
+export from its recorded operation IDs instead; this includes the recovered rows.
+
+```bash
+jq -sr '(["operation_id"] | @csv),
+  (.[] | select(.type == "started") | [.operation_id] | @csv)' \
+  "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
+  >"$TAXONOMY_EVIDENCE_DIR/canary-operation-ids.csv"
+```
+
+Run the export statements below in one `psql` session on the application
+database; they share a temporary operation table.
+
+```sql
+CREATE TEMP TABLE taxonomy_canary_operations (operation_id uuid PRIMARY KEY);
+\copy taxonomy_canary_operations FROM '<canary-operation-ids.csv>' CSV HEADER
+\copy (SELECT run.task_id, run.classification_id FROM task_taxonomy_classification_runs AS run JOIN taxonomy_canary_operations AS operation ON operation.operation_id = run.rollout_operation_id WHERE run.status = 'accepted') TO '<canary-assignment-ids.csv>' CSV HEADER
 ```
 
 ```sql

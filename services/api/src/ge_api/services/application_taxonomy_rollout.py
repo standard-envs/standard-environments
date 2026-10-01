@@ -25,6 +25,7 @@ from ge_api.services.application_taxonomy_budget import (
     read_records,
 )
 from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillInvalidSelection,
     ControlledBackfillRetryableError,
     backfill_controlled_taxonomy,
     controlled_taxonomy_candidate_task_ids,
@@ -63,15 +64,15 @@ async def run_application_taxonomy_rollout(
 ) -> int:
     """Freeze a stage's scope and commit bounded batches under the taxonomy lease."""
     if settings.taxonomy_fallback_transport != "subscription" or args.task_id:
-        raise ControlledTaxonomyAccountingBlocked(
+        raise ControlledBackfillInvalidSelection(
             "application mode requires subscription fallback and a backlog scope"
         )
     if args.budget_ledger is None or args.total_cost_usd is None:
-        raise ControlledTaxonomyAccountingBlocked(
+        raise ControlledBackfillInvalidSelection(
             "application mode requires --budget-ledger and --total-cost-usd"
         )
     if args.report_json.resolve() == args.budget_ledger.resolve():
-        raise ControlledTaxonomyAccountingBlocked(
+        raise ControlledBackfillInvalidSelection(
             "stage report and budget ledger must be different files"
         )
     identity = {
@@ -99,7 +100,7 @@ async def run_application_taxonomy_rollout(
                 args.reconciliation_evidence,
             )
         ):
-            raise ControlledTaxonomyAccountingBlocked(
+            raise ControlledBackfillInvalidSelection(
                 "reconciliation requires request id, cost and evidence"
             )
         reconciliation = (
@@ -167,6 +168,17 @@ async def run_application_taxonomy_rollout(
         raise ControlledTaxonomyAccountingBlocked(
             "taxonomy stage completed tasks escape its frozen worklist"
         )
+    attempted_unresolved = {
+        UUID(task["task_id"])
+        for record in records[1:]
+        if record.get("type") == "batch"
+        for task in record.get("report", {}).get("tasks", [])
+        if task.get("status") == "unresolved"
+    }
+    if not attempted_unresolved.issubset(set(task_ids)):
+        raise ControlledTaxonomyAccountingBlocked(
+            "taxonomy stage attempted tasks escape its frozen worklist"
+        )
     processed = len(completed)
     operation_ids = [
         UUID(record["operation_id"])
@@ -210,6 +222,7 @@ async def run_application_taxonomy_rollout(
             budget,
             route=OPENROUTER_JEV_MODEL,
             paid=True,
+            max_spend_usd=starting_cost + args.max_cost_usd,
         )
         fallback = BudgetedTaxonomyClassifier(
             taxonomy_fallback(settings, client, secret),
@@ -222,13 +235,26 @@ async def run_application_taxonomy_rollout(
             remaining_cost = min(
                 budget.remaining, args.max_cost_usd - (budget.spent - starting_cost)
             )
-            if remaining_cost <= 0:
-                exit_status = TaxonomyExit.BUDGET_EXHAUSTED
-                break
-            selected = tuple(
-                task_id for task_id in task_ids if task_id not in completed
-            )[: min(args.batch_size, args.max_tasks - processed)]
+            batch_limit = 1 if remaining_cost <= 0 else args.batch_size
+            fresh = tuple(
+                task_id
+                for task_id in task_ids
+                if task_id not in completed and task_id not in attempted_unresolved
+            )
+            if fresh:
+                selected = fresh[: min(batch_limit, args.max_tasks - processed)]
+            elif args.retry_unresolved:
+                retryable = tuple(
+                    task_id
+                    for task_id in task_ids
+                    if task_id in attempted_unresolved and task_id not in completed
+                )
+                selected = retryable[: min(batch_limit, args.max_tasks - processed)]
+            else:
+                selected = ()
             if not selected:
+                if attempted_unresolved - completed:
+                    exit_status = TaxonomyExit.UNRESOLVED
                 break
             if args.apply:
                 async with session_scope(settings) as session:
@@ -283,10 +309,14 @@ async def run_application_taxonomy_rollout(
                                 fallback=fallback,
                                 apply=args.apply,
                                 limit=len(selected),
-                                concurrency=args.concurrency,
+                                concurrency=(
+                                    args.concurrency if remaining_cost > 0 else 1
+                                ),
                                 candidate_task_ids=selected,
                                 scope=scope,
-                                max_cost_usd=remaining_cost,
+                                max_cost_usd=(
+                                    remaining_cost if remaining_cost > 0 else None
+                                ),
                                 include_remaining=False,
                                 rollout_operation_id=operation_id
                                 if args.apply
@@ -312,6 +342,11 @@ async def run_application_taxonomy_rollout(
                     },
                 )
                 completed.update(UUID(value) for value in newly_completed)
+                attempted_unresolved.update(
+                    UUID(task.task_id)
+                    for task in report.tasks
+                    if task.status == "unresolved"
+                )
                 processed = len(completed)
                 print(
                     json.dumps(
@@ -344,6 +379,7 @@ async def run_application_taxonomy_rollout(
                         "cost_usd": str(budget.spent),
                         "error": str(exc),
                         "retry_after_seconds": exc.retry_after_seconds,
+                        "tasks": [asdict(task) for task in exc.tasks],
                     },
                 )
                 print(f"retry_after_seconds={exc.retry_after_seconds}", flush=True)
@@ -351,7 +387,10 @@ async def run_application_taxonomy_rollout(
     async with session_scope(settings) as session:
         status = await lease.run(controlled_taxonomy_status(session))
     if exit_status == TaxonomyExit.INCOMPLETE:
-        if status.complete:
+        fresh_remaining = set(task_ids) - completed - attempted_unresolved
+        if attempted_unresolved - completed and not fresh_remaining:
+            exit_status = TaxonomyExit.UNRESOLVED
+        elif status.complete:
             exit_status = TaxonomyExit.COMPLETE
         elif status.latest_unresolved:
             exit_status = TaxonomyExit.UNRESOLVED

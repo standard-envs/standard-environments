@@ -185,6 +185,76 @@ async def test_unknown_charge_can_only_resume_with_explicit_cost_and_evidence(tm
     assert reopened.spent == Decimal("0.05")
 
 
+async def test_reconciliation_flags_resume_after_durable_reconciliation(tmp_path):
+    """The exact reconciliation command resumes after a crash before finish."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    request = budget.start("digest", "jev", paid=True)
+    cost = Decimal("0.05")
+    evidence_text = "provider request receipt"
+    budget.reconcile(request, cost, evidence_text)
+
+    resumed = ApplicationTaxonomyBudget(
+        path,
+        limit=Decimal(1),
+        identity={},
+        reconciliation=(request["id"], cost, evidence_text),
+    )
+
+    assert resumed.spent == cost
+    assert not resumed.pending
+    completed = ApplicationTaxonomyBudget(
+        path,
+        limit=Decimal(1),
+        identity={},
+        reconciliation=(request["id"], cost, evidence_text),
+    )
+    assert completed.spent == cost
+
+
+async def test_reconciliation_replay_rejects_changed_receipt_or_cost(tmp_path):
+    """A request cannot be reconciled with a different receipt or amount."""
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    request = budget.start("digest", "jev", paid=True)
+    budget.reconcile(request, Decimal("0.05"), "provider request receipt")
+
+    for cost, evidence_text in [
+        (Decimal("0.06"), "provider request receipt"),
+        (Decimal("0.05"), "different receipt"),
+    ]:
+        with pytest.raises(ControlledTaxonomyAccountingBlocked, match="reconcil"):
+            ApplicationTaxonomyBudget(
+                path,
+                limit=Decimal(1),
+                identity={},
+                reconciliation=(request["id"], cost, evidence_text),
+            )
+
+
+async def test_stage_ceiling_allows_cached_replay_and_blocks_new_paid_call(tmp_path):
+    """A stage ceiling permits replay before rejecting another paid request."""
+    path = tmp_path / "budget.jsonl"
+    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.1"))))
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    await BudgetedTaxonomyClassifier(answer, budget, route="jev", paid=True).classify(
+        evidence()
+    )
+    stage = BudgetedTaxonomyClassifier(
+        answer,
+        budget,
+        route="jev",
+        paid=True,
+        max_spend_usd=Decimal("0.1"),
+    )
+
+    replay = await stage.classify(evidence())
+    assert replay.replayed is True
+    with pytest.raises(TaxonomyBudgetExhausted, match="stage"):
+        await stage.classify(evidence("fresh"))
+    assert answer.calls == 1
+
+
 async def test_provider_exception_and_partial_or_tampered_ledger_block(tmp_path):
     """Neither a process exception nor incomplete records can reset paid spend."""
 

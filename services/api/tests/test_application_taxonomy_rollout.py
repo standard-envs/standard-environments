@@ -9,6 +9,9 @@ import pytest
 
 import ge_api.services.application_taxonomy_rollout as rollout
 from ge_api import cli
+from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillInvalidSelection,
+)
 from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillReport,
     ControlledBackfillTaskReport,
@@ -252,8 +255,8 @@ async def test_resumes_count_distinct_finished_tasks_not_attempts(
     batches = []
     outcomes = [
         ["accepted", "unresolved"],
-        ["unresolved", "accepted"],
-        ["unresolved", "accepted"],
+        ["accepted", "accepted"],
+        ["unresolved"],
         ["accepted"],
     ]
 
@@ -356,6 +359,7 @@ async def test_resumes_count_distinct_finished_tasks_not_attempts(
             "4",
             "--batch-size",
             "2",
+            "--retry-unresolved",
             "--apply",
             "--current-only",
         ]
@@ -373,14 +377,14 @@ async def test_resumes_count_distinct_finished_tasks_not_attempts(
 
     assert batches == [
         tuple(task_ids[:2]),
-        tuple(task_ids[1:3]),
-        tuple(task_ids[1:2] + task_ids[3:4]),
+        tuple(task_ids[2:4]),
+        tuple(task_ids[1:2]),
         tuple(task_ids[1:2]),
     ]
     records = rollout.read_records(args.report_json)
     batch_records = [record for record in records if record.get("type") == "batch"]
-    assert [record["attempted"] for record in batch_records] == [2, 2, 2, 1]
-    assert [record["processed"] for record in batch_records] == [1, 1, 1, 1]
+    assert [record["attempted"] for record in batch_records] == [2, 2, 1, 1]
+    assert [record["processed"] for record in batch_records] == [1, 2, 0, 1]
     assert records[-1]["processed_tasks"] == 4
     assert set(
         task_id
@@ -502,3 +506,550 @@ async def test_application_stage_identity_includes_concurrency(monkeypatch, tmp_
 
     with pytest.raises(rollout.ControlledTaxonomyAccountingBlocked, match="identity"):
         await rollout.run_application_taxonomy_rollout(**call)
+
+
+@pytest.mark.parametrize(
+    "invalid", ["mode", "missing_budget", "same_path", "partial_reconciliation"]
+)
+async def test_application_preflight_errors_are_invalid_selection(invalid, tmp_path):
+    """Reject bad invocation settings as user errors before opening the ledger."""
+    report_path = tmp_path / "stage.jsonl"
+    ledger_path = tmp_path / "budget.jsonl"
+    args = SimpleNamespace(
+        task_id=None,
+        budget_ledger=ledger_path,
+        total_cost_usd=Decimal("10"),
+        report_json=report_path,
+        reconcile_request=None,
+        reconciled_cost_usd=None,
+        reconciliation_evidence=None,
+    )
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+    )
+    if invalid == "mode":
+        settings.taxonomy_fallback_transport = "provider"
+    elif invalid == "missing_budget":
+        args.budget_ledger = None
+    elif invalid == "same_path":
+        args.budget_ledger = report_path
+    else:
+        args.reconcile_request = "request-id"
+
+    with pytest.raises(ControlledBackfillInvalidSelection):
+        await rollout.run_application_taxonomy_rollout(
+            args,
+            settings=settings,
+            core=SimpleNamespace(),
+            secret="shared-test-key",
+            commit_sha="a" * 40,
+            lease=SimpleNamespace(),
+            storage=object(),
+        )
+
+
+async def test_fresh_tasks_precede_persisted_unresolved_retries(monkeypatch, tmp_path):
+    """Normal resumes exhaust fresh work before an explicit unresolved retry."""
+    unresolved_ids = [uuid4(), uuid4()]
+    fresh_ids = [uuid4(), uuid4()]
+    batches = []
+    outcomes = [
+        ["unresolved", "unresolved"],
+        ["accepted", "accepted"],
+        ["accepted", "accepted"],
+    ]
+
+    class Session:
+        """Return no assignments or recovered classifications."""
+
+        async def scalars(self, statement):
+            """Keep all frozen tasks available."""
+            return []
+
+    class Lease:
+        """Allow the runner to execute guarded operations directly."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Freeze the unresolved front tasks and fresh backlog once."""
+        return tuple(unresolved_ids + fresh_ids)
+
+    async def backfill(session, *, candidate_task_ids, apply, **kwargs):
+        """Return permanent unresolved tasks, then accepted tasks."""
+        selected = tuple(candidate_task_ids)
+        batches.append(selected)
+        outcomes_for_batch = outcomes[len(batches) - 1]
+        tasks = tuple(
+            ControlledBackfillTaskReport(
+                str(task_id),
+                "sha256:" + "0" * 64,
+                outcome,
+                "jev",
+                None,
+                False,
+                1,
+                0,
+                0,
+                Decimal(0),
+                True,
+                (),
+                (),
+            )
+            for task_id, outcome in zip(selected, outcomes_for_batch, strict=True)
+        )
+        return ControlledBackfillReport(
+            apply,
+            len(selected),
+            sum(task.status == "accepted" for task in tasks),
+            0,
+            0,
+            sum(task.status == "unresolved" for task in tasks),
+            0,
+            cost_usd=Decimal(0),
+            cost_complete=True,
+            tasks=tasks,
+        )
+
+    async def status(session):
+        """Leave unresolved state absent from global dry-run status."""
+        return ControlledTaxonomyStatus(4, 4, 0, 4, 4, 0, 4, 0, 0, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda *args, **kwargs: SimpleNamespace(),
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: SimpleNamespace())
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+        taxonomy_subscription_max_concurrency=2,
+        taxonomy_subscription_timeout_seconds=180,
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "10",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "4",
+            "--batch-size",
+            "2",
+            "--apply",
+            "--current-only",
+        ]
+    )
+    call = dict(
+        args=args,
+        settings=settings,
+        core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
+        secret="shared-test-key",
+        commit_sha="a" * 40,
+        lease=Lease(),
+        storage=object(),
+    )
+    assert await rollout.run_application_taxonomy_rollout(**call) == 4
+    assert await rollout.run_application_taxonomy_rollout(**call) == 4
+    assert batches == [tuple(unresolved_ids), tuple(fresh_ids)]
+
+    args.retry_unresolved = True
+    assert await rollout.run_application_taxonomy_rollout(**call) == 0
+    assert batches == [tuple(unresolved_ids), tuple(fresh_ids), tuple(unresolved_ids)]
+    records = rollout.read_records(args.report_json)
+    assert records[-1]["processed_tasks"] == 4
+    assert [
+        record["processed"] for record in records if record.get("type") == "batch"
+    ] == [0, 2, 2]
+
+
+@pytest.mark.parametrize(
+    "global_exhausted,expected_calls,expected_replays,expected_processed,total_cost",
+    [
+        (False, 1, [False, True], 2, "0.4"),
+        (True, 0, [True], 1, "0.2"),
+    ],
+)
+async def test_cached_decision_completes_after_budget_exhaustion(
+    monkeypatch,
+    tmp_path,
+    global_exhausted,
+    expected_calls,
+    expected_replays,
+    expected_processed,
+    total_cost,
+):
+    """Cached decisions replay after either stage or cumulative budget exhaustion."""
+    cached_id, fresh_id = uuid4(), uuid4()
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+        taxonomy_subscription_max_concurrency=2,
+        taxonomy_subscription_timeout_seconds=180,
+    )
+    secret = "shared-test-key"
+    identity = {
+        "taxonomy_version": rollout.TAXONOMY_REGISTRY.version,
+        "classifier_version": rollout.TAXONOMY_CLASSIFIER_VERSION,
+        "primary_model": rollout.OPENROUTER_JEV_MODEL,
+        "confidence_bar": rollout.TAXONOMY_CONFIDENCE_BAR,
+        "fallback_routes": settings.taxonomy_subscription_fallback_routes,
+        "key_digest": rollout.hashlib.sha256(secret.encode()).hexdigest(),
+    }
+    ledger_path = tmp_path / "budget.jsonl"
+
+    class SeedProvider:
+        """Create one durable response before the stage starts."""
+
+        async def classify(self, request):
+            """Return a paid response with measurable usage."""
+            return ClassifierResponse(
+                usage=ClassifierUsage(
+                    input_tokens=5,
+                    output_tokens=2,
+                    cost_usd=Decimal("0.2"),
+                )
+            )
+
+    budget = rollout.ApplicationTaxonomyBudget(
+        ledger_path, limit=Decimal(total_cost), identity=identity
+    )
+    seed = rollout.BudgetedTaxonomyClassifier(
+        SeedProvider(), budget, route=rollout.OPENROUTER_JEV_MODEL, paid=True
+    )
+    await seed.classify(
+        TaxonomyEvidence(
+            str(cached_id), "benchmark", title="cached evidence", instructions="same"
+        )
+    )
+    paid_calls = []
+    seen_replays = []
+
+    class Session:
+        """Return no existing assignment or recoverable classification."""
+
+        async def scalars(self, statement):
+            """Keep each selected task eligible."""
+            return []
+
+    class Lease:
+        """Allow the runner to execute guarded operations directly."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(session_settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Freeze optional fresh work ahead of the cached task."""
+        return (cached_id,) if global_exhausted else (fresh_id, cached_id)
+
+    class FreshProvider:
+        """Count only genuinely new paid requests."""
+
+        async def classify(self, request):
+            """Return a fresh response for the first task only."""
+            paid_calls.append(request)
+            return ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.2")))
+
+    async def backfill(session, *, primary, candidate_task_ids, apply, **kwargs):
+        """Classify one task and record its accepted report."""
+        task_id = candidate_task_ids[0]
+        evidence = TaxonomyEvidence(
+            str(task_id),
+            "benchmark",
+            title="cached evidence" if task_id == cached_id else "fresh evidence",
+            instructions="same",
+        )
+        response = await primary.classify(evidence)
+        seen_replays.append(response.replayed)
+        task = ControlledBackfillTaskReport(
+            str(task_id),
+            "sha256:" + "0" * 64,
+            "accepted",
+            "jev",
+            None,
+            False,
+            1,
+            0,
+            0,
+            response.usage.cost_usd,
+            True,
+            (),
+            (),
+        )
+        return ControlledBackfillReport(
+            apply,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            cost_usd=response.usage.cost_usd,
+            cost_complete=True,
+            tasks=(task,),
+        )
+
+    async def status(session):
+        """Report full completion after both task decisions commit."""
+        return ControlledTaxonomyStatus(2, 2, 0, 2, 2, 0, 2, 0, 0, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda *args, **kwargs: FreshProvider(),
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: SimpleNamespace())
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(ledger_path),
+            "--total-cost-usd",
+            total_cost,
+            "--max-cost-usd",
+            "0.2",
+            "--max-tasks",
+            str(expected_processed),
+            "--batch-size",
+            "1",
+            "--apply",
+            "--current-only",
+        ]
+    )
+
+    result = await rollout.run_application_taxonomy_rollout(
+        args,
+        settings=settings,
+        core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
+        secret=secret,
+        commit_sha="a" * 40,
+        lease=Lease(),
+        storage=object(),
+    )
+
+    assert result == 0
+    assert len(paid_calls) == expected_calls
+    assert seen_replays == expected_replays
+    assert (
+        rollout.read_records(args.report_json)[-1]["processed_tasks"]
+        == expected_processed
+    )
+
+
+async def test_retryable_journal_keeps_task_audit_and_primary_cache(
+    monkeypatch, tmp_path
+):
+    """A fallback retry journals task metrics while primary answers replay free."""
+    task_id = uuid4()
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+        taxonomy_subscription_max_concurrency=2,
+        taxonomy_subscription_timeout_seconds=180,
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "10",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+            "--apply",
+            "--current-only",
+        ]
+    )
+    evidence = TaxonomyEvidence(str(task_id), "same evidence", instructions="same")
+    primary_calls = []
+    replayed = []
+    backfill_calls = []
+
+    class Session:
+        """Return no existing assignments or recoverable classifications."""
+
+        async def scalars(self, statement):
+            """Keep the task eligible after a retryable fallback failure."""
+            return []
+
+    class Lease:
+        """Allow the runner to execute guarded operations directly."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(session_settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Freeze the one task that fallback will retry."""
+        return (task_id,)
+
+    class PrimaryProvider:
+        """Return one paid primary answer with token metrics."""
+
+        async def classify(self, request):
+            """Record the uncached primary call."""
+            primary_calls.append(request)
+            return ClassifierResponse(
+                usage=ClassifierUsage(
+                    input_tokens=12,
+                    output_tokens=4,
+                    cost_usd=Decimal("0.03"),
+                )
+            )
+
+    class FallbackProvider:
+        """Fail once so the runner writes a retryable audit record."""
+
+        async def classify(self, request):
+            """Raise the temporary provider failure."""
+            raise RuntimeError("fallback unavailable")
+
+    async def backfill(session, *, primary, fallback, apply, **kwargs):
+        """Persist primary metrics on retryable error and replay them next time."""
+        backfill_calls.append(True)
+        response = await primary.classify(evidence)
+        replayed.append(response.replayed)
+        if len(backfill_calls) == 1:
+            task = ControlledBackfillTaskReport(
+                str(task_id),
+                "sha256:" + "0" * 64,
+                "unresolved",
+                "jev",
+                "provider_rejected",
+                False,
+                2,
+                12,
+                4,
+                Decimal("0.03"),
+                True,
+                ("primary-request", "fallback-request"),
+                (),
+            )
+            with pytest.raises(RuntimeError):
+                await fallback.classify(evidence)
+            raise rollout.ControlledBackfillRetryableError(
+                "retry fallback", tasks=(task,), retry_after_seconds=1
+            )
+        task = ControlledBackfillTaskReport(
+            str(task_id),
+            "sha256:" + "0" * 64,
+            "accepted",
+            "jev",
+            None,
+            False,
+            1,
+            response.usage.input_tokens,
+            response.usage.output_tokens,
+            response.usage.cost_usd,
+            True,
+            (),
+            (),
+        )
+        return ControlledBackfillReport(
+            apply,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            cost_usd=response.usage.cost_usd,
+            cost_complete=True,
+            tasks=(task,),
+        )
+
+    async def status(session):
+        """Report completion after the cached primary answer is accepted."""
+        return ControlledTaxonomyStatus(1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda *args, **kwargs: PrimaryProvider(),
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: FallbackProvider())
+    call = dict(
+        args=args,
+        settings=settings,
+        core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
+        secret="shared-test-key",
+        commit_sha="a" * 40,
+        lease=Lease(),
+        storage=object(),
+    )
+
+    assert await rollout.run_application_taxonomy_rollout(**call) == 75
+    retry_record = next(
+        record
+        for record in rollout.read_records(args.report_json)
+        if record.get("type") == "retryable"
+    )
+    assert retry_record["tasks"][0]["request_ids"] == [
+        "primary-request",
+        "fallback-request",
+    ]
+    assert retry_record["tasks"][0]["input_tokens"] == 12
+    assert retry_record["tasks"][0]["output_tokens"] == 4
+    assert retry_record["tasks"][0]["cost_usd"] == "0.03"
+
+    assert await rollout.run_application_taxonomy_rollout(**call) == 0
+    assert len(primary_calls) == 1
+    assert replayed == [False, True]

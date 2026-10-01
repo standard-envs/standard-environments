@@ -2630,8 +2630,11 @@ async def _taxonomy_batch(
 
 
 async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
+    """Map refused accounting and invalid selections to the rollout exit contract."""
     try:
         return await _run_controlled_taxonomy_backfill_operation(args)
+    # AccountingBlocked inherits RolloutRefused, so application ledger failures
+    # already reach status 7 here; a separate subclass catch would be redundant.
     except ControlledTaxonomyRolloutRefused as exc:
         print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
         return _TAXONOMY_ACCOUNTING_BLOCKED

@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -98,6 +98,8 @@ class ApplicationTaxonomyBudget:
         self.cached: dict[tuple[str, str], dict[str, Any]] = {}
         self.pending: dict[str, dict[str, Any]] = {}
         self.reconciled: dict[str, ClassifierResponse] = {}
+        self.reconciliation_receipts: dict[str, tuple[Decimal, str]] = {}
+        self.completed: set[str] = set()
         header = {"type": "header", "limit_usd": str(limit), "identity": identity}
         records = read_records(path)
         if not records:
@@ -121,12 +123,31 @@ class ApplicationTaxonomyBudget:
                 self.pending[request_id] = record
             elif kind == "reconciliation" and request_id in self.pending:
                 response = _RESPONSE.validate_json(record["response"])
-                if not record.get("evidence") or str(
-                    self.cost(self.pending[request_id], response)
-                ) != record.get("cost_usd"):
+                evidence = record.get("evidence")
+                try:
+                    cost = Decimal(record["cost_usd"])
+                except (InvalidOperation, KeyError, TypeError) as exc:
+                    raise ControlledTaxonomyAccountingBlocked(
+                        "invalid taxonomy reconciliation record"
+                    ) from exc
+                if (
+                    not cost.is_finite()
+                    or cost < 0
+                    or not isinstance(evidence, str)
+                    or not evidence.strip()
+                    or str(self.cost(self.pending[request_id], response))
+                    != record.get("cost_usd")
+                ):
                     raise ControlledTaxonomyAccountingBlocked(
                         "invalid taxonomy reconciliation record"
                     )
+                receipt = (cost, evidence)
+                previous_receipt = self.reconciliation_receipts.get(request_id)
+                if previous_receipt is not None and previous_receipt != receipt:
+                    raise ControlledTaxonomyAccountingBlocked(
+                        "taxonomy reconciliation receipt changed"
+                    )
+                self.reconciliation_receipts[request_id] = receipt
                 self.reconciled[request_id] = response
             elif kind == "completed" and request_id in self.pending:
                 request = self.pending.pop(request_id)
@@ -137,6 +158,7 @@ class ApplicationTaxonomyBudget:
                         "taxonomy request cost changed"
                     )
                 self.spent += cost
+                self.completed.add(request_id)
                 self.cache(request, response)
             else:
                 raise ControlledTaxonomyAccountingBlocked(
@@ -148,9 +170,14 @@ class ApplicationTaxonomyBudget:
                 reconciliation = None
             self.finish(request, self.read_response(request))
         if reconciliation is not None:
-            raise ControlledTaxonomyAccountingBlocked(
-                "reconciliation does not name a pending request"
-            )
+            request_id, cost, evidence = reconciliation
+            receipt = self.reconciliation_receipts.get(request_id)
+            if request_id in self.completed and receipt == (cost, evidence):
+                reconciliation = None
+            else:
+                raise ControlledTaxonomyAccountingBlocked(
+                    "reconciliation does not name a pending request"
+                )
 
     @property
     def remaining(self) -> Decimal:
@@ -250,6 +277,14 @@ class ApplicationTaxonomyBudget:
             raise ControlledTaxonomyAccountingBlocked(
                 "invalid taxonomy request reconciliation"
             )
+        receipt = (cost, evidence)
+        previous_receipt = self.reconciliation_receipts.get(request["id"])
+        if previous_receipt is not None:
+            if previous_receipt != receipt:
+                raise ControlledTaxonomyAccountingBlocked(
+                    "taxonomy reconciliation receipt changed"
+                )
+            return
         try:
             response = self.read_response(request)
         except ControlledTaxonomyAccountingBlocked:
@@ -272,6 +307,7 @@ class ApplicationTaxonomyBudget:
             },
         )
         self.reconciled[request["id"]] = response
+        self.reconciliation_receipts[request["id"]] = receipt
 
     def finish(self, request: dict[str, Any], response: ClassifierResponse) -> None:
         """Record the known charge before the next request can start."""
@@ -294,14 +330,20 @@ class BudgetedTaxonomyClassifier:
         *,
         route: str,
         paid: bool,
+        max_spend_usd: Decimal | None = None,
     ) -> None:
-        """Bind the route and whether it spends paid API credit."""
+        """Bind route, paid status, and an optional stage spending ceiling."""
+        if max_spend_usd is not None and (
+            not max_spend_usd.is_finite() or max_spend_usd < 0
+        ):
+            raise ValueError("taxonomy stage spend ceiling must be nonnegative")
         self.classifier, self.budget, self.route, self.paid = (
             classifier,
             budget,
             route,
             paid,
         )
+        self.max_spend_usd = max_spend_usd
 
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
         """Replay a response or finish recording its cost before releasing the lock."""
@@ -322,6 +364,12 @@ class BudgetedTaxonomyClassifier:
                     ),
                     replayed=True,
                 )
+            if (
+                self.paid
+                and self.max_spend_usd is not None
+                and self.budget.spent >= self.max_spend_usd
+            ):
+                raise TaxonomyBudgetExhausted("taxonomy stage spend ceiling exhausted")
             intent = self.budget.start(digest, self.route, paid=self.paid)
             response = await self.classifier.classify(request)
             if not self.paid:
