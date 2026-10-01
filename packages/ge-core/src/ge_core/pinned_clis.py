@@ -235,6 +235,35 @@ def _mkdir_private(path: Path) -> None:
         directory.chmod(0o700)
 
 
+#: The home's own empty keychain on macOS (`private_keychain`).
+HOME_KEYCHAIN = "Library/Keychains/ge-cli.keychain-db"
+_SECURITY = "/usr/bin/security"
+
+
+def private_keychain(home: Path) -> None:
+    """macOS: an empty keychain as this home's default and only one, so a CLI's keyring
+    write (agy's token) lands here, never in the operator's keychain or a dialog."""
+    keychain = home / HOME_KEYCHAIN
+    _mkdir_private(keychain.parent)
+    # `security` saves the default and search list here only if the folder exists.
+    _mkdir_private(home / "Library" / "Preferences")
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    for args in (
+        ("create-keychain", "-p", ""),
+        ("set-keychain-settings",),  # no auto-lock while a call runs
+        ("default-keychain", "-d", "user", "-s"),
+        ("list-keychains", "-d", "user", "-s"),
+        ("unlock-keychain", "-p", ""),
+    ):
+        subprocess.run(
+            [_SECURITY, *args, str(keychain)],
+            env=env,
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+
 def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
     """A fresh 0700 home under the declared `root`, holding only `cli`'s sign-in
     file when `secret` is given; the caller removes it."""
@@ -243,6 +272,8 @@ def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
     home = Path(tempfile.mkdtemp(prefix=HOME_PREFIX, dir=root))
     try:
         (home / "tmp").mkdir(mode=0o700)
+        if sys.platform == "darwin":
+            private_keychain(home)
         if secret is not None:
             if cli.signin_file is None:
                 raise ValueError(f"{cli.name} takes no sign-in file")

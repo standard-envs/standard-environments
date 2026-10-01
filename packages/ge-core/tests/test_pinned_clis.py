@@ -6,6 +6,8 @@ import hashlib
 import io
 import os
 import stat
+import subprocess
+import sys
 import tarfile
 import time
 import tomllib
@@ -265,7 +267,8 @@ def test_a_home_is_private_under_the_declared_root_and_holds_only_the_signin(
     assert signin.read_text() == '{"token": {}}'
     assert stat.S_IMODE(signin.stat().st_mode) == 0o600
     files = sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file())
-    assert files == [agy.signin_file]
+    # macOS adds only the home's own throwaway keychain and its search-list prefs.
+    assert [f for f in files if not f.startswith("Library/")] == [agy.signin_file]
     env = child_env(agy, home)
     assert env["HOME"] == str(home) and env["TMPDIR"] == str(home / "tmp")
     assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
@@ -299,3 +302,95 @@ def test_mise_dev_installs_the_pinned_clis_and_puts_them_first_on_path() -> None
     assert "--home-base .ge-data/secrets/cli-homes" in clis
     assert tasks["dev"]["depends"] == ["clis"]
     assert 'PATH="$PWD/.ge-data/tools/clis/bin:$PATH"' in tasks["dev"]["run"]
+
+
+def test_a_macos_home_gets_its_own_empty_keychain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-10-01: agy saves its token through the OS keyring; in a private HOME
+    macOS found no keychain and asked the operator to "Reset To Defaults"."""
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def run(argv: list[str], **kwargs: object) -> None:
+        calls.append((argv, kwargs["env"]))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pinned_clis.sys, "platform", "darwin")
+    monkeypatch.setattr(pinned_clis.subprocess, "run", run)
+    agy = pinned_clis.pinned_cli("agy")
+    assert agy is not None
+
+    home = make_home(tmp_path / "cli-homes", agy, '{"token": {}}')
+
+    keychain = str(home / pinned_clis.HOME_KEYCHAIN)
+    verbs = [argv[1] for argv, _ in calls]
+    assert verbs == [
+        "create-keychain",
+        "set-keychain-settings",
+        "default-keychain",
+        "list-keychains",
+        "unlock-keychain",
+    ]
+    assert all(
+        argv[0] == "/usr/bin/security" and argv[-1] == keychain for argv, _ in calls
+    )
+    assert all(env["HOME"] == str(home) for _, env in calls)
+
+
+def test_a_linux_home_has_no_keychain_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux has no keychain service; the home is the sign-in file alone."""
+    monkeypatch.setattr(pinned_clis.sys, "platform", "linux")
+    monkeypatch.setattr(pinned_clis.subprocess, "run", pytest.fail)
+    agy = pinned_clis.pinned_cli("agy")
+    assert agy is not None
+    home = make_home(tmp_path / "cli-homes", agy, '{"token": {}}')
+    assert not (home / "Library").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs the macOS security tool")
+def test_the_real_keychain_lands_in_the_home_and_leaves_the_users_alone(
+    tmp_path: Path,
+) -> None:
+    """Against /usr/bin/security: the home's default keychain is its own, and an
+    item stored under that HOME never reaches the operator's keychain."""
+    agy = pinned_clis.pinned_cli("agy")
+    assert agy is not None
+    before = subprocess.run(
+        ["/usr/bin/security", "default-keychain"], capture_output=True, text=True
+    ).stdout
+    home = make_home(tmp_path / "cli-homes", agy, '{"token": {}}')
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    default = subprocess.run(
+        ["/usr/bin/security", "default-keychain", "-d", "user"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    ).stdout
+    assert str(home) in default
+    subprocess.run(
+        [
+            "/usr/bin/security",
+            "add-generic-password",
+            "-U",
+            "-s",
+            "ge-test",
+            "-a",
+            "a",
+            "-w",
+            "w",
+        ],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    mine = subprocess.run(
+        ["/usr/bin/security", "find-generic-password", "-s", "ge-test", "-a", "a"],
+        capture_output=True,
+    )
+    assert mine.returncode != 0
+    after = subprocess.run(
+        ["/usr/bin/security", "default-keychain"], capture_output=True, text=True
+    ).stdout
+    assert after == before
