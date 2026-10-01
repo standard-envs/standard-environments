@@ -283,6 +283,11 @@ def _write_terraform(
     (root / "mise.toml").write_text(
         f'[tools]\nterraform = "{mise}"\n' if mise else "[tools]\n"
     )
+    if mise:
+        (root / "mise.lock").write_text(
+            f'[[tools.terraform]]\nversion = "{mise}"\n'
+            'backend = "aqua:hashicorp/terraform"\n'
+        )
     for index, version in enumerate(required):
         module = root / "infra" / f"stack{index}"
         module.mkdir(parents=True)
@@ -372,3 +377,35 @@ def test_a_child_module_may_keep_its_own_compatibility_floor(tmp_path: Path) -> 
     result = _run_policy(tmp_path)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_a_heredoc_line_is_not_a_required_version_declaration(tmp_path: Path) -> None:
+    """Only HCL code declares a constraint; heredoc text resembling one does not."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=[None])
+    (tmp_path / "infra" / "stack0" / "main.tf").write_text(
+        'locals {\n  notes = <<-EOT\n  required_version = "= 1.16.4"\n  EOT\n}\n'
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'infra/stack0: root module must declare required_version = "= 1.16.4"' in (
+        result.stderr
+    )
+
+
+def test_a_mise_lock_behind_the_terraform_pin_fails(tmp_path: Path) -> None:
+    """`locked = true` refuses a version mise.lock lacks, so a bump must relock."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.5", required=["= 1.16.5"])
+    (tmp_path / "mise.lock").write_text('[[tools.terraform]]\nversion = "1.16.4"\n')
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'mise.lock: terraform is locked at "1.16.4", not mise.toml\'s "1.16.5"; '
+        "run `MISE_LOCKED=0 mise lock terraform --platform linux-x64,macos-arm64`"
+        in result.stderr
+    )

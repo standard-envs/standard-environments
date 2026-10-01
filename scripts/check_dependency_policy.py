@@ -22,6 +22,8 @@ EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 REQUIRED_VERSION = re.compile(r'(?m)^\s*required_version\s*=\s*"([^"]*)"')
 HCL_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+# A heredoc is the only HCL string that spans lines, so it is the only text to mask.
+HCL_HEREDOC = re.compile(r"<<-?(\w+)\n.*?^\s*\1\s*$", re.DOTALL | re.MULTILINE)
 RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
@@ -173,10 +175,26 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
                 "mise.toml: [tools].terraform must pin the version every root requires"
             )
         return
+    lock = root / "mise.lock"
+    locked = [
+        entry.get("version")
+        for entry in (
+            tomllib.loads(lock.read_text()).get("tools", {}).get("terraform", [])
+            if lock.is_file()
+            else []
+        )
+    ]
+    if pin not in locked:
+        held = ", ".join(map(str, locked)) or "nothing"
+        errors.append(
+            f'mise.lock: terraform is locked at "{held}", '
+            f'not mise.toml\'s "{pin}"; run '
+            "`MISE_LOCKED=0 mise lock terraform --platform linux-x64,macos-arm64`"
+        )
     declared: set[Path] = set()
     # A child module keeps its own `>=` floor; only roots choose the binary.
     for path in (path for path in _files(root, "*.tf") if path.parent in roots):
-        code = HCL_BLOCK_COMMENT.sub("", path.read_text())
+        code = HCL_HEREDOC.sub("", HCL_BLOCK_COMMENT.sub("", path.read_text()))
         for version in REQUIRED_VERSION.findall(code):
             declared.add(path.parent)
             if version != f"= {pin}":
