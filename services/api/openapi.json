@@ -3427,6 +3427,26 @@
         "title": "DatasetLeaderboardConfigurationRead",
         "type": "object"
       },
+      "DatasetLeaderboardContributorRead": {
+        "description": "One person's share of a communal round, named by `contributor_label`.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "task_count": {
+            "minimum": 1.0,
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "task_count"
+        ],
+        "title": "DatasetLeaderboardContributorRead",
+        "type": "object"
+      },
       "DatasetLeaderboardJudgeConfigurationRead": {
         "additionalProperties": false,
         "description": "Public judge identity for one comparable leaderboard configuration.",
@@ -3550,7 +3570,7 @@
       },
       "DatasetLeaderboardProgressConfigurationRead": {
         "additionalProperties": false,
-        "description": "Full reproducible identity for a caller-owned incomplete round.",
+        "description": "Full reproducible identity a contributor needs to add runs to this round.",
         "properties": {
           "agent_options": {
             "additionalProperties": true,
@@ -3615,7 +3635,7 @@
       },
       "DatasetLeaderboardProgressJudgeConfigurationRead": {
         "additionalProperties": false,
-        "description": "Judge identity needed to continue a caller-owned round.",
+        "description": "Judge identity a contributor needs to add runs to this round.",
         "properties": {
           "backend": {
             "title": "Backend",
@@ -3675,6 +3695,13 @@
           "configuration": {
             "$ref": "#/components/schemas/DatasetLeaderboardProgressConfigurationRead"
           },
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardContributorRead"
+            },
+            "title": "Contributors",
+            "type": "array"
+          },
           "covered_task_count": {
             "minimum": 1.0,
             "title": "Covered Task Count",
@@ -3720,6 +3747,7 @@
         },
         "required": [
           "configuration",
+          "contributors",
           "round_number",
           "covered_task_count",
           "task_count",
@@ -3747,6 +3775,13 @@
           },
           "configuration": {
             "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardContributorRead"
+            },
+            "title": "Contributors",
+            "type": "array"
           },
           "cost_covered_tasks": {
             "minimum": 0.0,
@@ -3802,6 +3837,7 @@
         },
         "required": [
           "configuration",
+          "contributors",
           "round_number",
           "score",
           "completed_at",
@@ -17537,7 +17573,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Public complete rounds plus the caller's nearest completable round.",
+        "description": "Public complete rounds plus the nearest communal round this viewer can open.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {

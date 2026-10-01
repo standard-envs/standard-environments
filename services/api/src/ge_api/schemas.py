@@ -2624,23 +2624,34 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
 class DatasetLeaderboardProgressJudgeConfigurationRead(
     DatasetLeaderboardJudgeConfigurationRead
 ):
-    """Judge identity needed to continue a caller-owned round."""
+    """Judge identity a contributor needs to add runs to this round."""
 
     credential_source: CredentialSource | None = None
     credential_provider: CredentialProvider | None = None
 
 
 class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfigurationRead):
-    """Full reproducible identity for a caller-owned incomplete round."""
+    """Full reproducible identity a contributor needs to add runs to this round."""
 
+    # Review finding (route categories shown to visitors) answered by the principal,
+    # 2026-09-30: route categories are not secret on an open platform, so every
+    # viewer gets them; a credential id or secret is never part of this identity.
     credential_source: CredentialSource
     judge: DatasetLeaderboardProgressJudgeConfigurationRead
+
+
+class DatasetLeaderboardContributorRead(BaseModel):
+    """One person's share of a communal round, named by `contributor_label`."""
+
+    name: str
+    task_count: int = Field(ge=1)
 
 
 class DatasetLeaderboardRow(BaseModel):
     """One complete community-assembled benchmark round."""
 
     configuration: DatasetLeaderboardConfigurationRead
+    contributors: list[DatasetLeaderboardContributorRead]
     round_number: int = Field(ge=1)
     score: float
     completed_at: datetime
@@ -2664,6 +2675,7 @@ class DatasetLeaderboardProgressRead(BaseModel):
     """The comparable incomplete round nearest to full dataset coverage."""
 
     configuration: DatasetLeaderboardProgressConfigurationRead
+    contributors: list[DatasetLeaderboardContributorRead]
     round_number: int = Field(ge=1)
     covered_task_count: int = Field(ge=1)
     task_count: int = Field(ge=1)

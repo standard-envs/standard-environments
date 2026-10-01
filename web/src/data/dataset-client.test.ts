@@ -517,7 +517,7 @@ describe("fetchDataset", () => {
 });
 
 describe("fetchDatasetLeaderboard", () => {
-  it("maps strict configuration and partial metadata coverage", async () => {
+  it("maps strict configuration, contributors and partial metadata coverage", async () => {
     const fetch = vi.fn().mockResolvedValue(json({
       items: [{
         configuration: {
@@ -574,6 +574,10 @@ describe("fetchDatasetLeaderboard", () => {
             credential_provider: "anthropic",
           },
         },
+        contributors: [
+          { name: "Ada", task_count: 200 },
+          { name: "Contributor", task_count: 39 },
+        ],
         round_number: 1,
         covered_task_count: 239,
         task_count: 240,
@@ -600,6 +604,10 @@ describe("fetchDatasetLeaderboard", () => {
       incompleteRoundTotal: 3,
       incompleteRoundOffset: 1,
       nearestIncompleteRound: {
+        contributors: [
+          { name: "Ada", taskCount: 200 },
+          { name: "Contributor", taskCount: 39 },
+        ],
         roundNumber: 1,
         coveredTaskCount: 239,
         taskCount: 240,
@@ -621,6 +629,7 @@ describe("fetchDatasetLeaderboard", () => {
         },
       },
       items: [{
+        contributors: [],
         roundNumber: 2,
         costCoveredTasks: 200,
         runtimeSeconds: null,

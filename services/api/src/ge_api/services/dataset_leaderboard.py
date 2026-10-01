@@ -18,9 +18,11 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialReward,
+    User,
 )
 from ge_api.schemas import (
     DatasetLeaderboardConfigurationRead,
+    DatasetLeaderboardContributorRead,
     DatasetLeaderboardMissingTaskRead,
     DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
@@ -297,15 +299,9 @@ async def dataset_leaderboard(
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
     root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
-    # NULL submitters would share a partition and synthesize rounds across jobs.
-    # Preserve user grouping; isolate unattributed history by agent-lineage root.
-    round_submitter = sa.case(
-        (
-            root_agent_job.submitted_by.is_not(None),
-            sa.literal("user:").concat(root_agent_job.submitted_by),
-        ),
-        else_=sa.literal("job:").concat(sa.cast(root_agent_job.job_id, sa.Text)),
-    )
+    # Rounds are communal: every comparable run joins one pool. A solo-round
+    # option would change only this key, e.g. to the submitter for solo launches.
+    round_pool = sa.literal_column("'community'", sa.Text)
     successor_lineage = agent_lineage.alias("successful_retry_lineage")
     successor_roots = root_jobs.alias("successful_retry_roots")
     successor_job = sa.orm.aliased(JobSubmission, name="successful_retry_job")
@@ -325,10 +321,14 @@ async def dataset_leaderboard(
         .correlate(root_trial)
         .exists()
     )
+    # Review finding (a retry takes an earlier slot in others' rounds) stands as
+    # designed: a retry keeps its root's position and rounds are recomputed from
+    # currently eligible trials (okf run-outcome-classification, community
+    # leaderboard), so pooling only widens who shares that recomputation.
     ordinal = sa.func.row_number().over(
         partition_by=(
             Trial.evaluation_config_digest,
-            round_submitter,
+            round_pool,
             Trial.task_id,
         ),
         order_by=(
@@ -344,7 +344,8 @@ async def dataset_leaderboard(
             roots.c.root_trial_id,
             Trial.evaluation_config_digest.label("config_digest"),
             Trial.evaluation_config.label("config"),
-            round_submitter.label("round_submitter"),
+            round_pool.label("round_pool"),
+            root_agent_job.submitted_by.label("contributor_user_id"),
             Trial.task_id.label("task_id"),
             ordinal.label("round_number"),
         )
@@ -387,7 +388,8 @@ async def dataset_leaderboard(
         sa.select(
             numbered.c.config_digest,
             numbered.c.config,
-            numbered.c.round_submitter,
+            numbered.c.round_pool,
+            numbered.c.contributor_user_id,
             numbered.c.task_id,
             Trial.finished_at.label("finished_at"),
             Trial.cost_usd.label("cost_usd"),
@@ -413,11 +415,11 @@ async def dataset_leaderboard(
         )
         .cte("eligible_community_trials")
     )
-    rounds = (
+    round_scores = (
         sa.select(
             eligible.c.config_digest,
             eligible.c.config,
-            eligible.c.round_submitter,
+            eligible.c.round_pool,
             eligible.c.round_number,
             sa.func.avg(eligible.c.reward).label("score"),
             sa.func.max(eligible.c.finished_at).label("completed_at"),
@@ -432,8 +434,68 @@ async def dataset_leaderboard(
         .group_by(
             eligible.c.config_digest,
             eligible.c.config,
-            eligible.c.round_submitter,
+            eligible.c.round_pool,
             eligible.c.round_number,
+        )
+        .cte("community_round_scores")
+    )
+    contributor_shares = (
+        sa.select(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.contributor_user_id,
+            User.display_name,
+            sa.func.count().label("task_count"),
+        )
+        .select_from(eligible)
+        .outerjoin(User, User.user_id == eligible.c.contributor_user_id)
+        .group_by(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.contributor_user_id,
+            User.display_name,
+        )
+        .cte("round_contributor_shares")
+    )
+    round_contributors = (
+        sa.select(
+            contributor_shares.c.config_digest,
+            contributor_shares.c.round_pool,
+            contributor_shares.c.round_number,
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "display_name",
+                        contributor_shares.c.display_name,
+                        "attributed",
+                        contributor_shares.c.contributor_user_id.is_not(None),
+                        "task_count",
+                        contributor_shares.c.task_count,
+                    ),
+                    contributor_shares.c.task_count.desc(),
+                    contributor_shares.c.contributor_user_id.asc().nulls_last(),
+                )
+            ).label("contributors"),
+        )
+        .group_by(
+            contributor_shares.c.config_digest,
+            contributor_shares.c.round_pool,
+            contributor_shares.c.round_number,
+        )
+        .cte("round_contributors")
+    )
+    rounds = (
+        sa.select(*round_scores.c, round_contributors.c.contributors)
+        .select_from(round_scores)
+        .join(
+            round_contributors,
+            sa.and_(
+                round_contributors.c.config_digest == round_scores.c.config_digest,
+                round_contributors.c.round_pool == round_scores.c.round_pool,
+                round_contributors.c.round_number == round_scores.c.round_number,
+            ),
         )
         .cte("community_rounds")
     )
@@ -453,7 +515,7 @@ async def dataset_leaderboard(
             complete_rounds.c.score.desc(),
             complete_rounds.c.completed_at.desc(),
             complete_rounds.c.config_digest,
-            complete_rounds.c.round_submitter.asc().nulls_last(),
+            complete_rounds.c.round_pool,
             complete_rounds.c.round_number,
         )
         .limit(limit)
@@ -479,7 +541,7 @@ async def dataset_leaderboard(
             candidate_eligible,
             sa.and_(
                 candidate_eligible.c.config_digest == rounds.c.config_digest,
-                candidate_eligible.c.round_submitter == rounds.c.round_submitter,
+                candidate_eligible.c.round_pool == rounds.c.round_pool,
                 candidate_eligible.c.round_number == rounds.c.round_number,
                 candidate_eligible.c.task_id == CanonicalDatasetTask.task_id,
             ),
@@ -495,21 +557,11 @@ async def dataset_leaderboard(
         .correlate(rounds)
         .exists()
     )
-    progress_filters: list[sa.ColumnElement[bool]] = [
-        rounds.c.covered_tasks < task_count
-    ]
-    if principal is None:
-        progress_filters.append(sa.false())
-    else:
-        progress_filters.extend(
-            (
-                rounds.c.round_submitter == f"user:{principal.user_id}",
-                ~blocking_missing_task,
-            )
-        )
+    # Every viewer, visitors included, sees communal progress; a round whose gap
+    # holds a task this viewer cannot open is not offered to them.
     incomplete_rounds = (
         sa.select(rounds)
-        .where(*progress_filters)
+        .where(rounds.c.covered_tasks < task_count, ~blocking_missing_task)
         .cte("reachable_incomplete_community_rounds")
     )
     incomplete_round_total = (
@@ -522,7 +574,7 @@ async def dataset_leaderboard(
             incomplete_rounds.c.round_number,
             incomplete_rounds.c.completed_at.desc(),
             incomplete_rounds.c.config_digest,
-            incomplete_rounds.c.round_submitter,
+            incomplete_rounds.c.round_pool,
         )
         .limit(1)
         .offset(incomplete_offset)
@@ -551,7 +603,7 @@ async def dataset_leaderboard(
             missing_eligible,
             sa.and_(
                 missing_eligible.c.config_digest == nearest.c.config_digest,
-                missing_eligible.c.round_submitter == nearest.c.round_submitter,
+                missing_eligible.c.round_pool == nearest.c.round_pool,
                 missing_eligible.c.round_number == nearest.c.round_number,
                 missing_eligible.c.task_id == CanonicalDatasetTask.task_id,
             ),
@@ -593,6 +645,7 @@ async def dataset_leaderboard(
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
             nearest.c.completed_at.label("progress_completed_at"),
+            nearest.c.contributors.label("progress_contributors"),
             missing_tasks.label("progress_missing_tasks"),
             incomplete_round_total.label("progress_total"),
         )
@@ -603,7 +656,7 @@ async def dataset_leaderboard(
             page.c.score.desc(),
             page.c.completed_at.desc(),
             page.c.config_digest,
-            page.c.round_submitter.asc().nulls_last(),
+            page.c.round_pool,
             page.c.round_number,
         )
     )
@@ -619,6 +672,7 @@ async def dataset_leaderboard(
         rows.append(
             DatasetLeaderboardRow(
                 configuration=configuration,
+                contributors=_contributors(row["contributors"]),
                 round_number=row["round_number"],
                 score=float(row["score"]),
                 completed_at=row["completed_at"],
@@ -644,6 +698,7 @@ async def dataset_leaderboard(
             configuration=_progress_configuration(
                 candidate["progress_config"], candidate["progress_config_digest"]
             ),
+            contributors=_contributors(candidate["progress_contributors"]),
             round_number=candidate["progress_round_number"],
             covered_task_count=candidate["progress_covered_tasks"],
             task_count=task_count,
@@ -667,10 +722,32 @@ async def dataset_leaderboard(
     )
 
 
+def contributor_label(display_name: str | None, *, attributed: bool) -> str:
+    """Public credit name: a set display name, else "Contributor"; never an email."""
+    if not attributed:
+        return "Imported"
+    return (display_name or "").strip() or "Contributor"
+
+
+def _contributors(
+    shares: list[dict[str, Any]],
+) -> list[DatasetLeaderboardContributorRead]:
+    """Name each share of a round with `contributor_label`, largest share first."""
+    return [
+        DatasetLeaderboardContributorRead(
+            name=contributor_label(
+                share["display_name"], attributed=share["attributed"]
+            ),
+            task_count=share["task_count"],
+        )
+        for share in shares
+    ]
+
+
 def _progress_configuration(
     document: dict[str, Any], digest: str
 ) -> DatasetLeaderboardProgressConfigurationRead:
-    """Project the route identity needed to continue the caller's own round."""
+    """Project the route identity a contributor needs to add runs to this round."""
     judge = document["judge"]
     return DatasetLeaderboardProgressConfigurationRead.model_validate(
         {

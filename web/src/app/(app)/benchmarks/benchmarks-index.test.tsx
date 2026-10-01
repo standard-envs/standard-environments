@@ -180,6 +180,10 @@ describe("BenchmarksPage", () => {
             credentialProvider: "anthropic",
           },
         },
+        contributors: [
+          { name: "Ada", taskCount: 300 },
+          { name: "Contributor", taskCount: 179 },
+        ],
         roundNumber: 2,
         coveredTaskCount: 479,
         taskCount: 480,
@@ -209,6 +213,7 @@ describe("BenchmarksPage", () => {
             modelQuantization: null,
           },
         },
+        contributors: [{ name: "Ada", taskCount: 480 }],
         roundNumber: 1,
         score: 0.73,
         completedAt: "2026-09-22T10:00:00Z",
@@ -252,13 +257,20 @@ describe("BenchmarksPage", () => {
     expect(screen.getByRole("button", { name: "Next incomplete round" })).toBeEnabled();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Your incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
-    expect(screen.getByRole("region", { name: "Your incomplete benchmark round" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default · Options: reasoning_effort="xhigh"',
     );
-    expect(screen.getByRole("region", { name: "Your incomplete benchmark round" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",
     );
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
+      "Closest incomplete round",
+    );
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
+      "Contributors: Ada · 300, Contributor · 179",
+    );
+    expect(screen.getByText("Ada · 480")).toBeInTheDocument();
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
       "href",
@@ -297,6 +309,7 @@ describe("BenchmarksPage", () => {
     };
     const progress: datasetApi.DatasetLeaderboardProgress = {
       configuration,
+      contributors: [],
       roundNumber: 1,
       coveredTaskCount: 479,
       taskCount: 480,
@@ -330,7 +343,7 @@ describe("BenchmarksPage", () => {
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
     await user.click(await screen.findByRole("button", { name: "Next incomplete round" }));
 
-    expect(await screen.findByRole("region", { name: "Your incomplete benchmark round" }))
+    expect(await screen.findByRole("region", { name: "Incomplete benchmark round" }))
       .toHaveTextContent("1 of 1 incomplete rounds");
     await waitFor(() => {
       expect(leaderboard).toHaveBeenLastCalledWith(
@@ -373,6 +386,7 @@ describe("BenchmarksPage", () => {
       missingTasks: datasetApi.DatasetLeaderboardProgress["missingTasks"],
     ): datasetApi.DatasetLeaderboardProgress => ({
       configuration,
+      contributors: [],
       roundNumber,
       coveredTaskCount: roundNumber === 1 ? 459 : 479,
       taskCount: 480,
@@ -442,6 +456,7 @@ describe("BenchmarksPage", () => {
       missingTasks: datasetApi.DatasetLeaderboardProgress["missingTasks"],
     ): datasetApi.DatasetLeaderboardProgress => ({
       configuration,
+      contributors: [],
       roundNumber: 1,
       coveredTaskCount: 480 - missingTaskTotal,
       taskCount: 480,

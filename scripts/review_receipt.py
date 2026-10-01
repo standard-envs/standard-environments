@@ -73,8 +73,8 @@ def _completed(report: dict) -> bool:
 
 
 def _json(text: str) -> object:
-    """The JSON in text: all of it, else the last ```json fence that sets a status
-    (or the last object fence); prose may surround it. _NOT_JSON when there is none."""
+    """The JSON in text: all of it, else the last fence, else the last bare object,
+    each preferring one that sets a status; prose may surround it. Else _NOT_JSON."""
     try:
         return json.loads(text)
     except ValueError:
@@ -87,8 +87,35 @@ def _json(text: str) -> object:
             continue
         if isinstance(value, dict):
             objects.append(value)
+    objects = objects or _bare_objects(text)
     stated = [value for value in objects if value.get("status")]
     return (stated or objects)[-1] if objects else _NOT_JSON
+
+
+def _bare_objects(text: str) -> list[dict]:
+    """Each outermost brace or bracket span in prose that parses as an object, in
+    order; an object in an array or in a span that does not parse never counts."""
+    objects: list[dict] = []
+    depth, start, in_string, escaped = 0, 0, False, False
+    for index, char in enumerate(text):
+        if in_string:
+            escaped, in_string = (
+                (False, True) if escaped else (char == "\\", char != '"')
+            )
+        elif char == '"' and depth:
+            in_string = True
+        elif char in "{[":
+            depth, start = depth + 1, index if depth == 0 else start
+        elif char in "}]" and depth:
+            depth -= 1
+            if depth == 0:
+                try:
+                    value = json.loads(text[start : index + 1])
+                except ValueError:
+                    continue
+                if isinstance(value, dict):
+                    objects.append(value)
+    return objects
 
 
 def _report(final: dict, events: list) -> dict | None:

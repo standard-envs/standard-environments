@@ -9,6 +9,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
+  type DatasetLeaderboardContributor,
   type DatasetLeaderboardProgress,
   knownLicense,
   type DatasetSummary,
@@ -281,7 +282,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
             <thead className="text-faint">
               <tr>
-                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
+                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -311,6 +312,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     </td>
                     <td className="px-2 py-2">{options}</td>
                     <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
+                    <td className="px-2 py-2">{contributorsText(row.contributors)}</td>
                     <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
                     <td className="px-2 py-2">{row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}</td>
                     <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
@@ -347,6 +349,11 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   );
 }
 
+/** Each contributor with their task count, largest share first, as the API orders them. */
+function contributorsText(contributors: readonly DatasetLeaderboardContributor[]): string {
+  return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
+}
+
 function IncompleteRoundProgress({
   progress,
   incompleteRoundTotal,
@@ -370,13 +377,14 @@ function IncompleteRoundProgress({
   const missingFirst = missingShown === 0 ? 0 : progress.missingTaskOffset + 1;
   const missingLast = progress.missingTaskOffset + missingShown;
   return (
-    <section aria-label="Your incomplete benchmark round">
+    <section aria-label="Incomplete benchmark round">
       <h3 className="mb-2 text-faint">
-        {incompleteRoundOffset === 0 ? "Your closest incomplete round" : "Your incomplete round"}
+        {incompleteRoundOffset === 0 ? "Closest incomplete round" : "Incomplete round"}
       </h3>
       <p>
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
       </p>
+      <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
       <p className="mt-1 text-faint">
         {configuration.modelProvider}/{configuration.modelName}
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
