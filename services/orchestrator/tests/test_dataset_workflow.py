@@ -220,6 +220,8 @@ async def test_workflow_keeps_a_failed_activity_message_as_the_run_detail() -> N
     """A refusal's own message reaches mark_failed, but a bare code adds none."""
 
     class RefusedActivities(SuccessfulActivities):
+        """Activities whose prepare refuses with a message naming the task."""
+
         @activity.defn(name="dataset_prepare")
         async def prepare(self, request: DatasetWorkflowInput) -> int:
             """Refuse with a message that names the oversized task."""
@@ -230,6 +232,8 @@ async def test_workflow_keeps_a_failed_activity_message_as_the_run_detail() -> N
             )
 
     class BareCodeActivities(SuccessfulActivities):
+        """Activities whose prepare refuses with a message that is only the code."""
+
         @activity.defn(name="dataset_prepare")
         async def prepare(self, request: DatasetWorkflowInput) -> int:
             """Refuse with a message that only repeats the code."""
