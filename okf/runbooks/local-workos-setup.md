@@ -93,8 +93,9 @@ Setup derives `GE_IDENTITY__OIDC_ISSUER` as
 `https://api.workos.com/user_management/<client-id>`, matching the deployed
 staging application. It refuses a different existing issuer because GE
 identity mappings include the exact issuer. Leave `GE_IDENTITY__OIDC_AUDIENCE`
-unset for this staging application; add one only for a separately verified
-token contract.
+unset for this staging application. Setup and check refuse it in either env
+file or the shell, including empty assignments; remove the assignment and
+unset the exported variable before retrying.
 
 The check verifies local auth settings, matching client IDs and issuer,
 the staging key's shape, cookie password length, callback origin, exported-variable consistency,
@@ -133,7 +134,8 @@ adopt `dev-admin` credentials; existing approved identity mappings are honored. 
 
 The synthetic helper tests cover private writes, preserved infrastructure,
 repeat setup, check-mode refusals, custom ports, env parsing, key redaction,
-client/issuer mismatches, exported overrides, symlink refusal, and rollback
+client/issuer mismatches, stale or empty file/shell audiences, exported
+overrides, symlink refusal, and rollback
 after a partial write.
 On 2026-10-01 the owner signed in through the staging Google login at
 `http://localhost:3028`, reached `/benchmarks`, and opened Settings. The account
