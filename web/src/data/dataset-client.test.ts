@@ -8,6 +8,7 @@ import {
   fetchAllDatasetLeaderboard,
   fetchBenchmarkTaskNames,
   fetchCorpusTaskPage,
+  fetchPublicationTaskPage,
   fetchDataset,
   fetchDatasetFacets,
   fetchDatasetLeaderboard,
@@ -1532,4 +1533,30 @@ it("keeps unfiltered reads compatible with an older datasets API", async () => {
     ...datasetPage([datasetWire(1)], 1, 500, 0), filtering_supported: undefined,
   })));
   await expect(fetchDatasets()).resolves.toMatchObject({ total: 1, items: [{ id: "dataset-01" }] });
+});
+
+// Code review, PR 576: a whole-benchmark fork walked /tasks, newest first; the
+// publication's own order is its membership ordinal.
+it("reads a publication's tasks in its corpus order", async () => {
+  const second = "00000002-ccea-4887-b7f7-d8e53cd0d2f3";
+  const fetch = vi.fn().mockResolvedValue(
+    json({
+      items: [
+        { ordinal: 0, task: taskWire() },
+        { ordinal: 1, task: taskWire({ task_id: second, name: "apex-0002" }) },
+      ],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+
+  const page = await fetchPublicationTaskPage("dataset-01", { limit: 500, offset: 0 });
+
+  expect(String(fetch.mock.calls[0]?.[0])).toBe(
+    apiUrl("/datasets/dataset-01/tasks?limit=500&offset=0"),
+  );
+  expect(page.items.map((task) => task.id)).toEqual([TASK_ID, second]);
+  expect(page.total).toBe(2);
 });

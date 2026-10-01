@@ -1,0 +1,34 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import * as customBenchmarksApi from "./custom-benchmarks-client";
+import { useTaxonomyRegistry } from "./custom-benchmarks-hooks";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+// Code review, PR 576: a registry cached forever kept a pre-deploy form sending
+// keys the API no longer accepts until the whole page was reloaded.
+it("lets the taxonomy registry go stale so a later deploy's registry is read", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const fetchRegistry = vi
+    .spyOn(customBenchmarksApi, "fetchTaxonomyRegistry")
+    .mockResolvedValue({ version: "v1", axes: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+
+  const first = renderHook(() => useTaxonomyRegistry(), { wrapper: Wrapper });
+  await waitFor(() => expect(fetchRegistry).toHaveBeenCalledTimes(1));
+  first.unmount();
+
+  // The form is reopened an hour later, after a deploy.
+  vi.setSystemTime(Date.now() + 60 * 60_000);
+  renderHook(() => useTaxonomyRegistry(), { wrapper: Wrapper });
+  await waitFor(() => expect(fetchRegistry).toHaveBeenCalledTimes(2));
+});
