@@ -189,6 +189,8 @@ Check `curl --fail http://127.0.0.1:8001/health/ready`: `database` and
 `object_storage` must both be `ok`. Then open `http://localhost:3000`, complete
 WorkOS sign-in, and check that the account matches your hosted sign-in. Readiness
 does not prove vault access or a working login; verify Settings separately.
+The credential list reads metadata; registering a new personal credential tests
+vault writes, and an approved trial tests retrieval and execution.
 
 Temporal must stay on loopback for a local stack. If a port is occupied, choose
 free ports and follow the [worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md)
@@ -263,6 +265,8 @@ and sign the client in with the invited account to connect to the approved Tailn
 Generate a personal key:
 
 ```bash
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
 ssh-keygen -t ed25519 -f ~/.ssh/ge_beast -C 'your-email'
 ```
 
