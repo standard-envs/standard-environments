@@ -72,7 +72,7 @@ lives outside the writable workspace; live testing must verify that agent tools
 cannot read it. Rotated login state returns only through
 Secret Manager and a vault compare-and-swap. Generation must terminate and clear
 its secret before a fresh validation VM starts under a distinct service account.
-Malformed, short-lived, or foreign-account rotation never replaces saved auth or
+Malformed, too-short, or foreign-account rotation never replaces saved auth or
 blocks terminal cleanup. The native refresh sweep excludes credentials attached
 to active conversions. Reconciliation retains foreign deployment jobs and secrets.
 Validation receives no model credential. Phase-scoped IAM prevents generation

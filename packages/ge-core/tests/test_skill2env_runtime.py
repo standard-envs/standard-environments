@@ -516,6 +516,21 @@ async def test_runtime_publishes_valid_same_account_rotation(
     )
 
 
+def test_candidate_extraction_uses_validator_entry_cap(tmp_path):
+    """An archive above the validator's entry cap cannot enter the validation VM."""
+    from ge_core.skill2env.contracts import MAX_CANDIDATE_FILES
+    from ge_core.skill2env.runtime import extract_candidates
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for index in range(MAX_CANDIDATE_FILES + 1):
+            entry = tarfile.TarInfo(str(index))
+            entry.type = tarfile.DIRTYPE
+            archive.addfile(entry)
+    with pytest.raises(ValueError, match="extraction limits"):
+        extract_candidates(buffer.getvalue(), tmp_path / "candidate")
+
+
 def test_candidate_traversal_stops_when_the_shared_entry_cap_is_exceeded(
     tmp_path, monkeypatch
 ):
