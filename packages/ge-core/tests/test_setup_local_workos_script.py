@@ -156,6 +156,46 @@ def test_partial_write_rolls_back_and_removes_temporary_secrets(setup, monkeypat
     assert not list(setup.REPO_ROOT.rglob(".env.bak-workos-*"))
 
 
+@pytest.mark.parametrize("change", ["edit", "delete", "symlink"])
+def test_rollback_preserves_a_concurrent_root_change(setup, monkeypatch, change):
+    """Rollback cannot discard an editor's save or replace a changed destination."""
+    root = setup.REPO_ROOT / ".env"
+    target = setup.REPO_ROOT / "other-env"
+    target.write_text("INFRA_EDIT=preserved\n")
+    real_replace = setup.os.replace
+    calls = 0
+    changed = b""
+
+    def fail_after_an_external_change(source, destination):
+        """Change the replaced root just before the web replacement fails."""
+        nonlocal calls, changed
+        calls += 1
+        if calls == 2:
+            if change == "edit":
+                root.write_text(root.read_text() + "INFRA_EDIT=preserved\n")
+                changed = root.read_bytes()
+            else:
+                root.unlink()
+                if change == "symlink":
+                    root.symlink_to(target)
+            raise OSError("synthetic second-file failure")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(setup.os, "replace", fail_after_an_external_change)
+    with pytest.raises(OSError):
+        setup.configure(args())
+    if change == "edit":
+        assert root.read_bytes() == changed
+    elif change == "delete":
+        assert not root.exists()
+    else:
+        assert root.is_symlink()
+        assert root.resolve() == target
+    assert target.read_text() == "INFRA_EDIT=preserved\n"
+    assert not (setup.REPO_ROOT / "web/.env.local").exists()
+    assert not list(setup.REPO_ROOT.rglob(".env.bak-workos-*"))
+
+
 def test_environment_override_is_reported_without_value(setup, monkeypatch, capsys):
     """Exported stale auth selection is refused and never echoed."""
     monkeypatch.setenv("GE_IDENTITY__BACKEND", "dev_header-secret-shaped")
@@ -599,6 +639,79 @@ def test_owner_mode_does_not_reuse_existing_key_silently(setup, monkeypatch):
     setup.configure(args(owner_api_key=True, check=True))
 
 
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("backend_key", ["sk_live_synthetic_key", "sk_test_other_key"])
+def test_owner_mode_refuses_a_different_active_backend_key(setup, check, backend_key):
+    """Local staging owner auth cannot use another environment for API invitations."""
+    from ge_api.settings import ApiSettings
+
+    key_path = setup.REPO_ROOT / "owner-key"
+    key_path.write_text(KEY)
+    key_path.chmod(0o600)
+    setup.configure(args(owner_api_key=True, key_file=key_path))
+    root = setup.REPO_ROOT / ".env"
+    root.write_text(setup.render(root.read_text(), {"WORKOS_API_KEY": backend_key}))
+    settings = ApiSettings(_env_file=root)  # type: ignore[call-arg]
+    assert settings.workos_api_key is not None
+    assert settings.workos_api_key.get_secret_value() == backend_key
+    paths = [root, setup.REPO_ROOT / "web/.env.local"]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="Backend WorkOS key"):
+        setup.configure(args(owner_api_key=True, key_file=key_path, check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_owner_mode_preserves_a_matching_backend_key(setup):
+    """An existing owner backend key can match the supplied staging key."""
+    key_path = setup.REPO_ROOT / "owner-key"
+    key_path.write_text(KEY)
+    key_path.chmod(0o600)
+    root = setup.REPO_ROOT / ".env"
+    root.write_text(setup.render(root.read_text(), {"WORKOS_API_KEY": KEY}))
+    setup.configure(args(owner_api_key=True, key_file=key_path))
+    setup.configure(args(owner_api_key=True, check=True))
+    assert setup.read_env(root)[1]["WORKOS_API_KEY"] == KEY
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("file", [".env.development.local", ".env.development", ".env"])
+@pytest.mark.parametrize(
+    "setting",
+    ["WORKOS_API_KEY", "WORKOS_CLIENT_ID", "GE_IDENTITY__BACKEND", "GE_WEB_ORIGIN"],
+)
+def test_alternate_next_dev_sources_are_refused(setup, file, setting, check):
+    """Setup cannot certify one web file while Next also loads another env source."""
+    setup.configure(args())
+    alternate = setup.REPO_ROOT / "web" / file
+    alternate.write_text(setup.assignment(setting, "stale-synthetic-value"))
+    paths = [setup.REPO_ROOT / ".env", setup.REPO_ROOT / "web/.env.local", alternate]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="alternate Next"):
+        setup.configure(args(check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("value", ["${AN_UNSET_VARIABLE}", "${AN_UNSET_VARIABLE:-}"])
+def test_interpolated_required_database_url_is_refused(
+    setup, monkeypatch, value, check
+):
+    """A raw placeholder cannot stand in for the URL ApiSettings needs at startup."""
+    from ge_api.settings import ApiSettings
+
+    setup.configure(args())
+    monkeypatch.delenv("AN_UNSET_VARIABLE", raising=False)
+    root = setup.REPO_ROOT / ".env"
+    root.write_text(setup.render(root.read_text(), {"GE_API_DATABASE_URL": value}))
+    settings = ApiSettings(_env_file=root)  # type: ignore[call-arg]
+    assert settings.database_url == ""
+    paths = [root, setup.REPO_ROOT / "web/.env.local"]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="literal GE_API_DATABASE_URL"):
+        setup.configure(args(check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
 @pytest.mark.parametrize("api", ["http://127.0.0.1:3000", "http://localhost:3000"])
 @pytest.mark.parametrize("check", [False, True])
 def test_loopback_aliases_require_distinct_server_ports(setup, api, check):
@@ -696,6 +809,24 @@ def test_custom_localhost_api_is_pinned_to_ipv4_upstream(setup):
         setup.read_env(setup.REPO_ROOT / "web/.env.local")[1]["GE_API_INTERNAL_URL"]
         == "http://127.0.0.1:8117"
     )
+
+
+def test_foundation_onboarding_matches_public_helper_contract():
+    """The linked foundation cannot send contributors to another issuer or admin key."""
+    path = SCRIPT.parents[1] / "okf/runbooks/workos-auth-foundation.md"
+    rows = {
+        parts[1].strip().strip("`"): parts[2].strip()
+        for line in path.read_text().splitlines()
+        if line.lstrip().startswith("| `")
+        for parts in [line.split("|")]
+    }
+    assert (
+        "https://api.workos.com/user_management/<client-id>"
+        in rows["GE_IDENTITY__OIDC_ISSUER"]
+    )
+    assert "public PKCE" in rows["WORKOS_API_KEY"]
+    assert "owner-only" in rows["WORKOS_API_KEY"]
+    assert "28800" in rows["WORKOS_COOKIE_MAX_AGE"]
 
 
 def test_check_refuses_api_hostname_alias(setup):

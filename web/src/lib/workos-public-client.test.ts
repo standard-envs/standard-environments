@@ -3,6 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 vi.mock("server-only", () => ({}));
@@ -47,6 +50,42 @@ process.stdout.write(JSON.stringify(parsed.WORKOS_COOKIE_PASSWORD));`;
   expect(result.status).toBe(0);
   expect(result.stderr).toBe("");
   expect(JSON.parse(result.stdout)).toBe(expected);
+});
+
+it("loads every documented Next dev env source in its actual precedence order", () => {
+  const tempRoot = process.env.TMPDIR ?? join(homedir(), ".cache", "ge-next-env-tests");
+  mkdirSync(tempRoot, { recursive: true, mode: 0o700 });
+  const directory = mkdtempSync(join(tempRoot, "next-env-"));
+  try {
+    writeFileSync(join(directory, ".env.local"), "WORKOS_CLIENT_ID=client_intended\nWORKOS_API_KEY=''\nGE_IDENTITY__BACKEND=oidc\n");
+    writeFileSync(join(directory, ".env.development.local"), "WORKOS_CLIENT_ID=client_stale\nWORKOS_API_KEY=sk_test_synthetic\nGE_IDENTITY__BACKEND=dev_header\n");
+    writeFileSync(join(directory, ".env.development"), "WORKOS_CLAIM_TOKEN=synthetic_dev_claim\n");
+    writeFileSync(join(directory, ".env"), "WORKOS_CLAIM_TOKEN=synthetic_lower_claim\n");
+    const nextEnv = createRequire(import.meta.resolve("next")).resolve("@next/env");
+    const script = `const {loadEnvConfig} = require(${JSON.stringify(nextEnv)});
+const {combinedEnv, loadedEnvFiles} = loadEnvConfig(${JSON.stringify(directory)}, true, console, true);
+process.stdout.write(JSON.stringify({client: combinedEnv.WORKOS_CLIENT_ID, key: combinedEnv.WORKOS_API_KEY, backend: combinedEnv.GE_IDENTITY__BACKEND, claim: combinedEnv.WORKOS_CLAIM_TOKEN, files: loadedEnvFiles.map(file => file.path)}));`;
+    const result = spawnSync(process.execPath, ["-e", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NODE_ENV: "development",
+        WORKOS_CLIENT_ID: undefined,
+        WORKOS_API_KEY: undefined,
+        GE_IDENTITY__BACKEND: undefined,
+        WORKOS_CLAIM_TOKEN: undefined,
+        __NEXT_PROCESSED_ENV: undefined,
+      },
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual({
+      client: "client_stale", key: "sk_test_synthetic", backend: "dev_header", claim: "synthetic_dev_claim",
+      files: [".env.development.local", ".env.local", ".env.development", ".env"],
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 it("uses real AuthKit PKCE callback and refresh without an administrative key", async () => {

@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T19:22:03Z"
+timestamp: "2026-10-01T19:58:34Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T19:22:03Z"
-  method: "149 setup tests under the root hermetic pytest configuration and four real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T19:58:34Z"
+  method: "186 setup tests under the root hermetic pytest configuration and five real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie/source loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "scripts/setup_local_workos.py"
@@ -61,7 +61,15 @@ Create a regular root `.env` with the owner-supplied database, Cloud SQL, GCS,
 KMS vault and local Temporal settings. Configure approved GCP ADC/IAM access
 separately. Give each worker checkout its own `GE_DEPLOYMENT_NAME`. The helper
 does not provision infrastructure, grant IAM access, or validate database and
-vault connectivity. It requires `GE_API_DATABASE_URL` to be present.
+vault connectivity. It requires a literal, nonempty `GE_API_DATABASE_URL`;
+`${...}` interpolation is refused because the API expands it before loading
+settings. Ask the owner for the complete URL through private tooling.
+
+Use `web/.env.local` as the only web dev env file. Setup/check refuse
+`web/.env.development.local`, `web/.env.development` and `web/.env`, which Next
+also loads and which can override or supplement the helper's configuration.
+Consolidate reviewed values into `.env.local` before retrying. The helper never
+deletes those files or copies their values.
 
 Do not symlink either env file or the web directory to another checkout.
 The helper refuses symlinks,
@@ -103,6 +111,9 @@ An owner who needs administrative server-key mode can explicitly pass
 permissions `0600`), export the key through private tooling, or use the hidden
 prompt. That mode never silently adopts a key already stored in the web file.
 Pass `--owner-api-key --check` to check it. Do not give contributors the key.
+If the root already has an active backend administrative key, it must match
+the supplied staging web key. The helper does not provision backend keys;
+an absent or empty root key leaves local invitation administration unconfigured.
 
 Setup switches this checkout from `dev_header` to `oidc`. It generates a cookie
 password if none exists and preserves an existing valid password on repeat
@@ -115,7 +126,10 @@ It sets `WORKOS_COOKIE_MAX_AGE=28800` (eight hours) when absent, preserves
 a valid shorter duration, and refuses values outside 1..28800 seconds. It never copies provider credentials. It changes only the checkout
 where it is invoked.
 Both env files are staged before replacement; if the second write fails, the
-first is restored. Temporary files have private permissions and ignored names.
+first is restored only while it still contains the helper-written bytes.
+Rollback leaves a changed, deleted or symlinked destination alone. After a
+failed setup, inspect both env files before retrying. Temporary files have
+private permissions and ignored names.
 `--check` reads both files without writing or printing configuration values.
 
 Setup derives `GE_IDENTITY__OIDC_ISSUER` as
@@ -130,7 +144,8 @@ The check verifies local auth settings, matching client IDs and issuer,
 the absence of administrative keys (or staging key shape in owner mode),
 literal cookie password grammar, length and lifetime, callback origin,
 distinct IPv4 server ports, exported-variable consistency,
-and file permissions. It does not contact WorkOS, prove that a key belongs to
+the absence of alternate Next dev env files, and file permissions.
+It does not contact WorkOS, prove that a key belongs to
 the client, or check registered dashboard URLs. In owner mode, use a key from
 the same staging environment as the client ID
 and keep its administrative authority owner-only.
@@ -171,6 +186,11 @@ overrides, cookie interpolation/grammar, cookie lifetime bounds, distinct IPv4
 server ports and settings casing/aggregate boundaries, symlink refusal,
 and rollback
 after a partial write.
+Source-boundary regressions load actual `ApiSettings` and prove an
+interpolated required URL becomes empty, reject mismatched owner backend keys,
+and preserve concurrent root edits during rollback. A real Next
+`loadEnvConfig` test verifies its dev-file precedence and stale higher-priority
+auth values; setup/check refuse the alternate sources before either file changes.
 On 2026-10-01 the owner signed in through the staging Google login at
 `http://localhost:3028`, reached `/benchmarks`, and opened Settings. The account
 matched the existing shared owner mapping and showed 10 credential metadata

@@ -19,6 +19,7 @@ from dotenv.parser import parse_stream
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOCAL_COOKIE_MAX_AGE = 28800
+NEXT_DEV_ENV_FILES = (".env.development.local", ".env.development", ".env")
 
 
 def workos_issuer(client_id: str) -> str:
@@ -131,13 +132,15 @@ def stage(path: Path, source: str) -> Path:
 
 
 def write_pair(files: list[tuple[Path, str, str]]) -> None:
-    """Stage both files first and restore earlier replacements if a write fails."""
+    """Stage both files and restore unchanged earlier replacements if a write fails."""
     staged: list[tuple[Path, Path]] = []
-    replaced: list[tuple[Path, str, int | None]] = []
+    replaced: list[tuple[Path, str, int | None, str]] = []
     try:
         for path, source, _ in files:
             staged.append((path, stage(path, source)))
-        for (path, temporary), (_, _, previous) in zip(staged, files, strict=True):
+        for (path, temporary), (_, written, previous) in zip(
+            staged, files, strict=True
+        ):
             old_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
             if (
                 path.is_symlink()
@@ -145,9 +148,11 @@ def write_pair(files: list[tuple[Path, str, str]]) -> None:
             ):
                 raise SetupError("Env files changed during setup; retry")
             os.replace(temporary, path)
-            replaced.append((path, previous, old_mode))
+            replaced.append((path, previous, old_mode, written))
     except BaseException:
-        for path, previous, old_mode in reversed(replaced):
+        for path, previous, old_mode, written in reversed(replaced):
+            if path.is_symlink() or not path.is_file() or path.read_text() != written:
+                continue
             if old_mode is None:
                 path.unlink()
             else:
@@ -196,9 +201,18 @@ def validate_pair(
         )
     if not root.get("GE_API_DATABASE_URL"):
         raise SetupError("Configure GE_API_DATABASE_URL before WorkOS setup")
+    if "${" in root["GE_API_DATABASE_URL"]:
+        raise SetupError("Use a literal GE_API_DATABASE_URL without interpolation")
     if owner_api_key:
         if not re.fullmatch(r"sk_test_[A-Za-z0-9_-]+", web.get("WORKOS_API_KEY", "")):
             raise SetupError("Supply the owner's WorkOS staging API key")
+        if (
+            root.get("WORKOS_API_KEY")
+            and root["WORKOS_API_KEY"] != web["WORKOS_API_KEY"]
+        ):
+            raise SetupError(
+                "Backend WorkOS key must match the owner's staging web key"
+            )
     elif any(values.get("WORKOS_API_KEY") for values in (root, web, os.environ)):
         raise SetupError("Remove WORKOS_API_KEY for public client setup")
     if len(web.get("WORKOS_COOKIE_PASSWORD", "")) < 32:
@@ -243,6 +257,12 @@ def validate_auth_names(*sources: Mapping[str, str]) -> None:
 def configure(args: argparse.Namespace) -> None:
     """Check existing configuration or install the local WorkOS auth settings."""
     root_path, web_path = REPO_ROOT / ".env", REPO_ROOT / "web/.env.local"
+    for name in NEXT_DEV_ENV_FILES:
+        alternate = web_path.parent / name
+        if alternate.exists() or alternate.is_symlink():
+            raise SetupError(
+                f"Consolidate alternate Next dev file web/{name} into web/.env.local"
+            )
     root_source, root = read_env(root_path, required=True, case_insensitive=True)
     web_source, web = read_env(web_path, required=args.check)
     validate_auth_names(root, web, os.environ)
