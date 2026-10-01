@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 GLOBAL = ROOT / "infra/awsbatch/global"
 REGION = ROOT / "infra/awsbatch/region"
 ESTATES = ROOT / ".ge-data" / "aws-estates"
-#: mise.lock's Terraform, never PATH's: every root requires exactly mise.toml's pin.
-TERRAFORM = ["mise", "exec", "--", "terraform"]
+#: mise.lock's Terraform resolved from this checkout, never PATH's, wherever this runs.
+TERRAFORM = ["mise", "--cd", str(ROOT), "exec", "--", "terraform"]
 WORKER = "ge-awsbatch-worker"
 #: Resource types a plan may never contain: nothing here asks AWS for more.
 FORBIDDEN_RESOURCE_PREFIXES = ("aws_servicequotas_", "aws_support")

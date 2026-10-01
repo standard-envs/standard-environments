@@ -642,8 +642,8 @@ def test_plan_preserves_empty_bootstrap_and_complete_central_configuration(
 
 
 def test_terraform_runs_the_mise_pinned_binary_not_path(monkeypatch, tmp_path) -> None:
-    """Both runners call Terraform through mise.lock's pin, trusting this checkout's
-    mise.toml, so a Homebrew upgrade cannot change which version plans the estate."""
+    """Both runners call Terraform through mise.lock's pin, resolved from this checkout
+    wherever the script runs, so a Homebrew upgrade cannot change the version."""
     estate = _load()
     seen: list[tuple[list[str], dict[str, str]]] = []
 
@@ -667,5 +667,5 @@ def test_terraform_runs_the_mise_pinned_binary_not_path(monkeypatch, tmp_path) -
     estate.terraform_stream(estate.REGION, tmp_path, "apply")
 
     for argv, env in seen:
-        assert argv[:4] == ["mise", "exec", "--", "terraform"]
+        assert argv[:6] == ["mise", "--cd", str(estate.ROOT), "exec", "--", "terraform"]
         assert env["MISE_TRUSTED_CONFIG_PATHS"] == str(estate.ROOT)

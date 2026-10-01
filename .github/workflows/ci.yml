@@ -208,6 +208,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 9
+    env:
+      # No mise on the runner: setup-terraform below installs mise.toml's pin.
+      TERRAFORM: terraform
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
