@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { queryKeys } from "@/data/hooks";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -236,6 +236,28 @@ describe("DraftWorkbench saving a private fork", () => {
     await waitFor(() => {
       for (const box of screen.getAllByRole("textbox")) expect(box).toBeDisabled();
     });
+  });
+
+  // Code review, PR 577: a slow save that finished after the reader left still
+  // pulled them onto the saved version.
+  it("drops the post-save redirect once the workbench unmounts", async () => {
+    let finish: (response: Response) => void = () => undefined;
+    privateForkServer(
+      {},
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "Save version" }));
+    await screen.findByRole("button", { name: "Saving…" });
+    cleanup();
+    finish(taskResponse(SAVED_TASK_ID, { version: 2, state: "draft" }, 201));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(pushRoute).not.toHaveBeenCalled();
   });
 
   it("shows why a save was refused", async () => {

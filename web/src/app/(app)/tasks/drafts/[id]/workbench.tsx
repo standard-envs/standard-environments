@@ -319,6 +319,14 @@ function DraftRunControls({
   // Submit is offered only once the base is known not to be the caller's private task;
   // a failed refetch keeps the base it already read.
   const baseKnown = workspace.baseTaskId === null || base.data !== undefined;
+  // The hook-level onSuccess outlives the page, so leaving it must cancel the redirect.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const save = useMutation({
     mutationKey: savingVersionKey(workspace.draftId),
     mutationFn: () => savePrivateVersion(workspace),
@@ -329,7 +337,7 @@ function DraftRunControls({
       });
       void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
       void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
-      router.push(`/tasks/${taskId}`);
+      if (mounted.current) router.push(`/tasks/${taskId}`);
     },
   });
   const active = run.job?.status === "pending" || run.job?.status === "running";
