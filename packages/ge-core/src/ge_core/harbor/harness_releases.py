@@ -18,9 +18,11 @@ __all__ = [
     "ReleaseArtifact",
     "ReleaseSource",
     "VersionCheck",
+    "admits_release_digests",
     "check_reported_version",
     "harness_release",
     "pinned_version",
+    "release_digests_value",
 ]
 
 #: Installers splice the version into shell unquoted; never trust a shape alone.
@@ -129,10 +131,50 @@ class HarnessRelease:
             raise ValueError("a version shape must refuse unsafe shell characters")
 
     def admits(self, version: str) -> bool:
+        """True when `version` is a safe, anchored release of this row's shape."""
         return bool(
             _SAFE_VERSION.fullmatch(version)
             and re.fullmatch(self.version_shape, version)
         )
+
+    @property
+    def pin_kwargs(self) -> tuple[str, ...]:
+        """The Harbor kwargs a version pin writes: the version, then its digests."""
+        return (self.version_kwarg,) + (
+            (self.digests_kwarg,) if self.digests_kwarg is not None else ()
+        )
+
+
+_DIGEST_ENTRY = re.compile(r"^(linux_(?:x64|arm64)(?:_musl)?)=(sha256:[0-9a-f]{64})$")
+
+
+def release_digests_value(
+    release: HarnessRelease, platform_digests: Mapping[str, str]
+) -> str | None:
+    """The `digests_kwarg` value for a pinned launch: each row platform's recorded
+    digest; None when the row takes none or the listing platform's is missing."""
+    if release.digests_kwarg is None or release.artifact is None:
+        return None
+    platforms = sorted(set(release.artifact.github_assets) & set(platform_digests))
+    if LISTING_PLATFORM not in platforms:
+        return None
+    return ",".join(f"{p}={platform_digests[p]}" for p in platforms)
+
+
+def admits_release_digests(release: HarnessRelease, value: object) -> bool:
+    """True when `value` names only the row's platforms, once each, by sha256; the
+    installer splices it into shell, so nothing else may pass."""
+    if release.artifact is None or not isinstance(value, str) or not value:
+        return False
+    seen: set[str] = set()
+    for entry in value.split(","):
+        match = _DIGEST_ENTRY.fullmatch(entry)
+        if match is None or match[1] in seen:
+            return False
+        if match[1] not in release.artifact.github_assets:
+            return False
+        seen.add(match[1])
+    return True
 
 
 HARNESS_RELEASES: dict[str, HarnessRelease] = {
@@ -158,6 +200,24 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
                 member="package/vendor/x86_64-unknown-linux-musl/bin/codex",
                 npm_platform_suffix="-linux-x64",
             ),
+        ),
+        HarnessRelease(
+            harness="antigravity-cli",
+            version_kwarg="version",
+            source=ReleaseSource.GITHUB,
+            package="google-antigravity/antigravity-cli",
+            version_shape=_NPM_STABLE,
+            # Its trajectory echoes `self.version()`, the request, not the CLI's report.
+            self_reports_version=False,
+            # Releases ship glibc builds only; a musl container is refused by name.
+            artifact=ReleaseArtifact(
+                member="antigravity",
+                github_assets={
+                    "linux_x64": "agy_cli_linux_x64.tar.gz",
+                    "linux_arm64": "agy_cli_linux_arm64.tar.gz",
+                },
+            ),
+            digests_kwarg="version_digests",
         ),
         HarnessRelease(
             harness="gemini-cli",

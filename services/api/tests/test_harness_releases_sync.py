@@ -37,6 +37,13 @@ FIXTURES = (
 CLAUDE_CODE_URL = "https://registry.npmjs.org/@anthropic-ai/claude-code"
 CODEX_URL = "https://registry.npmjs.org/@openai/codex"
 GEMINI_URL = "https://registry.npmjs.org/@google/gemini-cli"
+AGY_RELEASES = (
+    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases"
+)
+#: The releases body GitHub returned on 2026-10-01 (57 releases, one page).
+AGY_BODY = json.loads(
+    (FIXTURES.parent / "cli_listing" / "agy-github-releases.json").read_text()
+)
 
 
 def _fixture(name: str) -> dict:
@@ -60,10 +67,20 @@ def _router(
     codex: dict | int = 200,
     gemini: dict | int = 200,
     claude_code: dict | int = 200,
+    agy: list | int | None = None,
 ) -> httpx.MockTransport:
     payloads = {CODEX_URL: codex, GEMINI_URL: gemini, CLAUDE_CODE_URL: claude_code}
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url.copy_with(query=None)) == AGY_RELEASES:
+            # One page holds every release; the adapter stops at a short page.
+            first = request.url.params.get("page") == "1"
+            body = (AGY_BODY if agy is None else agy) if first else []
+            return (
+                httpx.Response(body)
+                if isinstance(body, int)
+                else httpx.Response(200, json=body)
+            )
         value = payloads[str(request.url)]
         if isinstance(value, int):
             return httpx.Response(value)
@@ -89,7 +106,13 @@ async def test_sync_upserts_stable_releases_for_every_harness(isolated_engine):
 
     assert report.failed == ()
     synced = {o.harness: o.synced for o in report.outcomes}
-    assert synced == {"claude-code": 3, "codex": 4, "gemini-cli": 1}
+    # agy: every one of the 57 recorded GitHub releases is stable with linux digests.
+    assert synced == {
+        "claude-code": 3,
+        "codex": 4,
+        "gemini-cli": 1,
+        "antigravity-cli": 57,
+    }
 
     async with sessions() as session:
         codex_versions = set(

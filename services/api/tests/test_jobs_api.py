@@ -8121,6 +8121,72 @@ async def test_a_single_job_freezes_the_newest_harness_release(
     assert "not a cataloged codex release" in refused.text
 
 
+async def test_an_agy_job_carries_its_release_digests_or_is_refused(
+    client, api_app, session, users, task
+) -> None:
+    """Harbor's agy installer checks the pinned download against these digests."""
+    from dataclasses import replace as _replace
+
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    x64 = "sha256:074ff4f732a750ad727aeed5fc82ed34b1fb72fda2a6ceba6c8e652ffd0a94b0"
+    arm = "sha256:789420d2937393498eb158c4af8321d78c387e31c861db0c79627879509aa8a8"
+    now = datetime.now(UTC)
+    # The artifact shape adapters/github_releases._artifact records.
+    recorded = {
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/"
+        "download/1.1.28/agy_cli_linux_x64.tar.gz",
+        "digest": x64,
+        "member": "antigravity",
+        "platform_digests": {"linux_x64": x64, "linux_arm64": arm},
+    }
+    for version, days_old, artifact in (("1.1.28", 1, recorded), ("1.0.4", 30, None)):
+        session.add(
+            HarnessReleaseRow(
+                harness="antigravity-cli",
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="github",
+                first_seen_at=now,
+                last_seen_at=now,
+                artifact=artifact,
+            )
+        )
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.services = _replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+
+    newest = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["antigravity-cli"]},
+        headers=as_user("dev-contributor"),
+    )
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["antigravity-cli"],
+            "harness_versions": {"antigravity-cli": "1.0.4"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert newest.status_code == 202, newest.text
+    job = await session.get(JobSubmission, newest.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"][0]["kwargs"] == {
+        "version": "1.1.28",
+        "version_digests": f"linux_arm64={arm},linux_x64={x64}",
+    }
+    assert refused.status_code == 409, refused.text
+    assert "no recorded release digests" in refused.text
+
+
 async def test_a_refused_version_pick_never_resolves_the_sandbox(
     client, session, users, task, monkeypatch
 ) -> None:

@@ -25,6 +25,7 @@ from ge_core.harbor.harness_releases import (
     HarnessRelease,
     ReleaseSource,
     harness_release,
+    release_digests_value,
 )
 
 __all__ = [
@@ -37,6 +38,7 @@ __all__ = [
     "newest_release",
     "is_cataloged",
     "last_synced_at",
+    "release_digests",
 ]
 
 
@@ -291,6 +293,31 @@ async def freeze_harness_versions(
             )
         frozen[harness] = pick
     return frozen
+
+
+async def release_digests(
+    session: AsyncSession, harness_versions: Mapping[str, str]
+) -> dict[str, str]:
+    """Each pinned harness's digests-kwarg value, from the artifact its release
+    recorded; a release recorded without them cannot be installed, so it refuses."""
+    values: dict[str, str] = {}
+    for harness, version in harness_versions.items():
+        row = harness_release(harness)
+        if row is None or row.digests_kwarg is None:
+            continue
+        artifact = await session.scalar(
+            sa.select(HarnessReleaseRow.artifact).where(
+                HarnessReleaseRow.harness == harness,
+                HarnessReleaseRow.version == version,
+            )
+        )
+        value = release_digests_value(row, (artifact or {}).get("platform_digests", {}))
+        if value is None:
+            raise HarnessVersionRefused(
+                f"{harness} {version} has no recorded release digests to install it by"
+            )
+        values[harness] = value
+    return values
 
 
 async def freeze_launch_versions(

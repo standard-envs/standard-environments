@@ -59,7 +59,11 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
-from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.harness_releases import (
+    admits_release_digests,
+    harness_release,
+    pinned_version,
+)
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -275,12 +279,23 @@ def _admit_harness_version(harness: str, kwargs: dict[str, Any]) -> dict[str, st
             raise UnsafeModelRoute(f"{harness} cannot pin a version")
         return {}
     if release.version_kwarg not in kwargs:
+        if release.digests_kwarg is not None and release.digests_kwarg in kwargs:
+            raise UnsafeModelRoute(f"{harness} release digests need a version")
         return {}
     version = pinned_version(harness, kwargs)
     rejected = kwargs.pop(release.version_kwarg)
     if version is None:
         raise UnsafeModelRoute(f"{harness} version {rejected!r} is not a release")
-    return {release.version_kwarg: version}
+    pins = {release.version_kwarg: version}
+    if release.digests_kwarg is not None:
+        # The installer verifies its download against these; it refuses a pin without.
+        digests = kwargs.pop(release.digests_kwarg, None)
+        if not admits_release_digests(release, digests):
+            raise UnsafeModelRoute(
+                f"{harness} {version} has no admissible release digests"
+            )
+        pins[release.digests_kwarg] = str(digests)
+    return pins
 
 
 def _flat_scalar_mapping(value: Any) -> bool:

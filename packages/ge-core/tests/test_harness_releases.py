@@ -16,13 +16,15 @@ from ge_core.harbor.harness_releases import (
     ReleaseArtifact,
     ReleaseSource,
     VersionCheck,
+    admits_release_digests,
     check_reported_version,
     harness_release,
     pinned_version,
+    release_digests_value,
 )
 
 #: Pinned installers whose ``install()`` never reads the requested version.
-_IGNORES_VERSION = ("antigravity-cli", "aider", "cursor-cli")
+_IGNORES_VERSION = ("aider", "cursor-cli")
 _UNSAFE = ("1.2.3;id", "$(id)", "1.2.3 && id", "1.2.3\nid", "`id`", "1.2.3|sh")
 
 
@@ -43,12 +45,20 @@ def _row(**overrides: object) -> HarnessRelease:
     return HarnessRelease(**{**fields, **overrides})  # type: ignore[arg-type]
 
 
-def test_the_first_rows_are_the_three_npm_harnesses() -> None:
-    assert set(HARNESS_RELEASES) == {"claude-code", "codex", "gemini-cli"}
-    assert {row.package for row in HARNESS_RELEASES.values()} == {
-        "@anthropic-ai/claude-code",
-        "@openai/codex",
-        "@google/gemini-cli",
+def test_the_rows_are_three_npm_harnesses_and_agy_from_github() -> None:
+    assert set(HARNESS_RELEASES) == {
+        "claude-code",
+        "codex",
+        "gemini-cli",
+        "antigravity-cli",
+    }
+    assert {
+        row.harness: (row.source, row.package) for row in HARNESS_RELEASES.values()
+    } == {
+        "claude-code": (ReleaseSource.NPM, "@anthropic-ai/claude-code"),
+        "codex": (ReleaseSource.NPM, "@openai/codex"),
+        "gemini-cli": (ReleaseSource.NPM, "@google/gemini-cli"),
+        "antigravity-cli": (ReleaseSource.GITHUB, "google-antigravity/antigravity-cli"),
     }
 
 
@@ -68,7 +78,18 @@ def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
     )
     install = inspect.getsource(agent.install)
     assert f"self._{row.version_kwarg}" in install
-    assert row.package in install
+    if row.source is ReleaseSource.GITHUB:
+        # A GitHub installer downloads the row's repo's release assets by name.
+        module = inspect.getsource(inspect.getmodule(agent))  # type: ignore[arg-type]
+        assert f"github.com/{row.package}/releases/download" in module
+        assert row.artifact is not None
+        for asset in row.artifact.github_assets.values():
+            prefix = asset.split("linux")[0]
+            assert prefix in module, asset
+    else:
+        assert row.package in install
+    if row.digests_kwarg is not None:
+        assert row.digests_kwarg in inspect.signature(agent.__init__).parameters
 
 
 @pytest.mark.parametrize("harness", _IGNORES_VERSION)
@@ -93,7 +114,8 @@ def test_gemini_cannot_self_report_but_claude_and_codex_can() -> None:
 
 def test_lookup() -> None:
     assert harness_release("claude-code") is HARNESS_RELEASES["claude-code"]
-    assert harness_release("antigravity-cli") is None
+    assert harness_release("antigravity-cli") is HARNESS_RELEASES["antigravity-cli"]
+    assert harness_release("aider") is None
 
 
 @pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
@@ -205,3 +227,44 @@ def test_a_pinned_release_is_checked_only_against_a_real_self_report(
     harness: str, pinned: str | None, reported: str | None, expected: object
 ) -> None:
     assert check_reported_version(harness, pinned=pinned, reported=reported) == expected
+
+
+# Digests as `adapters/github_releases._artifact` records them for agy 1.1.28.
+_X64 = "sha256:074ff4f732a750ad727aeed5fc82ed34b1fb72fda2a6ceba6c8e652ffd0a94b0"
+_ARM = "sha256:789420d2937393498eb158c4af8321d78c387e31c861db0c79627879509aa8a8"
+_AGY = HARNESS_RELEASES["antigravity-cli"]
+
+
+def test_a_pin_writes_the_version_and_any_digests_kwarg() -> None:
+    assert _AGY.pin_kwargs == ("version", "version_digests")
+    assert HARNESS_RELEASES["codex"].pin_kwargs == ("version",)
+
+
+def test_the_digests_value_names_only_the_rows_platforms() -> None:
+    recorded = {"linux_x64": _X64, "linux_arm64": _ARM, "mac_arm64": _X64}
+
+    value = release_digests_value(_AGY, recorded)
+
+    assert value == f"linux_arm64={_ARM},linux_x64={_X64}"
+    assert admits_release_digests(_AGY, value)
+
+
+def test_no_digests_value_without_the_listing_platform() -> None:
+    assert release_digests_value(_AGY, {"linux_arm64": _ARM}) is None
+    assert release_digests_value(HARNESS_RELEASES["codex"], {"linux_x64": _X64}) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        f"linux_x64={_X64};id",
+        "linux_x64=sha256:abc",
+        f"mac_arm64={_X64}",
+        f"linux_x64={_X64},linux_x64={_X64}",
+        f"linux_x64 ={_X64}",
+        "$(id)",
+    ],
+)
+def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> None:
+    assert not admits_release_digests(_AGY, value)

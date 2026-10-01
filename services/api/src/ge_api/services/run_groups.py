@@ -422,7 +422,8 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
                     "child job carries an inadmissible harness version"
                 )
             versions[entry["name"]] = pinned
-            kwargs.pop(release.version_kwarg)
+            for name in release.pin_kwargs:
+                kwargs.pop(name, None)
         kwargs_by_entry.add(tuple(sorted((str(k), str(v)) for k, v in kwargs.items())))
     if len(kwargs_by_entry) != 1:
         raise RunGroupRefused("child job agents carry different kwargs")

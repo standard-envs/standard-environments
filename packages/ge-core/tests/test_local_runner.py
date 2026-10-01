@@ -245,14 +245,60 @@ def test_a_harness_version_outside_its_shape_is_refused(
 
 def test_a_harness_that_ignores_versions_cannot_carry_one(tmp_path: Path) -> None:
     entry = {
-        "name": "antigravity-cli",
-        "model_name": "antigravity/gemini-3.7-flash-high",
+        "name": "aider",
+        "model_name": "openrouter/openai/gpt-4.1",
         "kwargs": {"version": "1.0.0"},
     }
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     with pytest.raises(UnsafeModelRoute, match="version"):
         runner._render_config(_unrouted_spec(entry))
+
+
+# agy 1.1.28's recorded linux digests, as jobs.task_job_config writes them.
+_AGY_DIGESTS = (
+    "linux_arm64=sha256:789420d2937393498eb158c4af8321d78c387e31c861db0c79627879509aa8a8,"
+    "linux_x64=sha256:074ff4f732a750ad727aeed5fc82ed34b1fb72fda2a6ceba6c8e652ffd0a94b0"
+)
+
+
+def _agy(kwargs: dict) -> dict:
+    return {
+        "name": "antigravity-cli",
+        "model_name": "antigravity/gemini-3.8-flash-high",
+        "kwargs": kwargs,
+    }
+
+
+def test_an_agy_pin_reaches_harbor_with_its_digests(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    config = runner._render_config(
+        _unrouted_spec(_agy({"version": "1.1.28", "version_digests": _AGY_DIGESTS}))
+    )
+
+    assert config["agents"][0]["kwargs"] == {
+        "version": "1.1.28",
+        "version_digests": _AGY_DIGESTS,
+    }
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"version": "1.1.28"}, "digests"),
+        ({"version": "1.1.28", "version_digests": _AGY_DIGESTS + ";id"}, "digests"),
+        ({"version": "1.1.28", "version_digests": "linux_x64=sha256:0"}, "digests"),
+        ({"version_digests": _AGY_DIGESTS}, "digests"),
+    ],
+)
+def test_an_agy_pin_without_admissible_digests_is_refused(
+    tmp_path: Path, kwargs: dict, match: str
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match=match):
+        runner._render_config(_unrouted_spec(_agy(kwargs)))
 
 
 async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float = 10.0):
