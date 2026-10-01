@@ -224,7 +224,7 @@ current registry for admission rather than treating this prose as a live roster.
 ## Self-Hosted Route (ticket 144, ADR-0006)
 
 A second gateway route. Since 2026-09-15 (principal ruling) a harness that
-holds a retained platform-gateway proof at the current pin is admitted for
+holds a retained platform-gateway proof (from any pin, since 2026-09-30) is admitted for
 self-hosted aliases of the same wire protocol without a second canary: the
 gateway and the protocol are the same, and the alias shape already sidesteps
 Codex's model-name truncation. `_apply_gateway_smoke_proofs` sets
@@ -305,10 +305,10 @@ The platform gateway remains responsible for metering and budget enforcement.
 `cli/example/demo-mcp` supplies a real stdio MCP server with a `write_csv` tool.
 Acceptance checks both the copied CSV and invocation marker, then inspects the
 agent trace. A CLI exit code or a completed trial alone is insufficient. A route
-proof is exact to the pinned Harbor source and model; changing the pin requires
-new proofs. Historical ledger rows remain readable using their original mapping,
-so a changed model prefix cannot invalidate every other row. Only proofs matching
-the current pin can enable routes. The installed commit comes from `vcs_info` on
+proof records the Harbor source and model it ran on as provenance; since 2026-09-30
+it stays valid across pin bumps and is admitted by harness and wire protocol only.
+Historical ledger rows remain readable using their original mapping, so a changed
+model prefix cannot invalidate every other row. The installed commit comes from `vcs_info` on
 a git install, or from the build's wheel manifest on an image's wheel install, so
 both admit the same proofs ([Harbor fork chain](harbor-fork-chain.md)). This canary
 checks integration, not general benchmark quality or every model's capability.

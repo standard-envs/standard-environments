@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-09-30T20:49:26Z"
+timestamp: "2026-09-30T23:55:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -19,9 +19,10 @@ sources:
   - "images/batch-runner/Dockerfile"
   - "images/control-plane/Dockerfile"
 verified:
-  by: "runner-provider-guard"
-  at: "2026-09-30T23:38:57Z"
-  method: "Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  by: "harbor-codex-continuation-pin"
+  at: "2026-09-30T23:55:00Z"
+  method: "Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after."
+  details: "Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
   status: pass
 stale_after: "2027-03-30"
 related:
@@ -84,10 +85,9 @@ fields, or a malformed manifest. The function reports what was installed. Its
 callers compare that with the pin:
 
 - `harness_registry._current_source()` goes into every smoke proof's
-  `harbor_source`. `_apply_gateway_smoke_proofs` admits a committed proof in
-  `okf/research/gateway-smokes.json` only when that dict matches exactly. A
-  git install and a wheel install at the same commit therefore admit the same
-  proofs.
+  `harbor_source` as provenance. Since 2026-09-30 `_apply_gateway_smoke_proofs`
+  admits a committed proof by harness and wire protocol only, so a git install,
+  a wheel install and an unproven install all admit the same proofs.
 - `source_identity._current_harbor_source_pairs()` gates direct-port agents
   (`begin_direct_port_source`). On an unproven install it raises, so direct
   ports inside the batch runner need the manifest.
@@ -102,7 +102,8 @@ To change the pin:
 1. Edit the two pin lines in `packages/ge-core/pyproject.toml` and run `uv lock`.
 2. Rebuild the control-plane and batch-runner images. Staging records the new
    commit and hashes itself.
-3. Commit new smoke runs to `okf/research/gateway-smokes.json`.
+3. Nothing else: retained proofs stay admitted, and discovery re-derives each
+   harness's facts from the new Harbor, failing only on real provider drift.
 
 No code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to

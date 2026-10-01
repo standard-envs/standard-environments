@@ -91,8 +91,8 @@ agent implementations and their tests: task models, task templates, verifier
 code, and RewardKit are unchanged. GE's generated scaffold remains schema 1.4,
 with the same separate/shared verifier layout, artifact declarations, canary,
 identity rules, and file modes. The existing scaffold tests validate its TOML
-against the installed Harbor TaskConfig and preserve the fail-closed check for
-a subsequent unreviewed pin change.
+against the installed Harbor TaskConfig; the fail-closed pin check they kept
+then was removed on 2026-09-30 (below).
 
 
 ## Scaffold review for the reviewed fork wheel (2026-09-09)

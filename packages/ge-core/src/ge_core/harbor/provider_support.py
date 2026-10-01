@@ -214,7 +214,7 @@ def harness_key_path_is_reachable(harness: str) -> bool:
 
 def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
     """Re-extract every source-derived field from installed Harbor.
-    Equality reports provider, key, protocol, and source drift.
+    ``provider_support_drift`` compares the facts; ``source_sha256`` is provenance.
     """
     rederived: dict[str, HarnessProviderSupport] = {}
     for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():

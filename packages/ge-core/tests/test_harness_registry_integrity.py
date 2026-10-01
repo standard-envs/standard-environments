@@ -928,24 +928,26 @@ def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
     assert [row["trial_id"] for row in ledger["proofs"]] == ["trial-from-data-dir"]
 
 
-def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
+def test_a_newer_proof_from_another_pin_wins_over_an_older_seed_proof(
     tmp_path: Path,
 ) -> None:
-    """Route keys collide across pins; only the admissible proof may promote."""
+    """Route keys collide across pins; the newest admissible proof sets the model."""
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
     seed_path = tmp_path / "okf" / "gateway-smokes.json"
     source_sha256 = harness_registry.installed_source_sha256("goose")
     current = _goose_smoke_proof(source_sha256=source_sha256)
     record_gateway_smoke_proof(seed_path, current)
-    stale = replace(
+    other_pin = replace(
         current,
         harbor_source={**current.harbor_source, "installed_harbor_commit": "0" * 40},
         harness_source_sha256="f" * 64,
+        gateway_model="openrouter/openai/gpt-4.1",
+        harbor_model="openai/openrouter/openai/gpt-4.1",
         trial_id="trial-from-previous-pin",
         recorded_at=current.recorded_at + timedelta(days=1),
     )
-    record_gateway_smoke_proof(proof_path, stale)
+    record_gateway_smoke_proof(proof_path, other_pin)
 
     result = refresh_harness_registry(
         path, smoke_proof_path=proof_path, seed_proof_path=seed_path, force=True
@@ -953,7 +955,7 @@ def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
 
     goose = result.view().by_name()["goose"]
     assert goose.gateway_smoke_proven is True
-    assert goose.gateway_smoke_model == _LING
+    assert goose.gateway_smoke_model == "openrouter/openai/gpt-4.1"
 
 
 @pytest.mark.parametrize(
@@ -1120,10 +1122,10 @@ def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
     assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
 
 
-def test_an_unproven_wheel_install_admits_nothing(
+def test_an_unproven_wheel_install_still_admits_the_committed_proofs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R2: a wheel nothing vouches for admits no committed proof."""
+    """R2 since 2026-09-30: admission no longer depends on the installed commit."""
     from harbor_wheel_fakes import (
         archive_record,
         install_harbor,
@@ -1131,10 +1133,12 @@ def test_an_unproven_wheel_install_admits_nothing(
         staged_wheel,
     )
 
+    from_git = _proven_rows(tmp_path / "git" / "harnesses.json")
     install_harbor(monkeypatch, archive_record(staged_wheel(tmp_path)))
     no_manifest(monkeypatch, tmp_path)
 
-    assert _proven_rows(tmp_path / "harnesses.json") == {}
+    assert from_git
+    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
 
 
 def test_a_proven_wheel_install_passes_the_direct_port_source_check(

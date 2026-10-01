@@ -7,7 +7,7 @@ the first API revision must be the same bundle a contributor gets from
 This is a deliberately small supported subset of Harbor 0.22.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
 as their sole verifier entry point; shipping both makes the authoring contract
-ambiguous.  A Harbor pin change fails closed until this snapshot is reviewed.
+ambiguous.  A Harbor pin bump does not block it; its TaskConfig tests are the check.
 """
 
 from __future__ import annotations
