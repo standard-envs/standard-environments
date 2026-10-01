@@ -551,3 +551,10 @@ Every app page and bridged call needs a WorkOS session, so no API route, `/docs`
 ## Skill2Env conversion boundary
 
 Imported skills are untrusted data, including their instructions and scripts. Skill2Env generation uses an owner-scoped native credential in bounded no-socket containers; a distinct credential-free VM performs Harbor validation. Intake limits and immutable source snapshots, isolated source builds, denied task networks, and phase-scoped receipt IAM are implemented controls. A runtime-quality receipt does not grant publication: generated lineage has a database security-approval guard. Hosted enablement remains off pending live GCP proof; publication review is a later workflow. See [the conversion contract](skill2env.md).
+
+API intake streams downloads and archive members to bounded temporary files,
+rejects YAML aliases before upstream parsing, and bounds long-line inventory
+reads. Native rotations require the launch account and credential shape; invalid
+rotation cannot wedge cleanup. Successor insertions and subsequent version links
+inherit generated private lineage. Sharing locks selected jobs against purge;
+per-run purge outcomes remain durable if later deletion fails.

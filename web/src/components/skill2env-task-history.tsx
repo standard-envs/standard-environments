@@ -32,6 +32,7 @@ export function Skill2EnvTaskHistory({
     retry: false,
   });
   const [selected, setSelected] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [preview, setPreview] = useState<Awaited<
     ReturnType<typeof previewOwnerRunDeletion>
   > | null>(null);
@@ -46,9 +47,10 @@ export function Skill2EnvTaskHistory({
     setError(null);
     setNotice(null);
     try {
-      if (kind === "preview")
+      if (kind === "preview") {
         setPreview(await previewOwnerRunDeletion(selected));
-      else if (kind === "delete") {
+        setExpanded(true);
+      } else if (kind === "delete") {
         if (Date.parse(preview!.expires_at) <= Date.now())
           throw new Error(
             "The deletion preview expired. Keep runs, then preview your selection again.",
@@ -86,7 +88,8 @@ export function Skill2EnvTaskHistory({
   return (
     <details
       className="m-3 rounded-lg border border-border-soft text-[12px]"
-      open={!!preview}
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">
         Skill2Env portfolio and run history

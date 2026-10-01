@@ -105,6 +105,7 @@ describe("Skill2Env task history", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Deleted 1 selected runs.",
     );
+    expect(screen.getByText("Skill2Env portfolio and run history").closest("details")).toHaveAttribute("open");
   });
 
   it("revalidates the displayed exact version without changing history", async () => {

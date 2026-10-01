@@ -1895,6 +1895,106 @@
         "title": "CalibrationSummaryRead",
         "type": "object"
       },
+      "CandidateResult": {
+        "additionalProperties": false,
+        "description": "A candidate's trusted validation outcome and immutable artifact references.",
+        "properties": {
+          "archive_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Digest"
+          },
+          "evidence_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Digest"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "status": {
+            "enum": [
+              "retained",
+              "skipped",
+              "failed",
+              "infra_failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Digest"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "variant": {
+            "maximum": 7.0,
+            "minimum": 0.0,
+            "title": "Variant",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "variant",
+          "task_name",
+          "status"
+        ],
+        "title": "CandidateResult",
+        "type": "object"
+      },
       "Capability": {
         "description": "Grants that cut across roles.\n\nReviewing is the load-bearing example (SPEC 6.2): it is earned by\ncontributors through the benchmark's talent filter, so making it a role\nwould resurrect the subrole system it exists to delete. Add members here\nrather than adding roles.",
         "enum": [
@@ -7229,6 +7329,46 @@
         "title": "GateSchemaDiagnostic",
         "type": "string"
       },
+      "GenerationOptions": {
+        "additionalProperties": false,
+        "description": "Upstream generation defaults, with bounded optional user choices.",
+        "properties": {
+          "max_tasks_per_skill": {
+            "anyOf": [
+              {
+                "maximum": 8.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tasks Per Skill"
+          },
+          "model": {
+            "default": "gpt-5.6-sol",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "default": "xhigh",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "title": "Reasoning Effort",
+            "type": "string"
+          }
+        },
+        "title": "GenerationOptions",
+        "type": "object"
+      },
       "GenerationSubmit": {
         "additionalProperties": false,
         "description": "An owned source and saved credential with retry-safe generation intent.",
@@ -9164,6 +9304,68 @@
         "title": "OperatorRetryReason",
         "type": "string"
       },
+      "OwnedRunDeletionPreviewRead": {
+        "description": "Confirmation for the terminal runs selected by their owner.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token",
+          "job_ids",
+          "expires_at"
+        ],
+        "title": "OwnedRunDeletionPreviewRead",
+        "type": "object"
+      },
+      "OwnedRunDeletionRead": {
+        "description": "Durable audit identity and per-run outcome of the selected deletion.",
+        "properties": {
+          "deleted_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Job Ids",
+            "type": "array"
+          },
+          "failed_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Failed Job Ids",
+            "type": "array"
+          },
+          "purge_id": {
+            "format": "uuid",
+            "title": "Purge Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purge_id",
+          "deleted_job_ids",
+          "failed_job_ids"
+        ],
+        "title": "OwnedRunDeletionRead",
+        "type": "object"
+      },
       "OwnedTaskReference": {
         "description": "An exact portfolio version selected for benchmark membership.",
         "properties": {
@@ -9492,6 +9694,68 @@
           "offset"
         ],
         "title": "Page[ShareRead]",
+        "type": "object"
+      },
+      "Page_SkillGenerationRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillGenerationRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[SkillGenerationRead]",
+        "type": "object"
+      },
+      "Page_SkillHubItemRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillHubItemRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[SkillHubItemRead]",
         "type": "object"
       },
       "Page_SubmissionRead_": {
@@ -13035,6 +13299,143 @@
         "title": "SharingRequest",
         "type": "object"
       },
+      "SkillConfigurationRead": {
+        "description": "Operator enablement without private infrastructure configuration.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SkillConfigurationRead",
+        "type": "object"
+      },
+      "SkillGenerationRead": {
+        "description": "Canonical lifecycle and exact candidate outcomes for one private conversion.",
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateResult"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "generation_id": {
+            "format": "uuid",
+            "title": "Generation Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/GenerationOptions"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SkillSourceRead"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation_id",
+          "job_id",
+          "status",
+          "stage",
+          "source",
+          "options",
+          "candidates",
+          "created_at",
+          "updated_at",
+          "error"
+        ],
+        "title": "SkillGenerationRead",
+        "type": "object"
+      },
+      "SkillHubItemRead": {
+        "description": "One pinned upstream curated skill with its source and license attribution.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Revision"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "description",
+          "license",
+          "source_url",
+          "source_revision"
+        ],
+        "title": "SkillHubItemRead",
+        "type": "object"
+      },
       "SkillHubPreview": {
         "description": "One skill path within the pinned NVIDIA SkillHub collection.",
         "properties": {
@@ -13049,6 +13450,288 @@
           "path"
         ],
         "title": "SkillHubPreview",
+        "type": "object"
+      },
+      "SkillSharingRequestRead": {
+        "description": "Exact-version sharing intent and explicitly selected optional trial history.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "selected_trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Selected Trial Ids",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "task_id",
+          "digest",
+          "status",
+          "selected_trial_ids"
+        ],
+        "title": "SkillSharingRequestRead",
+        "type": "object"
+      },
+      "SkillSharingRequestsRead": {
+        "description": "An owner's persisted sharing requests for one immutable task version.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillSharingRequestRead"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SkillSharingRequestsRead",
+        "type": "object"
+      },
+      "SkillSharingWithdrawalRead": {
+        "description": "The durable final state of an owner's withdrawn sharing request.",
+        "properties": {
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "withdrawn",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "status"
+        ],
+        "title": "SkillSharingWithdrawalRead",
+        "type": "object"
+      },
+      "SkillSourcePreviewRead": {
+        "description": "Selectable owned skill snapshots returned by source intake.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillSourceRead"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SkillSourcePreviewRead",
+        "type": "object"
+      },
+      "SkillSourceRead": {
+        "additionalProperties": false,
+        "description": "An immutable source snapshot identified within its owner's portfolio.",
+        "properties": {
+          "bundle_digest": {
+            "title": "Bundle Digest",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "file_count": {
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "license": {
+            "default": "unknown",
+            "title": "License",
+            "type": "string"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "maximum": 134217728.0,
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "skill_path": {
+            "title": "Skill Path",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "github",
+              "upload",
+              "skillhub"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Revision"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "source_kind",
+          "skill_path",
+          "name",
+          "manifest_digest",
+          "bundle_digest",
+          "file_count",
+          "size_bytes",
+          "source_id"
+        ],
+        "title": "SkillSourceRead",
+        "type": "object"
+      },
+      "SkillTaskHistoryRead": {
+        "description": "Owned immutable task versions and their retained execution history.",
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/SkillTaskRunRead"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/SkillTaskVersionRead"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions",
+          "runs"
+        ],
+        "title": "SkillTaskHistoryRead",
+        "type": "object"
+      },
+      "SkillTaskRunRead": {
+        "description": "A retained owned run identified against its original immutable task version.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "earlier_task_version": {
+            "title": "Earlier Task Version",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "task_id",
+          "status",
+          "earlier_task_version",
+          "created_at"
+        ],
+        "title": "SkillTaskRunRead",
+        "type": "object"
+      },
+      "SkillTaskVersionRead": {
+        "description": "One immutable version within an owned generated task's history.",
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "digest",
+          "version",
+          "current"
+        ],
+        "title": "SkillTaskVersionRead",
         "type": "object"
       },
       "SortOrder": {
@@ -22910,9 +23593,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Confirm",
-                  "type": "object"
+                  "$ref": "#/components/schemas/OwnedRunDeletionRead"
                 }
               }
             },
@@ -22954,9 +23635,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Preview",
-                  "type": "object"
+                  "$ref": "#/components/schemas/OwnedRunDeletionPreviewRead"
                 }
               }
             },
@@ -23988,9 +24667,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Configuration",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillConfigurationRead"
                 }
               }
             },
@@ -24037,9 +24714,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Listgenerations",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_SkillGenerationRead_"
                 }
               }
             },
@@ -24079,9 +24754,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Generate",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillGenerationRead"
                 }
               }
             },
@@ -24125,9 +24798,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Readgeneration",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillGenerationRead"
                 }
               }
             },
@@ -24171,9 +24842,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Cancelgeneration",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillGenerationRead"
                 }
               }
             },
@@ -24217,9 +24886,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Withdrawsharing",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillSharingWithdrawalRead"
                 }
               }
             },
@@ -24253,6 +24920,7 @@
             "required": false,
             "schema": {
               "default": "",
+              "maxLength": 200,
               "title": "Q",
               "type": "string"
             }
@@ -24286,9 +24954,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Catalog",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_SkillHubItemRead_"
                 }
               }
             },
@@ -24330,9 +24996,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Githubsource",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillSourcePreviewRead"
                 }
               }
             },
@@ -24374,9 +25038,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Skillhubsource",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillSourcePreviewRead"
                 }
               }
             },
@@ -24408,9 +25070,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Uploadedsource",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillSourcePreviewRead"
                 }
               }
             },
@@ -24444,9 +25104,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Taskhistory",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillTaskHistoryRead"
                 }
               }
             },
@@ -24490,9 +25148,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Revalidatetask",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillGenerationRead"
                 }
               }
             },
@@ -24536,9 +25192,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Sharingrequests",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillSharingRequestsRead"
                 }
               }
             },
@@ -24590,9 +25244,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Requestsharing",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SkillSharingRequestRead"
                 }
               }
             },

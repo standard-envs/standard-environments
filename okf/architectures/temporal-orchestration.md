@@ -202,3 +202,9 @@ and the [worker runbook](../runbooks/worker-loop.md).
 ## Skill2Env durable conversions
 
 Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminalize phases rather than a browser-bound subprocess. The worker prepares the frozen source request, uses the dedicated GCP runner, reconciles native auth rotation, and imports trusted validated candidates at terminalization. Page navigation leaves work running; cancellation shuts down the active phase. Hosted conversion remains disabled pending its separate live acceptance. See [Skill2Env](skill2env.md).
+
+Invalid native login rotation preserves saved auth and releases the channel so
+terminal status and cancellation can proceed; transient vault failures remain
+retryable. The refresh sweep excludes active conversion credentials. Remote
+reconciliation runs for kind-specific runners and retains foreign deployment jobs
+and secrets.

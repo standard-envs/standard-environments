@@ -161,6 +161,7 @@ from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
     CredentialRole,
+    CredentialShapeRejected,
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
@@ -200,7 +201,7 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
     retryable_per_policy,
 )
-from ge_core.scrubber import Scrubber
+from ge_core.scrubber import CredentialTooShort, Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.skill2env.contracts import GENERATION_KIND
 from ge_worker import store
@@ -853,13 +854,22 @@ class JobService:
         backoff: dict[UUID, float] = getattr(self, "_credential_backoff", {})
         self._credential_backoff = {k: v for k, v in backoff.items() if v > now}
         try:
+            active_native = await session.scalars(
+                sa.select(JobCredential.credential_id)
+                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
+                .where(
+                    JobSubmission.kind == GENERATION_KIND,
+                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                    JobCredential.role == CredentialRole.AGENT,
+                )
+            )
             sweep = await refresh_expiring_subscription_credentials(
                 session,
                 self._services.secrets,
                 within=timedelta(
                     seconds=self._settings.credential_refresh_lead_seconds
                 ),
-                exclude=tuple(self._credential_backoff),
+                exclude=tuple(set(self._credential_backoff).union(active_native)),
             )
         except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
             logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
@@ -931,7 +941,9 @@ class JobService:
 
     async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
         """Sweep every registered remote lane on its interval (121); `0` disables."""
-        if self._settings.reconcile_interval_seconds <= 0 or not self._services.runners:
+        if self._settings.reconcile_interval_seconds <= 0 or not (
+            self._services.runners or self._services.kind_runners
+        ):
             return
         registered = [
             *(
@@ -1122,13 +1134,27 @@ class JobService:
         if rotation is not None:
             updated = await rotation(job.job_id)
             if updated is not None:
-                from ge_api.services.skill2env import reconcile_generation_credential
+                from ge_api.services.skill2env import (
+                    Skill2EnvRefused,
+                    reconcile_generation_credential,
+                )
 
-                async with self._sessionmaker() as credential_session:
-                    await reconcile_generation_credential(
-                        credential_session, self._services.secrets, job, *updated
+                try:
+                    async with self._sessionmaker() as credential_session:
+                        await reconcile_generation_credential(
+                            credential_session, self._services.secrets, job, *updated
+                        )
+                        await credential_session.commit()
+                except (
+                    Skill2EnvRefused,
+                    CredentialTooShort,
+                    CredentialShapeRejected,
+                ) as exc:
+                    logger.warning(
+                        "conversion %s rejected login rotation: %s",
+                        job.job_id,
+                        type(exc).__name__,
                     )
-                    await credential_session.commit()
                 release = getattr(runner, "release_auth_rotation", None)
                 if release is not None:
                     await release(job.job_id)

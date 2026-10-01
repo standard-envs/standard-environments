@@ -36,26 +36,13 @@ from ge_core.skill2env._upstream.validation import (
     reward_passes,
 )
 from ge_core.skill2env.contracts import (
+    MAX_VARIANTS,
     CandidateResult,
     GenerationInput,
     GenerationResult,
+    validate_regular_tree,
 )
 from ge_core.skill2env.sources import safe_path
-
-
-def _regular_tree(root: Path) -> None:
-    """Reject links, special files, and oversized candidate trees."""
-    entries = list(root.rglob("*"))
-    if root.is_symlink() or not root.is_dir() or len(entries) > 10_000:
-        raise ValueError("invalid candidate tree")
-    total = 0
-    for path in entries:
-        if path.is_symlink() or not (path.is_file() or path.is_dir()):
-            raise ValueError("candidate contains a link or special file")
-        if path.is_file():
-            total += path.stat().st_size
-        if total > 128 * 1024**2:
-            raise ValueError("candidate exceeds 128 MiB")
 
 
 def task_digest(root: Path) -> str:
@@ -91,10 +78,14 @@ def generate_candidates(
     )
     runner.prepare()
     try:
-        workflows = list(runner.analyze(bundle, state_dir=state, max_workflows=8))
+        workflows = list(
+            runner.analyze(bundle, state_dir=state, max_workflows=MAX_VARIANTS)
+        )
     except (RuntimeError, ValueError, OSError):
         workflows = []
-    count = min(request.options.max_tasks_per_skill or 8, max(1, len(workflows)))
+    count = min(
+        request.options.max_tasks_per_skill or MAX_VARIANTS, max(1, len(workflows))
+    )
 
     def create(variant: int) -> dict:
         """Hand off checked tasks and keep creator diagnostics private."""
@@ -114,7 +105,7 @@ def generate_candidates(
             if run.result.status != "created" or run.task_dir is None:
                 attempt.update(status="skipped", reason_code="creator_skipped")
                 return attempt
-            _regular_tree(run.task_dir)
+            validate_regular_tree(run.task_dir)
             write_authoritative_task_toml(
                 run.task_dir,
                 task_name=name,
@@ -231,7 +222,7 @@ async def validate_candidates(
     """Retain exact bytes passing credential-free Oracle and NOP trials."""
     if auditor is None:
         raise ValueError("a secured Harbor auditor is required")
-    _regular_tree(candidate_root)
+    validate_regular_tree(candidate_root)
     inventory = json.loads((candidate_root / "inventory.json").read_text())
     if any(
         inventory.get(key) != value
@@ -243,10 +234,10 @@ async def validate_candidates(
     ):
         raise ValueError("candidate inventory is not bound to the admitted request")
     attempts = inventory.get("attempts")
-    if not isinstance(attempts, list) or not 1 <= len(attempts) <= 8:
+    if not isinstance(attempts, list) or not 1 <= len(attempts) <= MAX_VARIANTS:
         raise ValueError("invalid candidate inventory")
     variants = [attempt.get("variant") for attempt in attempts]
-    if any(type(v) is not int or not 0 <= v < 8 for v in variants) or len(
+    if any(type(v) is not int or not 0 <= v < MAX_VARIANTS for v in variants) or len(
         set(variants)
     ) != len(variants):
         raise ValueError("invalid candidate variants")
@@ -274,7 +265,7 @@ async def validate_candidates(
         if root == candidate_root or not root.is_relative_to(candidate_root):
             raise ValueError("candidate path escapes its inventory")
         try:
-            _regular_tree(root)
+            validate_regular_tree(root)
             original_config = (root / "task.toml").read_bytes()
             before_digest = task_digest(root)
             if request.revalidate_task_id:
@@ -340,6 +331,9 @@ async def validate_candidates(
                 and stored.digest != request.revalidate_archive_digest
             ):
                 raise ValueError("revalidation archive differs from admitted bytes")
+            # These constants summarize enforced gates: SecuredHarborTrialRunner
+            # rejects every exception, and checked.ok requires Harbor schema validity.
+            # They do not replace either check or the audit report retained below.
             evidence = {
                 "job_id": str(request.job_id),
                 "variant": variant,

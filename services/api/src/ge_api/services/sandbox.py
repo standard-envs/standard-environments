@@ -789,6 +789,8 @@ _ADMISSION_READS = 16
 
 @dataclass(frozen=True, slots=True)
 class _GroupFacts:
+    """Immutable admission sources, approved images, references, and runtime facts."""
+
     sources: ImageSources | None
     approved: dict[str, str] | None
     refs: list[str]
@@ -798,6 +800,7 @@ class _GroupFacts:
 async def _group_facts(
     task: StoredRunSubject, storage: ObjectStorage, *, trusted_runtime: bool = False
 ) -> _GroupFacts:
+    """Read immutable admission facts for one exact task version."""
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
         sources = _admission_sources(root, GCPBATCH)

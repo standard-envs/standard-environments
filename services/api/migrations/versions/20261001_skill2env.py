@@ -167,13 +167,14 @@ def upgrade() -> None:
     op.execute("""
     CREATE FUNCTION guard_skill2env_task() RETURNS trigger
         LANGUAGE plpgsql AS $$
-    DECLARE parent skill2env_task_origins; blocked boolean;
+    DECLARE parent skill2env_task_origins; successor tasks; blocked boolean;
     BEGIN
       IF TG_OP = 'INSERT' THEN
         SELECT origin.* INTO parent FROM skill2env_task_origins origin JOIN tasks t
         ON t.task_id=origin.task_id
-          WHERE t.digest=NEW.forked_from_digest OR t.superseded_by_task_id=NEW.task_id
-          LIMIT 1;
+          WHERE t.digest=NEW.forked_from_digest OR
+          (t.org=NEW.org AND t.name=NEW.name AND t.version < NEW.version)
+          ORDER BY t.version DESC LIMIT 1;
         IF parent.task_id IS NULL AND NEW.source_draft_revision_id IS NOT NULL THEN
           SELECT origin.* INTO parent FROM skill2env_task_origins origin JOIN
         task_drafts d ON d.base_task_id=origin.task_id
@@ -188,6 +189,21 @@ def upgrade() -> None:
             VALUES(NEW.task_id,NEW.digest,parent.generation_id,parent.task_id);
         END IF;
       ELSE
+        IF NEW.superseded_by_task_id IS DISTINCT FROM OLD.superseded_by_task_id
+          AND NEW.superseded_by_task_id IS NOT NULL THEN
+          SELECT * INTO parent FROM skill2env_task_origins WHERE task_id=NEW.task_id;
+          IF parent.task_id IS NOT NULL THEN
+            SELECT * INTO successor FROM tasks
+              WHERE task_id=NEW.superseded_by_task_id FOR UPDATE;
+            IF successor.visibility <> 'private' OR successor.state = 'accepted' THEN
+              RAISE EXCEPTION 'Skill2Env publication requires security approval';
+            END IF;
+            INSERT INTO skill2env_task_origins
+              (task_id,digest,generation_id,source_task_id)
+              VALUES(successor.task_id,successor.digest,parent.generation_id,parent.task_id)
+              ON CONFLICT(task_id) DO NOTHING;
+          END IF;
+        END IF;
         SELECT EXISTS(SELECT 1 FROM skill2env_task_origins WHERE task_id=NEW.task_id
         AND security_approved_at IS NULL) INTO blocked;
         IF blocked AND (NEW.visibility <> 'private' OR NEW.state = 'accepted') THEN

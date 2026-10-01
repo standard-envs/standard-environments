@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ge_api.deps import Contributor, CoreServices, DbSession, LiveRelays
 from ge_api.services.owned_run_deletion import delete_owned_runs, preview_owned_deletion
+from ge_api.skill2env_schemas import OwnedRunDeletionPreviewRead, OwnedRunDeletionRead
 
 router = APIRouter(prefix="/runs/delete", tags=["runs"])
 
@@ -23,7 +24,7 @@ class DeletionConfirmation(BaseModel):
     preview_token: str = Field(min_length=1, max_length=100)
 
 
-@router.post("/preview")
+@router.post("/preview", response_model=OwnedRunDeletionPreviewRead)
 async def preview(
     body: DeletionPreview, principal: Contributor, session: DbSession
 ) -> dict:
@@ -34,7 +35,7 @@ async def preview(
         raise HTTPException(409, str(exc)) from exc
 
 
-@router.post("")
+@router.post("", response_model=OwnedRunDeletionRead)
 async def confirm(
     body: DeletionConfirmation,
     principal: Contributor,

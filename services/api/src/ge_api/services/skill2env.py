@@ -39,6 +39,7 @@ from ge_core.models.credential import (
 from ge_core.models.review import ReviewState
 from ge_core.ports.model_gateway import FreshnessRequirement
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.skill2env.contracts import (
     GENERATION_KIND,
@@ -77,6 +78,7 @@ async def submit_generation(
     *,
     settings: Settings,
     catalogs: ModelCatalogService,
+    secrets: SecretStore,
     owner_id: str,
     source_id: UUID,
     credential_id: UUID,
@@ -137,12 +139,6 @@ async def submit_generation(
         credential=credential_ref(credential),
         freshness=FreshnessRequirement.ADMISSION_FRESH,
     )
-    from ge_api.services.credentials import lock_credential_admission_scope
-
-    await lock_credential_admission_scope(session, credential_id=credential_id)
-    await session.refresh(credential)
-    if credential_health(credential) not in RUNNABLE_HEALTH:
-        raise Skill2EnvRefused("selected credential became unavailable")
     model = next(
         (item for item in catalog.models if item.provider_model_id == options.model),
         None,
@@ -155,6 +151,26 @@ async def submit_generation(
         raise Skill2EnvRefused(
             "selected model does not support the requested reasoning effort"
         )
+    from ge_api.services.credentials import (
+        CredentialUnusable,
+        lock_credential_admission_scope,
+        preflight_refresh,
+    )
+
+    try:
+        await preflight_refresh(
+            session, secrets, user_id=owner_id, credential_ids=[credential_id]
+        )
+    except CredentialUnusable as exc:
+        raise Skill2EnvRefused(str(exc)) from exc
+    await lock_credential_admission_scope(session, credential_id=credential_id)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ge:credential-refresh:{credential_id}"},
+    )
+    await session.refresh(credential)
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise Skill2EnvRefused("selected credential became unavailable")
     await session.scalar(
         sa.select(User.user_id).where(User.user_id == owner_id).with_for_update()
     )
@@ -256,6 +272,19 @@ async def complete_generation(
     job: JobSubmission,
     result: GenerationResult,
 ) -> GenerationResult:
+    """Import all retained candidates atomically without mutating a refused result."""
+    async with session.begin_nested():
+        return await _complete_generation(
+            session, storage, job, result.model_copy(deep=True)
+        )
+
+
+async def _complete_generation(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    job: JobSubmission,
+    result: GenerationResult,
+) -> GenerationResult:
     """Import trusted exact-version candidates once; HTTP callers cannot
     supply receipts."""
     generation = await session.scalar(
@@ -267,7 +296,9 @@ async def complete_generation(
         raise Skill2EnvRefused("conversion job is not registered")
     request = GenerationInput.model_validate(job.harbor_job_config["skill2env"])
     if (
-        result.job_id != job.job_id
+        request.job_id != job.job_id
+        or request.owner_id != job.submitted_by
+        or result.job_id != job.job_id
         or result.owner_id != job.submitted_by
         or result.source_bundle_digest != request.source.bundle_digest
         or result.converter_revision != UPSTREAM_REVISION
@@ -295,6 +326,12 @@ async def complete_generation(
     variants = [candidate.variant for candidate in result.candidates]
     if len(set(variants)) != len(variants):
         raise Skill2EnvRefused("duplicate candidate variant")
+    revalidation = job.harbor_job_config.get("skill2env_revalidate")
+    if bool(revalidation) != bool(request.revalidate_task_id) or (
+        revalidation is not None
+        and (len(result.candidates) != 1 or result.candidates[0].status != "retained")
+    ):
+        raise Skill2EnvRefused("revalidation differs from its frozen exact version")
     for candidate in result.candidates:
         if candidate.status != "retained":
             continue
@@ -319,13 +356,32 @@ async def complete_generation(
             "schema_valid": True,
             "quality_check_passed": True,
         }
-        if any(evidence.get(key) != value for key, value in expected.items()):
+        if not isinstance(evidence, dict) or any(
+            evidence.get(key) != value for key, value in expected.items()
+        ):
             raise Skill2EnvRefused(
                 "candidate validation evidence does not match its exact bytes"
             )
+    for candidate in result.candidates:
+        if candidate.status != "retained":
+            continue
         revalidation = job.harbor_job_config.get("skill2env_revalidate")
         if revalidation is not None:
-            task_id = UUID(revalidation["task_id"])
+            if (
+                request.revalidate_task_id is None
+                or str(request.revalidate_task_id) != revalidation.get("task_id")
+                or request.revalidate_task_digest != revalidation.get("digest")
+                or request.revalidate_archive_digest
+                != revalidation.get("archive_digest")
+                or revalidation.get("owner_id") != result.owner_id
+                or candidate.variant != revalidation.get("variant")
+                or candidate.task_digest != request.revalidate_task_digest
+                or candidate.archive_digest != request.revalidate_archive_digest
+            ):
+                raise Skill2EnvRefused(
+                    "revalidation differs from its frozen exact version"
+                )
+            task_id = request.revalidate_task_id
             origin = await session.get(Skill2EnvTaskOrigin, task_id)
             task = await session.get(Task, task_id)
             if (
@@ -459,6 +515,11 @@ async def reconcile_generation_credential(
         raise Skill2EnvRefused(
             "conversion returned invalid credential rotation"
         ) from None
+    if any(
+        not isinstance(value, dict) or not isinstance(value.get("tokens"), dict)
+        for value in (before, after, current)
+    ):
+        raise Skill2EnvRefused("conversion returned invalid credential rotation")
     if current != before or before == after:
         return False
     if before.get("tokens", {}).get("account_id") != after.get("tokens", {}).get(

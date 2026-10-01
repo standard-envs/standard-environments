@@ -8,4 +8,5 @@ Apache-2.0 source snapshot; GE adapters live outside this directory.
 SkillHub material retains its original licenses.
 
 GE modification: generator.py accepts trusted Docker isolation arguments.
+GE modification: bundle.py counts text lines in bounded chunks during intake.
 The planner, prompts, axis sampler, and acceptance algorithms are preserved.

@@ -309,3 +309,267 @@ async def test_outer_deadline_cancels_once_and_records_failure(harness):
     assert current.error == "Skill2Env conversion deadline exceeded"
     assert batch.cancel_attempts == 1
     assert len(batch.requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["RUNNING", "SUCCEEDED"])
+async def test_reconcile_retains_foreign_conversion_vm_and_secrets(harness, state):
+    """A database's sweep cannot reap conversions owned by another database."""
+    runner, batch, secrets, _, request, spec = harness
+    handle = await runner.submit(spec)
+    conversion = ConversionHandle.model_validate_json(handle.external_ref)
+    batch.set_state(conversion.batch_name, state)
+    between_phases = uuid4()
+    between_secret = f"ge-skill2env-{between_phases}"
+    secrets.payloads[between_secret] = b"foreign-between-phase-login"
+    report = await runner.reconcile([], [])
+    assert not batch.cancelled
+    assert not batch.deleted
+    assert f"ge-skill2env-{request.job_id}" in secrets.payloads
+    assert between_secret in secrets.payloads
+    assert report.foreign_jobs == [conversion.batch_name]
+    assert report.foreign_secrets == [f"ge-skill2env-{request.job_id}", between_secret]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_still_cleans_known_terminal_conversion(harness):
+    """Foreign protection preserves cleanup of this database's expired conversions."""
+    runner, batch, secrets, _, request, spec = harness
+    handle = await runner.submit(spec)
+    conversion = ConversionHandle.model_validate_json(handle.external_ref)
+    batch.set_state(conversion.batch_name, "SUCCEEDED")
+    report = await runner.reconcile([], [request.job_id])
+    assert report.deleted_jobs == [conversion.batch_name]
+    assert report.deleted_secrets == [f"ge-skill2env-{request.job_id}"]
+    assert not secrets.payloads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rotated",
+    [
+        "",
+        "not-json",
+        "[]",
+        '{"tokens":"wrong-shape"}',
+        '{"tokens":{"account_id":"foreign","access_token":"a","refresh_token":"b"}}',
+        '{"tokens":{"account_id":"owner","access_token":"","refresh_token":"b"}}',
+    ],
+)
+async def test_runtime_does_not_publish_corrupt_or_foreign_native_rotation(
+    harness,
+    tmp_path,
+    monkeypatch,
+    rotated,
+):
+    """A corrupted creator login never enters the sealed reconciliation channel."""
+    await _generation_rotation_probe(harness, tmp_path, monkeypatch, rotated)
+
+
+async def _generation_rotation_probe(
+    harness, tmp_path, monkeypatch, rotated, *, expected=None
+):
+    """Execute the phase adapter with mocked cloud and creator channels."""
+    from types import SimpleNamespace
+
+    from google.cloud import secretmanager
+
+    from ge_core.skill2env import engine, runtime
+
+    _, _, _, _, request, _ = harness
+    published = []
+    written = {}
+    original = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "account_id": "owner",
+                "access_token": "original-access-token",
+                "refresh_token": "original-refresh-token",
+            },
+        }
+    )
+    for key, value in {
+        "GE_SKILL2ENV_BUCKET": "batch",
+        "GE_SKILL2ENV_PROJECT": "project",
+        "GE_SKILL2ENV_CAS_BUCKET": "cas",
+        "GE_SKILL2ENV_CAS_PROJECT": "project",
+        "GE_SKILL2ENV_AUTH_JSON": original,
+        "GE_SKILL2ENV_AUTH_VERSION": "projects/p/secrets/owner/versions/1",
+        "GE_SKILL2ENV_POLICY": json.dumps(
+            {
+                "egress_sidecar_image": "sidecar",
+                "allowed_hosts": [],
+                "cpus": 8,
+                "memory_mb": 16384,
+                "max_parallel_workers": 4,
+                "codex_image": "codex",
+            }
+        ),
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    class Named:
+        """Store only a frozen request and observable credential-free result objects."""
+
+        def __init__(self, *args, **kwargs):
+            """Accept cloud constructor arguments without network access."""
+
+        async def read(self, name):
+            """Return the source request published by the API."""
+            return request.model_dump_json().encode()
+
+        async def write(self, name, data):
+            """Capture only trusted progress and completion objects."""
+            written[name] = data
+
+        async def close(self):
+            """Close the mock channel without external resources."""
+
+    class Network:
+        """Represent an already established isolated creator network."""
+
+        owner = "isolated"
+
+        def __init__(self, *args, **kwargs):
+            """Keep cloud policy inputs outside the mocked creator."""
+
+        async def start(self, command):
+            """Avoid setting up real containers in this deterministic unit test."""
+
+        async def close(self, command):
+            """Simulate complete cleanup of the isolated network."""
+
+        def proxy_environment(self):
+            """Return no ambient credentials to the creator."""
+            return {}
+
+    async def close():
+        """Close the mock content-addressed storage channel."""
+
+    async def materialise(*args):
+        """Supply the selected source snapshot without writing outside test scratch."""
+        source = tmp_path / "source"
+        source.mkdir(exist_ok=True)
+        return source
+
+    async def docker(*args, **kwargs):
+        """Avoid real cloud image pulls while exercising the adapter lifecycle."""
+        return ""
+
+    def create(request, auth, work, *args, **kwargs):
+        """Simulate the native creator changing only its private login file."""
+        auth.write_text(rotated)
+        candidate = work / "candidates"
+        candidate.mkdir()
+        (candidate / "inventory.json").write_text("{}")
+        return candidate
+
+    def add_version(**kwargs):
+        """Observe the only sealed payload publication boundary."""
+        published.append(bytes(kwargs["payload"].data))
+
+    monkeypatch.setattr(
+        runtime,
+        "Path",
+        lambda value: tmp_path / "work" if value == "/work/skill2env" else Path(value),
+    )
+    monkeypatch.setattr(runtime, "GcsNamedObjectStore", Named)
+    monkeypatch.setattr(
+        runtime, "GcsStorage", lambda *args, **kwargs: SimpleNamespace(close=close)
+    )
+    monkeypatch.setattr(runtime, "BuildNetwork", Network)
+    monkeypatch.setattr(runtime, "materialise_bundle", materialise)
+    monkeypatch.setattr(runtime, "docker_command", docker)
+    monkeypatch.setattr(engine, "generate_candidates", create)
+    monkeypatch.setattr(
+        secretmanager,
+        "SecretManagerServiceClient",
+        lambda: SimpleNamespace(
+            add_secret_version=add_version,
+            transport=SimpleNamespace(close=lambda: None),
+        ),
+    )
+    await runtime.run_phase(request.job_id, "generation")
+    assert published == ([] if expected is None else [expected.encode()])
+    assert object_name(request.job_id, "generation", "done.json") in written
+    assert not (tmp_path / "work" / str(request.job_id) / "credential").exists()
+
+
+@pytest.mark.asyncio
+async def test_runtime_publishes_valid_same_account_rotation(
+    harness, tmp_path, monkeypatch
+):
+    """A genuine native token change still reaches the sealed lifecycle channel."""
+    rotated = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "account_id": "owner",
+                "access_token": "rotated-access-token",
+                "refresh_token": "rotated-refresh-token",
+            },
+        }
+    )
+    await _generation_rotation_probe(
+        harness, tmp_path, monkeypatch, rotated, expected=rotated
+    )
+
+
+def test_candidate_traversal_stops_when_the_shared_entry_cap_is_exceeded(
+    tmp_path, monkeypatch
+):
+    """Huge directories stop at the bound without collecting the remaining entries."""
+    from types import SimpleNamespace
+
+    from ge_core.skill2env import contracts
+
+    seen = []
+
+    class Scandir:
+        """Supply an unbounded directory stream without creating thousands of files."""
+
+        def __enter__(self):
+            """Enter the streamed directory iterator."""
+            return self.entries()
+
+        def __exit__(self, *args):
+            """Close the stream after the shared cap rejects another entry."""
+
+        def entries(self):
+            """Yield regular files and record how many were examined."""
+            for index in range(1000):
+                seen.append(index)
+                yield SimpleNamespace(
+                    path=str(tmp_path / str(index)),
+                    is_symlink=lambda: False,
+                    is_file=lambda: True,
+                    is_dir=lambda: False,
+                    stat=lambda: SimpleNamespace(st_size=1),
+                )
+
+    monkeypatch.setattr(contracts, "MAX_CANDIDATE_FILES", 2)
+    monkeypatch.setattr(contracts.os, "scandir", lambda path: Scandir())
+    with pytest.raises(ValueError, match="file count limit"):
+        contracts.validate_regular_tree(tmp_path)
+    assert seen == [0, 1, 2]
+
+
+@pytest.mark.parametrize("violation", ["count", "bytes", "link"])
+def test_engine_and_archive_share_candidate_tree_refusals(
+    tmp_path, monkeypatch, violation
+):
+    """The validator and exporter enforce the same tree acceptance boundary."""
+    from ge_core.skill2env import contracts, engine
+
+    for index in range(3):
+        (tmp_path / str(index)).write_bytes(b"bounded")
+    if violation == "count":
+        monkeypatch.setattr(contracts, "MAX_CANDIDATE_FILES", 2)
+    elif violation == "bytes":
+        monkeypatch.setattr(contracts, "MAX_CANDIDATE_BYTES", 5)
+    else:
+        (tmp_path / "link").symlink_to(tmp_path / "0")
+    for validate in (engine.validate_regular_tree, archive_candidates):
+        with pytest.raises(ValueError):
+            validate(tmp_path)

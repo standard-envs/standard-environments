@@ -17,28 +17,23 @@ from ge_core.bundle import materialise_bundle
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.objects import GcsNamedObjectStore
 from ge_core.harbor.source_network import BuildNetwork, BuildNetworkPolicy
-from ge_core.skill2env.contracts import GenerationInput
+from ge_core.skill2env.contracts import (
+    MAX_AUTH_BYTES,
+    MAX_CANDIDATE_BYTES,
+    MAX_CANDIDATE_FILES,
+    MAX_VARIANTS,
+    PROGRESS_STATUSES,
+    GenerationInput,
+    iter_regular_tree,
+)
 from ge_core.skill2env.gcp_runner import SECRET_ENV, object_name
-
-MAX_CANDIDATE_ARCHIVE_BYTES = 128 * 1024**2
-MAX_CANDIDATE_FILES = 20_000
 
 
 def archive_candidates(root: Path) -> bytes:
     """Export bounded regular files after authoring containers stop."""
     stream = io.BytesIO()
-    files = sorted(root.rglob("*"))
-    if len(files) > MAX_CANDIDATE_FILES:
-        raise ValueError("too many generated candidate files")
-    size = 0
     with tarfile.open(fileobj=stream, mode="w:gz") as archive:
-        for path in files:
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                raise ValueError("unsupported generated candidate file")
-            if path.is_file():
-                size += path.stat().st_size
-            if size > MAX_CANDIDATE_ARCHIVE_BYTES:
-                raise ValueError("generated candidate bundle is too large")
+        for path in iter_regular_tree(root):
             archive.add(
                 path, arcname=path.relative_to(root).as_posix(), recursive=False
             )
@@ -47,7 +42,7 @@ def archive_candidates(root: Path) -> bytes:
 
 def extract_candidates(data: bytes, root: Path) -> None:
     """Reject escaping links and archive bombs before validating a generated bundle."""
-    if len(data) > MAX_CANDIDATE_ARCHIVE_BYTES:
+    if len(data) > MAX_CANDIDATE_BYTES:
         raise ValueError("candidate archive is too large")
     count, expanded = 0, 0
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -55,7 +50,7 @@ def extract_candidates(data: bytes, root: Path) -> None:
         for entry in archive:
             count += 1
             expanded += entry.size
-            if count > MAX_CANDIDATE_FILES or expanded > MAX_CANDIDATE_ARCHIVE_BYTES:
+            if count > MAX_CANDIDATE_FILES or expanded > MAX_CANDIDATE_BYTES:
                 raise ValueError("candidate archive exceeds extraction limits")
             path = Path(entry.name)
             if (
@@ -65,6 +60,43 @@ def extract_candidates(data: bytes, root: Path) -> None:
             ):
                 raise ValueError("unsafe candidate archive entry")
             archive.extract(entry, root, filter="data")
+
+
+def native_auth_rotation(original: str | None, auth: Path) -> bytes | None:
+    """Return changed native login bytes only for the original account."""
+    if original is None:
+        return None
+    try:
+        if (
+            auth.is_symlink()
+            or not auth.is_file()
+            or auth.stat().st_size > MAX_AUTH_BYTES
+        ):
+            return None
+        rotated = auth.read_bytes()
+        before, after = json.loads(original), json.loads(rotated)
+        if (
+            not isinstance(before, dict)
+            or not isinstance(after, dict)
+            or before == after
+        ):
+            return None
+        for value in (before, after):
+            tokens = value.get("tokens")
+            if (
+                value.get("auth_mode") not in (None, "chatgpt")
+                or not isinstance(tokens, dict)
+                or any(
+                    not isinstance(tokens.get(key), str) or not tokens[key]
+                    for key in ("account_id", "access_token", "refresh_token")
+                )
+            ):
+                return None
+        if before["tokens"]["account_id"] != after["tokens"]["account_id"]:
+            return None
+    except (OSError, ValueError, TypeError):
+        return None
+    return rotated
 
 
 async def docker_command(*args: str, timeout: float = 120) -> str:
@@ -168,6 +200,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
     work.mkdir(parents=True, mode=0o700, exist_ok=True)
     auth = work.parent / "credential" / "auth.json"
     secret = os.environ.pop(SECRET_ENV, None)
+    original_auth = secret
     candidate_root = work / "candidates"
     network: BuildNetwork | None = None
     try:
@@ -215,8 +248,8 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 status = event.get("status")
                 if (
                     type(variant) is not int
-                    or not 0 <= variant < 8
-                    or status not in {"candidate", "skipped", "failed"}
+                    or not 0 <= variant < MAX_VARIANTS
+                    or status not in PROGRESS_STATUSES
                 ):
                     return
                 data = json.dumps(
@@ -297,7 +330,10 @@ async def run_phase(job_id: UUID, phase: str) -> None:
         else:
             raise ValueError("unsupported Skill2Env phase")
     finally:
-        if phase == "generation" and auth.is_file():
+        rotation = (
+            native_auth_rotation(original_auth, auth) if phase == "generation" else None
+        )
+        if rotation is not None:
             from google.cloud import secretmanager
 
             secret_client = secretmanager.SecretManagerServiceClient()
@@ -306,7 +342,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 await asyncio.to_thread(
                     secret_client.add_secret_version,
                     parent=original_version.rsplit("/versions/", 1)[0],
-                    payload=secretmanager.SecretPayload(data=auth.read_bytes()),
+                    payload=secretmanager.SecretPayload(data=rotation),
                 )
             finally:
                 secret_client.transport.close()

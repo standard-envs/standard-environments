@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: count text lines in bounded chunks during intake.
 
 """Load complete Agent Skill directories with stable provenance and no size policy."""
 
@@ -143,8 +144,13 @@ def _inspect_file(path: Path) -> Tuple[int, str, str, int]:
 
     line_count = 0
     if is_text:
+        last = ""
         with path.open("r", encoding="utf-8", newline=None) as handle:
-            line_count = sum(1 for _ in handle)
+            for chunk in iter(lambda: handle.read(65536), ""):
+                line_count += chunk.count("\n")
+                last = chunk[-1]
+        if last and last != "\n":
+            line_count += 1
     return size, digest.hexdigest(), "text" if is_text else "binary", line_count
 
 

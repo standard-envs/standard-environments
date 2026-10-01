@@ -15,7 +15,6 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSubmission,
     RunPurge,
-    RunPurgeJobOutcome,
     Trial,
     TrialCriterionResult,
     TrialReward,
@@ -23,11 +22,13 @@ from ge_api.db.tables import (
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import (
+    PurgeJobOutcome,
     _BucketStepFailed,
     _feeds_an_active_regrade_clause,
     _LocalStepFailed,
     _purge_bucket,
     _purge_local,
+    _record_outcome,
 )
 from ge_core.ports.runner import RunStatus
 
@@ -76,6 +77,9 @@ async def preview_owned_deletion(
     now = datetime.now(UTC)
     for key in [key for key, entry in _PREVIEWS.items() if entry[2] <= now]:
         del _PREVIEWS[key]
+    own_previews = [key for key, entry in _PREVIEWS.items() if entry[0] == owner_id]
+    if len(own_previews) >= 5:
+        del _PREVIEWS[min(own_previews, key=lambda key: _PREVIEWS[key][2])]
     if len(_PREVIEWS) >= 256:
         raise ValueError("too many outstanding deletion previews")
     ids = list(dict.fromkeys(ids))
@@ -104,7 +108,8 @@ async def delete_owned_runs(
         raise ValueError("deletion preview expired")
     ids = list(entry[1])
     jobs = await _eligible(session, owner_id, ids, lock=True)
-    if {job.job_id for job in jobs} != set(ids):
+    fresh_jobs = await _eligible(session, owner_id, ids)
+    if {job.job_id for job in fresh_jobs} != set(ids):
         raise ValueError("selected runs changed; preview again")
     del _PREVIEWS[token]
     purge = RunPurge(
@@ -116,69 +121,78 @@ async def delete_owned_runs(
     )
     session.add(purge)
     await session.flush()
+    purge_id = purge.purge_id
+    await session.commit()
     deleted, failed = [], []
-    for job in jobs:
-        phases = list(
-            await session.scalars(
-                sa.select(JobProviderPhase.phase)
-                .where(JobProviderPhase.job_id == job.job_id)
-                .distinct()
-            )
-        )
+    for job_id in ids:
+        bucket = local = 0
+        lane = "unknown"
+        step = "eligibility"
         try:
-            bucket = await _purge_bucket(job, phases, live_relay_store)
-            local = await _purge_local(job, data_root)
-        except (_BucketStepFailed, _LocalStepFailed, OSError) as exc:
-            bucket_partial = (
-                exc.deleted if isinstance(exc, _BucketStepFailed) else bucket
-            )
-            local_partial = exc.freed if isinstance(exc, _LocalStepFailed) else 0
-            session.add(
-                RunPurgeJobOutcome(
-                    purge_id=purge.purge_id,
-                    job_id=job.job_id,
-                    lane=job.environment,
-                    purged=False,
-                    bucket_objects_deleted=bucket_partial,
-                    local_bytes_freed=local_partial,
-                    failed_step="bucket"
-                    if isinstance(exc, _BucketStepFailed)
-                    else "local",
-                    reason="selected run deletion did not complete",
+            current = await _eligible(session, owner_id, [job_id], lock=True)
+            fresh = await _eligible(session, owner_id, [job_id])
+            if not current or not fresh:
+                raise ValueError("selected run changed before deletion")
+            job = current[0]
+            lane = job.environment
+            phases = list(
+                await session.scalars(
+                    sa.select(JobProviderPhase.phase)
+                    .where(JobProviderPhase.job_id == job_id)
+                    .distinct()
                 )
             )
-            purge.bucket_objects_deleted += bucket_partial
-            purge.local_bytes_freed += local_partial
-            failed.append(job.job_id)
-            continue
-        trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job.job_id)
-        await session.execute(
-            sa.delete(TrialReward).where(TrialReward.trial_id.in_(trial_ids))
-        )
-        await session.execute(
-            sa.delete(TrialCriterionResult).where(
-                TrialCriterionResult.trial_id.in_(trial_ids)
+            step = "bucket"
+            bucket = await _purge_bucket(job, phases, live_relay_store)
+            step = "local"
+            local = await _purge_local(job, data_root)
+            step = "database"
+            trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+            await session.execute(
+                sa.delete(TrialReward).where(TrialReward.trial_id.in_(trial_ids))
             )
-        )
-        job.purged_at = datetime.now(UTC)
-        purge.bucket_objects_deleted += bucket
-        purge.local_bytes_freed += local
-        session.add(
-            RunPurgeJobOutcome(
-                purge_id=purge.purge_id,
-                job_id=job.job_id,
-                lane=job.environment,
-                purged=True,
-                bucket_objects_deleted=bucket,
-                local_bytes_freed=local,
-                failed_step=None,
-                reason=None,
+            await session.execute(
+                sa.delete(TrialCriterionResult).where(
+                    TrialCriterionResult.trial_id.in_(trial_ids)
+                )
             )
-        )
-        deleted.append(job.job_id)
-    await session.flush()
+            job.purged_at = datetime.now(UTC)
+            await _record_outcome(
+                session,
+                purge_id,
+                PurgeJobOutcome(
+                    job_id,
+                    lane,
+                    True,
+                    bucket,
+                    local,
+                    None,
+                    None,
+                ),
+            )
+            deleted.append(job_id)
+        except Exception as exc:  # noqa: BLE001 -- irreversible work retains its own durable failure audit
+            if isinstance(exc, _BucketStepFailed):
+                bucket = exc.deleted
+            if isinstance(exc, _LocalStepFailed):
+                local = exc.freed
+            await session.rollback()
+            await _record_outcome(
+                session,
+                purge_id,
+                PurgeJobOutcome(
+                    job_id,
+                    lane,
+                    False,
+                    bucket,
+                    local,
+                    step,
+                    "selected run deletion did not complete",
+                ),
+            )
+            failed.append(job_id)
     return {
-        "purge_id": str(purge.purge_id),
+        "purge_id": str(purge_id),
         "deleted_job_ids": deleted,
         "failed_job_ids": failed,
     }

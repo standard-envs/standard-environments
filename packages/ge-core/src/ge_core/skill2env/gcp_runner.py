@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -22,7 +23,12 @@ from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest, worker_runner_contract_digest
-from ge_core.skill2env.contracts import GenerationInput, GenerationResult
+from ge_core.skill2env.contracts import (
+    MAX_VARIANTS,
+    PROGRESS_STATUSES,
+    GenerationInput,
+    GenerationResult,
+)
 
 SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
 
@@ -30,6 +36,13 @@ SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
 def object_name(job_id: UUID, phase: str, file: str) -> str:
     """Return the phase-scoped object path used by VM IAM restrictions."""
     return f"skill2env/{phase}/{job_id}/{file}"
+
+
+@dataclass(slots=True)
+class ConversionReconcileReport(ReconcileReport):
+    """Report cross-database conversion secrets alongside foreign Batch jobs."""
+
+    foreign_secrets: list[str] = field(default_factory=list)
 
 
 class ConversionHandle(BaseModel):
@@ -48,7 +61,7 @@ class ConversionHandle(BaseModel):
     cancel_requested: bool = False
     auth_reconciled: bool = False
     candidate_progress: list[dict[str, int | str]] = Field(
-        default_factory=list, max_length=8
+        default_factory=list, max_length=MAX_VARIANTS
     )
 
 
@@ -336,16 +349,15 @@ class Skill2EnvGcpRunner:
         c = await self._clients()
         progress = []
         async for name in c.named.names(
-            object_name(state.job_id, "generation", "progress/"), limit=8
+            object_name(state.job_id, "generation", "progress/"), limit=MAX_VARIANTS
         ):
             event = json.loads(await c.named.read_prefix(name, 4096))
             if event.get("job_id") != str(state.job_id):
                 raise ValueError("conversion progress identity mismatch")
-            if type(event.get("variant")) is int and event.get("status") in {
-                "candidate",
-                "skipped",
-                "failed",
-            }:
+            if (
+                type(event.get("variant")) is int
+                and event.get("status") in PROGRESS_STATUSES
+            ):
                 progress.append(
                     {"variant": event["variant"], "status": event["status"]}
                 )
@@ -445,11 +457,11 @@ class Skill2EnvGcpRunner:
 
     async def reconcile(
         self, active_jobs: list[UUID], known_jobs: list[UUID]
-    ) -> ReconcileReport:
+    ) -> ConversionReconcileReport:
         """Clean orphan VMs and secrets while protecting live conversions."""
         c = await self._clients()
-        active, known = set(active_jobs), set(known_jobs)
-        report = ReconcileReport()
+        active, known = set(active_jobs), set(known_jobs) | set(active_jobs)
+        report = ConversionReconcileReport()
         region = self.settings.gcpbatch.region
         if region is None:
             return report
@@ -461,6 +473,9 @@ class Skill2EnvGcpRunner:
             try:
                 job_id = UUID(raw_id or "")
             except ValueError:
+                continue
+            if job_id not in known:
+                report.foreign_jobs.append(view.name)
                 continue
             if job_id in active:
                 continue
@@ -480,6 +495,9 @@ class Skill2EnvGcpRunner:
             try:
                 job_id = UUID(secret_id.removeprefix("ge-skill2env-"))
             except ValueError:
+                continue
+            if job_id not in known:
+                report.foreign_secrets.append(secret_id)
                 continue
             if (
                 job_id in active

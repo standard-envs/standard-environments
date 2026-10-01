@@ -14,7 +14,7 @@ The trusted egress sidecar must be pinned in `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`
 Enable the opt-in Terraform variable `skill2env_enabled` and assign the two resulting `skill2env_service_accounts` outputs to `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT`.
 The generation identity can read inputs and write generation objects; the validation identity writes validation objects and accepted CAS bundles, and receives no user credential.
 Neither phase can overwrite control state or the other phase's result receipt; the worker owns that journal.
-Native Codex may append a rotated login to its sealed conversion secret; the worker compares the original launch login against the current owner vault under credential locks before publishing a replacement.
+Native Codex may append only a changed, valid same-account login to its sealed conversion secret; the worker compares the original launch login against the current owner vault under credential locks before publishing a replacement.
 The private login channel is deleted after reconciliation and before validation starts.
 
 ## Isolation and resource policy
@@ -27,8 +27,8 @@ Oracle/NOP use GE's disposable source builder, immutable base-image approvals, r
 Generated shell code remains untrusted; passing Oracle/NOP is runtime acceptance, not publication security approval.
 
 Defaults allow four concurrent creators, eight VM CPUs, 16 GiB RAM, and a 24-hour conversion deadline; each creator receives a proportional CPU/RAM allocation and a 512-process cap.
-Candidate archives reject escaping paths, links, special files, over 20,000 entries, or more than 128 MiB expanded data before crossing into validation.
-The remote control journal, deterministic Batch names, separate completion receipts, cancel intent, token reconciliation, and orphan sweep survive worker restarts.
+Candidate archives reject escaping paths, links, special files, over 10,000 entries, or more than 128 MiB expanded data before crossing into validation.
+The remote control journal, deterministic Batch names, separate completion receipts, cancel intent, token reconciliation, and cleanup sweep survive worker restarts; sweeps report and retain jobs and secrets absent from this database.
 Revalidation of an edited private version uses only the credential-free validation VM and cannot repin or rewrite the selected bytes.
 
 ## Acceptance before enabling

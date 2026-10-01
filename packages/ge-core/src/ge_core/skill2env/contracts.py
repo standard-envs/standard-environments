@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Literal, Self
 from uuid import UUID
 
@@ -15,6 +18,41 @@ DEFAULT_EFFORT: Literal["xhigh"] = "xhigh"
 MAX_SOURCE_BYTES = 128 * 1024**2
 MAX_UPLOAD_BYTES = 32 * 1024**2
 MAX_SOURCE_FILES = 10_000
+MAX_VARIANTS = 8
+PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
+MAX_CANDIDATE_FILES = 10_000
+MAX_CANDIDATE_BYTES = 128 * 1024**2
+MAX_AUTH_BYTES = 1024**2
+
+
+def iter_regular_tree(root: Path) -> Iterator[Path]:
+    """Yield regular candidate entries while enforcing shared count and byte limits."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("invalid candidate tree")
+    count, total = 0, 0
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                count += 1
+                if count > MAX_CANDIDATE_FILES:
+                    raise ValueError("candidate exceeds file count limit")
+                path = Path(entry.path)
+                if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+                    raise ValueError("candidate contains a link or special file")
+                if entry.is_file():
+                    total += entry.stat().st_size
+                else:
+                    pending.append(path)
+                if total > MAX_CANDIDATE_BYTES:
+                    raise ValueError("candidate exceeds byte limit")
+                yield path
+
+
+def validate_regular_tree(root: Path) -> None:
+    """Check a candidate tree without accumulating all entries in memory."""
+    for _path in iter_regular_tree(root):
+        pass
 
 
 class SkillSource(BaseModel):
@@ -40,7 +78,7 @@ class GenerationOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=200)
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = DEFAULT_EFFORT
-    max_tasks_per_skill: int | None = Field(default=None, ge=1, le=8)
+    max_tasks_per_skill: int | None = Field(default=None, ge=1, le=MAX_VARIANTS)
 
 
 class GenerationInput(BaseModel):
@@ -74,7 +112,7 @@ class CandidateResult(BaseModel):
     """A candidate's trusted validation outcome and immutable artifact references."""
 
     model_config = ConfigDict(extra="forbid")
-    variant: int = Field(ge=0, le=7)
+    variant: int = Field(ge=0, le=MAX_VARIANTS - 1)
     task_name: str
     status: Literal["retained", "skipped", "failed", "infra_failed"]
     reason_code: str | None = None
@@ -94,4 +132,4 @@ class GenerationResult(BaseModel):
     owner_id: str
     source_bundle_digest: str
     converter_revision: str = UPSTREAM_REVISION
-    candidates: list[CandidateResult] = Field(max_length=8)
+    candidates: list[CandidateResult] = Field(max_length=MAX_VARIANTS)

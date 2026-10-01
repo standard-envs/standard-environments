@@ -240,16 +240,13 @@ async def test_owned_tasks_append_exact_versions_and_retry(session, users):
         )
 
 
-async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio(
-    session, users, bundle_dir, bundle_storage
-):
-    """Trusted evidence imports one private authored task with provenance."""
+async def conversion_fixture(session, users, bundle_dir, bundle_storage):
+    """Build a real CAS candidate and exact trusted validation evidence."""
     import json
     from hashlib import sha256
 
     from ge_api.services.bundles import harbor_content_digest
     from ge_api.services.forks import rewrite_task_name
-    from ge_api.services.skill2env import complete_generation
     from ge_core.skill2env.contracts import (
         CandidateResult,
         GenerationInput,
@@ -332,6 +329,18 @@ async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio
                 evidence_digest=evidence_object.digest,
             )
         ],
+    )
+    return job, generation, request, result, evidence
+
+
+async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio(
+    session, users, bundle_dir, bundle_storage
+):
+    """Trusted evidence imports one private authored task with provenance."""
+    from ge_api.services.skill2env import complete_generation
+
+    job, _, _, result, _ = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
     )
     imported = await complete_generation(session, bundle_storage, job, result)
     repeated = await complete_generation(session, bundle_storage, job, result)
@@ -580,15 +589,11 @@ async def test_generated_share_request_defaults_to_no_trials(client, session, us
     assert task.visibility is TaskVisibility.PRIVATE
 
 
-@pytest.mark.parametrize("changed", [False, True])
-async def test_generation_credential_rotation_compares_launch_material(
-    session, users, tmp_path, changed
-):
-    """Credential rotation preserves a token that was replaced during conversion."""
+async def credential_rotation_fixture(session, users, tmp_path, changed):
+    """Persist selected Codex launch and current vault material."""
     import json
 
     from ge_api.db.tables import JobCredential, UserCredential
-    from ge_api.services.skill2env import reconcile_generation_credential
     from ge_core.adapters.local_secrets import LocalFileSecretStore
     from ge_core.models.credential import (
         CredentialKind,
@@ -648,6 +653,24 @@ async def test_generation_credential_rotation_compares_launch_material(
     )
     session.add(job)
     await session.flush()
+    return store, credential, job, original, rotated, other
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_generation_credential_rotation_compares_launch_material(
+    session, users, tmp_path, changed
+):
+    """Credential rotation preserves a token that was replaced during conversion."""
+    from ge_api.services.skill2env import reconcile_generation_credential
+
+    (
+        store,
+        credential,
+        job,
+        original,
+        rotated,
+        other,
+    ) = await credential_rotation_fixture(session, users, tmp_path, changed)
     published = await reconcile_generation_credential(
         session, store, job, original, rotated
     )

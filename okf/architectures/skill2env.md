@@ -30,6 +30,7 @@ covers:
   - "services/api/src/ge_api/db/tables/skill2env.py"
   - "services/api/src/ge_api/services/skill2env.py"
   - "services/api/src/ge_api/routers/skill2env.py"
+  - "services/api/src/ge_api/skill2env_schemas.py"
   - "services/api/src/ge_api/services/owned_run_deletion.py"
   - "services/api/src/ge_api/routers/owned_run_deletion.py"
   - "services/api/migrations/versions/20261001_skill2env.py"
@@ -46,11 +47,16 @@ executing it, pins GitHub to an immutable commit, and stores each selectable
 skill separately. ZIP limits are 32 MiB compressed, 128 MiB expanded, and 10,000
 entries; links, special files, encrypted entries, duplicate paths, and traversal
 are refused. Skill licenses and attribution survive the snapshot.
+Downloads and ZIP extraction stream to bounded temporary files; inventory also
+counts long text lines in chunks. YAML frontmatter uses the same delimiters as
+upstream, with aliases and anchors rejected before upstream parsing. GitHub
+rate limits, missing repositories, and network failures return actionable errors.
 
 The converter vendors NVIDIA Research's Skill2Env at the revision above under
 Apache-2.0, preserving its planner, prompts, axis sampler, creator retry behavior,
 static checker, and Oracle/NOP acceptance. The modified generator accepts trusted
-container isolation arguments. The UI credits NVIDIA Research and links upstream;
+container isolation arguments. The bundle adapter counts lines in bounded chunks
+while preserving byte digests. The UI credits NVIDIA Research and links upstream;
 SkillHub sources retain their original licenses instead of inheriting NVIDIA's.
 
 A conversion uses the owner's saved native Codex credential and its live model
@@ -66,6 +72,9 @@ lives outside the writable workspace; live testing must verify that agent tools
 cannot read it. Rotated login state returns only through
 Secret Manager and a vault compare-and-swap. Generation must terminate and clear
 its secret before a fresh validation VM starts under a distinct service account.
+Malformed, short-lived, or foreign-account rotation never replaces saved auth or
+blocks terminal cleanup. The native refresh sweep excludes credentials attached
+to active conversions. Reconciliation retains foreign deployment jobs and secrets.
 Validation receives no model credential. Phase-scoped IAM prevents generation
 from writing trusted validation receipts.
 
@@ -95,7 +104,10 @@ Version history retains prior tasks and trials. An owner may preview and confirm
 deletion of selected terminal runs; active runs, foreign runs, active regrade
 inputs, and trial evidence selected for pending sharing are refused. Deletion
 removes run-specific outputs and reward rows while keeping task CAS and audit
-records. Old-version trials remain separate from the current task's results.
+records. Purge progress commits per run so a later storage failure preserves the
+audit and permits retry. Preview slots are bounded per owner; sharing and purge
+lock trial jobs consistently. Old-version trials remain separate from the current
+task's results. Deletion results remain visible until the history panel closes.
 
 ## Rollout evidence and remaining security work
 

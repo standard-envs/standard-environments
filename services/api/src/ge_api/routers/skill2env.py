@@ -27,8 +27,20 @@ from ge_api.deps import (
     ModelCatalogs,
     Storage,
 )
+from ge_api.schemas import Page
 from ge_api.services.jobs import request_job_cancellation
 from ge_api.services.skill2env import Skill2EnvRefused, store_sources, submit_generation
+from ge_api.skill2env_schemas import (
+    SkillConfigurationRead,
+    SkillGenerationRead,
+    SkillHubItemRead,
+    SkillSharingRequestRead,
+    SkillSharingRequestsRead,
+    SkillSharingWithdrawalRead,
+    SkillSourcePreviewRead,
+    SkillSourceRead,
+    SkillTaskHistoryRead,
+)
 from ge_core.skill2env.contracts import MAX_UPLOAD_BYTES, GenerationOptions
 
 router = APIRouter(prefix="/skill2env", tags=["skill2env"])
@@ -63,9 +75,9 @@ class SharingRequest(BaseModel):
     selected_trial_ids: list[UUID] = Field(default_factory=list, max_length=1000)
 
 
-def source_read(source: Skill2EnvSource) -> dict:
+def source_read(source: Skill2EnvSource) -> SkillSourceRead:
     """Return the owner's source preview without storage URLs or credential values."""
-    return {"source_id": str(source.source_id), **source.snapshot}
+    return SkillSourceRead(source_id=source.source_id, **source.snapshot)
 
 
 async def generation_read(
@@ -74,7 +86,7 @@ async def generation_read(
     *,
     source: Skill2EnvSource | None = None,
     job: JobSubmission | None = None,
-) -> dict:
+) -> SkillGenerationRead:
     """Project one durable conversion together with its canonical job status."""
     if source is None:
         source = await session.get(Skill2EnvSource, generation.source_id)
@@ -83,25 +95,27 @@ async def generation_read(
             JobSubmission, generation.job_id, options=[lazyload("*")]
         )
     assert source is not None and job is not None
-    return {
-        "generation_id": str(generation.generation_id),
-        "job_id": str(job.job_id),
-        "status": job.status.value,
-        "stage": job.status.value
-        if job.status.value in {"failed", "cancelled"}
-        else generation.stage,
-        "source": source_read(source),
-        "options": generation.options,
-        "candidates": generation.candidates,
-        "created_at": generation.created_at,
-        "updated_at": generation.updated_at,
-        "error": generation.error
-        or (
-            "Conversion failed; inspect the private job logs"
-            if job.status.value == "failed"
-            else None
-        ),
-    }
+    return SkillGenerationRead.model_validate(
+        {
+            "generation_id": str(generation.generation_id),
+            "job_id": str(job.job_id),
+            "status": job.status.value,
+            "stage": job.status.value
+            if job.status.value in {"failed", "cancelled"}
+            else generation.stage,
+            "source": source_read(source),
+            "options": generation.options,
+            "candidates": generation.candidates,
+            "created_at": generation.created_at,
+            "updated_at": generation.updated_at,
+            "error": generation.error
+            or (
+                "Conversion failed; inspect the private job logs"
+                if job.status.value == "failed"
+                else None
+            ),
+        }
+    )
 
 
 async def owned_generation(
@@ -119,10 +133,10 @@ async def owned_generation(
     return row
 
 
-@router.get("/skillhub")
+@router.get("/skillhub", response_model=Page[SkillHubItemRead])
 async def catalog(
     principal: CurrentUser,
-    q: str = "",
+    q: Annotated[str, Query(max_length=200)] = "",
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
@@ -133,7 +147,7 @@ async def catalog(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-@router.post("/sources/github")
+@router.post("/sources/github", response_model=SkillSourcePreviewRead)
 async def github_source(
     body: GitHubPreview, principal: Contributor, session: DbSession, storage: Storage
 ) -> dict:
@@ -148,27 +162,40 @@ async def github_source(
     return {"items": [source_read(row) for row in rows]}
 
 
-@router.post("/sources/upload")
+@router.post("/sources/upload", response_model=SkillSourcePreviewRead)
 async def uploaded_source(
-    request: Request, principal: Contributor, session: DbSession, storage: Storage
+    request: Request,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
 ) -> dict:
     """Accept a bounded raw ZIP and preview the selectable skills inside it."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
     from ge_core.skill2env.sources import preview_upload
 
-    content = bytearray()
-    async for chunk in request.stream():
-        if len(content) + len(chunk) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "ZIP upload exceeds 32 MiB")
-        content.extend(chunk)
-    try:
-        sources = await preview_upload(storage, bytes(content))
-        rows = await store_sources(session, principal.user_id, sources)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    intake_root = services.settings.bundle_root / "skill2env-intake"
+    intake_root.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="upload-", dir=intake_root) as temporary:
+        archive = Path(temporary) / "source.zip"
+        size = 0
+        with archive.open("wb") as target:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "ZIP upload exceeds 32 MiB")
+                target.write(chunk)
+        try:
+            sources = await preview_upload(storage, archive)
+            rows = await store_sources(session, principal.user_id, sources)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     return {"items": [source_read(row) for row in rows]}
 
 
-@router.post("/sources/skillhub")
+@router.post("/sources/skillhub", response_model=SkillSourcePreviewRead)
 async def skillhub_source(
     body: SkillHubPreview, principal: Contributor, session: DbSession, storage: Storage
 ) -> dict:
@@ -183,20 +210,21 @@ async def skillhub_source(
     return {"items": [source_read(row) for row in rows]}
 
 
-@router.post("/generations", status_code=201)
+@router.post("/generations", status_code=201, response_model=SkillGenerationRead)
 async def generate(
     body: GenerationSubmit,
     principal: Contributor,
     session: DbSession,
     services: CoreServices,
     catalogs: ModelCatalogs,
-) -> dict:
+) -> SkillGenerationRead:
     """Admit one credential-scoped conversion through the existing job system."""
     try:
         row = await submit_generation(
             session,
             settings=services.settings,
             catalogs=catalogs,
+            secrets=services.secrets,
             owner_id=principal.user_id,
             source_id=body.source_id,
             credential_id=body.credential_id,
@@ -214,7 +242,7 @@ async def generate(
     return await generation_read(session, row)
 
 
-@router.get("/generations")
+@router.get("/generations", response_model=Page[SkillGenerationRead])
 async def list_generations(
     principal: CurrentUser,
     session: DbSession,
@@ -249,20 +277,20 @@ async def list_generations(
     }
 
 
-@router.get("/generations/{generation_id}")
+@router.get("/generations/{generation_id}", response_model=SkillGenerationRead)
 async def read_generation(
     generation_id: UUID, principal: CurrentUser, session: DbSession
-) -> dict:
+) -> SkillGenerationRead:
     """Read owner-only durable progress and candidate outcomes."""
     return await generation_read(
         session, await owned_generation(session, generation_id, principal.user_id)
     )
 
 
-@router.post("/generations/{generation_id}/cancel")
+@router.post("/generations/{generation_id}/cancel", response_model=SkillGenerationRead)
 async def cancel_generation(
     generation_id: UUID, principal: Contributor, session: DbSession
-) -> dict:
+) -> SkillGenerationRead:
     """Record cancellation intent; the worker owns sandbox cleanup."""
     row = await owned_generation(session, generation_id, principal.user_id)
     job = await session.get(JobSubmission, row.job_id)
@@ -271,7 +299,11 @@ async def cancel_generation(
     return await generation_read(session, row)
 
 
-@router.post("/tasks/{task_id}/sharing-requests", status_code=201)
+@router.post(
+    "/tasks/{task_id}/sharing-requests",
+    status_code=201,
+    response_model=SkillSharingRequestRead,
+)
 async def request_sharing(
     task_id: UUID, body: SharingRequest, principal: Contributor, session: DbSession
 ) -> dict:
@@ -286,6 +318,17 @@ async def request_sharing(
         raise HTTPException(404, "generated task not found")
     selected = list(dict.fromkeys(body.selected_trial_ids))
     if selected:
+        await session.execute(
+            sa.select(JobSubmission.job_id)
+            .join(Trial, Trial.job_id == JobSubmission.job_id)
+            .where(
+                Trial.trial_id.in_(selected),
+                Trial.task_id == task_id,
+                JobSubmission.submitted_by == principal.user_id,
+            )
+            .order_by(JobSubmission.job_id)
+            .with_for_update(read=True, of=JobSubmission)
+        )
         trials = set(
             await session.scalars(
                 sa.select(Trial.trial_id)
@@ -294,6 +337,7 @@ async def request_sharing(
                     Trial.trial_id.in_(selected),
                     Trial.task_id == task_id,
                     JobSubmission.submitted_by == principal.user_id,
+                    JobSubmission.purged_at.is_(None),
                 )
             )
         )
@@ -319,7 +363,9 @@ async def request_sharing(
     }
 
 
-@router.post("/sharing-requests/{request_id}/withdraw")
+@router.post(
+    "/sharing-requests/{request_id}/withdraw", response_model=SkillSharingWithdrawalRead
+)
 async def withdraw_sharing(
     request_id: UUID, principal: Contributor, session: DbSession
 ) -> dict:
@@ -334,20 +380,23 @@ async def withdraw_sharing(
     )
     if row is None:
         raise HTTPException(404, "sharing request not found")
-    row.status, row.withdrawn_at = "withdrawn", datetime.now(UTC)
+    if row.status == "pending":
+        row.status, row.withdrawn_at = "withdrawn", datetime.now(UTC)
     return {"request_id": str(row.request_id), "status": row.status}
 
 
-@router.get("/config")
+@router.get("/config", response_model=SkillConfigurationRead)
 async def configuration(principal: CurrentUser, services: CoreServices) -> dict:
     """Expose generation enablement without infrastructure or secret configuration."""
     return {"enabled": services.settings.skill2env.enabled}
 
 
-@router.post("/tasks/{task_id}/revalidate", status_code=201)
+@router.post(
+    "/tasks/{task_id}/revalidate", status_code=201, response_model=SkillGenerationRead
+)
 async def revalidate_task(
     task_id: UUID, principal: Contributor, session: DbSession, services: CoreServices
-) -> dict:
+) -> SkillGenerationRead:
     """Queue isolated, credential-free validation of an exact edited owned version."""
     from uuid import uuid4
 
@@ -437,7 +486,7 @@ async def revalidate_task(
     return await generation_read(session, generation)
 
 
-@router.get("/tasks/{task_id}/history")
+@router.get("/tasks/{task_id}/history", response_model=SkillTaskHistoryRead)
 async def task_history(
     task_id: UUID, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -499,7 +548,9 @@ async def task_history(
     }
 
 
-@router.get("/tasks/{task_id}/sharing-requests")
+@router.get(
+    "/tasks/{task_id}/sharing-requests", response_model=SkillSharingRequestsRead
+)
 async def sharing_requests(
     task_id: UUID, principal: CurrentUser, session: DbSession
 ) -> dict:
