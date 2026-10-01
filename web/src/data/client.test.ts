@@ -331,7 +331,7 @@ describe("fetchTaskList", () => {
     }
   });
 
-  it("asks for exactly the caller's private forks", async () => {
+  it("asks for the caller's forks by lineage, whatever their visibility", async () => {
     const fetch = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify(taskPageWire()), { status: 200 }));

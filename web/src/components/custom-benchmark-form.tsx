@@ -47,27 +47,56 @@ export function benchmarkFieldsReady(
   });
 }
 
-/** The API's limits on a benchmark's tags: how many, and how long each. */
+/** The API's limits on a benchmark's fields, counted in characters as it counts them. */
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 128;
+const MAX_NAME_LENGTH = 200;
+const MAX_DESCRIPTION_LENGTH = 4000;
+
+/** Characters as the API's `max_length` counts them: code points, not UTF-16 units. */
+function characters(text: string): number {
+  return Array.from(text).length;
+}
+
+/** The text cut to `limit` code points, so no character is split. */
+function clip(text: string, limit: number): string {
+  return characters(text) > limit ? Array.from(text).slice(0, limit).join("") : text;
+}
 
 /** What stops these tags from saving, in the API's terms, or null when nothing does. */
 function tagProblem(tags: readonly string[]): string | null {
   if (tags.length > MAX_TAGS) {
     return `At most ${MAX_TAGS} tags; remove ${tags.length - MAX_TAGS} to save.`;
   }
-  if (tags.some((tag) => tag.length > MAX_TAG_LENGTH)) {
+  if (tags.some((tag) => characters(tag) > MAX_TAG_LENGTH)) {
     return `Each tag is at most ${MAX_TAG_LENGTH} characters.`;
   }
   return null;
 }
 
-/** Comma-separated text to tags: trimmed, blanks dropped, none cut off. */
+/** Tags as editable text: comma separated, with `\\,` for a comma inside a tag. */
+function showTags(tags: readonly string[]): string {
+  return tags.map((tag) => tag.replace(/\\/g, "\\\\").replace(/,/g, "\\,")).join(", ");
+}
+
+/** Text to tags: splits on unescaped commas, trimmed, blanks dropped, none cut off. */
 function parseTags(text: string): readonly string[] {
-  return text
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
+  const tags: string[] = [];
+  let tag = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (char === "\\" && index + 1 < text.length) {
+      index += 1;
+      tag += text[index];
+    } else if (char === ",") {
+      tags.push(tag);
+      tag = "";
+    } else {
+      tag += char;
+    }
+  }
+  tags.push(tag);
+  return tags.map((item) => item.trim()).filter(Boolean);
 }
 
 /** Whether two tag lists hold the same tags in the same order. */
@@ -169,11 +198,11 @@ export function CustomBenchmarkFieldsEditor({
   const registry = useTaxonomyRegistry();
   // The raw text keeps a trailing comma while typing; tags from outside replace it.
   // Compared with the tags last shown, since a stored tag may itself hold a comma.
-  const [tagText, setTagText] = useState(value.tags.join(", "));
+  const [tagText, setTagText] = useState(showTags(value.tags));
   const [shownTags, setShownTags] = useState(value.tags);
   if (!sameTags(shownTags, value.tags)) {
     setShownTags(value.tags);
-    setTagText(value.tags.join(", "));
+    setTagText(showTags(value.tags));
   }
   return (
     <div className="grid gap-3">
@@ -182,10 +211,11 @@ export function CustomBenchmarkFieldsEditor({
         <input
           className="input"
           value={value.name}
-          maxLength={200}
           required
           disabled={disabled}
-          onChange={(event) => onChange({ ...value, name: event.target.value })}
+          onChange={(event) =>
+            onChange({ ...value, name: clip(event.target.value, MAX_NAME_LENGTH) })
+          }
         />
       </label>
       <label className="grid gap-1 text-[11.5px]">
@@ -193,9 +223,13 @@ export function CustomBenchmarkFieldsEditor({
         <textarea
           className="input min-h-16"
           value={value.description}
-          maxLength={4000}
           disabled={disabled}
-          onChange={(event) => onChange({ ...value, description: event.target.value })}
+          onChange={(event) =>
+            onChange({
+              ...value,
+              description: clip(event.target.value, MAX_DESCRIPTION_LENGTH),
+            })
+          }
         />
       </label>
       {/* A failed refetch keeps the cached registry's controls, with a Retry beside them. */}
@@ -229,7 +263,7 @@ export function CustomBenchmarkFieldsEditor({
         <input
           className="input"
           value={tagText}
-          placeholder="comma separated"
+          placeholder="comma separated; \, for a comma in a tag"
           disabled={disabled}
           onChange={(event) => {
             const tags = parseTags(event.target.value);

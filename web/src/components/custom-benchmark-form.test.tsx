@@ -112,7 +112,7 @@ it("shows a stored tag that holds a comma, and still follows a new prefill", () 
     <CustomBenchmarkFieldsEditor value={stored} onChange={vi.fn()} />,
     { wrapper },
   );
-  expect(screen.getByRole("textbox", { name: "tags" })).toHaveValue("alpha,beta");
+  expect(screen.getByRole("textbox", { name: "tags" })).toHaveValue("alpha\\,beta");
 
   rerender(
     <CustomBenchmarkFieldsEditor
@@ -121,6 +121,34 @@ it("shows a stored tag that holds a comma, and still follows a new prefill", () 
     />,
   );
   expect(screen.getByRole("textbox", { name: "tags" })).toHaveValue("gamma");
+});
+
+// Code review, PR 577: the first keystroke re-split a stored "alpha,beta" into two
+// tags; a comma inside a tag is now shown escaped, so it survives an edit.
+it("keeps a stored comma-bearing tag whole through an edit", async () => {
+  const wrapper = registryServer();
+  const onChange = vi.fn();
+  function Seeded() {
+    const [value, setValue] = useState<CustomBenchmarkFields>({
+      ...EMPTY_BENCHMARK_FIELDS,
+      tags: ["alpha,beta", "c\\d"],
+    });
+    return (
+      <CustomBenchmarkFieldsEditor
+        value={value}
+        onChange={(next) => {
+          setValue(next);
+          onChange(next);
+        }}
+      />
+    );
+  }
+  render(<Seeded />, { wrapper });
+
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "tags" }), ", gamma");
+
+  const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
+  expect(last.tags).toEqual(["alpha,beta", "c\\d", "gamma"]);
 });
 
 // Code review, PR 577: Cancel hid the form while the create went on and navigated.
@@ -190,6 +218,32 @@ it("stops the description at the API's 4,000 characters", async () => {
 
   const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
   expect(last.description).toHaveLength(4000);
+});
+
+// Code review, PR 576: the API counts characters as code points, the form counted
+// UTF-16 units, so a valid emoji tag, name or description was held or cut short.
+it("counts tag, name and description lengths as the API does, by code point", async () => {
+  const wrapper = registryServer();
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper });
+  const user = userEvent.setup();
+
+  await user.type(screen.getByRole("textbox", { name: "tags" }), "😀".repeat(100));
+  expect(screen.queryByText(/at most 128 characters/)).toBeNull();
+  await user.click(screen.getByRole("textbox", { name: "name" }));
+  await user.paste("😀".repeat(150));
+  await user.click(screen.getByRole("textbox", { name: "description" }));
+  await user.paste("😀".repeat(2500));
+
+  const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
+  expect(Array.from(last.name)).toHaveLength(150);
+  expect(Array.from(last.description)).toHaveLength(2500);
+  expect(
+    benchmarkFieldsReady(
+      { ...last, domainKeys: ["software"], capabilityKeys: ["coding"] },
+      REGISTRY,
+    ),
+  ).toBe(true);
 });
 
 // Code review, PR 576: a failed background refetch of a cached registry hid every
