@@ -76,6 +76,8 @@ covers:
 
 # Run Outcome Classification
 
+Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
+
 Harbor reports a job as succeeded when its pipeline ran. That is not the same
 as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
