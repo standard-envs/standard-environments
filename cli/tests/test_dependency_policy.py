@@ -450,3 +450,19 @@ def test_a_mise_lock_missing_a_platform_for_terraform_fails(tmp_path: Path) -> N
 
     assert result.returncode == 1
     assert 'mise.lock: terraform "1.16.4" has no linux-x64 entry' in result.stderr
+
+
+def test_a_locked_terraform_platform_without_a_url_fails(tmp_path: Path) -> None:
+    """Locked mode installs from the entry's URL; an empty platform table is a gap."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
+    lock = _lock("1.16.4").replace(
+        '[tools.terraform."platforms.linux-x64"]\nurl = "u"\n',
+        '[tools.terraform."platforms.linux-x64"]\n',
+    )
+    (tmp_path / "mise.lock").write_text(lock)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'mise.lock: terraform "1.16.4" has no linux-x64 entry' in result.stderr

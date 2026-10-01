@@ -235,7 +235,8 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
         )
     else:
         for name in platforms:
-            if f"platforms.{name}" not in entry:
+            # Locked mode installs from this URL; a bare table cannot install anything.
+            if not (entry.get(f"platforms.{name}") or {}).get("url"):
                 errors.append(
                     f'mise.lock: terraform "{pin}" has no {name} entry; {relock}'
                 )
