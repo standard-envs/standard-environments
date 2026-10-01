@@ -877,6 +877,38 @@ async def test_incomplete_round_excludes_owner_visible_nonpublic_tasks(
     assert response.json()["nearest_incomplete_round"] is None
 
 
+async def test_incomplete_round_is_not_offered_to_a_visitor_who_cannot_open_its_gap(
+    client, session, two_publications, visitors
+) -> None:
+    """A listed task is open to members only, so a visitor is not offered its round."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    tasks[-1].visibility = TaskVisibility.LISTED
+    tasks[-1].state = ReviewState.ACCEPTED
+    for index, task in enumerate(tasks[:2]):
+        job = await _run(
+            session, task, status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+        )
+        await _score(
+            session, job, task, seed=f"listed-gap-{index}", config_version="1.0.0"
+        )
+
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    visitor = await client.get(url)
+    member = await client.get(url, headers=as_user(READER))
+
+    assert visitor.status_code == 200, visitor.text
+    assert visitor.json()["nearest_incomplete_round"] is None
+    assert member.json()["nearest_incomplete_round"]["covered_task_count"] == 2
+
+
 async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
     client, session, two_publications
 ) -> None:
@@ -1398,7 +1430,9 @@ async def test_leaderboard_numbers_a_second_full_run_as_the_next_communal_round(
     tasks = [await session.get(Task, member.task_id) for member in memberships]
     assert all(task is not None for task in tasks)
     finished_at = datetime(2026, 9, 20, tzinfo=UTC)
-    for submitted_by, seed in ((READER, "reader"), (STRANGER, "stranger")):
+    for offset, (submitted_by, seed) in enumerate(
+        ((READER, "reader"), (STRANGER, "stranger"))
+    ):
         for index, task in enumerate(tasks):
             job = await _run(
                 session,
@@ -1412,7 +1446,7 @@ async def test_leaderboard_numbers_a_second_full_run_as_the_next_communal_round(
                 task,
                 seed=f"{seed}-round-{index}",
                 config_version="1.0.0",
-                finished_at=finished_at,
+                finished_at=finished_at + timedelta(minutes=offset),
             )
 
     response = await client.get(
@@ -1423,8 +1457,11 @@ async def test_leaderboard_numbers_a_second_full_run_as_the_next_communal_round(
     assert response.status_code == 200, response.text
     rows = response.json()["items"]
     assert len(rows) == 2
-    assert {row["round_number"] for row in rows} == {1, 2}
-    assert sum(c["task_count"] for row in rows for c in row["contributors"]) == 6
+    by_round = {row["round_number"]: row["contributors"] for row in rows}
+    assert by_round == {
+        1: [{"name": "Dev Contributor", "task_count": 3}],
+        2: [{"name": "Dev Reviewer", "task_count": 3}],
+    }
     assert all("submitted_by" not in row for row in rows)
 
 

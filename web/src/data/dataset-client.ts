@@ -342,6 +342,7 @@ const datasetLeaderboardWireSchema = z.object({
   }).nullable().optional(),
 });
 
+/** Map the wire contributor shares to the client shape, keeping the API's order. */
 function contributorsFromWire(
   wire: z.infer<typeof datasetLeaderboardContributorsWireSchema>,
 ): DatasetLeaderboardContributor[] {

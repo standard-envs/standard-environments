@@ -368,7 +368,7 @@ async def get_dataset_leaderboard(
     missing_limit: Annotated[int, Query(ge=1)] = 20,
     missing_offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DatasetLeaderboardPage:
-    """Public complete rounds plus the caller's nearest completable round."""
+    """Public complete rounds plus the nearest communal round this viewer can open."""
     # Visitors share one slot: they are one anonymous caller to this limiter.
     principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)

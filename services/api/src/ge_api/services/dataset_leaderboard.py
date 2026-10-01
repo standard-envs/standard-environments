@@ -321,6 +321,10 @@ async def dataset_leaderboard(
         .correlate(root_trial)
         .exists()
     )
+    # Review finding (a retry takes an earlier slot in others' rounds) stands as
+    # designed: a retry keeps its root's position and rounds are recomputed from
+    # currently eligible trials (okf run-outcome-classification, community
+    # leaderboard), so pooling only widens who shares that recomputation.
     ordinal = sa.func.row_number().over(
         partition_by=(
             Trial.evaluation_config_digest,

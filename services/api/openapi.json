@@ -17573,7 +17573,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Public complete rounds plus the caller's nearest completable round.",
+        "description": "Public complete rounds plus the nearest communal round this viewer can open.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {
