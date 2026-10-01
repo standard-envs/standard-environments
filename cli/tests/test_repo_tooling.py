@@ -251,6 +251,7 @@ def _review_receipt(
     status: str = "complete",
     prose_after: str | None = None,
     reported_by: str | None = None,
+    result_prefix: str = "",
 ) -> str:
     """The event array `claude -p --output-format json` writes with verbose on,
     ending in the result event whose `result` is the ce-code-review JSON."""
@@ -287,7 +288,11 @@ def _review_receipt(
                 "subtype": subtype,
                 "is_error": subtype != "success",
                 "modelUsage": {model: {"inputTokens": 1}},
-                "result": json.dumps(report) if prose_after is None else prose_after,
+                "result": (
+                    result_prefix + json.dumps(report)
+                    if prose_after is None
+                    else prose_after
+                ),
             },
         ]
     )
@@ -1475,6 +1480,21 @@ def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
     path = tmp_path / "receipt.json"
     path.write_text(
         _review_receipt(HEAD, BASE, verdict="Not ready", findings=({"severity": "P0"},))
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
+
+
+def test_review_receipt_reads_a_bare_report_after_a_prose_line(tmp_path: Path) -> None:
+    """A session hook can make the review open with a status line before unfenced
+    JSON (receipt e5641c2fa, 2026-09-30); the report after the prose still counts."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(
+            HEAD,
+            BASE,
+            result_prefix="\U0001f9e0 MEMORY: F (0/8 fresh) \u00b7 no runs yet\n\n",
+        )
     )
 
     assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")

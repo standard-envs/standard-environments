@@ -73,8 +73,8 @@ def _completed(report: dict) -> bool:
 
 
 def _json(text: str) -> object:
-    """The JSON in text: all of it, else the last ```json fence that sets a status
-    (or the last object fence); prose may surround it. _NOT_JSON when there is none."""
+    """The JSON in text: all of it, else the last fence, else the last bare object,
+    each preferring one that sets a status; prose may surround it. Else _NOT_JSON."""
     try:
         return json.loads(text)
     except ValueError:
@@ -87,8 +87,24 @@ def _json(text: str) -> object:
             continue
         if isinstance(value, dict):
             objects.append(value)
+    objects = objects or _bare_objects(text)
     stated = [value for value in objects if value.get("status")]
     return (stated or objects)[-1] if objects else _NOT_JSON
+
+
+def _bare_objects(text: str) -> list[dict]:
+    """Each top-level JSON object in prose, in order; a nested one is never its own."""
+    decoder, objects, start = json.JSONDecoder(), [], text.find("{")
+    while start != -1:
+        try:
+            value, end = decoder.raw_decode(text, start)
+        except ValueError:
+            start = text.find("{", start + 1)
+            continue
+        if isinstance(value, dict):
+            objects.append(value)
+        start = text.find("{", end)
+    return objects
 
 
 def _report(final: dict, events: list) -> dict | None:
