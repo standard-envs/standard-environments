@@ -583,8 +583,10 @@ class DatasetActivities:
             )
         )
         if report.decision != "pass" and not (force_add and force_eligible):
-            code = report.findings[0].code
-            raise ApplicationError(code, type=code, non_retryable=True)
+            finding = report.findings[0]
+            raise ApplicationError(
+                finding.detail, type=finding.code, non_retryable=True
+            )
         return report
 
     def _cached_admission_report(self, context: _Context) -> AdmissionReport | None:
@@ -1167,6 +1169,7 @@ class DatasetActivities:
             request.run_id,
             status="failed",
             error_code=request.error_code,
+            error_detail=request.error_detail,
             finished_at=datetime.now(UTC),
         )
 

@@ -375,6 +375,9 @@ function RunRow({
             {run.errorCode}
           </span>
         ) : null}
+        {run.errorDetail ? (
+          <span className="block text-[10.5px] text-muted">{run.errorDetail}</span>
+        ) : null}
       </td>
       <td className="px-3 py-2.5 align-top text-[10.5px] text-muted">
         <span className="block font-mono">{run.requestedBy}</span>

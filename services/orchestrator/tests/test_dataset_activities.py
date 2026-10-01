@@ -39,8 +39,23 @@ from ge_orchestrator.dataset_activities import (
 )
 from ge_orchestrator.dataset_workflow import (
     DatasetCancellationInput,
+    DatasetFailureInput,
     DatasetWorkflowInput,
 )
+
+#: The refusal message is the first finding's detail, which the app now shows.
+_FIRST_FINDING_DETAIL = {
+    "admission_receipt:digest_mismatch": (
+        "receipt bytes do not match the catalog digest"
+    ),
+    "conversion_index:coverage_mismatch": (
+        "conversion index omits a declared source member"
+    ),
+    "execution_evidence:nop_incomplete": (
+        "nop evidence does not cover the real-agent tasks"
+    ),
+    "output_inventory:task_count_mismatch": "task_index digest differs",
+}
 
 
 def _canonical_bytes(value: object) -> bytes:
@@ -527,7 +542,7 @@ async def test_prepare_revalidates_admission_before_side_effects(
         )
 
     assert caught.value.type == expected_code
-    assert caught.value.message == expected_code
+    assert caught.value.message == _FIRST_FINDING_DETAIL[expected_code]
     assert caught.value.non_retryable is True
 
 
@@ -795,6 +810,63 @@ def test_task_byte_limit_reads_its_env_var(monkeypatch: pytest.MonkeyPatch) -> N
     assert ApiSettings().dataset_max_task_bytes == 16 * 1024**3
 
 
+async def test_full_admission_refusal_carries_the_finding_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal's type is the finding code and its message is the detail."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    report = AdmissionReport(
+        decision="blocked",
+        receipt_path="enterpriseops/admission.json",
+        receipt_digest=definition.admission_digest,
+        findings=(
+            AdmissionFinding(
+                code="output_inventory:limit_exceeded",
+                detail="task ale/big exceeds max_task_bytes (9 bytes > 8)",
+                evidence_path="enterpriseops/task-index.json",
+            ),
+        ),
+        report_bytes=b"{}\n",
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        lambda *args, **kwargs: report,
+    )
+    context = SimpleNamespace(
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=False),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._full_admission_report(context)  # type: ignore[arg-type]
+
+    assert caught.value.type == "output_inventory:limit_exceeded"
+    assert caught.value.message == "task ale/big exceeds max_task_bytes (9 bytes > 8)"
+
+
+async def test_mark_failed_persists_the_error_detail() -> None:
+    """mark_failed writes the detail beside the code for the settings page."""
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    updates: list[dict[str, object]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    activities._update = record_update  # type: ignore[method-assign]
+
+    await activities.mark_failed(
+        DatasetFailureInput(
+            run_id="run", definition_id="definition", error_code="c", error_detail="d"
+        )
+    )
+
+    assert updates[0]["error_code"] == "c"
+    assert updates[0]["error_detail"] == "d"
+
+
 async def test_catalog_sync_loads_the_catalog_under_the_settings_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -808,10 +880,12 @@ async def test_catalog_sync_loads_the_catalog_under_the_settings_limit(
 
     @asynccontextmanager
     async def fake_session_scope(settings):
+        """Yield a stand-in session."""
         del settings
         yield SimpleNamespace()
 
     async def replace_snapshot(session, snapshot):
+        """Report one active entry without touching a database."""
         del session, snapshot
         return SimpleNamespace(active=1, blocked=0)
 
@@ -2090,7 +2164,13 @@ async def test_publish_and_replay_revalidate_retained_admission_before_import(
         )
 
     assert caught.value.type == expected_code
-    assert caught.value.message == expected_code
+    # A fresh full admission names the finding; a retained report gives its code.
+    named = (
+        _FIRST_FINDING_DETAIL[expected_code]
+        if report_variant == "mutated-evidence"
+        else expected_code
+    )
+    assert caught.value.message == named
     assert caught.value.non_retryable is True
 
 

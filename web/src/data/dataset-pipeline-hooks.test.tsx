@@ -71,6 +71,7 @@ function run(status: DatasetPipelineRunStatus): DatasetPipelineRun {
     uploadSeconds: null,
     replayVerified: null,
     errorCode: null,
+    errorDetail: null,
     createdAt: "2026-08-26T12:00:00Z",
     startedAt: "2026-08-26T12:00:01Z",
     finishedAt: null,

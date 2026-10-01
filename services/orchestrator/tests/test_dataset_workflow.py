@@ -65,6 +65,7 @@ def _workflow_input(*, auto_publish_images: bool = False) -> DatasetWorkflowInpu
 class SuccessfulActivities:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.details: list[str | None] = []
 
     @activity.defn(name="dataset_prepare")
     async def prepare(self, request: DatasetWorkflowInput) -> int:
@@ -114,6 +115,7 @@ class SuccessfulActivities:
     @activity.defn(name="dataset_mark_failed")
     async def mark_failed(self, request: DatasetFailureInput) -> None:
         self.calls.append(f"mark_failed:{request.error_code}")
+        self.details.append(request.error_detail)
 
     @activity.defn(name="dataset_mark_cancelled")
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
@@ -212,6 +214,38 @@ async def test_workflow_refuses_partial_dataset_before_publish() -> None:
         "curate",
         "mark_failed:curation_incomplete",
     ]
+
+
+async def test_workflow_keeps_a_failed_activity_message_as_the_run_detail() -> None:
+    """A refusal's own message reaches mark_failed, but a bare code adds none."""
+
+    class RefusedActivities(SuccessfulActivities):
+        @activity.defn(name="dataset_prepare")
+        async def prepare(self, request: DatasetWorkflowInput) -> int:
+            raise ApplicationError(
+                "task ale/big exceeds max_task_bytes (9 bytes > 8)",
+                type="output_inventory:limit_exceeded",
+                non_retryable=True,
+            )
+
+    class BareCodeActivities(SuccessfulActivities):
+        @activity.defn(name="dataset_prepare")
+        async def prepare(self, request: DatasetWorkflowInput) -> int:
+            raise ApplicationError(
+                "admission_receipt:missing",
+                type="admission_receipt:missing",
+                non_retryable=True,
+            )
+
+    refused = RefusedActivities()
+    bare = BareCodeActivities()
+    with pytest.raises(WorkflowFailureError):
+        await _run_workflow(refused)
+    with pytest.raises(WorkflowFailureError):
+        await _run_workflow(bare)
+
+    assert refused.details == ["task ale/big exceeds max_task_bytes (9 bytes > 8)"]
+    assert bare.details == [None]
 
 
 async def test_workflow_publishes_flagged_low_confidence_taxonomy() -> None:
