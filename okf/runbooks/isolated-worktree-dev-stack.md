@@ -15,7 +15,7 @@ timestamp: "2026-10-01T17:25:06Z"
 verified:
   by: "codex/developer-onboarding"
   at: "2026-10-01T17:25:06Z"
-  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Live WorkOS sign-in, Settings and local sign-out passed on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
+  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. Live WorkOS sign-in, Settings and local sign-out passed on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
   status: pass
 ---
 
@@ -62,7 +62,10 @@ GE_API_INTERNAL_URL=http://localhost:8010
 NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3010/auth/callback
 ```
 
-Use `localhost` consistently in the browser and callback URLs. WorkOS mode sends
+Use `localhost` consistently in the browser and callback URLs. Localhost cookies
+are shared across ports; use separate browser profiles for WorkOS stacks with
+different cookie passwords so one stack does not overwrite another's session.
+WorkOS mode sends
 browser requests through the authenticated `/api/ge` bridge. Dev-header identity
 is the owner's local workflow; its preset users and credentials are shared across
 stacks, not personal accounts.
