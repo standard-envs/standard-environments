@@ -70,7 +70,7 @@ from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.testing import allow_only_lanes, as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.config import MeterSettings, Settings
+from ge_core.config import IdentityBackend, MeterSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
@@ -941,6 +941,24 @@ def _hosted(api_app) -> None:
     )
 
 
+def _local_oidc(api_app) -> None:
+    """Select local OIDC spend policy with existing authenticated-principal fixtures."""
+    services = api_app.state.services
+    identity = services.settings.identity.model_copy(
+        update={
+            "backend": IdentityBackend.OIDC,
+            "workos_client_id": "client_synthetic_spend",
+            "oidc_issuer": "https://api.workos.com/user_management/client_synthetic_spend",
+        }
+    )
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"environment_name": "local", "identity": identity}
+        ),
+    )
+
+
 def _platform_gateway_app(api_app, tmp_path: Path) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
     _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
@@ -960,10 +978,14 @@ _PLATFORM_RUN = {
 
 
 @pytest.mark.parametrize("user", ["dev-dev", "dev-contributor"])
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_only_the_owner_spends_the_platform_key_when_identities_are_real(
-    client, api_app, session, task, tmp_path, user
+    client, api_app, session, task, tmp_path, user, local_oidc
 ) -> None:
+    """Real local and hosted identities cannot borrow the owner's model key."""
     _platform_gateway_app(api_app, tmp_path)
+    if local_oidc:
+        _local_oidc(api_app)
 
     refused = await client.post(
         "/jobs",
@@ -979,10 +1001,14 @@ async def test_only_the_owner_spends_the_platform_key_when_identities_are_real(
     )
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_the_owner_spends_the_platform_key_when_identities_are_real(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
+    """The owner keeps platform funding on local and hosted OIDC stacks."""
     _platform_gateway_app(api_app, tmp_path)
+    if local_oidc:
+        _local_oidc(api_app)
 
     response = await client.post(
         "/jobs",
@@ -995,11 +1021,15 @@ async def test_the_owner_spends_the_platform_key_when_identities_are_real(
     assert route is not None and route.funding_route == "platform"
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_launches_on_their_own_key_when_identities_are_real(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
+    """Local and hosted OIDC developers can fund launches with their own keys."""
     credential = await _with_deepseek_byok(api_app, session, tmp_path)
     _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
 
     response = await client.post(
         "/jobs",
@@ -8250,8 +8280,9 @@ async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
         assert after == before
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
-    client, api_app, session, users, task, tmp_path
+    client, api_app, session, users, task, tmp_path, local_oidc
 ) -> None:
     """Review of the invite-friends branch (P1): the judge switch minted a
     platform-funded route with no owner check, bypassing the picker's gate."""
@@ -8263,6 +8294,8 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
     )
     _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
     response = await client.post(
@@ -8277,8 +8310,9 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
     assert after == before
 
 
+@pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
     """Review P1, second path: an agent retry clones the source's platform route."""
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
@@ -8306,6 +8340,8 @@ async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
     source.finished_at = datetime.now(UTC)
     await session.flush()
     _hosted(api_app)
+    if local_oidc:
+        _local_oidc(api_app)
 
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
