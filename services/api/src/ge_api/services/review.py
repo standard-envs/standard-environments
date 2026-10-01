@@ -603,12 +603,12 @@ async def _seal_draft_submission(
     )
     if draft_subject is None:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-    # The private save's order: identity before the base task, so neither waits on
-    # the other; the mint's own identity lock below is then a no-op re-take.
-    await lock_task_identity(session, draft_subject.org, draft_subject.name)
     base_task: Task | None = None
     fork_parent: Task | None = None
     if draft_subject.base_task_id is not None:
+        # The private save's order: identity before the base task, so neither waits
+        # on the other; the mint's own identity lock below is then a re-take.
+        await lock_task_identity(session, draft_subject.org, draft_subject.name)
         # Authoring mutations take Task before TaskDraft so visibility/share
         # revocation serializes with writes. Approval must use the same order.
         base_task = await session.scalar(
@@ -626,6 +626,8 @@ async def _seal_draft_submission(
         )
         if fork_parent is None:
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        # A fork draft's resume locks the parent, then the identity: the same here.
+        await lock_task_identity(session, draft_subject.org, draft_subject.name)
     draft = await session.scalar(
         sa.select(TaskDraft)
         .where(TaskDraft.draft_id == draft_subject.draft_id)

@@ -267,6 +267,7 @@ async def test_the_next_free_fork_name_costs_one_query(
     statements: list[str] = []
 
     def count(conn, cursor, statement, *args) -> None:
+        """Record each statement the engine sends."""
         statements.append(statement)
 
     engine = session.bind.sync_engine

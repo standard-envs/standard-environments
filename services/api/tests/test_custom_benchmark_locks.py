@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import (
     AuthoringConflict,
     create_or_resume_draft,
+    create_or_resume_fork_draft,
     write_draft_file,
 )
 from ge_api.services.bundles import ingest_bundle, lock_task_identity
@@ -309,6 +310,7 @@ async def test_two_batches_of_the_same_parents_in_either_order_never_deadlock(
     ids = [parent.task_id for parent in parents]
 
     async def batch(order: list) -> object:
+        """Fork these parents in this order, in its own session; batch or refusal."""
         async with factory() as session:
             try:
                 result = await fork_for_user(session, bundle_storage, OWNER, order)
@@ -616,3 +618,60 @@ async def test_a_reorder_binds_its_ids_as_one_array(isolated_engine) -> None:
             )
         ).all()
     assert [tuple(row) for row in rows] == [(0, second), (1, first)]
+
+
+async def test_a_fork_approval_takes_its_parent_before_the_identity(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: resuming a fork draft locks the parent and then the
+    identity; approval had taken the identity first, so the two could deadlock."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"),
+                User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"),
+            ]
+        )
+        await seed.flush()
+        parent = (
+            await ingest_bundle(
+                seed,
+                bundle_storage,
+                OWNER,
+                write_bundle(tmp_path / "parent", name=f"{OWNER.user_id}/fork-seal"),
+                layered=True,
+            )
+        ).task
+        draft = (
+            await create_or_resume_fork_draft(
+                seed, bundle_storage, OWNER, parent.task_id, name="fork-seal-copy"
+            )
+        ).draft
+        submission = Submission(
+            draft_revision_id=draft.current_revision_id,
+            contributor_id=OWNER.user_id,
+            target=SubmissionTarget.REVIEW_ONLY,
+            state=ReviewState.IN_REVIEW,
+            assigned_reviewer_id=REVIEWER.user_id,
+        )
+        seed.add(submission)
+        await seed.commit()
+
+    async with factory() as resuming, factory() as approving, factory() as observer:
+        await resuming.execute(
+            sa.select(Task).where(Task.task_id == parent.task_id).with_for_update()
+        )
+        approving_pid = await approving.scalar(sa.text("SELECT pg_backend_pid()"))
+        seal = asyncio.create_task(
+            _seal_draft_submission(approving, submission, REVIEWER, bundle_storage)
+        )
+        try:
+            await _wait_on_lock(observer, approving_pid)
+            await resuming.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            await lock_task_identity(resuming, draft.org, draft.name)
+        finally:
+            await resuming.rollback()
+            with suppress(Exception):
+                await seal
+            await approving.rollback()
