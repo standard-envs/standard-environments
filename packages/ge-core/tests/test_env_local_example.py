@@ -17,7 +17,7 @@ from ge_core.config import IdentityBackend, Settings
 EXAMPLE = Path(__file__).resolve().parents[3] / ".env.local.example"
 # What an operator fills in for the blanks and <placeholders>.
 FILLED = {
-    "GE_API_DATABASE_URL": "postgresql+asyncpg://runtime%40p.iam@/ge",
+    "GE_API_DATABASE_URL": "postgresql+asyncpg://developer%40p.iam@/ge",
     "GE_IDENTITY__WORKOS_CLIENT_ID": "client_localtest",
     "GE_IDENTITY__OIDC_ISSUER": "https://api.workos.com/user_management/client_localtest",
     "GE_SECRETS__KMS_KEY": (
@@ -25,7 +25,7 @@ FILLED = {
     ),
     "GE_API_CLOUD_SQL_INSTANCE": "general-envs-poc-20260824:us-east1:ge-dev-pg",
     "GE_API_CLOUD_SQL_IMPERSONATE": (
-        "ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com"
+        "ge-developer-test@general-envs-poc-20260824.iam.gserviceaccount.com"
     ),
     "GE_SECRETS__VAULT_BUCKET": "p-vault",
     "GE_STORAGE__BUCKET": "general-envs-poc-20260824-cas",
@@ -126,3 +126,17 @@ def test_documented_web_configuration_matches_setup_output(tmp_path: Path) -> No
     for key, value in documented.items():
         if value and not re.search(r"<[^>]+>", value):
             assert generated[key] == value
+
+
+def test_contributor_setup_requests_a_distinct_developer_identity() -> None:
+    """The copyable setup cannot request the hosted account's impersonation token."""
+    guide = (EXAMPLE.parent / "CONTRIBUTING.md").read_text()
+    commands = re.findall(r"```bash\n(.*?)```", guide, re.DOTALL)
+    targets = re.findall(
+        r"--impersonate-service-account=['\"]([^'\"]+)", "\n".join(commands)
+    )
+    assert targets == ["<developer-service-account-email>"]
+    values = dotenv_values(EXAMPLE)
+    assert values["GE_API_DATABASE_URL"] == (
+        "postgresql+asyncpg://<percent-encoded-developer-iam-user>@/ge"
+    )

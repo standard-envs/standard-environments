@@ -12,7 +12,7 @@ Ask the repository owner, David, for the access your work needs:
 | --- | --- | --- |
 | GitHub repository and private `harbor-patches` fork | Installing and changing GE | Read access to both repositories, and contribution access to GE |
 | WorkOS invitation | Using the hosted app and signing in locally | An invitation to the existing GE staging application; GE roles/capabilities are assigned separately |
-| GCP runtime access | Running a local backend against shared data | An approved authentication method for Cloud SQL, GCS and the KMS vault, plus the configuration names below |
+| GCP developer access | Running a local backend against shared data | An approved authentication method for Cloud SQL, GCS and the KMS vault, plus the configuration names below |
 | GCP Batch, AWS Batch or gateway access | Running trials on those lanes | The owner-approved lane configuration and any separate grants; basic browsing does not require them |
 | Tailnet and Beast SSH access | Building images or working with Beast's dataset catalog | Tailnet invitation, approved SSH account and installation of your public key |
 
@@ -68,9 +68,9 @@ entire Beast environment: it includes operator secrets and host-specific paths.
 | --- | --- |
 | `GE_ENVIRONMENT_NAME=local` | Keeps this a local deployment, even though its database is shared |
 | `GE_DEPLOYMENT_NAME=local-<developer>-<checkout>` | Choose a unique name for every checkout running a worker; retain it across restarts |
-| `GE_API_DATABASE_URL` | Owner-provided IAM URL, `postgresql+asyncpg://<percent-encoded-iam-user>@/ge`; no host or password |
+| `GE_API_DATABASE_URL` | Owner-provided developer IAM URL, `postgresql+asyncpg://<percent-encoded-developer-iam-user>@/ge`; no host or password |
 | `GE_API_CLOUD_SQL_INSTANCE` | Owner-provided `project:region:instance`; current instance is `general-envs-poc-20260824:us-east1:ge-dev-pg` |
-| `GE_API_CLOUD_SQL_IMPERSONATE` | Runtime service account when using personal ADC plus database-only impersonation; empty when ADC already acts as the runtime account |
+| `GE_API_CLOUD_SQL_IMPERSONATE` | Dedicated developer service account for database-only impersonation; empty when ADC already acts as that developer identity |
 | `GE_STORAGE__BACKEND=gcs`, `GE_STORAGE__BUCKET`, `GE_STORAGE__PROJECT`, `GE_STORAGE__SIGNING_SERVICE_ACCOUNT` | Shared artifact bucket, project and signing account supplied by the owner |
 | `GE_SECRETS__BACKEND=kms`, `GE_SECRETS__KMS_KEY`, `GE_SECRETS__VAULT_BUCKET` | Shared vault resource names supplied by the owner; these are not exported encryption keys |
 | `GE_IDENTITY__BACKEND=oidc`, `GE_IDENTITY__WORKOS_CLIENT_ID`, `GE_IDENTITY__OIDC_ISSUER` | Existing staging WorkOS client; exact issuer is `https://api.workos.com/user_management/<client-id>`; leave `GE_IDENTITY__OIDC_AUDIENCE` absent from both env files and the shell |
@@ -85,29 +85,39 @@ for the connection implementation.
 
 `gcloud auth login` authenticates gcloud commands; Python services use Application
 Default Credentials (ADC). The owner must grant access before either path works.
-For an owner-approved runtime-account setup, authenticate using your own Google
-account and the service account name the owner provides:
+The owner provisions a dedicated developer identity with only the permissions
+needed for the approved shared setup. Never request impersonation of the hosted
+`ge-dev-runtime`, migrator or deployment accounts: the hosted runtime can also
+read control-plane, tunnel, AWS and Temporal secrets. It is not a database-only
+identity. Contributor access is not provisioned by the existing operator Terraform
+bindings; the owner must review and grant it separately before local startup.
+
+For a developer service account, authenticate using your own Google account and
+the dedicated account name the owner provides:
 
 ```bash
 gcloud auth login
 gcloud auth application-default login \
-  --impersonate-service-account='<runtime-service-account-email>'
+  --impersonate-service-account='<developer-service-account-email>'
 ```
 
 In this setup, leave `GE_API_CLOUD_SQL_IMPERSONATE` empty: ADC already impersonates
-the runtime account. ADC is machine-wide, so changing it also affects other
-local applications that use ADC.
+the developer account. Its Cloud SQL IAM username must match `GE_API_DATABASE_URL`.
+ADC is machine-wide, so changing it also affects other local applications that use ADC.
 
 Alternatively, the owner can grant your personal ADC identity the required GCS
-and vault permissions and let the database connector impersonate its runtime
-account. In that case use `gcloud auth application-default login` and set
-`GE_API_CLOUD_SQL_IMPERSONATE` to that account. This setting affects **only the
-database connector**, not GCS or KMS authentication.
+and vault permissions and let the database connector impersonate the dedicated
+developer account. Use `gcloud auth application-default login` and set
+`GE_API_CLOUD_SQL_IMPERSONATE` to that developer account. This setting affects
+**only the database connector**, not GCS or KMS authentication. The owner can also
+provision your own Cloud SQL IAM user, with no impersonation.
 
 The backend needs Cloud SQL connector/IAM-login and runtime database privileges,
-artifact object access, signing permission on the configured signing account,
+artifact object access, `iam.serviceAccounts.signBlob` on the configured signing account,
 and KMS encrypt/decrypt plus vault object access. The owner provisions these
 permissions; request them rather than creating service-account key files.
+Do not grant Secret Manager access or impersonation of the signing account when
+only blob signing is needed. Batch, build and registry grants are separate requests.
 A personal file vault cannot resolve credential references in the shared database.
 Keep the shared fingerprint salt consistent too: the current deployment leaves
 `GE_SECRETS__FINGERPRINT_SALT` unset and uses its default; do not invent a per-user
@@ -226,7 +236,11 @@ configuration; starting the optional LiteLLM task is not required for every deve
 
 `GE_DEPLOYMENT_NAME` separates job dispatch and execution queues. It does not
 separate schemas, datasets, credentials or every maintenance operation. A worker
-can refresh shared subscriptions and reconcile the shared cloud estate. Coordinate
+can refresh shared subscriptions and reconcile the shared cloud estate. Shared
+database DML and vault decrypt access can bypass application roles and expose
+other users' credentials; a dedicated identity removes additional hosted authority,
+but does not provide tenant isolation. Grant this setup only to developers trusted
+with that access. Seeded isolated databases and vaults remain separate work. Coordinate
 worker changes, imports, destructive cleanup and migrations with the owner.
 Do not apply a branch migration to Cloud SQL to make your worker start.
 
