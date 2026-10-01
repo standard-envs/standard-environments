@@ -13,6 +13,11 @@ import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
 
+/** The forks beside the header's count, which covers only the caller's own tasks. */
+function forkCount(total: number | undefined): string {
+  return total ? ` · ${total} fork${total === 1 ? "" : "s"}` : "";
+}
+
 export default function TasksPage() {
   const { identity, capabilities } = useIdentity();
   return (
@@ -95,7 +100,7 @@ function IdentityTasksPage({
         actions={
           <>
             <span className="font-mono text-[11px] text-faint">
-              {data ? `${data.total} tasks` : "—"}
+              {data ? `${data.total} tasks${forkCount(forks.data?.total)}` : "—"}
             </span>
             {capabilities.canWrite ? (
               <button

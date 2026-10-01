@@ -85,7 +85,8 @@ function parseTags(text: string): readonly string[] {
   let tag = "";
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]!;
-    if (char === "\\" && index + 1 < text.length) {
+    // Only \, and \\ are escapes; any other backslash is kept as typed.
+    if (char === "\\" && (text[index + 1] === "," || text[index + 1] === "\\")) {
       index += 1;
       tag += text[index];
     } else if (char === ",") {

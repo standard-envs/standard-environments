@@ -151,6 +151,19 @@ it("keeps a stored comma-bearing tag whole through an edit", async () => {
   expect(last.tags).toEqual(["alpha,beta", "c\\d", "gamma"]);
 });
 
+// Code review, PR 576: any backslash was read as an escape, so "c:\\tools" saved as
+// "c:tools"; only \\, and \\\\ are decoded.
+it("keeps a typed backslash that escapes nothing", async () => {
+  const wrapper = registryServer();
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper });
+
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "tags" }), "c:\\tools, a\\,b");
+
+  const last = onChange.mock.lastCall?.[0] as CustomBenchmarkFields;
+  expect(last.tags).toEqual(["c:\\tools", "a,b"]);
+});
+
 // Code review, PR 577: Cancel hid the form while the create went on and navigated.
 it("holds Cancel while a create is in flight", () => {
   render(

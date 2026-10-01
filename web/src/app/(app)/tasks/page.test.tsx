@@ -263,6 +263,8 @@ describe("TasksPage", () => {
 
     const forks = await screen.findByRole("region", { name: "Forks" });
     expect(forks).toHaveTextContent("1");
+    // Code review, PR 576: the header counted only authored tasks above the forks.
+    expect(screen.getByText("0 tasks · 1 fork")).toBeInTheDocument();
     expect(forks).not.toHaveTextContent("private");
     expect(screen.getByRole("link", { name: /apex-0001-fork/ })).toHaveAttribute(
       "href",
