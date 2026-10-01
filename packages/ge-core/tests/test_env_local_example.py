@@ -40,6 +40,7 @@ FILLED = {
 
 
 def _block(mode: str) -> dict[str, str]:
+    """Fill one documented mode with representative configuration values."""
     text = EXAMPLE.read_text().split("# --- ")
     block = next(part for part in text if part.startswith(mode))
     values: dict[str, str] = {}
@@ -61,6 +62,7 @@ def _block(mode: str) -> dict[str, str]:
 def test_each_local_mode_loads_and_uses_the_local_temporal(
     mode: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Each documented mode keeps workflows on local loopback Temporal."""
     monkeypatch.chdir(tmp_path)  # no stray .env, and no ambient GE_* settings
     for name in [name for name in os.environ if name.startswith("GE_")]:
         monkeypatch.delenv(name)
