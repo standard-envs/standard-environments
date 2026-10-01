@@ -397,7 +397,18 @@ function taskCount(count: number): string {
   return `${count} task${count === 1 ? "" : "s"}`;
 }
 
-/** Fetch the server-built launch for this round, confirm it, then post it unchanged. */
+/** The plan's pre-filled cap as field text; blank means every task at once. */
+function planCap(plan: CompletionPlan): string {
+  const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
+  return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
+}
+
+/** A server-built request with the confirm's cap; `null` launches every task at once. */
+function withCap(request: Record<string, unknown>, cap: number | null): Record<string, unknown> {
+  return { ...request, run: { ...(request.run as Record<string, unknown>), max_concurrency: cap } };
+}
+
+/** Fetch the server-built launch for this round, confirm it, then post it with the chosen cap. */
 function CompleteRoundAction({
   datasetId,
   progress,
@@ -408,6 +419,7 @@ function CompleteRoundAction({
   incompleteRoundOffset: number;
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
+  const [cap, setCap] = useState("");
   const configuration = progress.configuration;
   const fetchPlan = async (): Promise<CompletionPlan | string> => {
     const completion = await fetchRoundCompletion(
@@ -421,13 +433,14 @@ function CompleteRoundAction({
     setState({ step: "preparing" });
     try {
       const plan = await fetchPlan();
+      if (typeof plan !== "string") setCap(planCap(plan));
       setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
     }
   };
   // Re-plan first: a contributor may have filled tasks while the confirm sat open.
-  const launch = async (confirmed: CompletionPlan) => {
+  const launch = async (confirmed: CompletionPlan, limit: number | null) => {
     setState({ step: "launching" });
     const groupIds: string[] = [];
     try {
@@ -440,7 +453,12 @@ function CompleteRoundAction({
         setState({ step: "confirm", plan, changed: true });
         return;
       }
-      for (const request of plan.requests) groupIds.push((await submitRunGroupBody(request)).groupId);
+      // An unchanged cap posts the server's body byte for byte.
+      const planned = planCap(plan) === "" ? null : Number(planCap(plan));
+      for (const request of plan.requests) {
+        const body = limit === planned ? request : withCap(request, limit);
+        groupIds.push((await submitRunGroupBody(body)).groupId);
+      }
       setState({ step: "launched", plan, groupIds });
     } catch (error) {
       const launched = groupIds.length
@@ -451,6 +469,11 @@ function CompleteRoundAction({
   };
   if (state.step === "confirm") {
     const tasks = taskCount(state.plan.missingTaskCount);
+    const limit = cap.trim() === "" ? null : Number(cap);
+    const capRefusal =
+      limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
+        ? "Enter a positive whole number, or leave it blank to run every task at once."
+        : null;
     return (
       <div role="group" aria-label="Confirm round completion" className="mt-2 flex flex-wrap items-center gap-2">
         <span>
@@ -459,8 +482,30 @@ function CompleteRoundAction({
           {` (${configuration.harness} ${configuration.harnessVersion}, ${configuration.reasoningEffort})`}
           {" on your own credential."}
         </span>
-        <Button variant="primary" size="sm" onClick={() => void launch(state.plan)}>{`Launch ${tasks}`}</Button>
+        <label className="flex items-center gap-1">
+          At most
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={cap}
+            placeholder="all"
+            aria-label="Tasks at a time"
+            className="input w-16"
+            onChange={(event) => setCap(event.target.value)}
+          />
+          at a time
+        </label>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={capRefusal !== null}
+          onClick={() => void launch(state.plan, limit)}
+        >
+          {`Launch ${tasks}`}
+        </Button>
         <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
+        {capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
       </div>
     );
   }
