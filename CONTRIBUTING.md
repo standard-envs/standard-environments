@@ -97,6 +97,12 @@ read control-plane, tunnel, AWS and Temporal secrets. It is not a database-only
 identity. Contributor access is not provisioned by the existing operator Terraform
 bindings; the owner must review and grant it separately before local startup.
 
+For either impersonation path below, the owner must grant your Google identity
+Service Account Token Creator (`roles/iam.serviceAccountTokenCreator`) on the
+dedicated developer account only. Target-account database/storage/vault grants
+do not grant the caller this permission. A direct personal Cloud SQL IAM login
+uses no impersonation and does not need this binding.
+
 For a developer service account, authenticate using your own Google account and
 the dedicated account name the owner provides:
 
@@ -199,6 +205,9 @@ WORKOS_COOKIE_MAX_AGE=28800
 NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/auth/callback
 ```
 
+Use the generated cookie password. Existing passwords must use the helper's
+documented ASCII/base64 alphabet so Python and Next.js read the same literal
+value; dollar signs, quotes, backslashes and control characters are refused.
 The helper defaults cookie lifetime to eight hours and preserves valid shorter
 overrides. WorkOS session policy is managed separately by the owner. Restart the
 web dev server after changing auth settings. Rebuild a production web build when
