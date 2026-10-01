@@ -29,7 +29,7 @@ __all__ = [
 ]
 
 #: The reason recorded when every claim of a request expired without a result.
-LISTING_TIMED_OUT = "listing_timed_out"
+LISTING_TIMED_OUT = CatalogUnavailableReason.LISTING_TIMED_OUT.value
 
 
 @dataclass(frozen=True, slots=True)

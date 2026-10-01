@@ -14,7 +14,11 @@ from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     user_listed_catalog,
 )
-from ge_api.services.user_cli_models import read_listing, record_listing
+from ge_api.services.user_cli_models import (
+    LISTING_TIMED_OUT,
+    read_listing,
+    record_listing,
+)
 from ge_api.testing import as_user, seed_cli_listing
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
@@ -141,8 +145,13 @@ async def test_no_version_reads_the_newest_live_release(
     assert catalog.freshness is CatalogFreshness.FRESH
 
 
+@pytest.mark.parametrize(
+    "reason",
+    # Every value a writer records: the sweep's reasons, and claim_listings' timeout.
+    ["credential_unusable", LISTING_TIMED_OUT],
+)
 async def test_a_failed_listing_reads_unavailable_with_its_reason(
-    session, secret_store, users
+    session, secret_store, users, reason: str
 ) -> None:
     credential = await _codex_key(session, secret_store, users)
     await _release(session, "codex", "0.159.3", age=1)
@@ -153,14 +162,14 @@ async def test_a_failed_listing_reads_unavailable_with_its_reason(
         credential_id=credential.credential_id,
         version="0.159.3",
         models=[],
-        reason="credential_unusable",
+        reason=reason,
         reported_version=None,
     )
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
 
     assert catalog.freshness is CatalogFreshness.UNAVAILABLE
-    assert catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert catalog.reason == reason
 
 
 async def test_with_no_release_cataloged_the_list_is_unsupported(
