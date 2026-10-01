@@ -9,10 +9,11 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _children, _versioned_codex_launch
 
-from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward, UserCredential
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
@@ -142,6 +143,7 @@ async def _own_api_key(client, user: str) -> str:
 
 
 def _completion_url(dataset_id: UUID, digest: str = ROUND_DIGEST) -> str:
+    """The completion route URL for a dataset and round digest."""
     return f"/datasets/{dataset_id}/leaderboard/completion?config_digest={digest}"
 
 
@@ -335,3 +337,106 @@ async def test_completion_requires_a_signed_in_caller(
     refused = await client.get(_completion_url(dataset_id))
 
     assert refused.status_code == 401
+
+
+async def test_completion_refuses_while_a_previous_completion_still_runs(
+    client, session, users, fake_catalogs
+) -> None:
+    """A second completion while the first is in flight names it, launching nothing."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    first = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    launched = await client.post(
+        "/run-groups", json=first["requests"][0], headers=as_user(OTHER)
+    )
+    assert launched.status_code == 202, launched.text
+
+    again = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert again.status_code == 409
+    assert launched.json()["group_id"] in again.json()["detail"]
+
+
+async def test_completion_after_a_failed_completion_launches_a_fresh_group(
+    client, session, users, fake_catalogs
+) -> None:
+    """A finished completion that left the task missing never replays as a launch."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    first = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    launched = await client.post(
+        "/run-groups", json=first["requests"][0], headers=as_user(OTHER)
+    )
+    for child in await _children(session, launched):
+        child.status = RunStatus.FAILED
+    await session.commit()
+
+    second = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    relaunched = await client.post(
+        "/run-groups", json=second["requests"][0], headers=as_user(OTHER)
+    )
+
+    key = second["requests"][0]["idempotency_key"]
+    assert key != first["requests"][0]["idempotency_key"]
+    assert relaunched.status_code == 202, relaunched.text
+    assert relaunched.json()["group_id"] != launched.json()["group_id"]
+
+
+def _other_credential(**overrides: object) -> UserCredential:
+    """A credential row for OTHER; overrides make it revoked, expired or other-kind."""
+    values: dict[str, object] = {
+        "user_id": OTHER,
+        "provider": CredentialProvider.OPENAI,
+        "kind": CredentialKind.API_KEY,
+        "label": f"other-{uuid4().hex[:6]}",
+        "secret_ref": f"test:{uuid4().hex}",
+        "fingerprint": uuid4().hex,
+        "hint": "sk-",
+    }
+    return UserCredential(**{**values, **overrides})
+
+
+@pytest.mark.parametrize(
+    "unusable",
+    [
+        {"revoked_at": datetime.now(UTC)},
+        {"expires_at": datetime.now(UTC) - timedelta(days=1)},
+        {"kind": CredentialKind.OAUTH_SUBSCRIPTION},
+        {"provider": CredentialProvider.ANTHROPIC},
+    ],
+    ids=["revoked", "expired", "other-kind", "other-provider"],
+)
+async def test_completion_refuses_a_credential_that_does_not_match_the_route(
+    client, session, users, fake_catalogs, unusable
+) -> None:
+    """Only a live credential of the source's provider and kind is ever bound."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    session.add(_other_credential(**unusable))
+    await session.commit()
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409
+    assert "your own openai API key credential" in refused.json()["detail"]
+
+
+async def test_completion_prefers_the_callers_default_matching_credential(
+    client, session, users, fake_catalogs
+) -> None:
+    """Of two live matching keys, the caller's default is the one bound."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    plain, default = _other_credential(), _other_credential(is_default=True)
+    session.add_all([plain, default])
+    await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    run = preview.json()["requests"][0]["run"]
+    assert run["credential_id"] == str(default.credential_id)

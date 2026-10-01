@@ -391,10 +391,13 @@ env, gateway, lane), pins `harness_versions` to the round's observed CLI version
 binds the caller's own usable credential with the source's provider and kind per role.
 It refuses with a named reason (409) rather than guessing: a moved round, no replayable
 platform run (CLI imports only), a deployment that cannot pin versions, a version
-`freeze_launch_versions` no longer admits, or a missing credential route. Gaps over 500
-tasks split into several requests; each idempotency key hashes caller, digest, round and
-task set, so a second click replays one group. The web panel's "Complete this round"
-button shows the configuration, confirms, and posts each request unchanged to
+`freeze_launch_versions` no longer admits, a missing credential route, or an earlier
+completion of the same tasks still running (409 names its group). Gaps over
+`RUN_GROUP_SUBSET_LIMIT` tasks split into several requests; each idempotency key hashes
+caller, round, task set and the whole launch plus an attempt count, so a double click
+replays one group and a finished attempt that left tasks missing gets a fresh key. The
+web panel's "Complete this round" button confirms the plan's own task count, re-plans
+at launch (asking again if the round changed), and posts each request unchanged to
 `POST /run-groups`, so admission, spend and the platform-funding rule apply as usual.
 
 Inside a benchmark, expanding all results sends only the task ids on the current

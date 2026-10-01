@@ -723,11 +723,15 @@ class RunGroupAllSelection(BaseModel):
     mode: Literal["all"]
 
 
+#: The most tasks one run group's subset may name; round completion splits by it.
+RUN_GROUP_SUBSET_LIMIT = 500
+
+
 class RunGroupSubsetSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal["subset"]
-    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    task_ids: list[UUID] = Field(min_length=1, max_length=RUN_GROUP_SUBSET_LIMIT)
 
     @field_validator("task_ids")
     @classmethod

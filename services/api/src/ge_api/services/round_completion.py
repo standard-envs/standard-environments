@@ -13,7 +13,9 @@ from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import JobSubmission, Trial, UserCredential
 from ge_api.db.tables.model_routes import JobModelRoute
+from ge_api.db.tables.run_groups import RunGroup, RunGroupJob
 from ge_api.schemas import (
+    RUN_GROUP_SUBSET_LIMIT,
     DatasetLeaderboardProgressRead,
     JobEnvSelectors,
     ModelTargetRequest,
@@ -30,9 +32,8 @@ from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 
-#: `RunGroupSubsetSelection` caps one group's task list; a larger gap is split.
-SELECTION_LIMIT = 500
 #: Contributing jobs tried, newest first, before a round counts as unreplayable.
 SOURCE_JOB_LIMIT = 20
 _KIND_LABELS = {
@@ -63,10 +64,8 @@ async def round_completion(
     page_size: int,
     harness_versions_enabled: bool,
 ) -> RoundCompletion:
-    """Build requests that run every missing task with the round's own configuration.
-
-    Refuses rather than guesses: a moved round, an unreplayable source, a CLI
-    version that can no longer launch, or a credential route the caller lacks."""
+    """Requests that run every missing task with the round's own configuration;
+    anything that cannot be matched exactly is refused with why, never guessed."""
     progress, missing = await _round_gap(
         session, principal, dataset_id, incomplete_offset, page_size
     )
@@ -95,14 +94,14 @@ async def round_completion(
             f" can no longer be launched: {exc}"
         ) from exc
     requests = []
-    for start in range(0, len(missing), SELECTION_LIMIT):
-        chunk = missing[start : start + SELECTION_LIMIT]
+    for start in range(0, len(missing), RUN_GROUP_SUBSET_LIMIT):
+        chunk = missing[start : start + RUN_GROUP_SUBSET_LIMIT]
         requests.append(
             RunGroupSubmitRequest(
                 dataset_id=dataset_id,
                 selection=RunGroupSubsetSelection(mode="subset", task_ids=chunk),
-                idempotency_key=_idempotency_key(
-                    principal, config_digest, progress.round_number, chunk
+                idempotency_key=await _completion_key(
+                    session, principal, progress.round_number, chunk, run
                 ),
                 run=run,
             )
@@ -303,11 +302,44 @@ async def _own_credential(
     return own
 
 
-def _idempotency_key(
-    principal: Principal, config_digest: str, round_number: int, tasks: list[UUID]
+async def _completion_key(
+    session: AsyncSession,
+    principal: Principal,
+    round_number: int,
+    tasks: list[UUID],
+    run: RunGroupLaunchRequest,
 ) -> str:
-    """Stable per caller, round and task set, so a second click replays one group."""
+    """One key per attempt at this launch: a second click replays a group still
+    in flight, refused here with its id; a finished one leaves a fresh key."""
     material = "|".join(
-        [principal.user_id, config_digest, str(round_number), *sorted(map(str, tasks))]
+        [
+            principal.user_id,
+            str(round_number),
+            run.model_dump_json(),
+            *sorted(map(str, tasks)),
+        ]
     )
-    return "complete-round:" + hashlib.sha256(material.encode()).hexdigest()[:48]
+    prefix = "complete-round:" + hashlib.sha256(material.encode()).hexdigest()[:48]
+    groups = list(
+        await session.scalars(
+            sa.select(RunGroup.group_id).where(
+                RunGroup.submitted_by == principal.user_id,
+                RunGroup.idempotency_key.startswith(f"{prefix}:"),
+            )
+        )
+    )
+    running = await session.scalar(
+        sa.select(RunGroupJob.group_id)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .where(
+            RunGroupJob.group_id.in_(groups),
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .limit(1)
+    )
+    if running is not None:
+        raise RoundCompletionRefused(
+            f"a completion of these tasks is still running (run group {running});"
+            " it fills the round when it finishes"
+        )
+    return f"{prefix}:{len(groups)}"

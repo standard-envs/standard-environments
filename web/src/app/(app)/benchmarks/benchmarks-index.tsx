@@ -357,11 +357,21 @@ function contributorsText(contributors: readonly DatasetLeaderboardContributor[]
   return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
 }
 
+type CompletionPlan = {
+  readonly missingTaskCount: number;
+  readonly requests: readonly Record<string, unknown>[];
+};
+
 type CompleteRoundState =
   | { readonly step: "idle" | "preparing" | "launching" }
-  | { readonly step: "confirm"; readonly requests: readonly Record<string, unknown>[] }
-  | { readonly step: "launched"; readonly groupIds: readonly string[] }
+  | { readonly step: "confirm"; readonly plan: CompletionPlan; readonly changed?: boolean }
+  | { readonly step: "launched"; readonly plan: CompletionPlan; readonly groupIds: readonly string[] }
   | { readonly step: "refused" | "failed"; readonly message: string };
+
+/** "N task(s)" for a confirm or success line. */
+function taskCount(count: number): string {
+  return `${count} task${count === 1 ? "" : "s"}`;
+}
 
 /** Fetch the server-built launch for this round, confirm it, then post it unchanged. */
 function CompleteRoundAction({
@@ -375,45 +385,57 @@ function CompleteRoundAction({
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
   const configuration = progress.configuration;
-  const missing = progress.missingTaskTotal;
-  const tasks = `${missing} task${missing === 1 ? "" : "s"}`;
+  const fetchPlan = async (): Promise<CompletionPlan | string> => {
+    const completion = await fetchRoundCompletion(
+      datasetId,
+      configuration.digest,
+      incompleteRoundOffset,
+    );
+    return completion.kind === "ready" ? completion : completion.reason;
+  };
   const prepare = async () => {
     setState({ step: "preparing" });
     try {
-      const completion = await fetchRoundCompletion(
-        datasetId,
-        configuration.digest,
-        incompleteRoundOffset,
-      );
-      setState(
-        completion.kind === "ready"
-          ? { step: "confirm", requests: completion.requests }
-          : { step: "refused", message: completion.reason },
-      );
+      const plan = await fetchPlan();
+      setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
     }
   };
-  const launch = async (requests: readonly Record<string, unknown>[]) => {
+  // Re-plan first: a contributor may have filled tasks while the confirm sat open.
+  const launch = async (confirmed: CompletionPlan) => {
     setState({ step: "launching" });
     const groupIds: string[] = [];
     try {
-      for (const request of requests) groupIds.push((await submitRunGroupBody(request)).groupId);
-      setState({ step: "launched", groupIds });
+      const plan = await fetchPlan();
+      if (typeof plan === "string") {
+        setState({ step: "refused", message: plan });
+        return;
+      }
+      if (JSON.stringify(plan.requests) !== JSON.stringify(confirmed.requests)) {
+        setState({ step: "confirm", plan, changed: true });
+        return;
+      }
+      for (const request of plan.requests) groupIds.push((await submitRunGroupBody(request)).groupId);
+      setState({ step: "launched", plan, groupIds });
     } catch (error) {
-      const launched = groupIds.length ? ` (${groupIds.length} of ${requests.length} groups launched)` : "";
+      const launched = groupIds.length
+        ? ` (${groupIds.length} of ${confirmed.requests.length} groups launched)`
+        : "";
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
   if (state.step === "confirm") {
+    const tasks = taskCount(state.plan.missingTaskCount);
     return (
       <div role="group" aria-label="Confirm round completion" className="mt-2 flex flex-wrap items-center gap-2">
         <span>
+          {state.changed ? "The round changed since you opened this. " : ""}
           {`Launches the ${tasks} this round is missing with its exact configuration`}
           {` (${configuration.harness} ${configuration.harnessVersion}, ${configuration.reasoningEffort})`}
           {" on your own credential."}
         </span>
-        <Button size="sm" onClick={() => void launch(state.requests)}>{`Launch ${tasks}`}</Button>
+        <Button size="sm" onClick={() => void launch(state.plan)}>{`Launch ${tasks}`}</Button>
         <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
       </div>
     );
@@ -421,7 +443,7 @@ function CompleteRoundAction({
   if (state.step === "launched") {
     return (
       <div role="status" className="mt-2 flex flex-wrap items-center gap-3 text-ok">
-        <span>{`Launched ${tasks} for this round.`}</span>
+        <span>{`Launched ${taskCount(state.plan.missingTaskCount)} for this round.`}</span>
         {state.groupIds.map((groupId) => (
           <Link key={groupId} className="underline" href={`/benchmarks/${datasetId}?view=runs&group=${groupId}`}>
             Open run group
@@ -438,7 +460,7 @@ function CompleteRoundAction({
           ? "Preparing…"
           : state.step === "launching"
             ? "Launching…"
-            : `Complete this round (${tasks})`}
+            : `Complete this round (${taskCount(progress.missingTaskTotal)})`}
       </Button>
       {state.step === "refused" || state.step === "failed" ? (
         <p role="alert" className="text-err">{state.message}</p>

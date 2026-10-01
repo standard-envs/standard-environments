@@ -426,6 +426,44 @@ describe("BenchmarksPage", () => {
       );
     });
 
+    it("reports how many groups launched when a later group fails", async () => {
+      const user = userEvent.setup();
+      const requests = [{ idempotency_key: "complete-round:a:0" }, { idempotency_key: "complete-round:b:0" }];
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, requests,
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody")
+        .mockResolvedValueOnce({ groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup)
+        .mockRejectedValueOnce(new Error("spend ceiling reached"));
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
+
+      expect(submit.mock.calls.map(([body]) => body)).toEqual(requests);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "spend ceiling reached (1 of 2 groups launched)",
+      );
+    });
+
+    it("re-plans before launching and asks again when the round changed meanwhile", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion")
+        .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 4, requests: [{ idempotency_key: "k:4" }] })
+        .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 3, requests: [{ idempotency_key: "k:3" }] });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
+
+      expect(submit).not.toHaveBeenCalled();
+      expect(await screen.findByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
+        "The round changed since you opened this. Launches the 3 tasks this round is missing",
+      );
+      expect(screen.getByRole("button", { name: "Launch 3 tasks" })).toBeInTheDocument();
+    });
+
     it("shows why a round cannot be completed exactly and launches nothing", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
