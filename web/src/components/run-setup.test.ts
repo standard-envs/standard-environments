@@ -74,6 +74,14 @@ describe("launch gate on stored CLI lists", () => {
     expect(resolveRunTargetRefusal([codexAt(catalog)], [switched])).not.toBeNull();
   });
 
+  it("says why in words, not the reason code (browser walk, 2026-10-02)", () => {
+    const listing = codexAt({ freshness: "unavailable", reason: "listing", models: [] });
+
+    expect(resolveRunTargetRefusal([listing], [switched])).toBe(
+      "The main VM is listing this sign-in's models…",
+    );
+  });
+
   it("launches once the card's release lists its model", () => {
     expect(resolveRunTargetRefusal([codexAt({})], [switched])).toBeNull();
   });

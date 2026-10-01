@@ -42,6 +42,7 @@ import {
   agentUsesOrderedRoute,
   gatewayModelId,
   agentForCredential,
+  catalogUnavailableReasonLabel,
   credentialListingRefusal,
   rosterWithListings,
   studioLoadNoticeText,
@@ -420,7 +421,12 @@ export function runTargetRefusal(
       const pickIsLiveFresh =
         target.modelFreshness === "fresh" && !agent.modelCatalog.userListed;
       if (agent.modelCatalog.freshness !== "fresh" && !pickIsLiveFresh) {
-        return agent.modelCatalog.reason ?? "unavailable";
+        const reason = agent.modelCatalog.reason;
+        return (
+          catalogUnavailableReasonLabel(reason, agent.credentialProvider) ??
+          reason ??
+          "unavailable"
+        );
       }
       if (
         !pickIsLiveFresh &&
