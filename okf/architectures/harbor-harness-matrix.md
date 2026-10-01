@@ -332,9 +332,10 @@ row's facts from the installed Harbor and records the installed digest as
 provenance, and it still refuses a pin whose derived provider, key, protocol or
 blocker facts drift. Retained gateway proofs are admitted by harness and wire
 protocol only, so the 39 proven harnesses stay proven and launchable at this pin.
-The scaffold's pin-stamp gate is removed. A fresh codex gateway canary at this pin
-was not run: minting its scoped key needs the operator's impersonated gateway
-credential, which this machine does not hold.
+The scaffold's pin-stamp gate is removed. Codex runs on the subscription OAuth
+`auth.json`, so the loop was proven on that route, not the gateway: two FrontierSWE
+flash-fs smokes on this `codex.py` resumed one session 8 and 6 times and stopped on
+`max_iterations` and `below_threshold` (PR 594 cites the job directories).
 
 
 ## Reviewed fork wheel candidate (2026-09-09)
