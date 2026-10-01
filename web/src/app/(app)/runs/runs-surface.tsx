@@ -48,7 +48,6 @@ export function RunsSurface({ initialSearch = "" }: { initialSearch?: string }) 
         eyebrow="execution control"
         title="Run activity"
         description="Track live execution, recover errored work, and re-enter completed trials without losing context."
-        spec="SPEC §8.4d"
         actions={<Chip tone="accent">live index</Chip>}
       />
 

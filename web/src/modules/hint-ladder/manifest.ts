@@ -17,7 +17,7 @@ export const hintLadderManifest = defineModule({
   id: "hint-ladder",
   name: "Hint ladder",
   description:
-    "Oracle + L0–L3 difficulty calibration: score per rung, the curve's classified shape, rung-at-first-pass and cross-agent variance at L2 (SPEC §8.4e, D19).",
+    "Oracle + L0–L3 difficulty calibration: score per rung, the curve's classified shape, rung-at-first-pass and cross-agent variance at L2.",
   version: "1.0.0",
   configSchema: hintLadderConfigSchema,
   requires: ["taskTrials", "validityGate"],

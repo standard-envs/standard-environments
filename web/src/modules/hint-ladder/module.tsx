@@ -218,7 +218,7 @@ function Rung({ rung, showRuns }: { rung: DerivedRung; showRuns: boolean }) {
               {!rung.sufficient ? (
                 <div
                   className="font-mono text-[10px] text-warn"
-                  title={`SPEC §8.4e sets n ≥ ${MIN_RUNS_PER_RUNG} as a hard requirement — below it a curve cannot be distinguished from noise.`}
+                  title={`At least n ≥ ${MIN_RUNS_PER_RUNG} as a hard requirement — below it a curve cannot be distinguished from noise.`}
                 >
                   below n≥{MIN_RUNS_PER_RUNG}
                 </div>

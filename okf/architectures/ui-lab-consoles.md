@@ -47,6 +47,8 @@ covers:
 
 ## Frontend Overview and Stack
 
+Workspace headers and diagnostic copy omit internal SPEC references; the benchmark index is titled “Benchmark Library”.
+
 The user interface of `general-environments` (`web/`) is built on Next.js (App Router), React 19, Tailwind CSS, and Server-Sent Events (SSE). It provides a cohesive suite of interactive engineering consoles designed for task authoring, benchmark exploration, real-time agent observability, and catalog administration.
 
 ```

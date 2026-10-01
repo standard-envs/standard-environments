@@ -57,7 +57,6 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         eyebrow="personal control plane"
         title="Settings"
         description="Credentials, identity context, and dataset publication controls."
-        spec="SPEC §5.3c · §8.4j"
         actions={
           <>
             <Chip tone="accent">{identity.displayName}</Chip>

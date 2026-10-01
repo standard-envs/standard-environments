@@ -1,13 +1,11 @@
 import type { ReactNode } from "react";
 
-import { Chip } from "@/components/ui/chip";
 import { cn } from "@/lib/utils";
 
 interface WorkspaceHeaderProps {
-  eyebrow: ReactNode;
+  eyebrow?: ReactNode;
   title?: string;
   description?: string;
-  spec?: string;
   actions?: ReactNode;
   meta?: ReactNode;
   sticky?: boolean;
@@ -19,7 +17,6 @@ export function WorkspaceHeader({
   eyebrow,
   title,
   description,
-  spec,
   actions,
   meta,
   sticky = true,
@@ -37,8 +34,7 @@ export function WorkspaceHeader({
         </span>
         <div className="min-w-0 basis-[230px] flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="section-label">{eyebrow}</span>
-            {spec ? <Chip>{spec}</Chip> : null}
+            {eyebrow ? <span className="section-label">{eyebrow}</span> : null}
             {meta}
           </div>
           {title ? (

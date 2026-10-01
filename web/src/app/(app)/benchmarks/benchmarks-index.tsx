@@ -47,10 +47,8 @@ export function BenchmarksIndex() {
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow="benchmark library"
-        title="Choose the work that matters"
+        title="Benchmark Library"
         description="Published benchmark suites, their sectors, task inventory, and live run history."
-        spec="SPEC §8.4a"
         actions={
           <span className="font-mono text-[11px] text-faint">
             {benchmarks.data ? `${benchmarks.data.total} benchmarks${filtered ? " found" : ""}` : "—"}

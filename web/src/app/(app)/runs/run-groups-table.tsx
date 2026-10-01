@@ -825,7 +825,7 @@ function GroupRow({
         {group.maxConcurrency ? (
           <span className="block pt-1 text-[10.5px] text-faint">
             {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
-              `at most ${group.maxConcurrency} trials at once (your subscription setting)`}
+              `at most ${group.maxConcurrency} trials at once`}
           </span>
         ) : null}
       </td>
