@@ -318,7 +318,6 @@ function fieldsOf(benchmark: CustomBenchmark): CustomBenchmarkFields {
   };
 }
 
-/** The ordered members; reorders and removals stay local until Save order. */
 /** A failed read's message with a Retry; shown with or without cached data. */
 function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
@@ -331,6 +330,7 @@ function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   );
 }
 
+/** The ordered members; reorders and removals stay local until Save order. */
 function MemberTable({
   benchmark,
   members,
