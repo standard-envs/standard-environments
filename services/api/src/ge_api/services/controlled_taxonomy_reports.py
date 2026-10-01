@@ -89,7 +89,12 @@ def replay_decision_from_report(
     except ValueError as exc:
         raise ValueError("invalid replayed taxonomy task report") from exc
     if assignments:
-        if not assignments_are_valid(assignments):
+        if not assignments_are_valid(
+            assignments,
+            allow_low_confidence_primary=(
+                fallback_reason is FallbackReason.LOW_CONFIDENCE_BEST_GUESS
+            ),
+        ):
             raise ValueError("invalid replayed taxonomy task report")
         resolution = ClassificationResolution(assignments=assignments)
     elif fallback_reason in {

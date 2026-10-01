@@ -389,6 +389,60 @@ async def test_large_resume_exclusion_uses_one_postgres_array_bind(
     assert compiled.params["controlled_taxonomy_excluded_task_ids"] == list(excluded)
 
 
+async def test_backfill_matches_publications_flagged_best_guess_and_subscription_route(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Low-confidence usable answers persist with the route that supplied the guess."""
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/guess-{uuid4().hex}",
+    )
+    response = _controlled_response()
+    weak = replace(
+        response,
+        decisions=tuple(
+            replace(decision, primary=replace(decision.primary, confidence=0.6))
+            if decision.primary is not None
+            else decision
+            for decision in response.decisions
+        ),
+    )
+    stronger = replace(
+        weak,
+        decisions=tuple(
+            replace(decision, primary=replace(decision.primary, confidence=0.7))
+            if decision.primary is not None
+            else decision
+            for decision in weak.decisions
+        ),
+        resolved_model="codex/gpt-6-luna:medium",
+        usage=ClassifierUsage(cost_usd=Decimal(0)),
+    )
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(weak),
+        fallback=_Classifier(stronger),
+        apply=True,
+        limit=1,
+    )
+    assert report.classified == 1
+    assert report.unresolved == 0
+    assert report.tasks[0].fallback_reason == "low_confidence_best_guess"
+    assert report.tasks[0].resolved_model == "codex/gpt-6-luna:medium"
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id
+        )
+    )
+    assert run.fallback_reason == "low_confidence_best_guess"
+    assert run.resolved_model == "codex/gpt-6-luna:medium"
+
+
 async def test_backfill_dry_run_and_apply_make_the_same_decisions(
     session, users, tmp_path
 ) -> None:

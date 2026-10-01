@@ -69,6 +69,7 @@ from ge_core.task_taxonomy import (
     TaxonomyAssignment,
     TaxonomyAxis,
     TaxonomyEvidence,
+    best_guess_classification,
     resolve_classification,
 )
 from ge_core.taxonomy_evidence import (
@@ -153,6 +154,9 @@ def _usage(response) -> tuple[ClassifierUsage, ...]:
 
 
 def _resolved_model(response, default: str) -> str:
+    """Keep the subscription route that actually answered the request."""
+    if response.resolved_model is not None:
+        return response.resolved_model
     if response.usage is not None and response.usage.model is not None:
         return response.usage.model
     return default
@@ -725,7 +729,6 @@ async def backfill_controlled_taxonomy(
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
         raise
     # Serialize budgeted decisions because exact cost is known only after completion.
-    # The dedicated key's hard limit caps the cost of the one request in flight.
     classifier_concurrency = 1 if max_cost_usd is not None else concurrency
     semaphore = asyncio.Semaphore(classifier_concurrency)
     pending: dict[
@@ -874,6 +877,26 @@ async def backfill_controlled_taxonomy(
                 False,
             )
         second = resolve_classification(fallback_response)
+        if second.requires_fallback:
+            if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
+                raise ControlledBackfillRetryableError(
+                    "taxonomy subscription fallback is unavailable"
+                )
+            guess = best_guess_classification((primary_response, fallback_response))
+            if guess is not None:
+                index, assignments = guess
+                response = (primary_response, fallback_response)[index]
+                return _ResolvedDecision(
+                    ClassificationResolution(assignments=assignments),
+                    FallbackReason.LOW_CONFIDENCE_BEST_GUESS,
+                    _resolved_model(
+                        response,
+                        (OPENROUTER_JEV_MODEL, OPENROUTER_FALLBACK_MODEL)[index],
+                    ),
+                    _usage(primary_response) + _usage(fallback_response),
+                    2,
+                    True,
+                )
         return _ResolvedDecision(
             second,
             first.fallback_reason,

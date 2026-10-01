@@ -810,6 +810,11 @@ def build_parser() -> argparse.ArgumentParser:
     controlled_taxonomy.add_argument("--report-json", type=Path, required=True)
     controlled_taxonomy.add_argument("--apply", action="store_true")
     controlled_taxonomy.add_argument(
+        "--budget-mode", choices=("provider", "application"), default="provider"
+    )
+    controlled_taxonomy.add_argument("--budget-ledger", type=Path)
+    controlled_taxonomy.add_argument("--total-cost-usd", type=_positive_decimal)
+    controlled_taxonomy.add_argument(
         "--limit", "--max-tasks", dest="max_tasks", type=int, required=True
     )
     controlled_taxonomy.add_argument("--batch-size", type=int, default=100)
@@ -2691,6 +2696,20 @@ async def _run_controlled_taxonomy_backfill_operation(
                 file=sys.stderr,
             )
             return _TAXONOMY_LOCKED
+        if args.budget_mode == "application":
+            from ge_api.services.application_taxonomy_rollout import (
+                run_application_taxonomy_rollout,
+            )
+
+            return await run_application_taxonomy_rollout(
+                args,
+                settings=settings,
+                core=core,
+                secret=secret,
+                commit_sha=commit_sha,
+                lease=locked,
+                storage=build_object_storage(core),
+            )
         async with httpx.AsyncClient() as client:
             try:
                 metadata = await fetch_openrouter_key_metadata(client, api_key=secret)

@@ -1,0 +1,268 @@
+"""Request-level taxonomy costs and replay for an existing shared provider key."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from pydantic import TypeAdapter
+
+from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyAccountingBlocked,
+)
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import (
+    ClassificationError,
+    ClassifierResponse,
+    ClassifierUsage,
+    TaxonomyEvidence,
+)
+from ge_core.taxonomy_evidence import taxonomy_evidence_digest
+
+_RESPONSE = TypeAdapter(ClassifierResponse)
+
+
+class TaxonomyBudgetExhausted(RuntimeError):
+    """The operation cannot start another paid request."""
+
+
+def append_record(path: Path, record: dict[str, Any]) -> None:
+    """Append and flush a record before the caller performs its next action."""
+    if path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
+        raise ControlledTaxonomyAccountingBlocked("unsafe taxonomy ledger path")
+    payload = (json.dumps(record, default=str, separators=(",", ":")) + "\n").encode()
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(descriptor, "ab") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    descriptor = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def read_records(path: Path) -> list[dict[str, Any]]:
+    """Reject partial or malformed records rather than losing an unknown charge."""
+    if path.is_symlink():
+        raise ControlledTaxonomyAccountingBlocked("unsafe taxonomy ledger path")
+    if not path.exists():
+        return []
+    try:
+        raw = path.read_bytes()
+        if not raw.endswith(b"\n"):
+            raise ValueError("partial record")
+        records = [json.loads(line) for line in raw.splitlines()]
+        if not all(isinstance(record, dict) for record in records):
+            raise ValueError("invalid record")
+        return records
+    except (ValueError, OSError) as exc:
+        raise ControlledTaxonomyAccountingBlocked(
+            "taxonomy ledger is unreadable"
+        ) from exc
+
+
+class ApplicationTaxonomyBudget:
+    """One cumulative paid-call budget shared by sampling, canary and apply stages."""
+
+    def __init__(self, path: Path, *, limit: Decimal, identity: dict[str, Any]) -> None:
+        """Restore exact request costs and recover responses written before a crash."""
+        if not limit.is_finite() or limit <= 0:
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy budget must be positive"
+            )
+        self.path = path
+        self.limit = limit
+        self.spent = Decimal(0)
+        self.lock = asyncio.Lock()
+        self.responses = path.with_name(path.name + ".responses")
+        if self.responses.is_symlink():
+            raise ControlledTaxonomyAccountingBlocked("unsafe taxonomy response path")
+        self.responses.mkdir(mode=0o700, exist_ok=True)
+        self.cached: dict[tuple[str, str], dict[str, Any]] = {}
+        self.pending: dict[str, dict[str, Any]] = {}
+        header = {"type": "header", "limit_usd": str(limit), "identity": identity}
+        records = read_records(path)
+        if not records:
+            append_record(path, header)
+        elif records[0] != header:
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy budget identity changed"
+            )
+        for record in records[1:]:
+            kind = record.get("type")
+            request_id = record.get("id")
+            if (
+                not isinstance(request_id, str)
+                or len(request_id) != 32
+                or not all(c in "0123456789abcdef" for c in request_id)
+            ):
+                raise ControlledTaxonomyAccountingBlocked(
+                    "invalid taxonomy request identity"
+                )
+            if kind == "started" and request_id not in self.pending:
+                self.pending[request_id] = record
+            elif kind == "completed" and request_id in self.pending:
+                request = self.pending.pop(request_id)
+                response = self.read_response(request)
+                cost = self.cost(request, response)
+                if str(cost) != record.get("cost_usd"):
+                    raise ControlledTaxonomyAccountingBlocked(
+                        "taxonomy request cost changed"
+                    )
+                self.spent += cost
+                self.cache(request, response)
+            else:
+                raise ControlledTaxonomyAccountingBlocked(
+                    "invalid taxonomy request sequence"
+                )
+        for request in tuple(self.pending.values()):
+            self.finish(request, self.read_response(request))
+
+    @property
+    def remaining(self) -> Decimal:
+        """The allowance before starting another paid request."""
+        return max(Decimal(0), self.limit - self.spent)
+
+    def start(self, digest: str, route: str, *, paid: bool) -> dict[str, Any]:
+        """Record request intent before any provider call."""
+        if self.pending:
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy request charge is unknown"
+            )
+        if paid and self.remaining <= 0:
+            raise TaxonomyBudgetExhausted("taxonomy paid-call budget exhausted")
+        request: dict[str, Any] = {
+            "type": "started",
+            "id": uuid4().hex,
+            "digest": digest,
+            "route": route,
+            "paid": paid,
+        }
+        append_record(self.path, request)
+        self.pending[request["id"]] = request
+        return request
+
+    def write_response(
+        self, request: dict[str, Any], response: ClassifierResponse
+    ) -> None:
+        """Install the validated response before committing its charge to the ledger."""
+        target = self.responses / (request["id"] + ".json")
+        temporary = target.with_suffix(".pending")
+        descriptor = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(_RESPONSE.dump_json(response))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        descriptor = os.open(self.responses, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def read_response(self, request: dict[str, Any]) -> ClassifierResponse:
+        """Require a durable response to establish a pending request's charge."""
+        target = self.responses / (request["id"] + ".json")
+        try:
+            if target.is_symlink():
+                raise ValueError("symlink response")
+            return _RESPONSE.validate_json(target.read_bytes())
+        except (ValueError, OSError) as exc:
+            if request.get("paid") is False and not target.exists():
+                return ClassifierResponse(
+                    error=ClassificationError.TRANSPORT,
+                    usage=ClassifierUsage(cost_usd=Decimal(0)),
+                )
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy request charge is unknown"
+            ) from exc
+
+    @staticmethod
+    def cost(request: dict[str, Any], response: ClassifierResponse) -> Decimal:
+        """Use this request's charge without attributing unrelated shared-key usage."""
+        if request.get("paid") is False:
+            return Decimal(0)
+        cost = None if response.usage is None else response.usage.cost_usd
+        if cost is None and (
+            response.error is ClassificationError.RATE_LIMIT
+            or response.credits_exhausted
+        ):
+            return Decimal(0)
+        if cost is None or not cost.is_finite() or cost < 0:
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy request charge is unknown"
+            )
+        return cost
+
+    def cache(self, request: dict[str, Any], response: ClassifierResponse) -> None:
+        """Reuse decisions while allowing failed routes to retry."""
+        if response.error in {None, ClassificationError.SCHEMA}:
+            self.cached[(request["route"], request["digest"])] = request
+
+    def finish(self, request: dict[str, Any], response: ClassifierResponse) -> None:
+        """Record the known charge before the next request can start."""
+        cost = self.cost(request, response)
+        append_record(
+            self.path, {"type": "completed", "id": request["id"], "cost_usd": str(cost)}
+        )
+        self.pending.pop(request["id"])
+        self.spent += cost
+        self.cache(request, response)
+
+
+class BudgetedTaxonomyClassifier:
+    """Serialize request accounting and replay durable responses."""
+
+    def __init__(
+        self,
+        classifier: TaxonomyClassifier,
+        budget: ApplicationTaxonomyBudget,
+        *,
+        route: str,
+        paid: bool,
+    ) -> None:
+        """Bind the route and whether it spends paid API credit."""
+        self.classifier, self.budget, self.route, self.paid = (
+            classifier,
+            budget,
+            route,
+            paid,
+        )
+
+    async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
+        """Replay a response or finish recording its cost before releasing the lock."""
+        async with self.budget.lock:
+            digest = taxonomy_evidence_digest(request)
+            cached = self.budget.cached.get((self.route, digest))
+            if cached is not None:
+                response = self.budget.read_response(cached)
+                return replace(
+                    response,
+                    usage=replace(
+                        response.usage or ClassifierUsage(), cost_usd=Decimal(0)
+                    ),
+                )
+            intent = self.budget.start(digest, self.route, paid=self.paid)
+            response = await self.classifier.classify(request)
+            if not self.paid:
+                response = replace(
+                    response,
+                    usage=replace(
+                        response.usage or ClassifierUsage(), cost_usd=Decimal(0)
+                    ),
+                )
+            self.budget.write_response(intent, response)
+            self.budget.finish(intent, response)
+            return response

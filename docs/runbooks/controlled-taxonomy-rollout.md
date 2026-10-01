@@ -5,6 +5,44 @@ tasks. A deployed migration creates the tables; it does not classify the
 existing corpus. Completion requires the strict status command, API checks, and
 browser checks below.
 
+## Existing shared key on Beast
+
+Use `--budget-mode application` for the existing Beast protocol: Jev primary,
+then `codex/gpt-6-luna:medium` on the logged-in subscription. Load the checkout's
+`.env` and `~/.config/ge/orchestrator.env`; keep key values out of logs and shell
+arguments. This mode does not require another key or a provider-side cap.
+Run from a separate merged checkout, leaving `~/ge-release` to the dataset worker.
+
+Pass the same `--budget-ledger` and `--total-cost-usd 10` to every stage. Each stage
+keeps its own `--report-json` and `--max-cost-usd`; request-level costs in the shared
+ledger enforce the cumulative allowance across sampling, retries and restarts.
+Use the 200-task current sample with a $1 stage allowance, then the 100-task
+canary in 25-task batches with another $1 allowance, then current and historical
+passes with the remaining allowance and 100-task batches. Retain the quality,
+backup and acceptance gates below. Sampling answers are reused when their exact
+evidence appears in apply stages.
+
+```bash
+uv run ge-ingest controlled-taxonomy-backfill \
+  --budget-mode application \
+  --budget-ledger "$TAXONOMY_EVIDENCE_DIR/budget.jsonl" \
+  --total-cost-usd 10 \
+  --report-json "$TAXONOMY_EVIDENCE_DIR/dry-run.jsonl" \
+  --max-tasks 200 --batch-size 25 --max-cost-usd 1 \
+  --concurrency 4 --seed 20261001 --current-only \
+  --commit-sha "$TAXONOMY_COMMIT_SHA" --as-user dev-admin
+```
+
+The ledger records intent before each call and the response before its charge.
+A crash after response storage recovers without another paid call. A pending paid
+request without a readable response, or a response without a known charge, stops
+the operation with accounting status 7. Do not clear or replace the ledger to
+resume: reconcile the exact request first. Shared-key usage cannot establish that
+request's charge. Budget exhaustion stops scheduling, with at most the cost of the
+already-started decision beyond the allowance. Report any overshoot.
+
+The dedicated capped-key instructions below apply to the default `provider` mode.
+
 ## Evidence and safety setup
 
 Run from the merged commit in a clean isolated worktree. Record the exact web
