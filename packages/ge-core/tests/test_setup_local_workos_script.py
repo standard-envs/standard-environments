@@ -361,3 +361,24 @@ def test_symlinked_web_directory_is_not_modified(setup):
         setup.configure(args())
     assert root.read_text() == before
     assert not (shared / ".env.local").exists()
+
+
+@pytest.mark.parametrize("source", [".env", "web/.env.local", "export"])
+@pytest.mark.parametrize("value", ["stale-audience", ""])
+@pytest.mark.parametrize("check", [False, True])
+def test_audience_must_be_unset_without_modifying_config(
+    setup, monkeypatch, source, value, check
+):
+    """Both commands reject file and shell audiences before claiming valid auth."""
+    setup.configure(args())
+    name = "GE_IDENTITY__OIDC_AUDIENCE"
+    if source == "export":
+        monkeypatch.setenv(name, value)
+    else:
+        path = setup.REPO_ROOT / source
+        path.write_text(setup.render(path.read_text(), {name: value}))
+    paths = [setup.REPO_ROOT / ".env", setup.REPO_ROOT / "web/.env.local"]
+    before = [path.read_bytes() for path in paths]
+    with pytest.raises(setup.SetupError, match=name):
+        setup.configure(args(check=check))
+    assert [path.read_bytes() for path in paths] == before

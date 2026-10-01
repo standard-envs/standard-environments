@@ -152,6 +152,12 @@ def write_pair(files: list[tuple[Path, str, str]]) -> None:
 
 def validate_pair(root: dict[str, str], web: dict[str, str]) -> None:
     """Validate the local auth contract without making a WorkOS request."""
+    if any(
+        "GE_IDENTITY__OIDC_AUDIENCE" in values for values in (root, web, os.environ)
+    ):
+        raise SetupError(
+            "Unset GE_IDENTITY__OIDC_AUDIENCE for this staging application"
+        )
     for values in (root, web):
         if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
             raise SetupError("Only GE_ENVIRONMENT_NAME=local is supported")
