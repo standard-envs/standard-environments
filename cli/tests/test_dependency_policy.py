@@ -292,6 +292,7 @@ def _write_terraform(
 
 
 def test_terraform_required_versions_match_the_mise_pin(tmp_path: Path) -> None:
+    """Roots that each require exactly the mise pin pass."""
     _write_valid_repository(tmp_path)
     _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4", "= 1.16.4"])
 
@@ -301,6 +302,7 @@ def test_terraform_required_versions_match_the_mise_pin(tmp_path: Path) -> None:
 
 
 def test_a_terraform_required_version_off_the_mise_pin_fails(tmp_path: Path) -> None:
+    """A root requiring any other version fails, naming the file."""
     _write_valid_repository(tmp_path)
     _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4", "= 1.16.0"])
 
@@ -314,6 +316,7 @@ def test_a_terraform_required_version_off_the_mise_pin_fails(tmp_path: Path) -> 
 
 
 def test_terraform_roots_without_a_mise_pin_fail(tmp_path: Path) -> None:
+    """Roots with no mise pin fail, so PATH's Terraform cannot stand in for it."""
     _write_valid_repository(tmp_path)
     _write_terraform(tmp_path, mise=None, required=["= 1.16.4"])
 
@@ -326,6 +329,7 @@ def test_terraform_roots_without_a_mise_pin_fail(tmp_path: Path) -> None:
 
 
 def test_a_terraform_root_without_required_version_fails(tmp_path: Path) -> None:
+    """A root that omits required_version fails, naming its directory."""
     _write_valid_repository(tmp_path)
     _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4", None])
 
@@ -335,3 +339,36 @@ def test_a_terraform_root_without_required_version_fails(tmp_path: Path) -> None
     assert 'infra/stack1: root module must declare required_version = "= 1.16.4"' in (
         result.stderr
     )
+
+
+def test_a_block_commented_required_version_is_not_a_declaration(
+    tmp_path: Path,
+) -> None:
+    """Terraform ignores a `/* ... */` block, so the policy must too."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=[None])
+    (tmp_path / "infra" / "stack0" / "versions.tf").write_text(
+        'terraform {\n  /*\n  required_version = "= 1.16.4"\n  */\n}\n'
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'infra/stack0: root module must declare required_version = "= 1.16.4"' in (
+        result.stderr
+    )
+
+
+def test_a_child_module_may_keep_its_own_compatibility_floor(tmp_path: Path) -> None:
+    """Only roots pick the binary; a reusable module's `>=` floor is not drift."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
+    child = tmp_path / "infra" / "modules" / "shared"
+    child.mkdir(parents=True)
+    (child / "versions.tf").write_text(
+        'terraform {\n  required_version = ">= 1.5.0"\n}\n'
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr

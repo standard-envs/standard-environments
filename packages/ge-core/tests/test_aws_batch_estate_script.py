@@ -648,16 +648,21 @@ def test_terraform_runs_the_mise_pinned_binary_not_path(monkeypatch, tmp_path) -
     seen: list[tuple[list[str], dict[str, str]]] = []
 
     def fake_run(argv, *, env, **_kwargs):
+        """Record the argv and environment `terraform()` would run."""
         seen.append((argv, env))
         return SimpleNamespace(stdout="")
 
     class FakePopen:
+        """A finished, silent process recording what `terraform_stream()` ran."""
+
         def __init__(self, argv, *, env, **_kwargs):
+            """Record the argv and environment."""
             seen.append((argv, env))
             self.stdout = iter(())
             self.returncode = 0
 
         def wait(self):
+            """Exit at once; the return code is already 0."""
             return 0
 
     monkeypatch.setattr(estate.subprocess, "run", fake_run)
