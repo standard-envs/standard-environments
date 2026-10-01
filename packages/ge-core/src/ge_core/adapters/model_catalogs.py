@@ -175,6 +175,12 @@ class _NoHomeRoot(FileNotFoundError):
     """No declared home root was bound, so no CLI may run (never the OS temp dir)."""
 
 
+def _remove_built_home(build: asyncio.Future[Path]) -> None:
+    """Remove the home a cancelled call's build thread finished, sign-in included."""
+    if not build.cancelled() and build.exception() is None:
+        shutil.rmtree(build.result(), ignore_errors=True)
+
+
 class _CachedCliCatalog:
     """Single-flight caching and isolated-home runs for local CLI catalogs: each
     call gets a home under a declared root, seeded when its row needs a sign-in."""
@@ -306,7 +312,14 @@ class _CachedCliCatalog:
         if self._cli is None or self._home_root is None:
             raise _NoHomeRoot(f"{self.ENDPOINT}: no declared CLI home root")
         # make_home runs `security` on macOS; keep that off the event loop.
-        home = await asyncio.to_thread(make_home, self._home_root, self._cli, secret)
+        build = asyncio.ensure_future(
+            asyncio.to_thread(make_home, self._home_root, self._cli, secret)
+        )
+        try:
+            home = await asyncio.shield(build)
+        except asyncio.CancelledError:
+            build.add_done_callback(_remove_built_home)  # the thread outlives a cancel
+            raise
         proc = None
         try:
             proc = await asyncio.create_subprocess_exec(

@@ -1226,6 +1226,41 @@ async def test_the_cli_home_is_built_off_the_event_loop(monkeypatch, tmp_path) -
     assert threads and threads[0] != loop_thread
 
 
+async def test_a_cancel_while_the_home_is_built_still_removes_it(
+    monkeypatch, tmp_path
+) -> None:
+    """The build thread outlives a cancel; the home it finishes, token and all, goes."""
+    ref = _agy_ref()
+    root = tmp_path / "cli-homes"
+    started, release = threading.Event(), threading.Event()
+    real = model_catalogs.make_home
+
+    def make_home(*args, **kwargs):
+        """Block mid-build until the test releases it, then build the real home."""
+        started.set()
+        release.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(model_catalogs, "make_home", make_home)
+    task = asyncio.ensure_future(
+        AgyCliCatalog(
+            MODEL_PROVIDERS["agy"],
+            _VaultStore({ref.secret_ref: _agy_token("one")}),
+            home_root=root,
+        ).list_models(ref, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    for _ in range(200):
+        if root.is_dir() and not any(root.iterdir()):
+            break
+        await asyncio.sleep(0.01)
+    assert root.is_dir() and list(root.iterdir()) == []
+
+
 def _hanging_process():
     """A child that never exits on its own; `kill` is what ends it."""
 

@@ -116,6 +116,13 @@ def test_a_row_that_could_fetch_anything_is_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="inside HOME"):
         load_rows(path)
+    path.write_text(
+        '[[cli]]\nname = "x"\nversion = "1"\nkeyring = "true"\n'
+        f'[cli.artifacts.{TARGET}]\nurl = "https://example.invalid/x"\n'
+        f'digest = "sha256:{"0" * 64}"\n{good}'
+    )
+    with pytest.raises(ValueError, match="keyring must be true or false"):
+        load_rows(path)
 
 
 def test_install_refuses_an_artifact_whose_digest_does_not_match(
@@ -312,6 +319,7 @@ def test_a_macos_home_gets_its_own_empty_keychain(
     calls: list[tuple[list[str], dict[str, str]]] = []
 
     def run(argv: list[str], **kwargs: object) -> None:
+        """Record each `security` call instead of running it."""
         calls.append((argv, kwargs["env"]))  # type: ignore[arg-type]
 
     monkeypatch.setattr(pinned_clis.sys, "platform", "darwin")
@@ -421,6 +429,7 @@ def test_a_failing_keychain_step_is_an_oserror_and_leaves_no_home(
     """Catalog callers map OSError to unavailable; the half-built home is removed."""
 
     def run(*_args: object, **_kwargs: object) -> None:
+        """Fail the way `security` would."""
         raise error
 
     monkeypatch.setattr(pinned_clis.sys, "platform", "darwin")
