@@ -239,7 +239,16 @@ make test-api
 
 The local `ge` role needs login and database-creation rights; ask for the test
 Postgres setup if those are missing. Other test commands are listed in
-[README.md](README.md#testing). `mise run dev:db` creates an empty migrated
+[README.md](README.md#testing). The pre-push gate also checks infrastructure:
+use the repository's required Terraform version (currently 1.16.0). On macOS,
+the TLS test fixtures need OpenSSL 3 on `PATH`; the system LibreSSL can produce
+certificates Python rejects with `CA_MD_TOO_WEAK`. With Homebrew OpenSSL installed:
+
+```bash
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+```
+
+ `mise run dev:db` creates an empty migrated
 local database; it does not clone the shared catalog, credentials or artifacts.
 A seeded isolated app workflow is separate follow-up work.
 
