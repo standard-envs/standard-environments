@@ -182,7 +182,9 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   palette), and closing returns focus to the control that opened it.
 - **My tasks**: "Create custom benchmark", a "My benchmarks" list, and a "Forks"
   list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
-  so a fork its author shared stays listed. My tasks no longer forks. A create
+  so a fork its author shared stays listed. The header's count is the caller's own
+  tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
+  forks. A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
 - **Benchmarks**: a "Mine" section above the catalog, from its own query; a failed
