@@ -280,6 +280,26 @@ describe("RunsSurface table", () => {
     );
   });
 
+  it("explains a crashed Batch phase instead of an unrecognized reason (Codex, PR 590)", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "grader",
+          failureReason: "batch_job_failed",
+          failureRetryable: false,
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText("The phase's Batch VM exited with an error before finishing."),
+    ).toBeVisible();
+    expect(screen.queryByText(/unrecognized reason/)).toBeNull();
+  });
+
   it("keeps concurrent cancellation requests disabled per run", async () => {
     const cancel = vi
       .spyOn(jobsApi, "cancelRun")
