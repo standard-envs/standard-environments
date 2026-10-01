@@ -1,0 +1,14 @@
+{
+  "version": "1.2.14",
+  "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.2.14/agy_cli_linux_x64.tar.gz",
+  "digest": "sha256:68cf4d221cb62e0289245439d3d37f599bdc8e0c4e1e3dae03f326463a0c26dc",
+  "digest_ok": true,
+  "member": "antigravity",
+  "members": [
+    {
+      "name": "antigravity",
+      "size": 220655824,
+      "file": true
+    }
+  ]
+}

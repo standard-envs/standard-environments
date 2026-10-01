@@ -1,0 +1,9 @@
+{
+  "argv": [
+    "--version"
+  ],
+  "exit": 0,
+  "seconds": 0.21,
+  "stdout": "1.2.14\n",
+  "stderr": ""
+}

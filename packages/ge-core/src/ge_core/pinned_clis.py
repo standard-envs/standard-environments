@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
+from typing import Protocol
 
 ROWS_PATH = Path(__file__).with_name("pinned_clis.toml")
 #: Every per-call home is `<root>/ge-cli-*`; the sweep removes only these.
@@ -52,6 +53,19 @@ class DigestMismatch(RuntimeError):
 
 class VersionMismatch(RuntimeError):
     """An installed binary does not report the version its row pins."""
+
+
+class RunsInHome(Protocol):
+    """What a per-call home needs from a CLI: its name, sign-in path and env."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def signin_file(self) -> str | None: ...
+
+    @property
+    def env(self) -> Mapping[str, str]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +178,7 @@ def _matches(path: Path, digest: str) -> bool:
     return path.is_file() and _hexdigest(path, algo) == expected
 
 
-def _https_fetch(url: str, dest: Path) -> None:
+def https_fetch(url: str, dest: Path) -> None:
     """Download `url` to `dest`; only https is ever fetched."""
     if not url.startswith("https://"):
         raise ValueError("pinned CLI artifacts are fetched over https only")
@@ -172,7 +186,7 @@ def _https_fetch(url: str, dest: Path) -> None:
         shutil.copyfileobj(response, out, 1024 * 1024)
 
 
-def _archive(artifact: Artifact, cache: Path, fetch: Fetch) -> Path:
+def verified_archive(artifact: Artifact, cache: Path, fetch: Fetch) -> Path:
     """The verified archive for `artifact` in `cache`, fetched when absent or bad."""
     cache.mkdir(parents=True, exist_ok=True)
     cached = cache / artifact.digest.replace(":", "-")
@@ -194,7 +208,7 @@ def install(
     *,
     cache: Path,
     target: str | None = None,
-    fetch: Fetch = _https_fetch,
+    fetch: Fetch = https_fetch,
 ) -> list[Path]:
     """Put every row's binary for `target` at `dest/<name>`, each from a verified
     archive; an install whose marker and binary still match is left alone."""
@@ -205,26 +219,39 @@ def install(
         artifact = row.artifacts.get(target)
         if artifact is None:
             raise KeyError(f"{row.name} pins no artifact for {target}")
-        binary, marker = dest / row.name, dest / f".{row.name}.digest"
-        recorded = marker.read_text().split() if marker.is_file() else []
-        current = recorded[:1] == [artifact.digest] and len(recorded) == 2
-        if current and _matches(binary, f"sha256:{recorded[1]}"):
+        binary = dest / row.name
+        if is_installed(binary, artifact):
             installed.append(binary)
             continue
-        archive = _archive(artifact, cache, fetch)
-        partial = dest / f".{row.name}.part"
-        with tarfile.open(archive, "r:gz") as tar:
-            member = tar.getmember(artifact.member)
-            source = tar.extractfile(member) if member.isfile() else None
-            if source is None:
-                raise DigestMismatch(f"{artifact.member} is not a file in the archive")
-            with source, partial.open("wb") as out:
-                shutil.copyfileobj(source, out, 1024 * 1024)
-        partial.chmod(0o755)
-        partial.replace(binary)
-        marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
+        archive = verified_archive(artifact, cache, fetch)
+        extract_binary(archive, artifact, binary)
         installed.append(binary)
     return installed
+
+
+def extract_binary(archive: Path, artifact: Artifact, binary: Path) -> None:
+    """Write `artifact.member` from the verified `archive` to `binary`, executable,
+    with a `.<name>.digest` marker beside it naming the archive and binary digests."""
+    partial = binary.with_name(f".{binary.name}.part")
+    with tarfile.open(archive, "r:gz") as tar:
+        member = tar.getmember(artifact.member)
+        source = tar.extractfile(member) if member.isfile() else None
+        if source is None:
+            raise DigestMismatch(f"{artifact.member} is not a file in the archive")
+        with source, partial.open("wb") as out:
+            shutil.copyfileobj(source, out, 1024 * 1024)
+    partial.chmod(0o755)
+    partial.replace(binary)
+    marker = binary.with_name(f".{binary.name}.digest")
+    marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
+
+
+def is_installed(binary: Path, artifact: Artifact) -> bool:
+    """Whether `binary` is the one extracted from `artifact` and still unaltered."""
+    marker = binary.with_name(f".{binary.name}.digest")
+    recorded = marker.read_text().split() if marker.is_file() else []
+    current = recorded[:1] == [artifact.digest] and len(recorded) == 2
+    return current and _matches(binary, f"sha256:{recorded[1]}")
 
 
 def _mkdir_private(path: Path) -> None:
@@ -235,7 +262,7 @@ def _mkdir_private(path: Path) -> None:
         directory.chmod(0o700)
 
 
-def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
+def make_home(root: Path, cli: RunsInHome, secret: str | None = None) -> Path:
     """A fresh 0700 home under the declared `root`, holding only `cli`'s sign-in
     file when `secret` is given; the caller removes it."""
     root = root.resolve()  # HOME and TMPDIR must not depend on the child's cwd
@@ -257,7 +284,7 @@ def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
     return home
 
 
-def child_env(cli: PinnedCli, home: Path) -> dict[str, str]:
+def child_env(cli: RunsInHome, home: Path) -> dict[str, str]:
     """The whole environment `cli` runs with: the allowlisted parent variables,
     `HOME` and `TMPDIR` inside its own home, then the row's own settings."""
     env = {name: os.environ[name] for name in INHERITED_ENV if name in os.environ}
@@ -307,12 +334,12 @@ def check(rows: Sequence[PinnedCli], bindir: Path, *, home_base: Path) -> None:
 
 
 def verify(
-    rows: Sequence[PinnedCli], *, cache: Path, fetch: Fetch = _https_fetch
+    rows: Sequence[PinnedCli], *, cache: Path, fetch: Fetch = https_fetch
 ) -> None:
     """Fetch every platform's artifact for every row and check each digest."""
     for row in rows:
         for artifact in row.artifacts.values():
-            _archive(artifact, cache, fetch)
+            verified_archive(artifact, cache, fetch)
 
 
 def main(argv: list[str] | None = None) -> int:
