@@ -37,7 +37,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. The application database is Cloud SQL, named by `GE_API_DATABASE_URL` in the root `.env`; there is no default.
 2. The local Postgres on `5432` is for `ge_test*` databases only.
-3. Everything the app needs to start lives in this repo: settings in `.env` (no value names `/tmp`), connections made inside the app (Cloud SQL through `GE_API_CLOUD_SQL_INSTANCE`, never a side proxy), and nothing under `/tmp` or `~/.cache`.
+3. Everything the app needs to start lives in this repo: settings in `.env` (no value names `/tmp`), connections made inside the app (Cloud SQL through `GE_API_CLOUD_SQL_INSTANCE`, never a side proxy), and nothing it needs under `/tmp` or `~/.cache`; throwaway test temp (the gate's TMPDIR, pytest trees, downloads) goes to `~/.cache/<slug>/`, never the repo.
 
 ## OKF
 
@@ -53,7 +53,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
 6. Before a branch's first push, a headless Claude Code session reviews it once with `/compound-engineering:ce-code-review` on Sonnet 5.5, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses a first push that contains no reviewed commit, and a Codex session produces its receipt with the same command:
    ```
-   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
+   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:$(git merge-base HEAD origin/main)" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
    The report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
 7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
