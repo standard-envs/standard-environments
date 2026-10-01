@@ -140,10 +140,11 @@ For another port, ask the owner to register the exact callback and sign-out URLs
 Keep the application's initiate-login URL at the hosted `/auth/start` so invitations
 continue through the hosted app.
 
-The owner supplies a suitable server-only WorkOS API key through a private
-channel. This key authenticates the web server to WorkOS; it is separate from
-your model-provider keys. The setup helper generates a private cookie password of at least 32
-characters. Never put either secret in a `NEXT_PUBLIC_` variable.
+Local contributor login uses WorkOS's public-client PKCE flow. You need the
+staging client ID, which is public configuration, and a private cookie password;
+you do not need the shared WorkOS administration API key. Hosted invitation and
+identity administration stay with the owner. Never import that server key from
+the owner's or Beast's environment.
 
 After filling the root backend configuration, use the local setup helper:
 
@@ -152,12 +153,13 @@ mise run dev:workos -- --client-id <owner-supplied-staging-client-id>
 mise run dev:workos -- --check
 ```
 
-It accepts the server key through a hidden prompt, private key file or protected
-environment variable, generates a cookie password and sets auth fields in both
-files with mode 0600. It preserves unrelated infrastructure settings and refuses
-symlinks or mismatched client IDs. Run it in the intended developer checkout: it
-switches that checkout from dev-header identity to WorkOS. Its check is static;
-sign-in still needs to be verified in the browser. See the
+The helper generates a cookie password, leaves `WORKOS_API_KEY` empty and sets
+auth fields in both files with mode 0600. It preserves unrelated infrastructure
+settings and refuses symlinks, mismatched client IDs or an administrative key
+present in the public setup's files or shell. Remove that key privately before
+converting an existing owner checkout. Run the helper in the intended developer
+checkout: it switches that checkout from dev-header identity to WorkOS. Its check
+is static; verify sign-in in the browser. See the
 [local WorkOS setup runbook](okf/runbooks/local-workos-setup.md).
 
 The helper sets the backend issuer to the client-specific value used by the
@@ -172,14 +174,16 @@ GE_IDENTITY__BACKEND=oidc
 GE_WEB_ORIGIN=http://localhost:3000
 GE_API_INTERNAL_URL=http://localhost:8001
 WORKOS_CLIENT_ID=<same-client-as-GE_IDENTITY__WORKOS_CLIENT_ID>
-WORKOS_API_KEY=<owner-supplied-server-key>
+WORKOS_API_KEY=
 WORKOS_COOKIE_PASSWORD=<your-generated-secret-at-least-32-characters>
+WORKOS_COOKIE_MAX_AGE=28800
 NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/auth/callback
 ```
 
-Cookie and WorkOS session lifetime policy is managed separately by the owner;
-the helper preserves any existing cookie lifetime override. Restart the web dev server after changing auth settings;
-a production web build must be rebuilt when the auth mode changes.
+The helper defaults cookie lifetime to eight hours and preserves valid shorter
+overrides. WorkOS session policy is managed separately by the owner. Restart the
+web dev server after changing auth settings. Rebuild a production web build when
+the auth mode changes.
 Use `localhost` consistently for the browser, callback and sign-out URLs.
 The owner's existing dev-header setup is not the new-developer login workflow.
 
@@ -264,8 +268,7 @@ certificates Python rejects with `CA_MD_TOO_WEAK`. With Homebrew OpenSSL install
 export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 ```
 
- `mise run dev:db` creates an empty migrated
-local database; it does not clone the shared catalog, credentials or artifacts.
+`mise run dev:db` creates an empty migrated local database; it does not clone the shared catalog, credentials or artifacts.
 A seeded isolated app workflow is separate follow-up work.
 
 ## 6. Optional Beast access
@@ -314,9 +317,10 @@ proof that the referenced object exists or is yours.
 
 ## Infrastructure and backups
 
-Infrastructure secrets stay with the operator: KMS key material, hosted Temporal
-private keys, Tailnet enrollment keys, Cloudflare tunnel tokens, CI/deployment
-keys and platform Batch credentials. Resource names needed by the local backend
+Do not distribute operator configuration containing KMS key material, hosted
+Temporal private keys, Tailnet enrollment keys, Cloudflare tunnel tokens or
+CI/deployment keys. Shared vault access can reach every object its IAM grants
+allow, including any platform credentials stored there. Resource names needed by the local backend
 are provided in its `.env`; optional gateway and lane authority is supplied only
 for work that uses it. Do not request the owner's complete environment file.
 

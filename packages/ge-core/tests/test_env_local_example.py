@@ -115,13 +115,15 @@ def test_documented_web_configuration_matches_setup_output(tmp_path: Path) -> No
     )
     result = subprocess.run(
         [sys.executable, str(helper), "--client-id", "client_synthetic123"],
-        env={"WORKOS_API_KEY": "sk_test_synthetic_key"},
+        env={},
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "sk_test_synthetic_key" not in result.stdout + result.stderr
     generated = dotenv_values(tmp_path / "web/.env.local")
+    assert generated["WORKOS_API_KEY"] == ""
+    password = generated["WORKOS_COOKIE_PASSWORD"]
+    assert password and password not in result.stdout + result.stderr
     assert documented.keys() <= generated.keys()
     for key, value in documented.items():
         if value and not re.search(r"<[^>]+>", value):

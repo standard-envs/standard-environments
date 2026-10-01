@@ -11,11 +11,11 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-10-01T17:25:06Z"
+timestamp: "2026-10-01T18:44:25Z"
 verified:
   by: "codex/developer-onboarding"
-  at: "2026-10-01T17:25:06Z"
-  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. Live WorkOS sign-in, Settings and local sign-out passed on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
+  at: "2026-10-01T18:44:25Z"
+  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. Live public-client PKCE sign-in without a WorkOS administration key, Settings and local sign-out passed on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
   status: pass
 ---
 
@@ -51,8 +51,8 @@ GE_IDENTITY__BACKEND=oidc
 The backend also needs the WorkOS client and issuer from the contributor guide.
 The owner registers `http://localhost:3010/auth/callback` and
 `http://localhost:3010/auth/signed-out` on that staging application. Set the web
-origins in this checkout's `web/.env.local`, retaining its protected WorkOS key
-and cookie password:
+origins in this checkout's `web/.env.local`, retaining its private cookie password
+and leaving `WORKOS_API_KEY` empty for contributor PKCE login:
 
 ```dotenv
 GE_ENVIRONMENT_NAME=local
