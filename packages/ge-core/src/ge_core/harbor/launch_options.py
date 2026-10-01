@@ -57,12 +57,16 @@ class LaunchOptionPolicy:
 
     allowed_kinds: frozenset[str] = frozenset({"enum", "bool", "int"})
     denied_names: frozenset[str] = frozenset()
+    #: Name prefixes denied as a family, so a later pin's new member stays hidden.
+    denied_prefixes: tuple[str, ...] = ()
     allowed_str_names: frozenset[str] = frozenset()
     #: Safe range for every int option (turns, tokens, milliseconds); PR 387 r5.
     int_range: tuple[int, int] = (0, 10_000_000)
 
     def admits(self, option: LaunchOption) -> bool:
-        if option.name in self.denied_names:
+        if option.name in self.denied_names or option.name.startswith(
+            self.denied_prefixes
+        ):
             return False
         if option.catalog_field is not None:
             return True
@@ -78,10 +82,6 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
         {
             "allowed_tools",
             "config_file",
-            "continue_budget_sec",
-            "continue_max_iterations",
-            "continue_min_remaining_sec",
-            "continue_remaining_cmd",
             "cost_limit",
             "disallowed_tools",
             "guidelines_filename",
@@ -97,6 +97,7 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
             "workflow_package",
         }
     ),
+    denied_prefixes=("continue_",),
 )
 
 

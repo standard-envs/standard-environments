@@ -208,7 +208,7 @@ must install the updated lockfile and rebuild/update the Batch runner image.
 
 ## Reviewed wheel acceptance at 104d81c8 (2026-09-09)
 
-GE pins Harbor and RewardKit to `104d81c8e098c5604a10f609503c6536d19f7516`.
+At the time, GE pinned Harbor and RewardKit to `104d81c8e098c5604a10f609503c6536d19f7516`.
 27 exact-pin local Docker canaries passed with reward 1.0 and no trial exception.
 The [current proof ledger](gateway-smokes.json) is admission input keyed by harness
 and wire protocol; the Harbor source each proof records is provenance, so these

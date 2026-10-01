@@ -88,6 +88,14 @@ def test_codex_continuation_options_are_declared_but_hidden() -> None:
         admit_launch_options("codex", {"continue_min_remaining_sec": 1800})
 
 
+def test_a_later_continuation_option_stays_hidden() -> None:
+    """A continue_* option a future pin adds is denied without a policy edit."""
+    later = LaunchOption(name="continue_via_stop_hook", kind="bool")
+
+    assert not LAUNCH_OPTION_POLICY.admits(later)
+    assert LAUNCH_OPTION_POLICY.admits(LaunchOption(name="max_turns", kind="int"))
+
+
 def test_claude_code_options_come_straight_from_harbor() -> None:
     options = {o.name: o for o in user_facing_launch_options("claude-code")}
 
