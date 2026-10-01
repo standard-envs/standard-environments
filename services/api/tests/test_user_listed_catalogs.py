@@ -172,6 +172,40 @@ async def test_a_failed_listing_reads_unavailable_with_its_reason(
     assert catalog.reason == reason
 
 
+async def test_a_failed_entry_being_relisted_reads_listing(
+    session, secret_store, users
+) -> None:
+    """After Refresh the launcher polls: a failure the main VM is retrying is
+    `listing`, while a listed entry keeps serving its models until replaced."""
+    from ge_api.services.user_cli_models import request_relisting
+
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=1)
+    await _release(session, "codex", "0.157.1", age=9)
+    await record_listing(
+        session,
+        user_id=users["contributor"],
+        harness="codex",
+        credential_id=credential.credential_id,
+        version="0.159.3",
+        models=[],
+        reason="credential_unusable",
+        reported_version=None,
+    )
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.157.1", slugs=["gpt-6.1-sol"]
+    )
+    await request_relisting(
+        session, user_id=users["contributor"], credential_id=credential.credential_id
+    )
+
+    failed = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+    listed = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
+
+    assert failed.reason is CatalogUnavailableReason.LISTING
+    assert [m.provider_model_id for m in listed.models] == ["gpt-6.1-sol"]
+
+
 async def test_with_no_release_cataloged_the_list_is_unsupported(
     session, secret_store, users
 ) -> None:

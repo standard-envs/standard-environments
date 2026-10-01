@@ -181,7 +181,16 @@ async def user_listed_catalog(
         )
         return unavailable(CatalogUnavailableReason.LISTING)
     if entry["reason"] is not None:
-        return unavailable(CatalogUnavailableReason(entry["reason"]))
+        retrying = row is not None and any(
+            pending["credential_id"] == str(credential.credential_id)
+            and pending["version"] == key
+            for pending in row.requested
+        )
+        return unavailable(
+            CatalogUnavailableReason.LISTING
+            if retrying
+            else CatalogUnavailableReason(entry["reason"])
+        )
     models = tuple(model_from_json(model) for model in entry["models"])
     return ModelCatalog(
         provider=provider.credential_provider,
