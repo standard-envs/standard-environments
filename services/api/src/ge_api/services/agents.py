@@ -373,7 +373,9 @@ async def _native_catalog_for(
         listed = await user_listed_catalog(
             session, row, selected, version=harness_version
         )
-        return _live_catalog(listed, list(listed.models))
+        return _live_catalog(listed, list(listed.models)).model_copy(
+            update={"user_listed": True}
+        )
     served_row = served.get(row.id) if row is not None else None
     if served_row is None:
         cred_row = provider_by_credential_path.get((selected.provider, selected.kind))

@@ -327,6 +327,32 @@ async def test_the_per_agent_read_lists_at_the_picked_version(
     assert [r["version"] for r in pending] == ["0.157.1"]
 
 
+async def test_a_stored_list_is_marked_user_listed_on_the_roster(
+    client, session, users
+) -> None:
+    """The launcher offers Refresh from this flag, never from harness names."""
+    await _release(session, "codex", "0.159.3", age=1)
+    key = await _codex_key_via_api(client, users)
+    await seed_cli_listing(
+        session, key, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+
+    read = await client.get(
+        "/agents",
+        params={"agent": "codex", "version": "0.159.3"},
+        headers=as_user(users["contributor"]),
+    )
+    goose = await client.get(
+        "/agents", params={"agent": "goose"}, headers=as_user(users["contributor"])
+    )
+
+    assert read.status_code == 200, read.text
+    assert read.json()["items"][0]["model_catalog"]["user_listed"] is True
+    assert goose.status_code == 200, goose.text
+    # The roster omits unset fields, so absent is false.
+    assert "user_listed" not in goose.json()["items"][0]["model_catalog"]
+
+
 @pytest.mark.parametrize("version", ["9.9.9", "../x"])
 async def test_the_per_agent_read_refuses_an_uncataloged_version(
     client, session, users, version: str

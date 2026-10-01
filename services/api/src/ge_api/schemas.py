@@ -2520,6 +2520,8 @@ class AgentModelCatalogRead(BaseModel):
     stale_until: datetime | None = None
     provider_total: int = 0
     truncated: bool = False
+    #: A sign-in's list the main VM stored; Settings' refresh re-lists it.
+    user_listed: bool = False
 
 
 class OpenRouterModelSearchRead(BaseModel):
