@@ -28,7 +28,7 @@ RELEASE = {
     "alembic_head": "0a0bcd627c72",
 }
 
-SERVICES = "cloud-sql-proxy api worker identity-sync web"
+SERVICES = "api worker identity-sync web"
 
 # `docker compose` as the watcher calls it: lifecycle verbs are logged, `config`
 # and `ps` answer from FAKE_SERVICES / FAKE_RUNNING, FAKE_DOCKER_FAIL fails a verb.
@@ -486,7 +486,7 @@ def test_an_image_from_another_repository_in_the_registry_is_refused(
 
 
 def test_a_worker_that_is_not_running_fails_the_release(watcher: Watcher) -> None:
-    watcher.env["FAKE_RUNNING"] = "cloud-sql-proxy api identity-sync web"
+    watcher.env["FAKE_RUNNING"] = "api identity-sync web"
     watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()

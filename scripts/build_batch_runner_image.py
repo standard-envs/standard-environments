@@ -1,9 +1,10 @@
 """Build and push the batch runner image, pinned by digest (ticket 121).
 
 Stages the toolchain into the build context: `harbor` and `harbor-rewardkit`
-wheels from the exactly pinned private fork commit, a `requirements.txt`
-exported from `uv.lock` for ge-core's dependencies, and the bootstrap. The
-runner targets carry no ge-core: each job ships its own (`ge_core.runner_code`).
+wheels from the exactly pinned private fork commit with their wheel manifest,
+a `requirements.txt` exported from `uv.lock` for ge-core's dependencies, and the
+bootstrap. The runner targets carry no ge-core: each job ships its own
+(`ge_core.runner_code`).
 Only `catalogsync`, a Cloud Run Job, also stages ge-core wheels from this
 checkout. The Dockerfile installs the requirements, then the wheels with
 `--no-deps`, so no version is named twice (the 138.D lesson). Prints the `:main`
@@ -28,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ge_core import runner_bootstrap
-from ge_core.harbor.pin import HarborPin
+from ge_core.harbor.pin import HarborPin, write_wheel_manifest
 from ge_core.runner_code import (
     build_wheels,
     export_requirements,
@@ -45,7 +46,13 @@ STAGE_DIR = REPO_ROOT / ".ge-data" / "batch-runner-stage"
 #: Only this target bakes ge-core; the runner targets install it per job.
 CODE_PROVIDERS = frozenset({"catalogsync"})
 DEFAULT_IMAGE_VERSION = "main"
-DEFAULT_REPOSITORY = "batch-runner"
+#: Where each provider's build is published; a provider never lands on another's name.
+PROVIDER_REPOSITORIES = {
+    "gcpbatch": "batch-runner",
+    "awsbatch": "aws-batch-runner",
+    "catalogsync": "catalog-sync",
+}
+DEFAULT_REPOSITORY = PROVIDER_REPOSITORIES["gcpbatch"]
 
 
 class PinMismatch(RuntimeError):
@@ -166,10 +173,13 @@ def harbor_fork_pin() -> HarborPin:
 
 
 def stage_harbor_wheels(pin: HarborPin, out_dir: Path) -> None:
-    """Build `harbor` and `harbor-rewardkit` wheels from the pinned fork commit."""
+    """Build `harbor` and `harbor-rewardkit` wheels from the pinned fork commit
+    into `out_dir`, recording exactly those wheels in its Harbor wheel manifest."""
     assert pin.url is not None and pin.commit is not None
     with tempfile.TemporaryDirectory(prefix="ge-harbor-") as scratch:
         checkout = Path(scratch) / "fork"
+        built = Path(scratch) / "wheels"
+        built.mkdir()
         _git(
             "clone",
             "--quiet",
@@ -194,10 +204,15 @@ def stage_harbor_wheels(pin: HarborPin, out_dir: Path) -> None:
             raise PinMismatch(f"{pin.url} resolved to {head}, not {pin.commit}")
         for source in (checkout, checkout / "packages" / "rewardkit"):
             subprocess.run(
-                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(out_dir)],
+                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(built)],
                 cwd=source,
                 check=True,
             )
+        staged = [
+            Path(shutil.move(wheel, out_dir / wheel.name))
+            for wheel in sorted(built.glob("*.whl"))
+        ]
+        write_wheel_manifest(pin, staged, out_dir)
 
 
 def stage(
@@ -297,13 +312,15 @@ def pushed_digest(tag: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", default=None, help="<host>/<project>/<repo>")
-    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
+    parser.add_argument(
+        "--repository", default=None, help="default: the provider's own repository"
+    )
     parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument(
         "--provider",
-        choices=["gcpbatch", "awsbatch", "catalogsync"],
+        choices=sorted(PROVIDER_REPOSITORIES),
         default="gcpbatch",
     )
     parser.add_argument(
@@ -312,7 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     prefix = f"{args.registry}/" if args.registry else ""
-    tag = f"{prefix}{args.repository}:{args.image_version}"
+    repository = args.repository or PROVIDER_REPOSITORIES[args.provider]
+    tag = f"{prefix}{repository}:{args.image_version}"
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0

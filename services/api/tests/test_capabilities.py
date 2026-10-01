@@ -1,0 +1,254 @@
+"""The capability report: what is off in this deployment and why (R10)."""
+
+from __future__ import annotations
+
+import logging
+import stat
+from pathlib import Path
+
+import pytest
+
+import ge_api.main as main_module
+import ge_api.services.capabilities as capabilities
+from ge_api import testing as api_testing
+from ge_api.main import create_app, lifespan
+from ge_api.services.capabilities import (
+    catalog_capabilities,
+    lane_capabilities,
+    static_capabilities,
+)
+from ge_api.services.run_group_lanes import EXECUTION_LANES, LaneStatus
+from ge_api.settings import ApiSettings
+from ge_api.testing import as_user
+from ge_core.config import (
+    IdentityBackend,
+    IdentitySettings,
+    RunnerEnvironment,
+    RunnerSettings,
+    Settings,
+    get_settings,
+)
+from ge_core.harbor.pin import harbor_pin
+from ge_core.models.credential import CredentialProvider
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    ModelCatalog,
+)
+
+LOGGER = "ge_api.services.capabilities"
+
+
+@pytest.fixture(autouse=True)
+def _a_named_database(monkeypatch) -> None:
+    """Lifespan refuses to start without a database URL."""
+    monkeypatch.setenv("GE_API_DATABASE_URL", api_testing.test_database_url())
+
+
+@pytest.fixture
+def quiet_lifespan(monkeypatch, tmp_path: Path):
+    """Start the app with no listener, no engine and no live report, so only the
+    static capability lines reach the log."""
+
+    class Listener:
+        """Stands in for the Postgres LISTEN connection."""
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Accept and ignore the DSN, cache and Cloud SQL instance."""
+
+        async def start(self) -> None:
+            """Nothing to start."""
+
+        async def close(self) -> None:
+            """Nothing to close."""
+
+    async def dispose_engine() -> None:
+        """No engine was opened."""
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    monkeypatch.setattr(main_module, "schedule_live_report", lambda *_a, **_k: [])
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def off_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The capability-off lines the report logged."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == LOGGER and record.levelno == logging.WARNING
+    ]
+
+
+async def start(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Run the lifespan once and return its capability-off lines."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    async with lifespan(create_app(ApiSettings())):
+        pass
+    return off_lines(caplog)
+
+
+async def test_startup_logs_the_version_picker_off(
+    quiet_lifespan, monkeypatch, caplog
+) -> None:
+    """Harness versions off logs one line naming the switch and the picker."""
+    monkeypatch.setenv("GE_HARNESS_VERSIONS_ENABLED", "false")
+    lines = [line for line in await start(caplog) if "Version picker" in line]
+    assert len(lines) == 1
+    assert "GE_HARNESS_VERSIONS_ENABLED" in lines[0]
+
+    caplog.clear()
+    monkeypatch.setenv("GE_HARNESS_VERSIONS_ENABLED", "true")
+    get_settings.cache_clear()
+    assert [line for line in await start(caplog) if "Version picker" in line] == []
+
+
+async def test_startup_logs_a_missing_codex_cli(
+    quiet_lifespan, monkeypatch, caplog, tmp_path: Path
+) -> None:
+    """No codex on PATH logs that codex model lists are unavailable."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir))
+    lines = [line for line in await start(caplog) if "codex" in line]
+    assert lines == [
+        "capability off: cli:codex (codex subscription model lists): "
+        "codex is not on PATH"
+    ]
+
+    caplog.clear()
+    codex = bin_dir / "codex"
+    codex.write_text("#!/bin/sh\nexit 0\n")
+    codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
+    assert [line for line in await start(caplog) if "codex" in line] == []
+
+
+async def test_startup_logs_an_unproven_harbor_identity(
+    quiet_lifespan, monkeypatch, caplog
+) -> None:
+    """A Harbor install that cannot prove the pin logs why proofs are refused."""
+    monkeypatch.setattr(capabilities, "installed_harbor_commit", lambda: None)
+    lines = [line for line in await start(caplog) if "harbor-identity" in line]
+    assert len(lines) == 1
+    assert "smoke proofs are not admitted" in lines[0]
+
+    caplog.clear()
+    pinned = harbor_pin().commit
+    monkeypatch.setattr(capabilities, "installed_harbor_commit", lambda: pinned)
+    assert [line for line in await start(caplog) if "harbor-identity" in line] == []
+
+
+def hosted(*lanes: str) -> Settings:
+    """A hosted-shaped configuration that launches only on `lanes`."""
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        environment_name="prod",
+        identity=IdentitySettings(backend=IdentityBackend.OIDC),
+        runner=RunnerSettings(allowed_lanes=frozenset(map(RunnerEnvironment, lanes))),
+    )
+
+
+def statuses(core: Settings) -> list[LaneStatus]:
+    """Each lane refused by the allowlist as `lane_readiness` says; else ready."""
+    return [
+        LaneStatus(lane, [r] if (r := core.runner.lane_refusal(lane.provider)) else [])
+        for lane in EXECUTION_LANES
+    ]
+
+
+def test_a_lane_the_prod_allowlist_excludes_is_off_by_design() -> None:
+    """Docker is off by design on the VM; a refused AWS lane is off."""
+    core = hosted("gcpbatch")
+    by_name = {item.name: item for item in lane_capabilities(core, statuses(core))}
+
+    assert by_name["lane:awsbatch"].state == "off"
+    assert by_name["lane:awsbatch"].reason == (
+        "this deployment launches trials only on gcpbatch, not awsbatch"
+    )
+    assert by_name["lane:docker"].state == "off_by_design"
+    assert by_name["lane:gcpbatch"].state == "on"
+
+    core = hosted("gcpbatch", "awsbatch")
+    by_name = {item.name: item for item in lane_capabilities(core, statuses(core))}
+    assert by_name["lane:awsbatch"].state == "on"
+
+
+class FailingCatalogs:
+    """A catalog service whose one platform-keyed catalog fails validation."""
+
+    def platform_keyed_provider_ids(self) -> tuple[str, ...]:
+        """OpenRouter's public catalog, as the real service lists it."""
+        return ("openrouter",)
+
+    async def catalog(self, provider_id: str) -> ModelCatalog:
+        """The shape the gateway returns for a rejected body."""
+        return ModelCatalog(
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=None,
+            endpoint="https://openrouter.ai/api/v1/models",
+            freshness=CatalogFreshness.UNAVAILABLE,
+            models=(),
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            reason=CatalogUnavailableReason.INVALID_RESPONSE,
+        )
+
+
+async def test_a_failing_platform_catalog_is_reported() -> None:
+    """An unavailable platform catalog is reported with its reason."""
+    items = await catalog_capabilities(FailingCatalogs())  # type: ignore[arg-type]
+
+    assert [(item.name, item.state, item.reason) for item in items] == [
+        ("catalog:openrouter", "off", "catalog unavailable (invalid_response)")
+    ]
+
+
+async def test_capabilities_read_is_admin_only(api_app, client, users, monkeypatch):
+    """A contributor is refused; an admin reads the same list startup logs."""
+
+    async def ready() -> None:
+        """A reachable Docker daemon, without spawning one."""
+
+    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
+
+    refused = await client.get(
+        "/health/capabilities", headers=as_user("dev-contributor")
+    )
+    assert refused.status_code == 403
+
+    response = await client.get("/health/capabilities", headers=as_user("dev-admin"))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    names = {item["name"] for item in body["capabilities"]}
+    core = api_app.state.services.settings
+    expected = {item.name for item in static_capabilities(core, ApiSettings())}
+    assert expected <= names
+    assert {f"lane:{lane.provider}" for lane in EXECUTION_LANES} <= names
+    assert "harness-registry" in names
+    assert body["environment"] == core.environment_name
+    assert body["deployment"] == core.deployment
+
+
+async def test_capabilities_read_refuses_a_visitor(api_app, client, users) -> None:
+    """A request with no principal is refused before any check runs."""
+    from dataclasses import replace
+
+    from ge_core.adapters.dev_identity import DevHeaderIdentity
+
+    api_app.state.services = replace(
+        api_app.state.services,
+        identity=DevHeaderIdentity(IdentitySettings(dev_default_user_id=None)),
+    )
+
+    assert (await client.get("/health/capabilities")).status_code == 401
+
+
+async def test_ready_keeps_its_generic_shape(client) -> None:
+    """The public readiness body stays generic (guard: green before and after)."""
+    body = (await client.get("/health/ready")).json()
+
+    assert set(body) == {"status", "version", "database", "object_storage"}

@@ -9,7 +9,7 @@ tags:
   - gcp
   - release
   - security
-timestamp: "2026-09-29T14:40:00Z"
+timestamp: "2026-09-30T22:23:16Z"
 status: stable
 sources:
   - "infra/control-plane/dev/main_vm.tf"
@@ -24,10 +24,10 @@ sources:
   - ".github/workflows/migrate-database.yml"
   - ".github/workflows/deploy.yml"
 verified:
-  by: "claude/deploy-every-merge"
-  at: "2026-09-29T14:40:00Z"
+  by: "parity-lane-d-switches"
+  at: "2026-09-30T22:23:16Z"
   details: "Written for layer 3 of the main-VM plan: each decision read against the Terraform, the VM scripts and the four workflows as built; the Cloudflare tunnel and redirects were created and checked live."
-  method: "Coming-soon page (2026-09-29): decision 2 now says the apex is the landing/ Worker (ge-coming-soon) on its custom domain, not a tunnel route; read against landing/wrangler.jsonc and the live DNS. Earlier: Cutover follow-up (2026-09-29): decision 2 drops the Cloudflare Access app, which the owner removed; WorkOS invite-only sign-in is the one gate, with allowSignUp false read back from the Staging AuthKit settings; checked live: dev.general-environments.ai answers 307 to /benchmarks with no Access redirect. Earlier: Cutover (2026-09-29): decision 2 now names dev.general-environments.ai behind Cloudflare Access as the tunnel's route, read against the live tunnel configuration (one hostname route plus 404). Earlier: Opus review (2026-09-29): a later nightly batch needs Migrate's pending condition and the migrator trust policy to admit the schedule event, not only a schedule line; read against migrate-database.yml and github_migrations.tf. Earlier: Deploy every merge (2026-09-29): decision 6 amended in place by the owner: every merge builds, migrates and releases; the nightly window moves to the alternatives as tried and dropped; release-window.yml leaves the sources; the consequences name the merge's actor and an approval refused by a later merge. Read against build-images.yml, migrate-database.yml and deploy.yml. Earlier: PR 527 third round (2026-09-29): the consequence now says any release, not only a rollback, is refused across a different Alembic head or while a failed newest migration run leaves the head unknown; read against deploy.yml and last-release.sh. Earlier: Main VM layer 3 (2026-09-28): read against main_vm.tf, deployer.tf (release bucket, getGuestAttributes only), network_app.tf, vault.tf, infra/main-vm/*, and build-images.yml, release-window.yml, migrate-database.yml and deploy.yml; terraform test 4 runs and the watcher, set-release and workflow suites green; tunnel ge-main answered 530 (no connector yet) and the three redirect names answered 301 on 2026-09-28."
+  method: "No Cloud SQL proxy (2026-09-30, parity lane D): decision 1 no longer lists the Cloud SQL proxy; each container opens Cloud SQL in-process (PR 583's connector), read against compose.yaml and startup.sh. Earlier: AWS key on the VM (2026-09-30, parity lane D): a consequence now says the ge-awsbatch-worker key is a Secret Manager version startup.sh writes 0400 and compose mounts read-only into api and worker, and that the runtime account mints ge-registry-puller tokens; read against main_vm.tf (main_vm_awsbatch, main_vm_mints_registry_pulls), startup.sh and compose.yaml. Decisions 1-7 are unchanged. Earlier: Coming-soon page (2026-09-29): decision 2 now says the apex is the landing/ Worker (ge-coming-soon) on its custom domain, not a tunnel route; read against landing/wrangler.jsonc and the live DNS. Earlier: Cutover follow-up (2026-09-29): decision 2 drops the Cloudflare Access app, which the owner removed; WorkOS invite-only sign-in is the one gate, with allowSignUp false read back from the Staging AuthKit settings; checked live: dev.general-environments.ai answers 307 to /benchmarks with no Access redirect. Earlier: Cutover (2026-09-29): decision 2 now names dev.general-environments.ai behind Cloudflare Access as the tunnel's route, read against the live tunnel configuration (one hostname route plus 404). Earlier: Opus review (2026-09-29): a later nightly batch needs Migrate's pending condition and the migrator trust policy to admit the schedule event, not only a schedule line; read against migrate-database.yml and github_migrations.tf. Earlier: Deploy every merge (2026-09-29): decision 6 amended in place by the owner: every merge builds, migrates and releases; the nightly window moves to the alternatives as tried and dropped; release-window.yml leaves the sources; the consequences name the merge's actor and an approval refused by a later merge. Read against build-images.yml, migrate-database.yml and deploy.yml. Earlier: PR 527 third round (2026-09-29): the consequence now says any release, not only a rollback, is refused across a different Alembic head or while a failed newest migration run leaves the head unknown; read against deploy.yml and last-release.sh. Earlier: Main VM layer 3 (2026-09-28): read against main_vm.tf, deployer.tf (release bucket, getGuestAttributes only), network_app.tf, vault.tf, infra/main-vm/*, and build-images.yml, release-window.yml, migrate-database.yml and deploy.yml; terraform test 4 runs and the watcher, set-release and workflow suites green; tunnel ge-main answered 530 (no connector yet) and the three redirect names answered 301 on 2026-09-28."
   status: pass
 related:
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
@@ -60,7 +60,8 @@ nightly window this ADR first set.
 ## Decision
 
 1. **One VM is production and the friends' site.** `ge-dev-main` is an e2-standard-2
-   running the API, web, worker, identity sync and the Cloud SQL proxy under compose.
+   running the API, web, worker and identity sync under compose; each opens Cloud SQL
+   in-process with IAM login (amended 2026-09-30: the proxy sidecar is gone).
    It has no external IP: egress is Cloud NAT and SSH is IAP with OS Login.
 2. **A Cloudflare named tunnel is the edge.** The remotely managed tunnel `ge-main`
    routes `dev.general-environments.ai` to the web on `127.0.0.1:3000`. WorkOS invite-only
@@ -115,3 +116,7 @@ nightly window this ADR first set.
 - A release waits up to 30 s for the VM's next poll; overlapping releases are refused
   rather than one replacing the other.
 - The VM has no docker worker, so gates and image builds stay on local stacks and beast.
+- The AWS Batch key (the `ge-awsbatch-worker` user) is a VM credential like the Temporal
+  pairs, not a vault entry: `startup.sh` writes the `ge-main-awsbatch-credentials` version
+  0400 at boot and compose mounts it read-only into api (log reads) and worker (launches).
+  The runtime account may also mint `ge-registry-puller` tokens for AWS phases' image pulls.

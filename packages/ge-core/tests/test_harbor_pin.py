@@ -352,3 +352,148 @@ def test_optional_runtime_extras_preserve_exact_version_pin(whitespace):
     assert pin.version == "0.22.0"
     with pytest.raises(PinUnreadable):
         HarborPin.parse(f"harbor{whitespace}[dspy] >= 0.22.0")
+
+
+# --- a wheel install proves its commit through the build manifest ------------
+
+
+def test_a_wheel_install_named_in_the_build_manifest_reports_its_commit(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prod installs a staged wheel: pip records its hash, the manifest its commit."""
+    from harbor_wheel_fakes import (
+        archive_record,
+        install_harbor,
+        keep_manifest,
+        staged_wheel,
+    )
+
+    wheel = staged_wheel(tmp_path)
+    install_harbor(monkeypatch, archive_record(wheel))
+    keep_manifest(monkeypatch, tmp_path, _SHA, [wheel])
+
+    assert pin_module.installed_harbor_commit() == _SHA
+
+
+def test_a_wheel_install_with_only_the_legacy_hash_field_reports_its_commit(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PEP 610 deprecates `hash` for `hashes`; an installer may still write only it."""
+    from harbor_wheel_fakes import (
+        install_harbor,
+        keep_manifest,
+        legacy_archive_record,
+        staged_wheel,
+    )
+
+    wheel = staged_wheel(tmp_path)
+    install_harbor(monkeypatch, legacy_archive_record(wheel))
+    keep_manifest(monkeypatch, tmp_path, _SHA, [wheel])
+
+    assert pin_module.installed_harbor_commit() == _SHA
+
+
+def test_a_proven_wheel_reports_the_commit_it_was_built_from_even_off_pin(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Like `vcs_info`, the answer is what was installed; callers compare the pin."""
+    from harbor_wheel_fakes import (
+        archive_record,
+        install_harbor,
+        keep_manifest,
+        staged_wheel,
+    )
+
+    _declaring(f"harbor @ git+{_FORK}@{_SHA}", monkeypatch)
+    wheel = staged_wheel(tmp_path)
+    install_harbor(monkeypatch, archive_record(wheel))
+    keep_manifest(monkeypatch, tmp_path, "b" * 40, [wheel])
+
+    assert pin_module.installed_harbor_commit() == "b" * 40
+    assert pin_module.installed_harbor_commit() != harbor_pin().commit
+
+
+def _manifest_with(path, **changes) -> None:
+    """Rewrite one field of a manifest the production writer produced."""
+    import json
+
+    manifest = json.loads(path.read_text())
+    manifest.update(changes)
+    path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no manifest",
+        "hash not in manifest",
+        "hash fields disagree",
+        "not sha256",
+        "manifest is not json",
+        "manifest from a later schema",
+        "manifest commit is not a full sha",
+        "manifest wheels is not a list",
+        "a manifest digest is not a string",
+    ],
+)
+def test_an_unproven_wheel_install_reports_no_commit(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """An identity nothing vouches for stays unproven, as it was before (R2)."""
+    import json
+
+    from harbor_wheel_fakes import (
+        archive_record,
+        install_harbor,
+        keep_manifest,
+        no_manifest,
+        staged_wheel,
+    )
+
+    wheel = staged_wheel(tmp_path)
+    record = archive_record(wheel)
+    if case == "hash fields disagree":
+        record = archive_record(wheel, hashes="0" * 64)
+    elif case == "not sha256":
+        md5 = "0" * 32
+        record = json.dumps(
+            {
+                "archive_info": {"hash": f"md5={md5}", "hashes": {"md5": md5}},
+                "url": f"file:///stage/{wheel.name}",
+            }
+        )
+    install_harbor(monkeypatch, record)
+    if case == "no manifest":
+        no_manifest(monkeypatch, tmp_path)
+    elif case == "hash not in manifest":
+        other = staged_wheel(tmp_path / "other", b"another build")
+        keep_manifest(monkeypatch, tmp_path, _SHA, [other])
+    else:
+        path = keep_manifest(monkeypatch, tmp_path, _SHA, [wheel])
+        if case == "manifest is not json":
+            path.write_text("{not json")
+        elif case == "manifest from a later schema":
+            _manifest_with(path, schema_version=2)
+        elif case == "manifest commit is not a full sha":
+            _manifest_with(path, commit=_SHA[:12])
+        elif case == "manifest wheels is not a list":
+            _manifest_with(path, wheels={"filename": wheel.name})
+        elif case == "a manifest digest is not a string":
+            _manifest_with(path, wheels=[{"filename": wheel.name, "digest": ["x"]}])
+
+    assert pin_module.installed_harbor_commit() is None
+
+
+def test_a_git_install_ignores_the_manifest(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dev installs from git; PEP 610's `vcs_info` stays the answer there."""
+    import json
+
+    from harbor_wheel_fakes import install_harbor, keep_manifest, staged_wheel
+
+    record = {"url": _FORK, "vcs_info": {"vcs": "git", "commit_id": _SHA.upper()}}
+    install_harbor(monkeypatch, json.dumps(record))
+    keep_manifest(monkeypatch, tmp_path, "b" * 40, [staged_wheel(tmp_path)])
+
+    assert pin_module.installed_harbor_commit() == _SHA

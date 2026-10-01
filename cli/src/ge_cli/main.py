@@ -833,13 +833,8 @@ def _check_harbor_version() -> Finding:
 
 
 def _harbor_commit_of(path: str) -> str | None:
-    """The commit of the `harbor` *binary on PATH*, via its own interpreter.
-
-    A console script's shebang names the environment it runs in, so asking that
-    interpreter for its own `direct_url.json` is what distinguishes two
-    same-version installs. Returns None when the answer cannot be obtained --
-    the caller treats that as "not the pinned commit", which fails closed.
-    """
+    """The commit of the `harbor` *binary on PATH*, asked of its shebang's interpreter
+    through pin.py (vcs_info alone without ge-core); None fails closed."""
     try:
         shebang = pathlib.Path(path).read_text(encoding="utf-8").splitlines()[0]
     except (OSError, IndexError, UnicodeDecodeError):
@@ -848,10 +843,14 @@ def _harbor_commit_of(path: str) -> str | None:
         return None
     interpreter = shebang[2:].strip()
     probe = (
-        "import importlib.metadata as m,json,sys;"
-        "d=m.distribution('harbor').read_text('direct_url.json');"
-        "v=(json.loads(d).get('vcs_info') or {}) if d else {};"
-        "sys.stdout.write(v.get('commit_id',''))"
+        "import importlib.metadata as m,json,sys\n"
+        "try:\n"
+        " from ge_core.harbor.pin import installed_harbor_commit as f\n"
+        " c=f() or ''\n"
+        "except ImportError:\n"
+        " d=m.distribution('harbor').read_text('direct_url.json')\n"
+        " c=((json.loads(d).get('vcs_info') or {}) if d else {}).get('commit_id','')\n"
+        "sys.stdout.write(c)"
     )
     try:
         out = subprocess.run(

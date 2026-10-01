@@ -13,6 +13,11 @@ that outlive the process that produced them.
     workflows/      the job, dispatcher and housekeeping workflows
 """
 
-from ge_worker.settings import WorkerSettings, get_worker_settings
+from ge_core.grpc_logging import quiet_grpc_info_logs
+
+# Before any submodule: temporalio and the Google clients import grpc.
+quiet_grpc_info_logs()
+
+from ge_worker.settings import WorkerSettings, get_worker_settings  # noqa: E402
 
 __all__ = ["WorkerSettings", "get_worker_settings"]

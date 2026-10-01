@@ -8,7 +8,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 2. Every function, method and class gets a docstring (the limit caps length, never a reason to skip one), and no comment or docstring body runs over 2 lines, except a note of up to 4 lines where a review finding was shown invalid, saying why the code stands.
 3. State a fact once: add a row to the existing registry instead of another special case.
 4. If the next provider, CLI or grader would need a code edit, derive it from data the system already carries.
-5. Default to the narrowest, backwards-compatible value, and ship new controls hidden.
+5. Default to the narrowest, backwards-compatible value.
 6. Harbor owns execution and grading; we own the marketplace, calibration, catalog and authoring.
 7. Run `uv run ruff format .` before committing, and keep ruff, mypy, `tsc` and eslint clean on what you touched.
 
@@ -55,7 +55,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    ```
    test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
-   The report is the `result` field of the last event whose `type` is `result`, or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
+   The report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
 7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 9. GitHub Actions runs no tests: the pre-push gate is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.

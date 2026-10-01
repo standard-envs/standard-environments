@@ -8,6 +8,8 @@ exercises Postgres and object storage, which is what a deploy gate needs.
 `/health/whoami` exists because of D2: with a header-trusted identity the single
 most common confusion is acting as the wrong fixture user, and the fix is being
 able to ask.
+
+`/health/capabilities` is admin-only: what this deployment cannot do and why.
 """
 
 from __future__ import annotations
@@ -15,8 +17,27 @@ from __future__ import annotations
 import sqlalchemy as sa
 from fastapi import APIRouter
 
-from ge_api.deps import ApiConfig, CurrentUser, DbSession, Storage
-from ge_api.schemas import HealthRead, PrincipalRead
+from ge_api.deps import (
+    Admin,
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    HarnessRegistry,
+    ModelCatalogs,
+    Storage,
+)
+from ge_api.schemas import (
+    CapabilityReportRead,
+    DeploymentCapabilityRead,
+    HealthRead,
+    PrincipalRead,
+)
+from ge_api.services.capabilities import (
+    live_capabilities,
+    registry_capability,
+    static_capabilities,
+)
 
 router = APIRouter(tags=["health"])
 
@@ -67,4 +88,37 @@ async def whoami(principal: CurrentUser) -> PrincipalRead:
         role=principal.role,
         capabilities=sorted(principal.capabilities, key=lambda c: c.value),
         display_name=principal.display_name,
+    )
+
+
+@router.get("/health/capabilities", response_model=CapabilityReportRead)
+async def capabilities(
+    principal: Admin,
+    settings: ApiConfig,
+    services: CoreServices,
+    catalogs: ModelCatalogs,
+    registry: HarnessRegistry,
+    session: DbSession,
+) -> CapabilityReportRead:
+    """The startup capability report recomputed now, plus the harness registry
+    check the startup log skips; admins only (R10)."""
+    del principal
+    core = services.settings
+    items = [
+        *static_capabilities(core, settings),
+        *await live_capabilities(services, catalogs, session),
+        registry_capability(registry),
+    ]
+    return CapabilityReportRead(
+        environment=core.environment_name,
+        deployment=core.deployment,
+        capabilities=[
+            DeploymentCapabilityRead(
+                name=item.name,
+                enables=item.enables,
+                state=item.state,
+                reason=item.reason,
+            )
+            for item in items
+        ],
     )

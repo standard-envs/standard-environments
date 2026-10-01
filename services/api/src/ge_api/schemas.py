@@ -2540,6 +2540,23 @@ class HealthRead(BaseModel):
     object_storage: str | None = None
 
 
+class DeploymentCapabilityRead(BaseModel):
+    """One capability of this deployment: on, off, or off by design, and why."""
+
+    name: str
+    enables: str
+    state: Literal["on", "off", "off_by_design"]
+    reason: str | None = None
+
+
+class CapabilityReportRead(BaseModel):
+    """What this deployment cannot do and why; admin-only, never on `/health/ready`."""
+
+    environment: str
+    deployment: str
+    capabilities: list[DeploymentCapabilityRead]
+
+
 # --------------------------------------------------------------------------
 # runs (ticket 139-A) -- the job-shaped view of what has been executed
 # --------------------------------------------------------------------------

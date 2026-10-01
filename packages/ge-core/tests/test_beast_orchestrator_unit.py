@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import configparser
 import re
+import shlex
 from pathlib import Path
 
 import pytest
 
 from ge_core.config import Settings
+from ge_core.pinned_clis import PINNED_CLIS
 
 ROOT = Path(__file__).resolve().parents[3]
 BEAST = ROOT / "infra" / "beast"
@@ -62,3 +64,21 @@ def test_the_override_is_a_deployed_environment_the_settings_accept(
 
     assert settings.environment_name == "prod"
     assert settings.temporal.endpoint == "ge-temporal:7233"
+
+
+def test_the_unit_runs_the_pinned_clis_without_self_update() -> None:
+    """The taxonomy fallback's agy and codex are the release's pinned binaries,
+    and every row's own settings (agy's update switch) reach the unit."""
+    unit = configparser.ConfigParser(interpolation=None, strict=False)
+    unit.optionxform = str  # type: ignore[assignment,method-assign]
+    unit.read_string((BEAST / "ge-dataset-orchestrator.service").read_text())
+
+    env = dict(
+        item.split("=", 1) for item in shlex.split(unit["Service"]["Environment"])
+    )
+
+    path = env["PATH"].split(":")
+    assert path[0] == "%h/ge-release/.ge-data/tools/clis/bin"
+    assert "%h/.local/bin" not in path
+    for row in PINNED_CLIS:
+        assert row.env.items() <= env.items(), row.name

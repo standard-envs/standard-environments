@@ -94,6 +94,16 @@ def test_paths_follow_data_dir(tmp_path: Path) -> None:
     assert settings.runner_work_dir == tmp_path / "elsewhere" / "runs"
 
 
+def test_cli_homes_live_under_the_secrets_root(tmp_path: Path) -> None:
+    """Per-call CLI homes hold sign-in material, so they sit with the secrets,
+    never in the OS temp directory."""
+    settings = Settings(data_dir=tmp_path / "elsewhere")
+    assert settings.cli_home_root == tmp_path / "elsewhere" / "secrets" / "cli-homes"
+
+    moved = Settings(data_dir=tmp_path, secrets={"root": tmp_path / "vault"})
+    assert moved.cli_home_root == tmp_path / "vault" / "cli-homes"
+
+
 def test_temporal_defaults_name_shared_and_dataset_task_queues(
     local_settings: Settings,
 ) -> None:

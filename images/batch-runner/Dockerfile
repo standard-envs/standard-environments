@@ -66,6 +66,8 @@ RUN set -eux; \
     pip install --no-cache-dir --no-deps \
       "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}"; \
     install -D -m 0644 /stage/runner_bootstrap.py /opt/ge/runner_bootstrap.py; \
+    install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \
+    grep -q "sha256:$(sha256sum "/stage/${HARBOR_WHEEL}" | cut -d' ' -f1)" /opt/ge/harbor-wheels.json; \
     rm -rf /stage; \
     harbor --version; \
     python -c "import harbor, google.cloud.storage; print('toolchain ok')"

@@ -20,6 +20,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 MIGRATOR_URL_ENV = "GE_MIGRATE_DATABASE_URL"
+#: The source naming the app's runtime URL, the only one read as in-process Cloud SQL.
+RUNTIME_SOURCE = "GE_API_DATABASE_URL"
 CONTROL_PLANE_DEV = (
     Path(__file__).resolve().parents[3] / "infra" / "control-plane" / "dev"
 )
@@ -41,6 +43,19 @@ def instance_of(url: str) -> str | None:
     """The Cloud SQL instance a socket URL points at (last segment of `host`)."""
     host = make_url(url).query.get("host")
     return host.rsplit("/", 1)[-1] if isinstance(host, str) and ":" in host else None
+
+
+def in_process_instance(url: str, configured: str | None = None) -> str | None:
+    """The Cloud SQL instance a host-less URL reaches in-process, from
+    `GE_API_CLOUD_SQL_INSTANCE` unless given; None for a URL naming a host or socket."""
+    parsed = make_url(url)
+    if parsed.host or parsed.query.get("host"):
+        return None
+    if configured is None:
+        from ge_api.settings import get_api_settings
+
+        configured = get_api_settings().cloud_sql_instance
+    return configured or None
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -117,15 +132,15 @@ def choose_database_url(
     process_lines: Iterable[str],
     default: str,
     dev_dir: Path = CONTROL_PLANE_DEV,
-    cloud_sql_instance: str = "",
+    cloud_sql_instance: str | None = None,
 ) -> tuple[str, str]:
     """(url, source) in the module docstring's order; discovery only for Cloud SQL,
-    named by the socket URL or, for an in-process URL, `GE_API_CLOUD_SQL_INSTANCE`."""
+    named by the socket URL or, for a host-less URL, `in_process_instance`."""
     if env.get(MIGRATOR_URL_ENV):
         return env[MIGRATOR_URL_ENV], MIGRATOR_URL_ENV
-    instance = instance_of(default) or cloud_sql_instance or None
+    instance = instance_of(default) or in_process_instance(default, cloud_sql_instance)
     if instance is None:  # localhost or another plain host: never redirected
-        return default, "GE_API_DATABASE_URL"
+        return default, RUNTIME_SOURCE
     database = make_url(default).database or "ge"
     from_files = migrator_url_from_control_plane(dev_dir, database, instance)
     if from_files:
@@ -133,7 +148,7 @@ def choose_database_url(
     from_ps = migrator_url_from_processes(process_lines, database, instance)
     if from_ps:
         return from_ps, "running migrator proxy"
-    return default, "GE_API_DATABASE_URL"
+    return default, RUNTIME_SOURCE
 
 
 def alembic_url(url: str) -> str:
@@ -199,19 +214,17 @@ def main() -> int:
     except DatabaseNotConfigured as exc:
         print(exc, file=sys.stderr)
         return 2
-    from ge_api.settings import get_api_settings
-
-    instance = get_api_settings().cloud_sql_instance
-    url, source = choose_database_url(
-        os.environ, _process_lines(), default, cloud_sql_instance=instance
-    )
+    url, source = choose_database_url(os.environ, _process_lines(), default)
     target = make_url(url)
     host = target.host or target.query.get("host")
-    if not host:
+    # A host-less URL with no instance is a local socket, migrated as written just as
+    # before PR 583; the stale local `ge` is renamed ge_retired_20260904 (CONNECTION
+    # LIMIT 0), and a localhost TCP URL was never limited to ge_test* here either.
+    if source == RUNTIME_SOURCE and in_process_instance(url):
         # An in-process runtime URL: DDL needs the migrator identity, never the runtime.
         print(refusal(target.username or "the runtime user"), file=sys.stderr)
         return 2
-    print(f"migrating {host}/{target.database} ({source})")
+    print(f"migrating {host or 'local socket'}/{target.database} ({source})")
     user, allowed = schema_access(url)
     if not allowed:
         print(refusal(user), file=sys.stderr)

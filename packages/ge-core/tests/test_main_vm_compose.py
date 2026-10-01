@@ -36,8 +36,8 @@ def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> 
 
 
 def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:
+    """Only the app's own containers run; Cloud SQL is opened in-process (#583)."""
     assert set(_services()) == {
-        "cloud-sql-proxy",
         "api",
         "worker",
         "identity-sync",
@@ -108,3 +108,58 @@ def test_only_web_runs_as_the_blocked_uid() -> None:
     for name, service in _services().items():
         if name != "web":
             assert str(service.get("user", "65532")).split(":")[0] != web_uid, name
+
+
+AWS_DIR = "/etc/ge/aws"
+
+
+def test_the_aws_key_reaches_only_api_and_worker_read_only() -> None:
+    """The worker launches AWS jobs and the API reads their logs with one profile."""
+    for name, service in _services().items():
+        environment = service.get("environment") or {}
+        mounted = f"{AWS_DIR}:{AWS_DIR}:ro" in service.get("volumes", [])
+        if name in {"api", "worker"}:
+            assert (
+                environment["AWS_SHARED_CREDENTIALS_FILE"] == f"{AWS_DIR}/credentials"
+            )
+            assert mounted, name
+        else:
+            assert "AWS_SHARED_CREDENTIALS_FILE" not in environment, name
+            assert not mounted, name
+
+
+def test_startup_writes_the_aws_key_for_the_runtime_uid_only() -> None:
+    """Like the Temporal pairs, but a missing version never stops boot."""
+    text = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    block = re.search(
+        r"^install -d [^\n]*/etc/ge/aws\n(.*?)^fi$", text, re.MULTILINE | re.DOTALL
+    )
+    assert block, "startup.sh no longer writes /etc/ge/aws"
+    head = block.group(0).splitlines()[0]
+    assert '-o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500' in head
+    body = block.group(1)
+    assert "if secret ge-main-awsbatch-credentials >/etc/ge/aws/credentials.new" in body
+    assert 'chown "${RUNTIME_UID}:${RUNTIME_UID}" /etc/ge/aws/credentials.new' in body
+    assert "chmod 0400 /etc/ge/aws/credentials.new" in body
+    assert "mv /etc/ge/aws/credentials.new /etc/ge/aws/credentials" in body
+    assert "else" in body and "rm -f /etc/ge/aws/credentials.new" in body
+
+
+def test_every_database_client_opens_cloud_sql_in_process() -> None:
+    """No proxy socket: each client gets the release's instance and logs in itself."""
+    services = _services()
+    for name in ("api", "worker", "identity-sync"):
+        service = services[name]
+        assert service["environment"]["GE_API_CLOUD_SQL_INSTANCE"] == (
+            "${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}"
+        )
+        assert not any("cloudsql" in volume for volume in service.get("volumes", []))
+        assert "cloud-sql-proxy" not in service.get("depends_on", [])
+
+
+def test_neither_the_image_nor_startup_carries_the_proxy() -> None:
+    """The proxy binary and its socket directory went with the sidecar."""
+    dockerfile = (ROOT / "images" / "control-plane" / "Dockerfile").read_text()
+    startup = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
+    assert "cloud-sql-proxy" not in dockerfile.lower()
+    assert "/run/ge-cloudsql" not in startup

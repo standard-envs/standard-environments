@@ -1546,6 +1546,164 @@ def test_review_receipt_expands_a_short_head_that_names_one_commit(
     assert module.refusal(review, reviewed, main) is None
 
 
+def _fenced_review_receipt(
+    status: str | None = "complete",
+    findings: tuple[dict, ...] = (),
+    fence: str = "```json",
+    around: tuple[str, str] = ("", ""),
+) -> str:
+    """The receipt ce-code-review 3.22.4 wrote for 410c892c6: one result event whose
+    `result` is a fenced report with a prose `scope` and no `head_sha`."""
+    report = {
+        **({"status": status} if status else {}),
+        "scope": "current branch vs origin/main (3 commits, merge-base 164e01b90)",
+        "verdict": "No findings. The change is sound.",
+        "findings": list(findings),
+        "coverage": {"reviewed": ["services/api/src/ge_api/services/task_runtime.py"]},
+    }
+    text = json.dumps(report, indent=2)
+    return json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 28}},
+            "result": around[0]
+            + (f"{fence}\n{text}\n```" if fence else text)
+            + around[1],
+        }
+    )
+
+
+def _two_commit_repo(path: Path) -> tuple[str, str]:
+    """A repo with a main commit and a branch commit; their full SHAs."""
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+    shas = []
+    for name in ("main", "branch"):
+        (path / name).write_text(name)
+        subprocess.run(["git", "add", "."], cwd=path, check=True)
+        subprocess.run([*git, "commit", "-qm", name], cwd=path, check=True)
+        shas.append(
+            subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=path, text=True
+            ).strip()
+        )
+    return shas[0], shas[1]
+
+
+@pytest.mark.parametrize("fence", ["```json", "```", ""], ids=["json", "plain", "bare"])
+def test_review_receipt_binds_a_prose_scope_report_to_the_commit_it_is_named_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fence: str
+) -> None:
+    """Rule 6 names the receipt `$(git rev-parse --short HEAD).json`; the skill's
+    fenced report has a prose scope and no head_sha, which was refused as not JSON."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{reviewed[:9]}.json"
+    receipt.write_text(_fenced_review_receipt(fence=fence))
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    assert module.refusal(review, reviewed, main) is None
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        ("", "\n\n\U0001f5e3\ufe0f Review done, nothing to fix."),
+        ("Here is the review:\n\n", ""),
+        ("Done.\n", "\n```\nnot json\n```\nSee above."),
+    ],
+    ids=["trailing-voice-line", "leading-prose", "later-non-json-fence"],
+)
+def test_review_receipt_finds_the_fenced_report_among_prose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, around: tuple[str, str]
+) -> None:
+    """The LifeOS output format leaks into `claude -p`: prose can surround the fence."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    receipt = tmp_path / f"{reviewed[:9]}.json"
+    receipt.write_text(_fenced_review_receipt(around=around))
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
+
+
+def test_review_receipt_takes_the_last_fenced_block_that_sets_a_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status-less snippet after the report is skipped; a later status decides."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    receipt = tmp_path / f"{reviewed[:9]}.json"
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+    done = _fenced_review_receipt(around=("", '\n```json\n{"note": "x"}\n```'))
+    redone = _fenced_review_receipt("failed", around=("```json\n{}\n```\n", ""))
+    receipt.write_text(done)
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    first = json.loads(_fenced_review_receipt())["result"]
+    later = json.loads(_fenced_review_receipt("failed"))["result"]
+    event = json.loads(done) | {"result": f"{first}\n{later}"}
+    receipt.write_text(json.dumps(event))
+    assert "did not complete" in module.reviewed_head(receipt, main)[1]
+    receipt.write_text(redone)
+    assert "did not complete" in module.reviewed_head(receipt, main)[1]
+
+
+def test_review_receipt_named_commit_must_be_in_the_push_and_ahead_of_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A receipt named for the merge base, an unknown commit or a non-SHA is refused."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+    for name, reason in (
+        (main[:9], "reviews no change"),
+        ("feedface1", "not a full commit SHA"),
+        ("receipt", "not a full commit SHA"),
+    ):
+        receipt = review / f"{name}.json"
+        receipt.write_text(_fenced_review_receipt())
+        assert reason in module.reviewed_head(receipt, main)[1]
+    assert module.refusal(review, main, main) is not None  # nothing ahead of main
+
+
+@pytest.mark.parametrize(
+    ("status", "findings", "accepted"),
+    [
+        ("complete", (), True),
+        ("complete", ({"severity": "P0"},), True),
+        ("ok", (), True),
+        ("ok", ({"severity": "P1"},), False),
+        ("failed", (), False),
+        ("partial", (), False),
+        ("degraded", (), False),
+        (None, (), False),
+    ],
+)
+def test_review_receipt_takes_complete_or_a_clean_ok_as_a_finished_review(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str | None,
+    findings: tuple[dict, ...],
+    accepted: bool,
+) -> None:
+    """The skill's finished status is `complete`; `ok` counts only with no findings."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    receipt = tmp_path / f"{reviewed[:9]}.json"
+    receipt.write_text(_fenced_review_receipt(status, findings))
+    monkeypatch.chdir(tmp_path)
+
+    head, why = _load_review_receipt().reviewed_head(receipt, main)
+
+    assert (head == reviewed) is accepted
+    assert accepted or "did not complete" in why
+
+
 def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -> None:
     path = tmp_path / "receipt.json"
     path.write_text(_review_receipt(HEAD, BASE))

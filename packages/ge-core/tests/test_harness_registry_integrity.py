@@ -1079,3 +1079,103 @@ def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
     goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
     assert goose["self_hosted_smoke_proven"] is True
     assert result.snapshot["schema_version"] == harness_registry.SCHEMA_VERSION
+
+
+_COMMITTED_SEED = (
+    Path(__file__).resolve().parents[3] / "okf/research/gateway-smokes.json"
+)
+
+
+def _proven_rows(path: Path) -> dict[str, str | None]:
+    """Refresh against the committed seed; map each proven harness to its model."""
+    result = refresh_harness_registry(path, seed_proof_path=_COMMITTED_SEED, force=True)
+    view = result.view()
+    return {
+        row.name: view.retained_platform_litellm_model(row.name)
+        for row in view.rows
+        if row.gateway_smoke_proven
+    }
+
+
+def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: the committed proofs hold for the pinned commit however it was installed."""
+    from harbor_wheel_fakes import (
+        archive_record,
+        install_harbor,
+        keep_manifest,
+        staged_wheel,
+    )
+
+    from ge_core.harbor.pin import harbor_pin
+
+    from_git = _proven_rows(tmp_path / "git" / "harnesses.json")
+    assert from_git, "the committed seed admits nothing at this pin"
+
+    wheel = staged_wheel(tmp_path)
+    install_harbor(monkeypatch, archive_record(wheel))
+    keep_manifest(monkeypatch, tmp_path, str(harbor_pin().commit), [wheel])
+
+    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
+
+
+def test_an_unproven_wheel_install_admits_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: a wheel nothing vouches for admits no committed proof."""
+    from harbor_wheel_fakes import (
+        archive_record,
+        install_harbor,
+        no_manifest,
+        staged_wheel,
+    )
+
+    install_harbor(monkeypatch, archive_record(staged_wheel(tmp_path)))
+    no_manifest(monkeypatch, tmp_path)
+
+    assert _proven_rows(tmp_path / "harnesses.json") == {}
+
+
+def test_a_proven_wheel_install_passes_the_direct_port_source_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The batch runner installs a wheel; direct ports must still capture source."""
+    from harbor.models.agent.context import AgentContext
+    from harbor_wheel_fakes import (
+        archive_record,
+        install_harbor,
+        keep_manifest,
+        no_manifest,
+        staged_wheel,
+    )
+
+    from ge_core.harbor.custom_agents import (
+        CUSTOM_AGENT_BINDINGS,
+        load_custom_agent_class,
+    )
+    from ge_core.harbor.pin import harbor_pin
+    from ge_core.harbor.source_identity import (
+        DirectPortSourceError,
+        begin_direct_port_source,
+        current_harbor_source,
+        finish_direct_port_source,
+    )
+
+    from_git = current_harbor_source()
+    agent_class = load_custom_agent_class(CUSTOM_AGENT_BINDINGS[0])
+    wheel = staged_wheel(tmp_path)
+    install_harbor(monkeypatch, archive_record(wheel))
+
+    no_manifest(monkeypatch, tmp_path)
+    with pytest.raises(DirectPortSourceError):
+        begin_direct_port_source(agent_class, AgentContext())
+
+    keep_manifest(monkeypatch, tmp_path, str(harbor_pin().commit), [wheel])
+    context = AgentContext()
+    capture = begin_direct_port_source(agent_class, context)
+    finish_direct_port_source(capture, context)
+
+    recorded = (context.metadata or {})["direct_port_source"]
+    assert recorded["harbor_source"] == from_git
+    assert recorded["finalized"] is True
