@@ -218,6 +218,32 @@ describe("TasksPage", () => {
     expect(toggle).toBeDisabled();
   });
 
+  // Code review, PR 577: a benchmark create could start while a new task was still
+  // being created, and whichever finished last decided where the page went.
+  it("holds each create flow while the other is in flight", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
+  });
+
   it("creates a custom benchmark and opens it", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const create = vi

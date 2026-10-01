@@ -79,9 +79,12 @@ function IdentityTasksPage({
     useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
   const [benchmarkBusy, setBenchmarkBusy] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState<string>();
+  // One create at a time: each navigates when it lands, so two would race.
+  const creatingAny = isCreating || benchmarkBusy;
 
   /** Creates a custom benchmark and opens it; a refusal shows under the form. */
   async function submitBenchmark(fields: CustomBenchmarkFields) {
+    if (creatingAny) return;
     const controller = new AbortController();
     benchmarkController.current?.abort();
     benchmarkController.current = controller;
@@ -109,7 +112,7 @@ function IdentityTasksPage({
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isCreating || !createName) return;
+    if (creatingAny || !createName) return;
     const controller = new AbortController();
     createController.current?.abort();
     createController.current = controller;
@@ -150,6 +153,7 @@ function IdentityTasksPage({
               <button
                 type="button"
                 className="button-primary"
+                disabled={creatingAny}
                 onClick={() => {
                   setCreateOpen((open) => !open);
                   setCreateError(undefined);
@@ -162,7 +166,7 @@ function IdentityTasksPage({
               <button
                 type="button"
                 className="button-secondary"
-                disabled={benchmarkBusy}
+                disabled={creatingAny}
                 onClick={() => {
                   setBenchmarkOpen((open) => !open);
                   setBenchmarkError(undefined);
@@ -211,7 +215,7 @@ function IdentityTasksPage({
             </p>
           ) : null}
           <div className="flex gap-2">
-            <button type="submit" className="button-primary" disabled={isCreating}>
+            <button type="submit" className="button-primary" disabled={creatingAny}>
               {isCreating ? "Creating…" : "Create draft"}
             </button>
             <button
@@ -239,7 +243,7 @@ function IdentityTasksPage({
             onSubmit={(fields) => void submitBenchmark(fields)}
             onCancel={() => setBenchmarkOpen(false)}
             submitLabel={benchmarkBusy ? "Creating…" : "Create benchmark"}
-            busy={benchmarkBusy}
+            busy={creatingAny}
             error={benchmarkError}
           />
         </section>

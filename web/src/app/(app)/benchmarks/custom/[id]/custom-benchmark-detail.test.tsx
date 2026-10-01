@@ -323,6 +323,42 @@ it("drops a dirty order once every member it held is gone", async () => {
   expect(screen.queryByText(/Unsaved order/)).not.toBeInTheDocument();
 });
 
+// Code review, PR 577: Edit opened the form while an archive was still in flight.
+it("holds Edit while an archive is in flight", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+
+  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+});
+
+// Code review, PR 577: a refused order left the stale members in place, so Discard
+// restored them and a retry sent the same stale check.
+it("reads the members again when a saved order is refused as stale", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError(
+      "the benchmark's members changed since they were read; reload before saving",
+      409,
+    ),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  serve([member(1), member(2), member(3)]);
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+
+  expect(await screen.findByText(/members changed since you began/)).toBeInTheDocument();
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  expect(rowNames()).toEqual(["task-1-fork", "task-2-fork", "task-3-fork"]);
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);

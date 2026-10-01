@@ -13,6 +13,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   archiveCustomBenchmark,
+  CustomBenchmarkRequestError,
   setCustomBenchmarkOrder,
   updateCustomBenchmark,
   type CustomBenchmark,
@@ -158,7 +159,7 @@ function CustomBenchmarkDetailView({
         actions={
           editable && data && !editing ? (
             <>
-              <Button size="sm" onClick={() => setEditing(fieldsOf(data))}>
+              <Button size="sm" disabled={busy} onClick={() => setEditing(fieldsOf(data))}>
                 Edit
               </Button>
               {confirmArchive ? (
@@ -406,6 +407,11 @@ function MemberTable({
     } catch (error) {
       setSaveError(errorText(error, "Save failed"));
       setSaving(false);
+      // A stale-order refusal reads the members again; the local order is kept, so
+      // the conflict notice shows and Discard adopts the members as they now are.
+      if (error instanceof CustomBenchmarkRequestError && error.status === 409) {
+        await onSaved();
+      }
     }
   }
 
