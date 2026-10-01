@@ -603,6 +603,9 @@ async def _seal_draft_submission(
     )
     if draft_subject is None:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    # The private save's order: identity before the base task, so neither waits on
+    # the other; the mint's own identity lock below is then a no-op re-take.
+    await lock_task_identity(session, draft_subject.org, draft_subject.name)
     base_task: Task | None = None
     fork_parent: Task | None = None
     if draft_subject.base_task_id is not None:

@@ -48,13 +48,13 @@ async def save_private_version(
     base_task_id = draft.base_task_id
     if base_task_id is None:
         raise AuthoringConflict("a new task is published through review")
-    # Identity, then task, then draft: ingest takes the identity lock before it
-    # supersedes a row, and authoring's `_draft_row` locks task before draft.
+    # Lock order (approval follows it): identity, task, draft, benchmarks by id. The
+    # task lock is NO KEY UPDATE, so a launch's job-row key check never waits on it.
     await lock_task_identity(session, draft.org, draft.name)
     base = await session.scalar(
         sa.select(Task)
         .where(Task.task_id == base_task_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
     draft = await session.scalar(

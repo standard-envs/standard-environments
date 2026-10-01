@@ -5,14 +5,21 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import CustomBenchmarkTask, Task, TaskDraft, User
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    Submission,
+    Task,
+    TaskDraft,
+    User,
+)
 from ge_api.services.authoring import (
     AuthoringConflict,
     create_or_resume_draft,
@@ -23,17 +30,21 @@ from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_forks,
     create_custom_benchmark,
+    repoint_members,
     set_member_order,
 )
 from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
 from ge_api.services.private_versions import save_private_version
+from ge_api.services.review import _seal_draft_submission
 from ge_api.services.run_groups import _select_custom_tasks
 from ge_api.services.visibility import grant_share, revoke_share
 from ge_api.testing import write_bundle
+from ge_core.models.review import ReviewState, SubmissionTarget
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="lock-owner", role=Role.CONTRIBUTOR)
+REVIEWER = Principal(user_id="lock-reviewer", role=Role.ADMIN)
 
 
 async def test_membership_cannot_change_under_a_comparison_being_prepared(
@@ -371,3 +382,181 @@ async def test_a_reorder_takes_no_lock_on_its_member_tasks(isolated_engine) -> N
             )
         ).all()
     assert [tuple(row) for row in rows] == [(0, ids[2]), (1, ids[0])]
+
+
+async def _private_task_with_edit(factory, bundle_storage, tmp_path: Path, name: str):
+    """A private task of OWNER's and a draft of it carrying one edit; returns both."""
+    async with factory() as seed:
+        if await seed.get(User, OWNER.user_id) is None:
+            seed.add(
+                User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L")
+            )
+            await seed.flush()
+        task = (
+            await ingest_bundle(
+                seed,
+                bundle_storage,
+                OWNER,
+                write_bundle(tmp_path / name, name=f"{OWNER.user_id}/{name}"),
+                layered=True,
+            )
+        ).task
+        task.visibility = TaskVisibility.PRIVATE
+        draft = await create_or_resume_draft(seed, bundle_storage, OWNER, task.task_id)
+        draft = await write_draft_file(
+            seed,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "instruction.md",
+            "An edit worth saving.\n",
+            expected_revision=draft.current_revision_id,
+        )
+        await seed.commit()
+    return task, draft
+
+
+async def _wait_on_lock(observer, pid: int) -> None:
+    """Return once backend `pid` is waiting on a lock; fail if it never does."""
+    for _ in range(200):
+        waiting = await observer.scalar(
+            sa.text(
+                "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+            ).bindparams(pid=pid)
+        )
+        if waiting == "Lock":
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"backend {pid} never waited on a lock")
+
+
+async def test_a_private_save_does_not_wait_on_a_launch_s_task_key_check(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: a launch holds the benchmark and then key-checks the task
+    for its job row; a save holding the task FOR UPDATE then waited on the benchmark."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    task, draft = await _private_task_with_edit(
+        factory, bundle_storage, tmp_path, "key-share-save"
+    )
+
+    async with factory() as launching, factory() as saving:
+        await launching.execute(
+            # FOR KEY SHARE: what the launch's job_submissions foreign key check takes.
+            sa.select(Task)
+            .where(Task.task_id == task.task_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        await saving.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        saved = await save_private_version(
+            saving,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            expected_revision_id=draft.current_revision_id,
+        )
+        assert saved.version == task.version + 1
+        await saving.rollback()
+        await launching.rollback()
+
+
+async def test_approval_takes_the_identity_lock_before_the_base_task(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: approval locked the base task and then the identity, the
+    reverse of a private save, so the two could wait on each other."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    task, draft = await _private_task_with_edit(
+        factory, bundle_storage, tmp_path, "identity-seal"
+    )
+    async with factory() as seed:
+        seed.add(User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"))
+        submission = Submission(
+            draft_revision_id=draft.current_revision_id,
+            contributor_id=OWNER.user_id,
+            target=SubmissionTarget.REVIEW_ONLY,
+            state=ReviewState.IN_REVIEW,
+            assigned_reviewer_id=REVIEWER.user_id,
+        )
+        seed.add(submission)
+        await seed.commit()
+
+    async with factory() as saving, factory() as approving, factory() as observer:
+        await lock_task_identity(saving, task.org, task.name)
+        approving_pid = await approving.scalar(sa.text("SELECT pg_backend_pid()"))
+        seal = asyncio.create_task(
+            _seal_draft_submission(approving, submission, REVIEWER, bundle_storage)
+        )
+        try:
+            await _wait_on_lock(observer, approving_pid)
+            await saving.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            await saving.execute(
+                sa.select(Task).where(Task.task_id == task.task_id).with_for_update()
+            )
+        finally:
+            await saving.rollback()
+            with suppress(Exception):
+                await seal
+            await approving.rollback()
+
+
+async def test_a_repoint_locks_shared_benchmarks_in_id_order(isolated_engine) -> None:
+    """Code review, PR 575: two saves repointing members of the same benchmarks locked
+    them in scan order, so each could hold one and wait on the other."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        old, new = (
+            Task(
+                org=OWNER.user_id,
+                name="repoint-fork",
+                version=version,
+                digest="sha256:" + uuid4().hex + uuid4().hex,
+                contributor_id=OWNER.user_id,
+                title="Fork",
+                forked_from_digest="sha256:" + "d" * 64,
+            )
+            for version in (1, 2)
+        )
+        seed.add_all([old, new])
+        await seed.flush()
+        # The higher id sorts first by name, the owner index's order, so a scan
+        # that follows that index (or insertion order) meets it first.
+        high, low = (
+            CustomBenchmark(
+                benchmark_id=UUID(f"{digit * 8}-0000-4000-8000-000000000000"),
+                owner_id=OWNER.user_id,
+                name=name,
+                domain_keys=["software_computing"],
+                capability_keys=["coding_software_maintenance"],
+                taxonomy_version="v1",
+            )
+            for digit, name in (("f", "shared-a"), ("1", "shared-z"))
+        )
+        for benchmark in (high, low):
+            seed.add(benchmark)
+            await seed.flush()
+            await append_forks(seed, benchmark, [old])
+        await seed.commit()
+
+    async with factory() as holder, factory() as saving, factory() as observer:
+        await holder.execute(
+            sa.select(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == low.benchmark_id)
+            .with_for_update()
+        )
+        saving_pid = await saving.scalar(sa.text("SELECT pg_backend_pid()"))
+        repoint = asyncio.create_task(repoint_members(saving, OWNER.user_id, old, new))
+        try:
+            await _wait_on_lock(observer, saving_pid)
+            await observer.execute(
+                sa.select(CustomBenchmark)
+                .where(CustomBenchmark.benchmark_id == high.benchmark_id)
+                .with_for_update(nowait=True)
+            )
+            await observer.rollback()
+        finally:
+            await holder.rollback()
+            await repoint
+            await saving.rollback()

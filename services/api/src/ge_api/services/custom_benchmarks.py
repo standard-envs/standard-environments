@@ -351,6 +351,8 @@ async def repoint_members(
                 CustomBenchmark.archived_at.is_(None),
                 CustomBenchmarkTask.task_id == old.task_id,
             )
+            # By id, whatever the plan, so saves sharing benchmarks lock them alike.
+            .order_by(CustomBenchmark.benchmark_id)
             .with_for_update(of=CustomBenchmark)
         )
     ).all()
