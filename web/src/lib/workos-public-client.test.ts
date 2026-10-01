@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 vi.mock("server-only", () => ({}));
@@ -21,6 +23,30 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetModules();
+});
+
+it.each([
+  ["${AN_UNSET_VARIABLE_WITH_A_LONG_NAME}", ""],
+  ["synthetic_URL-safe-cookie-secret-with-32-characters", "synthetic_URL-safe-cookie-secret-with-32-characters"],
+  ["synthetic/base64+cookie/password/with+32+characters=", "synthetic/base64+cookie/password/with+32+characters="],
+])("loads quoted cookie bytes through Next's actual dotenv parser: %s", (raw, expected) => {
+  const nextEnv = createRequire(import.meta.resolve("next")).resolve("@next/env");
+  const contents = `WORKOS_COOKIE_PASSWORD='${raw}'\n`;
+  const script = `const {processEnv} = require(${JSON.stringify(nextEnv)});
+const [, parsed] = processEnv([{path: '.env.local', contents: ${JSON.stringify(contents)}, env: {}}], process.cwd(), console, true);
+process.stdout.write(JSON.stringify(parsed.WORKOS_COOKIE_PASSWORD));`;
+  const result = spawnSync(process.execPath, ["-e", script], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      WORKOS_COOKIE_PASSWORD: undefined,
+      AN_UNSET_VARIABLE_WITH_A_LONG_NAME: undefined,
+      __NEXT_PROCESSED_ENV: undefined,
+    },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("");
+  expect(JSON.parse(result.stdout)).toBe(expected);
 });
 
 it("uses real AuthKit PKCE callback and refresh without an administrative key", async () => {
