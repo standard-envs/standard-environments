@@ -46,7 +46,13 @@ STAGE_DIR = REPO_ROOT / ".ge-data" / "batch-runner-stage"
 #: Only this target bakes ge-core; the runner targets install it per job.
 CODE_PROVIDERS = frozenset({"catalogsync"})
 DEFAULT_IMAGE_VERSION = "main"
-DEFAULT_REPOSITORY = "batch-runner"
+#: Where each provider's build is published; a provider never lands on another's name.
+PROVIDER_REPOSITORIES = {
+    "gcpbatch": "batch-runner",
+    "awsbatch": "aws-batch-runner",
+    "catalogsync": "catalog-sync",
+}
+DEFAULT_REPOSITORY = PROVIDER_REPOSITORIES["gcpbatch"]
 
 
 class PinMismatch(RuntimeError):
@@ -306,13 +312,15 @@ def pushed_digest(tag: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", default=None, help="<host>/<project>/<repo>")
-    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
+    parser.add_argument(
+        "--repository", default=None, help="default: the provider's own repository"
+    )
     parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument(
         "--provider",
-        choices=["gcpbatch", "awsbatch", "catalogsync"],
+        choices=sorted(PROVIDER_REPOSITORIES),
         default="gcpbatch",
     )
     parser.add_argument(
@@ -321,7 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     prefix = f"{args.registry}/" if args.registry else ""
-    tag = f"{prefix}{args.repository}:{args.image_version}"
+    repository = args.repository or PROVIDER_REPOSITORIES[args.provider]
+    tag = f"{prefix}{repository}:{args.image_version}"
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0

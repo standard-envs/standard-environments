@@ -5490,3 +5490,54 @@ async def test_a_failed_batch_phase_is_recorded_under_its_own_stage(
     h2.batch.set_state(h2.job_name(spec2.job_id, BatchPhase.AGENT), FAILED)
     agent = await h2.runner.status(handle2)
     assert (agent.failure_stage, agent.failure_reason) == ("agent", "batch_job_failed")
+
+
+async def test_an_image_that_starts_another_providers_runner_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-09-30: batch-runner:main was retagged to an awsbatch build; its graders
+    exited 2 in argparse after the agent had run, 15 jobs lost."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: None,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images.entrypoint = [
+        "python",
+        "/opt/ge/runner_bootstrap.py",
+        "ge_core.aws_batch.runner",
+    ]
+
+    reason = await h.runner.contract_reason()
+
+    assert reason is not None and reason.startswith("runner_image_wrong_provider:")
+    assert "ge_core.aws_batch.runner" in reason
+    with pytest.raises(GcpBatchRefused, match="runner_image_wrong_provider"):
+        await h.runner.submit(h.spec())
+
+
+async def test_the_gcp_runner_image_passes_the_provider_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default fake image starts the gcpbatch target's runner and passes."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: None,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64)
+
+    assert await h.runner.contract_reason() is None
+
+
+def test_the_gcpbatch_target_starts_the_module_the_launch_checks() -> None:
+    """GCP_RUNNER_MODULE states what the Dockerfile's gcpbatch ENTRYPOINT runs."""
+    from ge_core.adapters.gcp_batch_runner import GCP_RUNNER_MODULE
+
+    dockerfile = Path(__file__).resolve().parents[3] / "images/batch-runner/Dockerfile"
+    target = dockerfile.read_text().split("FROM toolchain AS gcpbatch", 1)[1]
+    entrypoint = target.split("ENTRYPOINT", 1)[1].splitlines()[0]
+    assert f'"{GCP_RUNNER_MODULE}"' in entrypoint
