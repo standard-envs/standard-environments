@@ -459,7 +459,7 @@ function CompleteRoundAction({
           {` (${configuration.harness} ${configuration.harnessVersion}, ${configuration.reasoningEffort})`}
           {" on your own credential."}
         </span>
-        <Button size="sm" onClick={() => void launch(state.plan)}>{`Launch ${tasks}`}</Button>
+        <Button variant="primary" size="sm" onClick={() => void launch(state.plan)}>{`Launch ${tasks}`}</Button>
         <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
       </div>
     );
@@ -479,7 +479,7 @@ function CompleteRoundAction({
   const busy = state.step === "preparing" || state.step === "launching";
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Button size="sm" disabled={busy} onClick={() => void prepare()}>
+      <Button variant="primary" disabled={busy} onClick={() => void prepare()}>
         {state.step === "preparing"
           ? "Preparing…"
           : state.step === "launching"
@@ -530,13 +530,13 @@ function IncompleteRoundProgress({
       <p>
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
       </p>
-      <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
       <CompleteRoundAction
         key={`${configuration.digest}:${incompleteRoundOffset}`}
         datasetId={datasetId}
         progress={progress}
         incompleteRoundOffset={incompleteRoundOffset}
       />
+      <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
       <p className="mt-1 text-faint">
         {configuration.modelProvider}/{configuration.modelName}
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
