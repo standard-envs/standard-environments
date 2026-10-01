@@ -1904,6 +1904,22 @@ describe("BenchmarkDetail runs tab", () => {
     routerReplace.mockReset();
   });
 
+  // Code review, PR 577: Runs unmounted the launcher, so a launch in flight lost its
+  // lock and its outcome, and a fresh launcher could send a second paid launch.
+  it("keeps the launcher mounted across a visit to Runs", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 3, 3));
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.type(screen.getByRole("textbox", { name: "Launcher intent" }), "kept");
+    await user.click(screen.getByRole("tab", { name: "Runs" }));
+    await user.click(screen.getByRole("tab", { name: "Tasks" }));
+
+    expect(screen.getByRole("textbox", { name: "Launcher intent" })).toHaveValue("kept");
+  });
+
   it("offers Runs where Results used to be", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(

@@ -388,7 +388,12 @@ function DraftRunControls({
               !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing
             }
             title="Save this revision as your task's next private version; nothing private is reviewed"
-            onClick={() => void save.mutateAsync().catch(() => undefined)}
+            onClick={() => {
+              // Read at click time: the blur that flushes typed text starts its write
+              // in the same gesture, before `writing` can re-render this button.
+              if (queryClient.isMutating({ mutationKey: draftMutationKeys.write(workspace.draftId) }) > 0) return;
+              void save.mutateAsync().catch(() => undefined);
+            }}
           >
             {save.isPending ? "Saving…" : "Save version"}
           </Button>

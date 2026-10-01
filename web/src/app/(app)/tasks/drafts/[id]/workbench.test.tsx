@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { queryKeys } from "@/data/hooks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -286,6 +287,28 @@ describe("DraftWorkbench saving a private fork", () => {
     );
 
     await waitFor(() => expect(save).toBeDisabled());
+  });
+
+  // Code review, PR 577: text typed inside the instruction's autosave delay could
+  // be skipped by an immediate Save version, which posted the older revision.
+  it("never saves a version past instruction text typed just before the click", async () => {
+    const fetchMock = privateForkServer();
+    const serve = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(((url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise<Response>(() => undefined)
+        : serve(url)) as unknown as typeof serve);
+    const user = userEvent.setup();
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    const save = await screen.findByRole("button", { name: "Save version" });
+    const instruction = await screen.findByDisplayValue("Edit this exact fork instruction.");
+    await user.type(instruction, " More.");
+    await user.click(save);
+
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit?][];
+    expect(calls.some(([url, init]) => String(url).endsWith("/versions") && init?.method === "POST")).toBe(false);
+    expect(calls.some(([, init]) => init?.method === "PUT")).toBe(true);
   });
 
   it("shows why a save was refused", async () => {

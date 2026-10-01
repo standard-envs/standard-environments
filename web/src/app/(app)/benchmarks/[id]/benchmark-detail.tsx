@@ -433,8 +433,9 @@ function BenchmarkDetailForDataset({
 
       {view === "runs" ? (
         <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
-      ) : (
-      <>
+      ) : null}
+      {/* Tasks stays mounted under Runs: its launcher may hold a launch in flight. */}
+      <div hidden={view !== "tasks"}>
       {/* Report incomplete membership instead of presenting unknown counts as empty. */}
       {membership.error ? (
         <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
@@ -810,8 +811,7 @@ function BenchmarkDetailForDataset({
           </nav>
         </>
       )}
-      </>
-      )}
+      </div>
 
       {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (

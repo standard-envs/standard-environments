@@ -35,6 +35,9 @@ import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
 
 
+/** Member rows rendered at once; a benchmark forked from a publication can hold thousands. */
+const MEMBER_PAGE_SIZE = 100;
+
 /** An error's message, or the fallback when it is not an Error. */
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -351,6 +354,9 @@ function MemberTable({
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
   const [launching, setLaunching] = useState(false);
+  // Rows render a page at a time; order, selection and moves stay over the whole list.
+  const [page, setPage] = useState(0);
+  const pageStart = Math.min(page, Math.max(0, Math.ceil(order.length / MEMBER_PAGE_SIZE) - 1)) * MEMBER_PAGE_SIZE;
   const dirty = order.length !== base.length || order.some((id, index) => id !== base[index]);
   // A new saved order re-seeds a clean local one in place; unsaved edits are kept,
   // unless they hold members and none is left. An order emptied on purpose is kept.
@@ -513,7 +519,8 @@ function MemberTable({
             </tr>
           </thead>
           <tbody>
-            {order.map((id, index) => {
+            {order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).map((id, offset) => {
+              const index = pageStart + offset;
               const member = byId.get(id);
               if (!member) return null;
               const { task } = member;
@@ -603,6 +610,26 @@ function MemberTable({
             })}
           </tbody>
         </table>
+        {order.length > MEMBER_PAGE_SIZE ? (
+          <nav
+            aria-label="Benchmark task pages"
+            className="flex items-center justify-end gap-2 px-3.5 py-2 font-mono text-[11px] text-faint"
+          >
+            <span>
+              {pageStart + 1}–{Math.min(pageStart + MEMBER_PAGE_SIZE, order.length)} of {order.length}
+            </span>
+            <Button size="sm" disabled={pageStart === 0} onClick={() => setPage(pageStart / MEMBER_PAGE_SIZE - 1)}>
+              Previous page
+            </Button>
+            <Button
+              size="sm"
+              disabled={pageStart + MEMBER_PAGE_SIZE >= order.length}
+              onClick={() => setPage(pageStart / MEMBER_PAGE_SIZE + 1)}
+            >
+              Next page
+            </Button>
+          </nav>
+        ) : null}
       </fieldset>
     </>
   );

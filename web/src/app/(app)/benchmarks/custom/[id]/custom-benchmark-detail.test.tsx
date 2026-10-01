@@ -437,6 +437,27 @@ it("holds the table and the launcher while an archive is in flight", async () =>
   expect(screen.getByRole("button", { name: "Start mocked launch" })).toBeDisabled();
 });
 
+// Code review, PR 577: every member was rendered at once, and a benchmark forked
+// from a large publication holds thousands; rows now render a page at a time.
+it("renders the members a page at a time, with the whole order kept", async () => {
+  serve(Array.from({ length: 150 }, (_, index) => member(index + 1)));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  await waitFor(() => expect(rowNames()).toHaveLength(100));
+  await user.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+
+  expect(rowNames()).toHaveLength(50);
+  expect(rowNames()[0]).toBe("task-101-fork");
+  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select Task 150" })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Move task-101-fork up" }));
+  await user.click(screen.getByRole("button", { name: "Previous page" }));
+  expect(rowNames()[99]).toBe("task-101-fork");
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);
