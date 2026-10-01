@@ -295,6 +295,7 @@ def test_the_toolchain_keeps_the_harbor_manifest_where_pin_reads_it() -> None:
         ("gcpbatch", "batch-runner"),
         ("awsbatch", "aws-batch-runner"),
         ("catalogsync", "catalog-sync"),
+        ("skill2env", "skill2env-runner"),
     ],
 )
 def test_each_provider_publishes_under_its_own_repository(
@@ -314,3 +315,18 @@ def test_each_provider_publishes_under_its_own_repository(
     ]
     assert mod.main(argv) == 0
     assert f'"tag": "r/{repository}:v"' in capsys.readouterr().out
+
+
+def test_skill2env_target_uses_per_job_bootstrap() -> None:
+    """The conversion target loads the launching worker's code into the right module."""
+    mod = _load()
+    target = (
+        mod.DOCKERFILE.read_text()
+        .split("FROM toolchain AS skill2env\n", 1)[1]
+        .split("\nFROM ", 1)[0]
+    )
+    assert (
+        'ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", '
+        '"ge_core.skill2env.runtime"]'
+    ) in target
+    assert "skill2env" not in mod.CODE_PROVIDERS

@@ -202,6 +202,7 @@ from ge_core.retry_policy import (
 )
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.skill2env.contracts import GENERATION_KIND
 from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -932,7 +933,17 @@ class JobService:
         """Sweep every registered remote lane on its interval (121); `0` disables."""
         if self._settings.reconcile_interval_seconds <= 0 or not self._services.runners:
             return
-        for environment, runner in self._services.runners.items():
+        registered = [
+            *(
+                (environment, None, runner)
+                for environment, runner in self._services.runners.items()
+            ),
+            *(
+                ("gcpbatch", kind, runner)
+                for kind, runner in self._services.kind_runners.items()
+            ),
+        ]
+        for environment, kind, runner in registered:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
@@ -940,6 +951,7 @@ class JobService:
                 await session.scalars(
                     sa.select(JobSubmission.job_id).where(
                         JobSubmission.environment == environment,
+                        *([JobSubmission.kind == kind] if kind else []),
                         JobSubmission.status.in_(
                             (RunStatus.PENDING, RunStatus.RUNNING)
                         ),
@@ -953,7 +965,8 @@ class JobService:
             known = list(
                 await session.scalars(
                     sa.select(JobSubmission.job_id).where(
-                        JobSubmission.environment == environment
+                        JobSubmission.environment == environment,
+                        *([JobSubmission.kind == kind] if kind else []),
                     )
                 )
             )
@@ -1079,12 +1092,52 @@ class JobService:
         return await call(*args, observer=observer)
 
     async def _runner_status(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
+        """Poll the runner and checkpoint login rotation and authoring stages."""
         runner = self._runner_for(job)
-        return await self._with_observer(job, runner, runner.status, handle)
+        await self._reconcile_runner_credential(job, runner)
+        current = await self._with_observer(job, runner, runner.status, handle)
+        if job.kind == GENERATION_KIND and current.external_ref:
+            from ge_api.db.tables.skill2env import Skill2EnvGeneration
+            from ge_core.skill2env.gcp_runner import ConversionHandle
+
+            phase = ConversionHandle.model_validate_json(current.external_ref).phase
+            stage = "importing" if current.status is RunStatus.SUCCEEDED else phase
+            async with self._sessionmaker() as progress_session:
+                await progress_session.execute(
+                    sa.update(Skill2EnvGeneration)
+                    .where(
+                        Skill2EnvGeneration.job_id == job.job_id,
+                        Skill2EnvGeneration.completed_at.is_(None),
+                    )
+                    .values(stage=stage, updated_at=datetime.now(UTC))
+                )
+                await progress_session.commit()
+        return current
+
+    async def _reconcile_runner_credential(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> None:
+        """Reconcile native login rotation before deleting the private channel."""
+        rotation = getattr(runner, "read_auth_rotation", None)
+        if rotation is not None:
+            updated = await rotation(job.job_id)
+            if updated is not None:
+                from ge_api.services.skill2env import reconcile_generation_credential
+
+                async with self._sessionmaker() as credential_session:
+                    await reconcile_generation_credential(
+                        credential_session, self._services.secrets, job, *updated
+                    )
+                    await credential_session.commit()
+                release = getattr(runner, "release_auth_rotation", None)
+                if release is not None:
+                    await release(job.job_id)
 
     async def _runner_cancel(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
         runner = self._runner_for(job)
-        return await self._with_observer(job, runner, runner.cancel, handle)
+        current = await self._with_observer(job, runner, runner.cancel, handle)
+        await self._reconcile_runner_credential(job, runner)
+        return current
 
     async def _with_placement_candidate(
         self,
@@ -1216,7 +1269,7 @@ class JobService:
         A job whose environment no runner on this worker serves is a
         configuration fault, never something to run locally by accident.
         """
-        runner = self._services.runner_for(job.environment)
+        runner = self._services.runner_for(job.environment, job.kind)
         if runner is None:
             raise UnservedEnvironment(job.environment)
         return runner
@@ -1403,7 +1456,11 @@ class JobService:
                     session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
                 )
                 await session.commit()
-            if job.kind == GATE_KIND:
+            if job.kind == GENERATION_KIND:
+                from ge_api.services.skill2env import prepare_generation
+
+                await prepare_generation(session, self._services.storage, job)
+            elif job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
@@ -2310,7 +2367,7 @@ class JobService:
         True means handled, not requeued; an unreadable handle is never relaunched."""
         if job.external_ref is not None:
             return False
-        durable, invalid = self._read_valid_durable_handle(job)
+        durable, invalid = await self._read_valid_durable_handle(job)
         if durable is None and not invalid:
             return False
         if invalid:
@@ -2327,7 +2384,7 @@ class JobService:
         await self.poll(session, job)
         return True
 
-    def _read_valid_durable_handle(
+    async def _read_valid_durable_handle(
         self, job: JobSubmission
     ) -> tuple[RunHandle | None, bool]:
         """Return a strictly job-bound persisted handle and invalidity flag."""
@@ -2336,6 +2393,8 @@ class JobService:
             return None, False
         try:
             durable = read_handle(job.job_id)
+            if inspect.isawaitable(durable):
+                durable = await durable
         except Exception:  # noqa: BLE001 -- malformed state fails closed
             logger.exception("could not rehydrate runner handle for %s", job.job_id)
             return None, True
@@ -2377,7 +2436,7 @@ class JobService:
         rehydrated: RunHandle | None = None
         invalid_handle = False
         if runtime_state is RuntimeState.INACTIVE:
-            rehydrated, invalid_handle = self._read_valid_durable_handle(job)
+            rehydrated, invalid_handle = await self._read_valid_durable_handle(job)
             if invalid_handle:
                 await session.flush()
                 return PollOutcome(
@@ -2730,6 +2789,18 @@ class JobService:
 
         try:
             result = await self._runner_for(job).collect(handle)
+            if job.kind == GENERATION_KIND:
+                from ge_api.services.skill2env import complete_generation
+                from ge_core.skill2env.contracts import GenerationResult
+
+                if current.status is RunStatus.SUCCEEDED:
+                    await complete_generation(
+                        session,
+                        self._services.storage,
+                        job,
+                        GenerationResult.model_validate(result),
+                    )
+                return await self._cleanup_and_ack_terminal(session, job, current, None)
             resolve_task_by_digest = True
             if job.kind == GATE_KIND:
                 gate_run = await session.get(ValidityGateRun, job.job_id)

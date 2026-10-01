@@ -2645,7 +2645,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     test is the thing that makes "no jsonb in category B" a rule rather than an
     intention.
 
-    Three documented exceptions, all the same shape -- a validated document we
+    Documented exceptions, all the same shape -- a validated document we
     store whole and never query into:
 
     * `job_submissions.harbor_job_config` is a Harbor `JobConfig` passed
@@ -2655,6 +2655,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       actually told. Normalizing it would invent a schema for free-form
       report text and still not be queried into; the `diagnostics_array`
       CHECK is what keeps it an array rather than a god-object.
+    * Skill2Env stores validated source, options, and result contracts whole;
+      no database query reads inside those immutable documents.
     * `trial_analyses.report` is Harbor's validated `AnalyzeResult`, retained
       whole just like the source `TrialResult` rather than reinterpreted here.
     """
@@ -2671,6 +2673,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     assert sorted(offenders) == [
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
+        ("skill2env_generations", "candidates"),
+        ("skill2env_generations", "options"),
+        ("skill2env_sources", "snapshot"),
     ], f"unexpected jsonb in category B: {offenders}"
 
 

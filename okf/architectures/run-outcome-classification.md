@@ -826,3 +826,7 @@ for the My tasks Forks list.
 
 The Benchmarks index gains a "Mine" section, and the task workbench an Edit
 control for the owner's private task.
+
+## Skill2Env integration (2026-10-01)
+
+Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.

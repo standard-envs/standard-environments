@@ -547,3 +547,7 @@ A picked harness CLI release reaches Harbor installers that splice it into shell
 - **Hosted VM.** Only 80 and 443 are public; SSH is IAP with OS Login; friends' keys sit in the file vault on a snapshotted data disk.
 
 Every app page and bridged call needs a WorkOS session, so no API route, `/docs`, `/openapi.json` and `/health/ready` included, is reachable anonymously through the site.
+
+## Skill2Env conversion boundary
+
+Imported skills are untrusted data, including their instructions and scripts. Skill2Env generation uses an owner-scoped native credential in bounded no-socket containers; a distinct credential-free VM performs Harbor validation. Intake limits and immutable source snapshots, isolated source builds, denied task networks, and phase-scoped receipt IAM are implemented controls. A runtime-quality receipt does not grant publication: generated lineage has a database security-approval guard. Hosted enablement remains off pending live GCP proof; publication review is a later workflow. See [the conversion contract](skill2env.md).

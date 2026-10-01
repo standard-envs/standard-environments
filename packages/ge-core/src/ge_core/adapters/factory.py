@@ -304,7 +304,12 @@ class Services:
     #: claim time with the environment named -- never silently run locally.
     runners: Mapping[str, JobRunner] = field(default_factory=dict)
 
-    def runner_for(self, environment: str) -> JobRunner | None:
+    kind_runners: Mapping[str, JobRunner] = field(default_factory=dict)
+
+    def runner_for(self, environment: str, kind: str | None = None) -> JobRunner | None:
+        """Resolve a registered purpose before selecting the environment default."""
+        if kind is not None and kind in self.kind_runners:
+            return self.kind_runners[kind] if environment == "gcpbatch" else None
         if environment in self.runners:
             return self.runners[environment]
         if environment == self.settings.runner.environment.value:
@@ -333,6 +338,14 @@ def build_services(
     gcpbatch = build_gcp_batch_runner(resolved, secrets)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
+    kind_runners: dict[str, JobRunner] = {}
+    if gcpbatch is not None:
+        from ge_core.skill2env.contracts import GENERATION_KIND
+        from ge_core.skill2env.gcp_runner import Skill2EnvGcpRunner
+
+        kind_runners[GENERATION_KIND] = Skill2EnvGcpRunner(
+            resolved, gcpbatch.client_channels
+        )
     gateway_route_lifecycle = None
     litellm_proxy = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
@@ -388,6 +401,7 @@ def build_services(
         gateway_route_lifecycle=gateway_route_lifecycle,
         litellm_proxy=litellm_proxy,
         runners=runners,
+        kind_runners=kind_runners,
     )
 
 

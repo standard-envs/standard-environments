@@ -49,11 +49,13 @@ from ge_api.routers import (
     identity,
     jobs,
     judges,
+    owned_run_deletion,
     people,
     review,
     run_groups,
     run_purge,
     runs,
+    skill2env,
     tasks,
     trials,
 )
@@ -508,6 +510,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(datasets.router)
     app.include_router(custom_benchmarks.router)
+    app.include_router(skill2env.router)
     app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
@@ -518,6 +521,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(run_groups.router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
+    app.include_router(owned_run_deletion.router)
     app.include_router(runs.router)
     app.include_router(review.router)
     app.include_router(catalog.router)

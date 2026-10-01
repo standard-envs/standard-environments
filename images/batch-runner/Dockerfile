@@ -89,6 +89,9 @@ ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "ge_core.aws_batch.runner"]
 FROM toolchain AS gcpbatch
 ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "ge_core.gcp_batch.runner"]
 
+FROM toolchain AS skill2env
+ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "ge_core.skill2env.runtime"]
+
 # A Cloud Run Job has no worker to ship its code, so this one target bakes it.
 FROM toolchain AS catalogsync
 ARG GE_CORE_WHEEL

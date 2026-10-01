@@ -19,6 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import { openTaskDraft, submitTaskForReview } from "@/data/authoring-client";
@@ -176,6 +177,9 @@ export function Workbench({
     refreshedJobState.current = observed;
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["skill2env", "history", identity.userId, taskId],
     });
     /* A retained trial ingested before the job's own status turns terminal
        can still have a partial archive; re-read once it does. */
@@ -393,6 +397,7 @@ export function Workbench({
             <Chip>task.toml</Chip>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
+            {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} /> : null}
             <ModuleHost
               layout={workbenchLayout}
               slot="author"
@@ -842,4 +847,3 @@ export function GatePanel({
     </footer>
   );
 }
-

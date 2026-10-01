@@ -11,7 +11,8 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from ge_api.db.tables import Task, TaskShare, Trial
+from ge_api.db.tables import JobSubmission, Task, TaskShare, Trial
+from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
 )
@@ -83,12 +84,21 @@ def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     return sa.or_(own, curated, published, shared)
 
 
-def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Return the SQL predicate for trials readable by *principal*."""
+def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Authorize retained trial access independently of whether its job was purged."""
     if principal.is_admin:
         return sa.true()
-    own = Trial.submitted_by == principal.user_id
-    return sa.or_(own, public_task_trial_clause())
+    return sa.or_(Trial.submitted_by == principal.user_id, public_task_trial_clause())
+
+
+def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Return readable trials whose jobs remain in the caller's run projections."""
+    if principal.is_admin:
+        return sa.true()
+    unpurged = ~sa.exists().where(
+        JobSubmission.job_id == Trial.job_id, JobSubmission.purged_at.is_not(None)
+    ).correlate(Trial)
+    return sa.and_(unpurged, trial_readable_to(principal))
 
 
 def public_task_clause() -> sa.ColumnElement[bool]:
@@ -108,6 +118,9 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
     return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
+            ~sa.exists()
+            .where(Skill2EnvTaskOrigin.task_id == Trial.task_id)
+            .correlate(Trial),
             public_task_clause(),
         )
     )
@@ -166,6 +179,8 @@ async def set_visibility(
             "only the contributor who authored a task version may change its visibility"
         )
     assert_user_settable(visibility)
+    if visibility is not TaskVisibility.PRIVATE:
+        await _require_security_approval(session, task.task_id)
     task.visibility = visibility
     await session.flush()
     return task
@@ -185,6 +200,7 @@ async def grant_share(
         raise VisibilityForbidden(
             "only the contributor who authored a task version may share it"
         )
+    await _require_security_approval(session, task.task_id)
     if user_id == task.contributor_id:
         raise VisibilityForbidden(
             "the author already has full access; sharing with them is a no-op "
@@ -237,3 +253,12 @@ async def revoke_share(
             session, task_id=task.task_id, user_id=user_id
         )
     return removed
+
+
+async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:
+    """Require the separate security decision before exposing a generated version."""
+    origin = await session.get(Skill2EnvTaskOrigin, task_id)
+    if origin is not None and origin.security_approved_at is None:
+        raise VisibilityForbidden(
+            "Skill2Env sharing requires a security approval; request sharing first"
+        )

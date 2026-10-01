@@ -585,3 +585,7 @@ focused runner and gateway admission tests; no cloud worker run is claimed.
 ## Per-recipe native build options
 
 For explicit `on_demand` tasks, the source inspector retains Compose `build.no_cache` and the leading Dockerfile frontend reference. The builder applies `--no-cache` only to the requesting recipe and selects a frontend only from the task's exact immutable source approvals (including digest-preserving provider mirrors). FROM dependencies remain independently approved. Existing prebuilt behavior and the source build cleanup/evidence lifecycle are unchanged.
+
+## Skill2Env integration (2026-10-01)
+
+The worker kind registry dispatches `skill2env_generate` only on GCP Batch. Prepare binds the frozen source request; poll records phase progress and reconciles native login rotation after generation stops; terminalization imports exact validator receipts. Durable handle recovery now accepts either synchronous local or asynchronous remote readers. Apply migration head `2ea34cde8901` before restart, and leave hosted conversion disabled until dedicated images, IAM, and live GCP acceptance pass.

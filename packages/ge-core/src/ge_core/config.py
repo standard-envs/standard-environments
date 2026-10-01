@@ -680,6 +680,67 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+class Skill2EnvSettings(BaseModel):
+    """Operator-controlled isolation and resource limits for private conversion VMs."""
+
+    enabled: bool = False
+    generator_image: str | None = None
+    validation_image: str | None = None
+    codex_image: str | None = None
+    generation_service_account: str | None = None
+    validation_service_account: str | None = None
+    isolation_policy_version: str | None = None
+    machine_type: str = "n2-custom-8-16384"
+    cpus: int = Field(default=8, ge=1, le=32)
+    memory_mb: int = Field(default=16384, ge=1024, le=131072)
+    max_run_seconds: int = Field(default=86400, ge=60, le=86400)
+    max_parallel_workers: int = Field(default=4, ge=1, le=4)
+    generation_allowed_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "chatgpt.com",
+            "auth.openai.com",
+            "api.openai.com",
+            "github.com",
+            "raw.githubusercontent.com",
+            "pypi.org",
+            "files.pythonhosted.org",
+            "registry.npmjs.org",
+            "docs.python.org",
+            "developer.nvidia.com",
+        ]
+    )
+
+    build_allowed_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "deb.debian.org",
+            "security.debian.org",
+            "archive.ubuntu.com",
+            "security.ubuntu.com",
+            "pypi.org",
+            "files.pythonhosted.org",
+            "registry.npmjs.org",
+        ]
+    )
+
+    def missing(self) -> list[str]:
+        """Explain incomplete deployment authority before admitting any conversion."""
+        missing = []
+        if not self.enabled:
+            missing.append("enabled")
+        for name in ("generator_image", "validation_image", "codex_image"):
+            value = getattr(self, name)
+            if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
+                missing.append(name)
+        for name in ("generation_service_account", "validation_service_account"):
+            if not getattr(self, name):
+                missing.append(name)
+        if self.generation_service_account == self.validation_service_account:
+            missing.append("distinct_service_accounts")
+        if self.isolation_policy_version != "1":
+            missing.append("isolation_policy_version")
+        return missing
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -710,6 +771,7 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
+    skill2env: Skill2EnvSettings = Field(default_factory=Skill2EnvSettings)
     awsbatch: AwsBatchSettings = Field(default_factory=AwsBatchSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly

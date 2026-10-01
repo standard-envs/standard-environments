@@ -66,7 +66,6 @@ from ge_api.services.run_outputs import (
     LaneOutputUnavailable,
     job_output_reference,
 )
-from ge_api.services.visibility import public_task_trial_clause
 from ge_core.bundle import bundle_path, digest_from_bundle_path, materialise_bundle
 from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
@@ -972,12 +971,10 @@ def _evict_unleased_snapshots(
 
 
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Traces are readable exactly where the trial is (rulings 7, 13-14;
-    the old succeeded-run disjunct leaked private transcripts -- PR 102)."""
-    if principal.is_admin:
-        return sa.true()
-    own = Trial.submitted_by == principal.user_id
-    return sa.or_(own, public_task_trial_clause())
+    """Authorize traces while leaving purged jobs to the reader's empty response."""
+    from ge_api.services.visibility import trial_readable_to
+
+    return trial_readable_to(principal)
 
 
 async def resolve_job_output_lease(

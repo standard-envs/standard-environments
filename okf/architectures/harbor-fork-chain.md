@@ -108,3 +108,7 @@ To change the pin:
 No code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to
 `/opt/ge/harbor-wheels.json`.
+
+## Skill2Env integration (2026-10-01)
+
+The batch image builder adds the `skill2env` target and dedicated repository using the same pinned Harbor toolchain. Its bootstrap entrypoint loads `ge_core.skill2env.runtime` from per-job worker-shipped wheels. This does not change the Harbor/rewardkit pin or bake a second copy of conversion code into the image.

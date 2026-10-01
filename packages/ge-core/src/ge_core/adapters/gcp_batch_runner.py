@@ -358,6 +358,10 @@ class GcpBatchRunner:
 
     # -- plumbing --------------------------------------------------------
 
+    async def client_channels(self) -> GcpBatchClients:
+        """Share trusted estate clients with purpose-specific VM runners."""
+        return await self._c()
+
     async def _c(self) -> GcpBatchClients:
         async with self._clients_lock:
             if self._closed:

@@ -51,6 +51,7 @@ PROVIDER_REPOSITORIES = {
     "gcpbatch": "batch-runner",
     "awsbatch": "aws-batch-runner",
     "catalogsync": "catalog-sync",
+    "skill2env": "skill2env-runner",
 }
 DEFAULT_REPOSITORY = PROVIDER_REPOSITORIES["gcpbatch"]
 

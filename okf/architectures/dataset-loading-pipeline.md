@@ -812,3 +812,7 @@ pending or running job's config names.
 Dataset activities check `Principal(user_id=..., role=...).is_admin`, which is true for `admin` and `dev`, so a dev can request the same publication steps the owner can.
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
+
+## Skill2Env integration (2026-10-01)
+
+Skill2Env is a private task-authoring path, separate from dataset publication. Its worker terminalization imports only exact trusted validator receipts. Generated trial and transcript visibility uses the common trial predicate, so promoting a task later cannot implicitly expose its historical trials. Dataset catalog publication and retained evidence projection keep their existing path.

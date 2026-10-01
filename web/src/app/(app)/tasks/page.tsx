@@ -11,6 +11,7 @@ import {
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
 import { StateChip } from "@/components/state-chip";
+import { Skill2EnvSection } from "@/components/skill2env-section";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { Identity } from "@/contracts";
 import { createNewDraft } from "@/data/authoring-client";
@@ -180,6 +181,8 @@ function IdentityTasksPage({
       />
 
       <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
+
+      <Skill2EnvSection userId={identity.userId} canWrite={capabilities.canWrite} />
 
       {createOpen && capabilities.canWrite ? (
         <form

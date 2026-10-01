@@ -430,3 +430,7 @@ that deletes objects. The AWS bucket's only rule aborts unfinished multipart upl
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
 The same retries, and run-group operator retries, ask `lane_refusal` about the lane they clone, and the Temporal dispatcher's start pass leaves a row on a lane the allowlist leaves out unowned (and Studio admission never claims it), so a docker job queued by any path never runs on a gcpbatch-only VM.
+
+## Skill2Env authoring jobs
+
+The `skill2env_generate` runner reuses GCP Batch clients and the existing worker admission/cancellation lifecycle. Its generation VM and validation VM use distinct service accounts and fresh instances. Only generation receives native Codex auth; its rotated state is reconciled through a sealed Secret Manager channel before cleanup. Only validation publishes exact-version quality receipts. Dedicated pinned images and IAM are required, and hosted conversion is disabled pending live acceptance. See [Skill2Env](skill2env.md).

@@ -39,6 +39,7 @@ class WorkerSettings(BaseSettings):
         "validity_gate",
         "trial_analyze",
         "image_build",
+        "skill2env_generate",
     ]
     #: Harbor's `--env` provider for jobs submitted without one: "docker"
     #: locally, "gke" in cloud (D12).

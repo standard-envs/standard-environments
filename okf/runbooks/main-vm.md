@@ -380,6 +380,12 @@ manifest `/opt/ge/harbor-wheels.json`); lanes and platform catalogs follow from 
 task. `GET /health/capabilities` (admins only) returns the same list plus harness-registry
 admission; `/health/ready` stays generic. On the VM, docker is `off_by_design`.
 
+`skill2env.enabled` is registered as `off` by design. Deploying this change does
+not enable conversion: dedicated digest-pinned images, separate generation and
+validation service accounts, and live GCP isolation acceptance remain required.
+See [Skill2Env](../architectures/skill2env.md) and
+[its runtime setup](../../infra/gcpbatch/skill2env-runtime.md).
+
 ## Beast's dataset worker
 
 Dataset publish, image builds, catalog sync and the submit-time registry probe run on

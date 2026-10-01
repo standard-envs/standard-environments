@@ -414,3 +414,7 @@ prefix.
 ## Deployment lane allowlist (2026-09-25)
 
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch","awsbatch"]` since 2026-09-30 (it runs no trial itself, and docker stays off). The value is the `prod-only` row in `packages/ge-core/src/ge_core/deployment_switches.py`, beside the `required` `GE_AWSBATCH` row; `infra/main-vm/env.example` is tested against both. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
+
+## Skill2Env integration (2026-10-01)
+
+The runner factory registers Skill2Env as a purpose-specific GCP runner; it never falls back to AWS or Docker. The shared image builder adds a dedicated `skill2env` target and repository while preserving the AWS target and toolchain contract. Hosted Skill2Env remains disabled pending separate GCP acceptance.

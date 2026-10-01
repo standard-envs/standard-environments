@@ -185,8 +185,12 @@ def _approved_sources(
     task: StoredRunSubject,
     provider: str,
     selected: dict[str, str] | None = None,
+    *,
+    trusted_runtime: bool = False,
 ) -> dict[str, str]:
-    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
+    if task.task_id is None or (
+        task.state is not ReviewState.ACCEPTED and not trusted_runtime
+    ):
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"
         )
@@ -283,6 +287,36 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
     ]
 
 
+async def _require_generated_validation(
+    session: AsyncSession | None, tasks: Sequence[StoredRunSubject]
+) -> set[UUID]:
+    """Require exact receipts for generated versions and return their trusted IDs."""
+    ids = [task.task_id for task in tasks if task.task_id is not None]
+    if session is None or not ids:
+        return set()
+    from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
+
+    origins = {
+        origin.task_id: origin
+        for origin in await session.scalars(
+            sa.select(Skill2EnvTaskOrigin).where(Skill2EnvTaskOrigin.task_id.in_(ids))
+        )
+    }
+    for task in tasks:
+        if task.task_id is None:
+            continue
+        origin = origins.get(task.task_id)
+        if origin is not None and (
+            origin.digest != getattr(task, "digest", None)
+            or origin.validated_at is None
+            or origin.evidence_digest is None
+        ):
+            raise JobSubmissionRefused(
+                "generated task version requires revalidation before it can run"
+            )
+    return set(origins)
+
+
 async def resolve_sandbox(
     selection: SandboxSelection | None,
     *,
@@ -295,6 +329,7 @@ async def resolve_sandbox(
     gateway: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
+    trusted_ids = await _require_generated_validation(session, [task])
     if selection is None:
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
@@ -338,6 +373,7 @@ async def resolve_sandbox(
     )
     if gateway == "litellm":
         reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
+    trusted_runtime = task.task_id in trusted_ids
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
     else:
@@ -351,7 +387,9 @@ async def resolve_sandbox(
                 _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
             )
             approved = (
-                _approved_sources(root, sources, task, GCPBATCH)
+                _approved_sources(
+                    root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+                )
                 if sources is not None
                 else None
             )
@@ -588,6 +626,7 @@ async def resolve_run_group_sandboxes(
     that task's job instead of failing the whole group. A per-task
     `SandboxPreflightPending` entry (427) carries that task's frozen images,
     whose liveness the worker probes at claim instead of this call."""
+    trusted_ids = await _require_generated_validation(session, tasks)
     if selection.provider == "docker":
         return [
             (
@@ -639,9 +678,12 @@ async def resolve_run_group_sandboxes(
     reads = asyncio.Semaphore(_ADMISSION_READS)
 
     async def inspect(task: StoredRunSubject) -> _GroupFacts:
+        """Read immutable bundle facts with the preloaded exact-version receipt."""
         assert storage is not None and task.archive_digest is not None
         async with reads:
-            return await _group_facts(task, storage)
+            return await _group_facts(
+                task, storage, trusted_runtime=task.task_id in trusted_ids
+            )
 
     with _timed_stage("admission_files", context=f"{len(stored)} tasks"):
         outcomes = await asyncio.gather(
@@ -753,12 +795,16 @@ class _GroupFacts:
     runtime: tuple[str | None, bool | None, list[str] | None]
 
 
-async def _group_facts(task: StoredRunSubject, storage: ObjectStorage) -> _GroupFacts:
+async def _group_facts(
+    task: StoredRunSubject, storage: ObjectStorage, *, trusted_runtime: bool = False
+) -> _GroupFacts:
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
         sources = _admission_sources(root, GCPBATCH)
         approved = (
-            _approved_sources(root, sources, task, GCPBATCH)
+            _approved_sources(
+                root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+            )
             if sources is not None
             else None
         )

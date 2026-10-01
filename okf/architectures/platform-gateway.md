@@ -471,3 +471,7 @@ not depend on metadata. AWS and local authentication behavior remains unchanged.
 Outside the laptop stack (`GE_ENVIRONMENT_NAME` other than `local`), only the owner (role `admin`) may launch or retry a run the platform gateway funds. `services/platform_spend.py` holds the rule. `may_spend_platform` is `is_owner` or `settings.is_local_environment`, and `platform_funded` counts the `platform` funding route unless every model on it is a self-hosted alias. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the platform model route for a non-owner and says why, and the judge picker lists no platform-billed judges for them. Devs and contributors launch with their own provider credentials.
 
 Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
+
+## Skill2Env integration (2026-10-01)
+
+The new Skill2Env worker branch dispatches a dedicated GCP conversion purpose with an owner-selected native credential. It does not allocate a gateway route or virtual key. Ordinary benchmark gateway admission, runtime origins, and cleanup retain their existing paths.

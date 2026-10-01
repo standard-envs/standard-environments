@@ -1007,3 +1007,7 @@ On the web, the launcher, runs view and group table take a `BenchmarkSource`
 (`dataset` or `custom`). Links, cache keys and pending-launch slots derive from it,
 and a dataset keeps its bare id as the key, so existing cached and pending entries
 still match.
+
+## Skill2Env integration (2026-10-01)
+
+Schema readiness now expects `2ea34cde8901`, which adds Skill2Env sources, conversions, exact-version origins, and sharing requests. The worker dispatches `skill2env_generate` through its GCP purpose registry and imports trusted receipts at terminalization. Owners also have a separate selected-terminal-run deletion preview/confirmation path; the admin failed/cancelled purge policy above remains scoped to admin purge. Deleted successful runs are excluded from completed-grade projections.

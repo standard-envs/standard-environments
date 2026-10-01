@@ -180,3 +180,7 @@ custom benchmark instead of a dataset. `custom_benchmarks.owner_id` references
 tombstones the subject and leaves owned data in place, so it never deletes a user
 row that key would block. Identity tables, tombstones and owner mapping are
 unchanged.
+
+## Skill2Env integration (2026-10-01)
+
+Apply schema head `2ea34cde8901` before starting this API/worker revision. Skill2Env source, generation, lineage, and sharing records use restricted foreign keys to preserve retained owner history and publication containment. WorkOS subject mapping and identity reconciliation are unchanged; generation remains disabled until separate runtime acceptance.

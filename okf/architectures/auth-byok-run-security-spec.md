@@ -597,3 +597,7 @@ they must not be chosen silently by the implementer.
 The `dev` role (migration 470a1b2c3d4e) carries the owner's admin reach: `Principal.is_admin` is true for `admin` and `dev`. `Principal.is_owner` is true for `admin` alone and gates three things: platform-funded launches and retries outside `local`, invitations, and role changes (`deps.Owner`). People moves accounts only between `contributor` and `dev`; it refuses the owner's own row, `lab` accounts and a deleted identity. Each dev registers their own provider credentials; no route returns another user's secret.
 
 Outside `local`, a non-owner operator-retries only run groups they launched: replacements run on the group submitter's credentials, so a dev's admin reach never spends another user's keys.
+
+## Skill2Env integration (2026-10-01)
+
+Skill2Env admission checks the saved native Codex credential owner, health, live model catalog, and requested reasoning effort. The generation VM receives only that credential; a distinct validation VM receives none. Native login rotation returns through Secret Manager and a compare-and-swap against admitted vault bytes, preserving concurrent replacement. Source snapshots and candidate manifests contain no login material. Hosted enablement still requires live isolation proof.
