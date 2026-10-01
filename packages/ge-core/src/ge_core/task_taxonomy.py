@@ -20,7 +20,7 @@ SUBSCRIPTION_ROUTES_DEFAULT = "agy/gemini-3.8-flash:low,codex/gpt-6-sol:low"
 _SUBSCRIPTION_ROUTE = re.compile(
     r"(agy|codex)/[A-Za-z0-9][A-Za-z0-9._-]*(:(low|medium|high))?"
 )
-TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
+TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v2"
 TAXONOMY_REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
 #: Floor for a primary's confidence, except a low_confidence_best_guess primary;
 #: settings may only raise it. Secondaries keep their own 0.90 floor.
@@ -56,9 +56,12 @@ class TaxonomyTerm:
 
 @dataclass(frozen=True, slots=True)
 class AxisPolicy:
+    """Describe an axis's meaning and assignment constraints."""
+
     axis: TaxonomyAxis
     max_selections: int
     requires_primary: bool
+    definition: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,9 +317,39 @@ _ENVIRONMENT_TERMS = _terms(
 TAXONOMY_REGISTRY = TaxonomyRegistry(
     version="v1",
     policies=(
-        AxisPolicy(TaxonomyAxis.DOMAIN, max_selections=3, requires_primary=True),
-        AxisPolicy(TaxonomyAxis.CAPABILITY, max_selections=5, requires_primary=True),
-        AxisPolicy(TaxonomyAxis.ENVIRONMENT, max_selections=3, requires_primary=False),
+        AxisPolicy(
+            TaxonomyAxis.DOMAIN,
+            max_selections=3,
+            requires_primary=True,
+            definition=(
+                "Domain is the task's subject matter. Base it on the substantive "
+                "request, not the benchmark's name, tools, runtime, or answer format. "
+                "Arithmetic within a subject-specific task does not make its domain "
+                "mathematics; using APIs, a GUI, or Python does not make its domain "
+                "software_computing. Choose general_cross_domain for everyday or "
+                "interdisciplinary requests without a dominant specialist subject."
+            ),
+        ),
+        AxisPolicy(
+            TaxonomyAxis.CAPABILITY,
+            max_selections=5,
+            requires_primary=True,
+            definition=(
+                "Capability is the behavior the task evaluates. Choose the behavior "
+                "central to satisfying the substantive request. Incidental answer "
+                "serialization, file writing, or tool calls do not override that goal."
+            ),
+        ),
+        AxisPolicy(
+            TaxonomyAxis.ENVIRONMENT,
+            max_selections=3,
+            requires_primary=False,
+            definition=(
+                "Environment is the interface and external state available to the "
+                "agent. Describe the actual task environment separately from the "
+                "task's subject matter and evaluated behavior."
+            ),
+        ),
     ),
     terms=_DOMAIN_TERMS + _CAPABILITY_TERMS + _ENVIRONMENT_TERMS,
 )

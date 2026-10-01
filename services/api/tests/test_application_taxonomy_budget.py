@@ -1,5 +1,6 @@
 """Shared-key taxonomy accounting survives interruption and stage changes."""
 
+import json
 from dataclasses import replace
 from decimal import Decimal
 
@@ -78,6 +79,40 @@ async def test_shared_budget_survives_stages_and_replays_completed_requests(tmp_
     with pytest.raises(TaxonomyBudgetExhausted):
         await wrapper.classify(evidence("three"))
     assert answer.calls == 2
+
+
+async def test_legacy_requests_keep_the_original_revision_and_unknown_charges_block(
+    tmp_path,
+):
+    """Unversioned old intents retain their policy; revisions cannot hide spend."""
+    path = tmp_path / "budget.jsonl"
+    identity = {"model": "jev", "classifier_version": "v1"}
+    first = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.4"))))
+    await BudgetedTaxonomyClassifier(answer, first, route="jev", paid=True).classify(
+        evidence()
+    )
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records[1].pop("classifier_version")
+    path.write_text("".join(json.dumps(row) + "\n" for row in records))
+    old = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    assert (
+        await BudgetedTaxonomyClassifier(answer, old, route="jev", paid=True).classify(
+            evidence()
+        )
+    ).replayed
+    changed = {**identity, "classifier_version": "v2"}
+    new = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=changed)
+    assert new.spent == Decimal("0.4")
+    assert not new.cached
+    for field in ("model", "key_digest", "confidence_bar"):
+        with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
+            ApplicationTaxonomyBudget(
+                path, limit=Decimal(1), identity={**changed, field: "changed"}
+            )
+    new.start("unanswered", "jev", paid=True)
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="unknown"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
 
 
 async def test_subscription_fallback_does_not_consume_paid_budget(tmp_path):
@@ -289,3 +324,40 @@ def test_budget_cannot_be_reset_or_change_classifier_identity(tmp_path):
     ]:
         with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
             ApplicationTaxonomyBudget(path, limit=limit, identity=identity)
+
+
+async def test_classifier_revision_preserves_spend_without_replaying_old_decisions(
+    tmp_path,
+):
+    """Prompt revisions share the budget while caching only their own answers."""
+    path = tmp_path / "budget.jsonl"
+    identity = {"model": "jev", "classifier_version": "v1"}
+    first = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.4"))))
+    await BudgetedTaxonomyClassifier(answer, first, route="jev", paid=True).classify(
+        evidence()
+    )
+    second = ApplicationTaxonomyBudget(
+        path, limit=Decimal(1), identity={**identity, "classifier_version": "v2"}
+    )
+    wrapper = BudgetedTaxonomyClassifier(answer, second, route="jev", paid=True)
+    fresh = await wrapper.classify(evidence())
+    assert fresh.replayed is False
+    assert second.spent == Decimal("0.8")
+    replay = await wrapper.classify(evidence())
+    assert replay.replayed is True
+    assert answer.calls == 2
+    reopened = ApplicationTaxonomyBudget(
+        path, limit=Decimal(1), identity={**identity, "classifier_version": "v2"}
+    )
+    assert reopened.spent == Decimal("0.8")
+    assert (
+        await BudgetedTaxonomyClassifier(
+            answer, reopened, route="jev", paid=True
+        ).classify(evidence())
+    ).replayed
+    assert answer.calls == 2
+    with pytest.raises(TaxonomyBudgetExhausted):
+        await wrapper.classify(evidence("extra"))
+        await wrapper.classify(evidence("over-limit"))
+    assert second.spent == Decimal("1.2")

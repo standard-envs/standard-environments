@@ -45,10 +45,13 @@ def structured_taxonomy_instruction(
         for axis in registry.axes
         if registry.policy_for(axis).requires_primary
     )
+    definitions = " ".join(
+        policy.definition for policy in registry.policies if policy.definition
+    )
     return (
         "Classify the benchmark task using only the supplied closed "
         "taxonomy. Return every label's probability, plus one primary "
-        f"for each required axis: {primary_axes}."
+        f"for each required axis: {primary_axes}. {definitions}"
     )
 
 

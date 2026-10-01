@@ -20,6 +20,12 @@ Only accepted tasks consume a stage's task quota; unresolved attempts remain
 pending. Resumes process fresh tasks first; `--retry-unresolved` retries prior
 unresolved tasks after fresh work is exhausted. Cached answers retain provenance
 while recording zero new calls, tokens or cost.
+Classifier prompt revisions reuse this ledger and its cumulative allowance, but
+reuse only responses from the same classifier version. Old request intents
+without a version inherit the ledger header's original classifier version.
+After a quality failure, retain the rejected stage and start a new sample report
+at the merged correction commit. Stage journals remain pinned to their original
+commit and classifier version; the global $10 allowance does not restart.
 Use the 200-task current sample with a $1 stage allowance, then the 100-task
 canary in 25-task batches with another $1 allowance, then current and historical
 passes with the remaining allowance and 100-task batches. Retain the quality,
