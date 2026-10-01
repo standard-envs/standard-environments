@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T20:14:39Z"
+timestamp: "2026-10-01T20:23:45Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T20:14:39Z"
-  method: "Local OIDC platform spend: seven policy/HTTP regressions failed before the fix; the full policy/jobs API suites passed 229 tests after it, including owner and personal-credential paths. 186 setup tests under the root hermetic pytest configuration and five real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie/source loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T20:23:45Z"
+  method: "API-name/acceptance follow-up: 21 regressions failed before canonical GE_API_ validation and the bounded acceptance correction; all 207 helper tests passed after. Local OIDC platform spend: seven policy/HTTP regressions failed before the fix; the full policy/jobs API suites passed 229 tests after it, including owner and personal-credential paths. 207 setup tests under the root hermetic pytest configuration and five real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie/source loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "services/api/src/ge_api/services/platform_spend.py"
@@ -60,8 +60,9 @@ invitations directly; GE's Owner-only invitation routes, loopback URLs and
 Do not distribute that key as contributor onboarding material. Public setup
 and check refuse a nonempty `WORKOS_API_KEY` in either env file or the shell;
 remove that assignment and unset the export before retrying.
-Case-variant auth names are refused in every source, including administrative
-key aliases that Python's case-insensitive settings would otherwise accept.
+Case-variant API and auth setting names are refused in every source, including
+API database exports and administrative key aliases that Python's
+case-insensitive settings would otherwise accept.
 
 Create a regular root `.env` with the owner-supplied database, Cloud SQL, GCS,
 KMS vault and local Temporal settings. Configure approved GCP ADC/IAM access
