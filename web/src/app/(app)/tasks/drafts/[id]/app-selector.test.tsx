@@ -23,6 +23,17 @@ const CATALOG: AppSelectionCatalog = {
       credentials: [],
       isStateful: false,
     },
+    {
+      appId: "app-ledger",
+      slug: "ledger",
+      name: "Ledger",
+      description: null,
+      version: "1.0.0",
+      domains: ["finance"],
+      tools: [],
+      credentials: [],
+      isStateful: true,
+    },
   ],
 };
 
@@ -55,6 +66,20 @@ describe("AppSelector staged choices", () => {
     expect(staged).toHaveBeenLastCalledWith(false);
     await user.selectOptions(screen.getByRole("combobox", { name: "Certified base image" }), "base-b");
     expect(staged).toHaveBeenLastCalledWith(true);
+  });
+
+  // Code review, PR 577: an unticked state-dump box stayed staged after its stateful
+  // app was deselected, hiding the only control that could clear it.
+  it("drops the state-dump choice once no stateful app is selected", async () => {
+    const staged = vi.fn();
+    const user = userEvent.setup();
+    renderSelector(staged, "base-a");
+
+    await user.click(screen.getByRole("checkbox", { name: "Select Ledger" }));
+    await user.click(screen.getByRole("checkbox", { name: /state dumps/ }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Ledger" }));
+
+    expect(staged).toHaveBeenLastCalledWith(false);
   });
 
   it("does not count the default base image it fell back to as a staged choice", () => {

@@ -43,7 +43,9 @@ export function AppSelector({
   const [initial] = useState(() => ({ baseImageId, selectedIds }));
   const staged =
     baseImageId !== initial.baseImageId ||
-    !wireStateDumps ||
+    // The state-dump box only shows with a stateful app selected, so only then is it staged.
+    (!wireStateDumps &&
+      catalog.apps.some((app) => app.isStateful && selectedIds.includes(app.appId))) ||
     selectedIds.length !== initial.selectedIds.length ||
     selectedIds.some((id) => !initial.selectedIds.includes(id));
   useEffect(() => {
