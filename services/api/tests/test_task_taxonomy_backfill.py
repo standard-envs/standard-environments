@@ -24,6 +24,10 @@ from ge_api.db.tables import (
     TaskTaxonomyClassificationRun,
     TaskTaxonomyTerm,
 )
+from ge_api.services.application_taxonomy_budget import (
+    ApplicationTaxonomyBudget,
+    BudgetedTaxonomyClassifier,
+)
 from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillRetryableError,
     backfill_controlled_taxonomy,
@@ -600,6 +604,129 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
         concurrency=2,
     )
     assert resumed.selected == 0
+
+
+async def test_budget_replay_during_apply_reports_zero_fresh_usage(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A sampled response replayed during apply adds no fresh model usage."""
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/budget-replay-{uuid4().hex}",
+    )
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "taxonomy-budget.jsonl",
+        limit=Decimal("1"),
+        identity={"model": "jev"},
+    )
+    provider = _Classifier(_controlled_response())
+    primary = BudgetedTaxonomyClassifier(provider, budget, route="jev", paid=True)
+
+    sampled = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+    )
+    applied = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+    )
+
+    assert sampled.model_calls == 1
+    assert applied.reused == 1
+    assert applied.model_calls == 0
+    assert applied.input_tokens == 0
+    assert applied.output_tokens == 0
+    assert applied.cost_usd == 0
+    assert applied.tasks[0].reused is True
+    assert applied.tasks[0].request_ids == ()
+    assert provider.calls == 1
+    assert task.domain == "Business & Operations"
+
+
+async def test_cached_primary_with_fresh_fallback_counts_only_fallback_usage(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A fresh fallback is charged when the primary decision is replayed."""
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/mixed-replay-{uuid4().hex}",
+    )
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "taxonomy-budget.jsonl",
+        limit=Decimal("1"),
+        identity={"model": "jev"},
+    )
+    low_confidence = replace(
+        _controlled_response(cost_usd="0.0000042", request_id="primary-request"),
+        decisions=(
+            AxisDecision(
+                TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("business_operations", 0.5),
+            ),
+        ),
+    )
+    primary_provider = _Classifier(low_confidence)
+    primary = BudgetedTaxonomyClassifier(
+        primary_provider, budget, route="jev", paid=True
+    )
+    fallback_provider = _Classifier(
+        replace(
+            _controlled_response(cost_usd="0.00001", request_id="fallback-request"),
+            usage=ClassifierUsage(
+                input_tokens=44,
+                output_tokens=9,
+                cost_usd=Decimal("0.00001"),
+                model="fallback",
+                request_id="fallback-request",
+            ),
+        )
+    )
+    with pytest.raises(ControlledBackfillRetryableError):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=_Classifier(
+                ClassifierResponse(error=ClassificationError.RATE_LIMIT)
+            ),
+            apply=False,
+            limit=1,
+        )
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=fallback_provider,
+        apply=False,
+        limit=1,
+    )
+
+    assert report.reused == 0
+    assert report.model_calls == 1
+    assert report.input_tokens == 44
+    assert report.output_tokens == 9
+    assert report.cost_usd == Decimal("0.00001")
+    assert report.tasks[0].request_ids == ("fallback-request",)
+    assert report.tasks[0].reused is False
+    assert fallback_provider.calls == 1
 
 
 async def test_controlled_backfill_persists_accepted_tasks_once_per_batch(

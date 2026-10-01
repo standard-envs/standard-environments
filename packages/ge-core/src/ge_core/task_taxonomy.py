@@ -380,6 +380,8 @@ class ClassifierUsage:
 
 @dataclass(frozen=True, slots=True)
 class ClassifierResponse:
+    """One classifier result, including whether its decision came from replay."""
+
     decisions: tuple[AxisDecision, ...] = ()
     error: ClassificationError | None = None
     retry_after_seconds: float | None = None
@@ -388,6 +390,7 @@ class ClassifierResponse:
     in_flight_budget: bool = False
     #: The route that answered, when the classifier picks among several.
     resolved_model: str | None = None
+    replayed: bool = False
 
 
 class FallbackReason(StrEnum):

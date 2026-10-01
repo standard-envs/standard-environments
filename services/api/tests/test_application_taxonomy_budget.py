@@ -43,7 +43,17 @@ def evidence(name: str = "one") -> TaxonomyEvidence:
 async def test_shared_budget_survives_stages_and_replays_completed_requests(tmp_path):
     """A second stage pays only for new evidence and retains cumulative spend."""
     path = tmp_path / "budget.jsonl"
-    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.6"))))
+    answer = Answer(
+        ClassifierResponse(
+            usage=ClassifierUsage(
+                input_tokens=127,
+                output_tokens=4,
+                cost_usd=Decimal("0.6"),
+                model="jev",
+                request_id="r1",
+            )
+        )
+    )
     first = ApplicationTaxonomyBudget(
         path, limit=Decimal("1"), identity={"model": "jev"}
     )
@@ -56,6 +66,11 @@ async def test_shared_budget_survives_stages_and_replays_completed_requests(tmp_
     wrapper = BudgetedTaxonomyClassifier(answer, second, route="jev", paid=True)
     replay = await wrapper.classify(evidence())
     assert replay.usage.cost_usd == 0
+    assert replay.usage.input_tokens == 0
+    assert replay.usage.output_tokens == 0
+    assert replay.usage.request_id is None
+    assert replay.usage.model == "jev"
+    assert replay.replayed is True
     assert answer.calls == 1
     assert second.spent == Decimal("0.6")
     await wrapper.classify(evidence("two"))

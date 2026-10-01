@@ -121,6 +121,7 @@ async def run_application_taxonomy_rollout(
         "scope": scope,
         "max_tasks": args.max_tasks,
         "batch_size": args.batch_size,
+        "concurrency": args.concurrency,
         "max_cost_usd": str(args.max_cost_usd),
         "seed": args.seed,
         "budget_ledger": str(args.budget_ledger.resolve()),
@@ -166,7 +167,7 @@ async def run_application_taxonomy_rollout(
         raise ControlledTaxonomyAccountingBlocked(
             "taxonomy stage completed tasks escape its frozen worklist"
         )
-    processed = sum(record.get("processed", 0) for record in records[1:])
+    processed = len(completed)
     operation_ids = [
         UUID(record["operation_id"])
         for record in records[1:]
@@ -253,6 +254,7 @@ async def run_application_taxonomy_rollout(
                         },
                     )
                     completed.update(assigned)
+                    processed = len(completed)
                     selected = tuple(
                         value for value in selected if value not in assigned
                     )
@@ -297,18 +299,20 @@ async def run_application_taxonomy_rollout(
                     for task in report.tasks
                     if task.status in {"accepted", "already_assigned"}
                 ]
+                newly_completed = set(finished) - {str(value) for value in completed}
                 append_record(
                     args.report_json,
                     {
                         "type": "batch",
-                        "processed": report.selected,
+                        "attempted": report.selected,
+                        "processed": len(newly_completed),
                         "completed_task_ids": finished,
                         "cost_usd": str(budget.spent),
                         "report": asdict(report),
                     },
                 )
-                processed += report.selected
-                completed.update(UUID(value) for value in finished)
+                completed.update(UUID(value) for value in newly_completed)
+                processed = len(completed)
                 print(
                     json.dumps(
                         {

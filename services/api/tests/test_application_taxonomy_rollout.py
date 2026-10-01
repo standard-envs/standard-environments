@@ -198,6 +198,8 @@ async def test_application_stages_reuse_sampled_calls_without_provider_cap(
             lease=Lease(),
             storage=object(),
         )
+        if not apply and failure is None:
+            assert rollout.read_records(args.report_json)[-1]["processed_tasks"] == 1
         assert result == expected
     assert len(calls) == 1
     budget = rollout.read_records(tmp_path / "budget.jsonl")
@@ -240,3 +242,263 @@ def test_sampling_scope_is_shared_between_budget_modes(tmp_path):
             ]
         )
         assert rollout.taxonomy_scope(args) == "current"
+
+
+async def test_resumes_count_distinct_finished_tasks_not_attempts(
+    monkeypatch, tmp_path
+):
+    """Repeated unresolved attempts leave quota for distinct frozen tasks."""
+    task_ids = [uuid4() for _ in range(4)]
+    batches = []
+    outcomes = [
+        ["accepted", "unresolved"],
+        ["unresolved", "accepted"],
+        ["unresolved", "accepted"],
+        ["accepted"],
+    ]
+
+    class Session:
+        """Return no pre-existing assignments or recovered classifications."""
+
+        async def scalars(self, statement):
+            """Keep the frozen tasks eligible in each attempt."""
+            return []
+
+    class Lease:
+        """Allow the runner to execute guarded work directly."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Freeze all four tasks once for this apply stage."""
+        return tuple(task_ids)
+
+    async def backfill(session, *, candidate_task_ids, apply, **kwargs):
+        """Return the planned mix of accepted and unresolved task outcomes."""
+        selected = tuple(candidate_task_ids)
+        batches.append(selected)
+        statuses = outcomes[len(batches) - 1]
+        tasks = tuple(
+            ControlledBackfillTaskReport(
+                str(task_id),
+                "sha256:" + "0" * 64,
+                status,
+                "jev",
+                None,
+                False,
+                1,
+                0,
+                0,
+                Decimal(0),
+                True,
+                (),
+                (),
+            )
+            for task_id, status in zip(selected, statuses, strict=True)
+        )
+        return ControlledBackfillReport(
+            apply,
+            len(selected),
+            sum(task.status == "accepted" for task in tasks),
+            0,
+            0,
+            sum(task.status == "unresolved" for task in tasks),
+            0,
+            cost_usd=Decimal(0),
+            cost_complete=True,
+            tasks=tasks,
+        )
+
+    async def status(session):
+        """Keep global completion separate from stage progress."""
+        return ControlledTaxonomyStatus(4, 0, 4, 4, 0, 4, 4, 0, 1, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda *args, **kwargs: SimpleNamespace(),
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: SimpleNamespace())
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+        taxonomy_subscription_max_concurrency=2,
+        taxonomy_subscription_timeout_seconds=180,
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "10",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "4",
+            "--batch-size",
+            "2",
+            "--apply",
+            "--current-only",
+        ]
+    )
+    for _ in range(4):
+        await rollout.run_application_taxonomy_rollout(
+            args,
+            settings=settings,
+            core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
+            secret="shared-test-key",
+            commit_sha="a" * 40,
+            lease=Lease(),
+            storage=object(),
+        )
+
+    assert batches == [
+        tuple(task_ids[:2]),
+        tuple(task_ids[1:3]),
+        tuple(task_ids[1:2] + task_ids[3:4]),
+        tuple(task_ids[1:2]),
+    ]
+    records = rollout.read_records(args.report_json)
+    batch_records = [record for record in records if record.get("type") == "batch"]
+    assert [record["attempted"] for record in batch_records] == [2, 2, 2, 1]
+    assert [record["processed"] for record in batch_records] == [1, 1, 1, 1]
+    assert records[-1]["processed_tasks"] == 4
+    assert set(
+        task_id
+        for record in records
+        for task_id in record.get("completed_task_ids", [])
+    ) == {str(task_id) for task_id in task_ids}
+
+
+async def test_application_stage_identity_includes_concurrency(monkeypatch, tmp_path):
+    """A resume cannot change the stage's documented concurrency setting."""
+    task_id = uuid4()
+
+    class Session:
+        """Return no assignments for the sample task."""
+
+        async def scalars(self, statement):
+            """Keep the task available."""
+            return []
+
+    class Lease:
+        """Allow direct execution of guarded work."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Return the one frozen task."""
+        return (task_id,)
+
+    async def backfill(session, *, apply, **kwargs):
+        """Finish the one task without provider calls."""
+        task = ControlledBackfillTaskReport(
+            str(task_id),
+            "sha256:" + "0" * 64,
+            "accepted",
+            "jev",
+            None,
+            False,
+            1,
+            0,
+            0,
+            Decimal(0),
+            True,
+            (),
+            (),
+        )
+        return ControlledBackfillReport(
+            apply,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            cost_usd=Decimal(0),
+            cost_complete=True,
+            tasks=(task,),
+        )
+
+    async def status(session):
+        """Keep global completion separate from stage progress."""
+        return ControlledTaxonomyStatus(1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda *args, **kwargs: SimpleNamespace(),
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: SimpleNamespace())
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+        taxonomy_subscription_max_concurrency=2,
+        taxonomy_subscription_timeout_seconds=180,
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "10",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+            "--apply",
+            "--current-only",
+        ]
+    )
+    call = dict(
+        args=args,
+        settings=settings,
+        core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
+        secret="shared-test-key",
+        commit_sha="a" * 40,
+        lease=Lease(),
+        storage=object(),
+    )
+    await rollout.run_application_taxonomy_rollout(**call)
+    args.concurrency += 1
+
+    with pytest.raises(rollout.ControlledTaxonomyAccountingBlocked, match="identity"):
+        await rollout.run_application_taxonomy_rollout(**call)

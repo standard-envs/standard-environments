@@ -16,6 +16,9 @@ Run from a separate merged checkout, leaving `~/ge-release` to the dataset worke
 Pass the same `--budget-ledger` and `--total-cost-usd 10` to every stage. Each stage
 keeps its own `--report-json` and `--max-cost-usd`; request-level costs in the shared
 ledger enforce the cumulative allowance across sampling, retries and restarts.
+Only accepted tasks consume a stage's task quota; unresolved attempts remain
+eligible after resuming. Cached answers retain provenance while recording zero
+new calls, tokens or cost.
 Use the 200-task current sample with a $1 stage allowance, then the 100-task
 canary in 25-task batches with another $1 allowance, then current and historical
 passes with the remaining allowance and 100-task batches. Retain the quality,

@@ -310,11 +310,17 @@ class BudgetedTaxonomyClassifier:
             cached = self.budget.cached.get((self.route, digest))
             if cached is not None:
                 response = self.budget.read_response(cached)
+                usage = response.usage or ClassifierUsage()
                 return replace(
                     response,
                     usage=replace(
-                        response.usage or ClassifierUsage(), cost_usd=Decimal(0)
+                        usage,
+                        input_tokens=0,
+                        output_tokens=0,
+                        cost_usd=Decimal(0),
+                        request_id=None,
                     ),
+                    replayed=True,
                 )
             intent = self.budget.start(digest, self.route, paid=self.paid)
             response = await self.classifier.classify(request)
