@@ -13,7 +13,11 @@ from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import JobSubmission, Trial, UserCredential
 from ge_api.db.tables.model_routes import JobModelRoute
-from ge_api.db.tables.run_groups import RunGroup, RunGroupJob
+from ge_api.db.tables.run_groups import (
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
+)
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
     DatasetLeaderboardProgressRead,
@@ -34,6 +38,8 @@ from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
+_KEY_PREFIX = "complete-round:"
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 #: Contributing jobs tried, newest first, before a round counts as unreplayable.
 SOURCE_JOB_LIMIT = 20
 _KIND_LABELS = {
@@ -77,6 +83,13 @@ async def round_completion(
         raise RoundCompletionRefused(
             "this deployment cannot pin a CLI version, so it cannot match the round"
         )
+    in_flight = await _tasks_in_flight(session, principal, dataset_id)
+    remaining = [task for task in missing if task not in in_flight]
+    if not remaining:
+        raise RoundCompletionRefused(
+            "a completion of these tasks is still running (run group"
+            f" {in_flight[missing[0]]}); it fills the round when it finishes"
+        )
     job = await _source_job(session, config_digest)
     run = await _replayed_launch(session, principal, job, progress)
     try:
@@ -94,8 +107,8 @@ async def round_completion(
             f" can no longer be launched: {exc}"
         ) from exc
     requests = []
-    for start in range(0, len(missing), RUN_GROUP_SUBSET_LIMIT):
-        chunk = missing[start : start + RUN_GROUP_SUBSET_LIMIT]
+    for start in range(0, len(remaining), RUN_GROUP_SUBSET_LIMIT):
+        chunk = remaining[start : start + RUN_GROUP_SUBSET_LIMIT]
         requests.append(
             RunGroupSubmitRequest(
                 dataset_id=dataset_id,
@@ -302,6 +315,36 @@ async def _own_credential(
     return own
 
 
+async def _tasks_in_flight(
+    session: AsyncSession, principal: Principal, dataset_id: UUID
+) -> dict[UUID, UUID]:
+    """Each task one of this caller's completions is still running, retries included
+    (the slot's current execution), mapped to its group: never planned twice."""
+    rows = await session.execute(
+        sa.select(RunGroupAttemptSlot.task_id, RunGroupAttemptSlot.group_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .where(
+            RunGroup.submitted_by == principal.user_id,
+            RunGroup.dataset_id == dataset_id,
+            RunGroup.idempotency_key.startswith(_KEY_PREFIX),
+            JobSubmission.status.not_in(_TERMINAL),
+            sa.or_(
+                JobSubmission.terminal_status.is_(None),
+                JobSubmission.terminal_status.not_in(_TERMINAL),
+            ),
+        )
+    )
+    return {task: group for task, group in rows}
+
+
 async def _completion_key(
     session: AsyncSession,
     principal: Principal,
@@ -309,8 +352,8 @@ async def _completion_key(
     tasks: list[UUID],
     run: RunGroupLaunchRequest,
 ) -> str:
-    """One key per attempt at this launch: a second click replays a group still
-    in flight, refused here with its id; a finished one leaves a fresh key."""
+    """One key per attempt at this exact plan: a double click replays one group, and
+    a later attempt (after an earlier one finished) gets a fresh key."""
     material = "|".join(
         [
             principal.user_id,
@@ -319,7 +362,7 @@ async def _completion_key(
             *sorted(map(str, tasks)),
         ]
     )
-    prefix = "complete-round:" + hashlib.sha256(material.encode()).hexdigest()[:48]
+    prefix = _KEY_PREFIX + hashlib.sha256(material.encode()).hexdigest()[:48]
     groups = list(
         await session.scalars(
             sa.select(RunGroup.group_id).where(
@@ -328,18 +371,4 @@ async def _completion_key(
             )
         )
     )
-    running = await session.scalar(
-        sa.select(RunGroupJob.group_id)
-        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
-        .where(
-            RunGroupJob.group_id.in_(groups),
-            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-        )
-        .limit(1)
-    )
-    if running is not None:
-        raise RoundCompletionRefused(
-            f"a completion of these tasks is still running (run group {running});"
-            " it fills the round when it finishes"
-        )
     return f"{prefix}:{len(groups)}"

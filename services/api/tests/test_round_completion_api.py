@@ -38,11 +38,13 @@ def visitors_app(api_app):
 ROUND_DIGEST = "sha256:" + "5" * 64
 
 
-async def _round_source(client, session, fake_catalogs) -> tuple[UUID, list, object]:
+async def _round_source(
+    client, session, fake_catalogs, *, count: int = 2
+) -> tuple[UUID, list, object]:
     """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
     round misses one task while the newest cataloged release is 0.156.1."""
     request = await _versioned_codex_launch(
-        client, session, fake_catalogs, enabled=True
+        client, session, fake_catalogs, enabled=True, count=count
     )
     created = await client.post(
         "/run-groups",
@@ -440,3 +442,66 @@ async def test_completion_prefers_the_callers_default_matching_credential(
     assert preview.status_code == 200, preview.text
     run = preview.json()["requests"][0]["run"]
     assert run["credential_id"] == str(default.credential_id)
+
+
+async def test_completion_never_replans_a_task_an_earlier_completion_still_runs(
+    client, session, users, fake_catalogs
+) -> None:
+    """Once one task fills, the remaining set differs, yet a task still running in
+    the first completion is not launched again: the second click is refused."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    await _own_api_key(client, OTHER)
+    plan = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    assert len(plan["requests"][0]["selection"]["task_ids"]) == 2
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(OTHER)
+    )
+    first, _still_running = await _children(session, launched)
+    await _score(session, first, harness_version="0.155.0")
+
+    again = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert again.status_code == 409, again.text
+    assert launched.json()["group_id"] in again.json()["detail"]
+
+
+async def test_completion_counts_a_running_retry_as_in_flight(
+    client, session, users, fake_catalogs
+) -> None:
+    """A failed first attempt whose retry still runs is in flight, not finished."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    plan = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(OTHER)
+    )
+    [initial] = await _children(session, launched)
+    initial.status = RunStatus.FAILED
+    initial.terminal_status = RunStatus.FAILED
+    initial.failure_stage = "agent"
+    initial.failure_reason = "model_execution"
+    initial.failure_retryable = False
+    await session.commit()
+    retried = await client.post(
+        f"/run-groups/{launched.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "complete-round-retry",
+            "reason_codes": ["platform_failure"],
+            "max_replacements": 1,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(OTHER),
+    )
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["created_count"] == 1, retried.text
+
+    again = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert again.status_code == 409, again.text
+    assert launched.json()["group_id"] in again.json()["detail"]
