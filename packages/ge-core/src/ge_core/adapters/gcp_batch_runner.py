@@ -120,6 +120,8 @@ _PHASES_FILE = "batch-phases.json"
 #: 233c: a module attribute, not `time.monotonic` inline, so tests can
 #: monkeypatch the readiness-cache clock without touching real time.
 _monotonic = time.monotonic
+#: The module the gcpbatch target's ENTRYPOINT starts (images/batch-runner/Dockerfile).
+GCP_RUNNER_MODULE = "ge_core.gcp_batch.runner"
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
@@ -127,6 +129,8 @@ PHASE_LABEL = "ge-phase"
 SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 #: The retryable terminal reason for a spent placement budget (R21, KTD11).
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
+#: A phase's Batch job ended FAILED (the VM task exited non-zero).
+BATCH_JOB_FAILED = "batch_job_failed"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -468,11 +472,33 @@ class GcpBatchRunner:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", digest, warning)
 
+    async def _wrong_provider(self, digest: str) -> str | None:
+        """`runner_image_wrong_provider` when the image's entrypoint starts another
+        provider's runner module (an awsbatch build under this tag, 2026-09-30)."""
+        entrypoint_for = getattr((await self._c()).images, "entrypoint_for", None)
+        if entrypoint_for is None:
+            return None
+        try:
+            entrypoint = await entrypoint_for(digest)
+        except (ImageResolveError, ValueError) as exc:
+            logger.warning("runner image entrypoint not read: %s", exc)
+            return None
+        modules = [part for part in entrypoint or () if part.startswith("ge_core.")]
+        if not modules or GCP_RUNNER_MODULE in modules:
+            return None
+        return (
+            f"runner_image_wrong_provider: {digest} starts {modules[-1]}, not "
+            f"{GCP_RUNNER_MODULE}; point GE_GCPBATCH__RUNNER_IMAGE at a gcpbatch build"
+        )
+
     async def _contract_mismatch(
         self, digest: str, labels: dict[str, str], source_commit: str | None
     ) -> str | None:
         """233c: `runner_image_behind_contract`, or `None`; logs an unknown
         worker side once per digest. Reading the lock stays off the event loop."""
+        wrong_provider = await self._wrong_provider(digest)
+        if wrong_provider is not None:
+            return wrong_provider
         image_contract = image_contract_digest(labels)
         worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
         if worker_contract is None and digest not in self._contract_unknown_logged:
@@ -2596,10 +2622,18 @@ class GcpBatchRunner:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if view.state == FAILED:
             detail = await self._error_detail(typed) or view.last_description()
+            if typed.cancel_requested:
+                return await self._terminal(
+                    typed,
+                    RunStatus.CANCELLED,
+                    f"batch {typed.phase.value} job failed: {detail}",
+                )
+            # The failed phase is the stage: a crashed grader regrades retained output.
             return await self._terminal(
                 typed,
-                RunStatus.CANCELLED if typed.cancel_requested else RunStatus.FAILED,
+                RunStatus.FAILED,
                 f"batch {typed.phase.value} job failed: {detail}",
+                failure=(typed.phase.value, BATCH_JOB_FAILED, False),
             )
         if view.state != SUCCEEDED:
             return await self._terminal(

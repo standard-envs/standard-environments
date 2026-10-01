@@ -5,6 +5,7 @@ Database URL resolution is `migrate.py`'s (GE_MIGRATE_DATABASE_URL, proxy, .env)
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib.util
 import os
 import sys
@@ -95,8 +96,28 @@ def _migrate_module():
     return module
 
 
-def database_revision(url: str) -> str | None:
-    """`alembic_version.version_num`, or None when the table does not exist yet."""
+async def _in_process_revision(url: str, instance: str) -> str | None:
+    """The revision read over the app's own Cloud SQL connection, as the URL's user."""
+    from ge_api.db import cloud_sql
+    from ge_api.settings import get_api_settings
+
+    conn = await cloud_sql.connect_one(
+        url, instance=instance, impersonate=get_api_settings().cloud_sql_impersonate
+    )
+    try:
+        if not await conn.fetchval("select to_regclass('public.alembic_version')"):
+            return None
+        revision = await conn.fetchval("select version_num from alembic_version")
+        return None if revision is None else str(revision)
+    finally:
+        await conn.close()
+
+
+def database_revision(url: str, instance: str | None = None) -> str | None:
+    """`alembic_version.version_num`, or None when the table does not exist yet;
+    read in-process when `instance` names the Cloud SQL instance behind the URL."""
+    if instance:
+        return asyncio.run(_in_process_revision(url, instance))
     parsed = make_url(
         url
     )  # a sync engine here: asyncpg has no greenlet outside asyncio
@@ -145,7 +166,10 @@ def main(argv: list[str] | None = None) -> int:
                 os.environ, migrate._process_lines(), default
             )
         try:
-            current = database_revision(migrate.alembic_url(url))
+            # Only the runtime URL means in-process Cloud SQL; --url is read as written.
+            runtime = source == migrate.RUNTIME_SOURCE
+            instance = migrate.in_process_instance(url) if runtime else None
+            current = database_revision(migrate.alembic_url(url), instance)
             applied = applied_revisions(scripts, current)
             print(f"database ({source}): {current or 'no alembic_version table'}")
         except ValueError as exc:

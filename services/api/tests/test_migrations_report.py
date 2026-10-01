@@ -83,3 +83,91 @@ def test_the_real_tree_has_one_head_matching_the_schema_constant() -> None:
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
     assert merges == ["149a1b2c3d4e"]  # ticket 149's merge revision, the only one
+
+
+def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(
+    monkeypatch, tmp_path
+) -> None:
+    """Codex (PR 583): with no migrator proxy the status read dialled a local socket."""
+    from ge_api.db import cloud_sql
+    from ge_api.settings import get_api_settings
+
+    seen: dict[str, object] = {}
+    queries: list[str] = []
+
+    class _Connection:
+        """An asyncpg connection that answers the two status queries."""
+
+        async def fetchval(self, sql: str) -> str | None:
+            """The table's regclass, then the revision."""
+            queries.append(sql)
+            return "public.alembic_version" if "to_regclass" in sql else "30b1c2d3e4f5"
+
+        async def close(self) -> None:
+            """Record that the status read closed its connection."""
+            seen["closed"] = True
+
+    async def fake_connect_one(url: str, **kwargs: object) -> _Connection:
+        """Record what the status read asked `connect_one` for."""
+        seen.update(kwargs, url=url)
+        return _Connection()
+
+    runtime = "postgresql+asyncpg://ge-dev-runtime%40proj.iam@/ge"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", "proj:us-east1:ge-dev-pg")
+    monkeypatch.setenv(
+        "GE_API_CLOUD_SQL_IMPERSONATE", "ge-dev-runtime@proj.iam.gserviceaccount.com"
+    )
+    monkeypatch.setattr(cloud_sql, "connect_one", fake_connect_one)
+    get_api_settings.cache_clear()
+    try:
+        revision = _load().database_revision(
+            runtime, instance="proj:us-east1:ge-dev-pg"
+        )
+        assert revision == "30b1c2d3e4f5"
+    finally:
+        get_api_settings.cache_clear()
+    assert seen["instance"] == "proj:us-east1:ge-dev-pg"
+    assert seen["impersonate"] == "ge-dev-runtime@proj.iam.gserviceaccount.com"
+    assert seen["closed"] is True
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        ([], "proj:us-east1:ge-dev-pg"),
+        (["--url", "postgresql+asyncpg://m@/ge_test_x"], None),
+    ],
+)
+def test_only_the_runtime_url_is_read_in_process(
+    monkeypatch, tmp_path, argv, expected
+) -> None:
+    """Codex (PR 586): `--url` with a host-less URL read the configured Cloud SQL
+    instance instead of the Unix-socket database it named."""
+    from ge_api.settings import get_api_settings
+
+    report = _load()
+    migrate = report._migrate_module()
+    monkeypatch.setattr(migrate, "_process_lines", lambda: [])
+    monkeypatch.setattr(migrate, "CONTROL_PLANE_DEV", tmp_path)
+    monkeypatch.setattr(report, "_migrate_module", lambda: migrate)
+    seen: list[str | None] = []
+
+    def revision(url: str, instance: str | None = None) -> str:
+        """Record which instance the status read was given."""
+        seen.append(instance)
+        return "30b1c2d3e4f5"
+
+    monkeypatch.setattr(report, "database_revision", revision)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(migrate.MIGRATOR_URL_ENV, raising=False)
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql+asyncpg://ge-dev-runtime%40proj.iam@/ge"
+    )
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", "proj:us-east1:ge-dev-pg")
+    get_api_settings.cache_clear()
+    try:
+        assert report.main(argv) == 0
+    finally:
+        get_api_settings.cache_clear()
+    assert seen == [expected]

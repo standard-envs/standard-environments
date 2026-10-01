@@ -4151,16 +4151,12 @@ describe("harness versions", () => {
   });
 
 
-  it("offers the harness's releases, newest first, with the frozen default", () => {
+  it("offers the harness's releases, newest first and shown by default", () => {
     renderSelector([pickable], [card]);
     const select = screen.getByRole("combobox", { name: "claude-code version" });
     const options = within(select).getAllByRole("option").map((o) => o.textContent);
-    expect(options).toEqual([
-      "Newest (2.1.280, frozen at launch)",
-      "2.1.280",
-      "2.1.279",
-      "2.1.270",
-    ]);
+    expect(options).toEqual(["2.1.280", "2.1.279", "2.1.270"]);
+    expect(select).toHaveValue("2.1.280");
     expect(screen.getByText(/releases as of/)).toBeVisible();
   });
 
