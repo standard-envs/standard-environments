@@ -1,0 +1,246 @@
+"""Exercise the two-file WorkOS setup with local env files and synthetic keys."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts/setup_local_workos.py"
+CLIENT = "client_synthetic123"
+KEY = "sk_test_synthetic_key"
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    """Load the helper against a checkout with representative existing settings."""
+    spec = importlib.util.spec_from_file_location("setup_local_workos", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    for name in list(os.environ):
+        if name.startswith(("GE_", "WORKOS_", "NEXT_PUBLIC_")):
+            monkeypatch.delenv(name)
+    (tmp_path / "web").mkdir()
+    (tmp_path / ".env").write_text(
+        "# Owner-supplied infrastructure\n"
+        "GE_ENVIRONMENT_NAME=local\n"
+        "GE_IDENTITY__BACKEND=dev_header\n"
+        "GE_API_DATABASE_URL=postgresql+asyncpg://iam%40project.iam@/ge\n"
+        "GE_SECRETS__BACKEND=kms\n"
+        "GE_SECRETS__KMS_KEY=projects/p/locations/l/keyRings/r/cryptoKeys/k\n"
+        "GE_SECRETS__VAULT_BUCKET=synthetic-vault\n"
+    )
+    monkeypatch.setenv("WORKOS_API_KEY", KEY)
+    return module
+
+
+def args(**updates):
+    """Return CLI arguments without placing a secret in the argument vector."""
+    return argparse.Namespace(
+        **{
+            "client_id": CLIENT,
+            "key_file": None,
+            "check": False,
+            "web_origin": "http://localhost:3000",
+            "api_origin": "http://localhost:8001",
+        }
+        | updates
+    )
+
+
+def test_setup_and_check_preserve_infrastructure_and_hide_values(setup, capsys):
+    """Both consumers receive matching private auth config and no logged secrets."""
+    root = setup.REPO_ROOT / ".env"
+    before = root.read_text()
+    setup.configure(args())
+    source, backend = setup.read_env(root)
+    web_path = setup.REPO_ROOT / "web/.env.local"
+    _, web = setup.read_env(web_path)
+    assert before.split("GE_API_DATABASE_URL=")[1] in source
+    assert backend["GE_IDENTITY__BACKEND"] == "oidc"
+    assert backend["GE_IDENTITY__WORKOS_CLIENT_ID"] == CLIENT
+    assert "WORKOS_API_KEY" not in backend
+    assert web["WORKOS_API_KEY"] == KEY
+    assert len(web["WORKOS_COOKIE_PASSWORD"]) >= 32
+    assert (
+        web["NEXT_PUBLIC_WORKOS_REDIRECT_URI"] == "http://localhost:3000/auth/callback"
+    )
+    for path in (root, web_path):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    setup.configure(args(check=True))
+    output = capsys.readouterr()
+    assert KEY not in output.out + output.err
+    assert web["WORKOS_COOKIE_PASSWORD"] not in output.out + output.err
+
+
+def test_repeat_setup_preserves_cookie_secret(setup):
+    """Running setup again does not invalidate the developer's existing session."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / "web/.env.local"
+    before = path.read_text()
+    setup.configure(args())
+    assert path.read_text() == before
+
+
+@pytest.mark.parametrize("file", [".env", "web/.env.local"])
+def test_symlink_refusal_leaves_shared_file_untouched(setup, file):
+    """An isolated lane cannot modify a shared env through a symlink."""
+    target = setup.REPO_ROOT / "shared-env"
+    target.write_text("PRIVATE=synthetic\n")
+    path = setup.REPO_ROOT / file
+    path.unlink(missing_ok=True)
+    path.symlink_to(target)
+    with pytest.raises(setup.SetupError, match="symlink"):
+        setup.configure(args())
+    assert target.read_text() == "PRIVATE=synthetic\n"
+
+
+def test_client_mismatch_refuses_before_writing(setup):
+    """Existing identities cannot silently move to another WorkOS application."""
+    setup.configure(args())
+    root = setup.REPO_ROOT / ".env"
+    before = root.read_text()
+    with pytest.raises(setup.SetupError, match="client differs"):
+        setup.configure(args(client_id="client_other"))
+    assert root.read_text() == before
+
+
+@pytest.mark.parametrize(
+    "setting", ["GE_ENVIRONMENT_NAME=production", "GE_API_DATABASE_URL="]
+)
+def test_incomplete_or_hosted_config_is_not_modified(setup, setting):
+    """Refused onboarding keeps both consumers' existing configuration intact."""
+    path = setup.REPO_ROOT / ".env"
+    key = setting.split("=")[0]
+    original = path.read_text()
+    lines = original.splitlines()
+    path.write_text(
+        "\n".join(setting if line.startswith(key + "=") else line for line in lines)
+        + "\n"
+    )
+    before = path.read_text()
+    with pytest.raises(setup.SetupError):
+        setup.configure(args())
+    assert path.read_text() == before
+    assert not (setup.REPO_ROOT / "web/.env.local").exists()
+
+
+def test_partial_write_rolls_back_and_removes_temporary_secrets(setup, monkeypatch):
+    """A failed second replacement restores the first file and its permissions."""
+    path = setup.REPO_ROOT / ".env"
+    path.chmod(0o640)
+    before = path.read_text()
+    real_replace = setup.os.replace
+    calls = 0
+
+    def fail_second(source, target):
+        """Simulate a filesystem refusing the second env-file replacement."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("synthetic failure")
+        real_replace(source, target)
+
+    monkeypatch.setattr(setup.os, "replace", fail_second)
+    with pytest.raises(OSError):
+        setup.configure(args())
+    assert path.read_text() == before
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert not (setup.REPO_ROOT / "web/.env.local").exists()
+    assert not list(setup.REPO_ROOT.rglob(".workos-*"))
+
+
+def test_environment_override_is_reported_without_value(setup, monkeypatch, capsys):
+    """Exported stale auth selection is refused and never echoed."""
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "dev_header-secret-shaped")
+    monkeypatch.setattr(setup.sys, "argv", [str(SCRIPT), "--client-id", CLIENT])
+    assert setup.main() == 2
+    output = capsys.readouterr()
+    assert "GE_IDENTITY__BACKEND" in output.err
+    assert "dev_header-secret-shaped" not in output.err
+    assert KEY not in output.err
+    assert not (setup.REPO_ROOT / "web/.env.local").exists()
+
+
+def test_key_file_requires_private_permissions(setup, monkeypatch):
+    """The helper reads owner-supplied keys only from a private regular file."""
+    monkeypatch.delenv("WORKOS_API_KEY")
+    path = setup.REPO_ROOT / "key"
+    path.write_text(KEY + "\n")
+    path.chmod(0o644)
+    with pytest.raises(setup.SetupError, match="private regular file"):
+        setup.configure(args(key_file=path))
+    path.chmod(0o600)
+    setup.configure(args(key_file=path))
+    _, web = setup.read_env(setup.REPO_ROOT / "web/.env.local")
+    assert web["WORKOS_API_KEY"] == KEY
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://example.com",
+        "http://localhost:3000/path",
+        "http://user:secret@localhost:3000",
+        "http://localhost:0",
+        "http://localhost:99999",
+    ],
+)
+def test_nonlocal_or_invalid_origin_refuses_without_exposure(setup, origin):
+    """Setup accepts only origins that fit the local authentication contract."""
+    with pytest.raises(setup.SetupError) as error:
+        setup.configure(args(web_origin=origin))
+    assert origin not in str(error.value)
+    assert KEY not in str(error.value)
+
+
+def test_custom_ports_and_dotenv_escaping(setup):
+    """Custom worktree ports work while unrelated quoted env contents survive."""
+    root = setup.REPO_ROOT / ".env"
+    with root.open("a") as handle:
+        handle.write("OTHER='owner \\'quoted\\' value'\n")
+    setup.configure(
+        args(web_origin="http://localhost:3117/", api_origin="http://127.0.0.1:8117")
+    )
+    _, backend = setup.read_env(root)
+    _, web = setup.read_env(setup.REPO_ROOT / "web/.env.local")
+    assert backend["OTHER"] == "owner 'quoted' value"
+    assert web["GE_WEB_ORIGIN"] == "http://localhost:3117"
+    assert web["GE_API_INTERNAL_URL"] == "http://127.0.0.1:8117"
+
+
+@pytest.mark.parametrize(
+    "assignment", ["GE_API_DATABASE_URL=duplicate\n", "MALFORMED='unclosed\n"]
+)
+def test_bad_env_is_refused(setup, assignment):
+    """Malformed or duplicate assignments cannot be rewritten ambiguously."""
+    path = setup.REPO_ROOT / ".env"
+    with path.open("a") as handle:
+        handle.write(assignment)
+    before = path.read_text()
+    with pytest.raises(setup.SetupError):
+        setup.configure(args())
+    assert path.read_text() == before
+
+
+def test_generated_backend_config_loads_in_application_settings(setup, monkeypatch):
+    """The written backend env selects the application's actual OIDC settings."""
+    from ge_api.settings import ApiSettings
+    from ge_core.adapters.oidc_identity import workos_provider
+    from ge_core.config import Settings
+
+    setup.configure(args())
+    monkeypatch.chdir(setup.REPO_ROOT)
+    shared = Settings()
+    api = ApiSettings()
+    assert shared.identity.backend.value == "oidc"
+    assert shared.identity.workos_client_id == CLIENT
+    assert shared.identity.oidc_issuer == setup.ISSUER
+    assert CLIENT in workos_provider(shared.identity)
+    assert api.required_database_url() == "postgresql+asyncpg://iam%40project.iam@/ge"

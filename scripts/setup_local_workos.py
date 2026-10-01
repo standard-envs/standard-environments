@@ -1,0 +1,266 @@
+"""Configure WorkOS authentication in one local checkout without displaying secrets."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import io
+import os
+import re
+import secrets
+import stat
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv.parser import parse_stream
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ISSUER = "https://api.workos.com/"
+
+
+class SetupError(Exception):
+    """A setup refusal whose message contains no configuration values."""
+
+
+def read_env(path: Path, *, required: bool = False) -> tuple[str, dict[str, str]]:
+    """Read a regular env file, rejecting malformed or duplicate assignments."""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise SetupError(f"{path.name} must be a regular file, not a symlink")
+    if not path.exists():
+        if required:
+            raise SetupError(f"Create {path.name} with owner-supplied settings first")
+        return "", {}
+    source = path.read_text()
+    values: dict[str, str] = {}
+    for binding in parse_stream(io.StringIO(source)):
+        if binding.error:
+            raise SetupError(f"Malformed {path.name}; repair it before setup")
+        if binding.key is not None:
+            if binding.key in values:
+                raise SetupError(f"Duplicate setting in {path.name}; repair it first")
+            values[binding.key] = binding.value or ""
+    return source, values
+
+
+def origin(value: str) -> str:
+    """Accept HTTP loopback origins only, including custom local ports."""
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        raise SetupError("Use an HTTP loopback origin with a valid port") from None
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+        or port == 0
+    ):
+        raise SetupError("Use an HTTP loopback origin without a path or credentials")
+    return value.rstrip("/")
+
+
+def render(source: str, updates: dict[str, str]) -> str:
+    """Replace selected assignments while preserving unrelated env text."""
+    remaining = updates.copy()
+    parts = []
+    for binding in parse_stream(io.StringIO(source)):
+        if binding.key in remaining:
+            key = binding.key
+            assert key is not None
+            value = remaining.pop(key).replace("\\", "\\\\").replace("'", "\\'")
+            parts.append(f"{key}='{value}'\n")
+        else:
+            parts.append(binding.original.string)
+    body = "".join(parts)
+    if body and not body.endswith("\n"):
+        body += "\n"
+    for key, value in remaining.items():
+        escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+        body += f"{key}='{escaped}'\n"
+    return body
+
+
+def stage(path: Path, source: str) -> Path:
+    """Stage private contents beside their destination for atomic replacement."""
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=path.parent, prefix=".workos-", delete=False
+    ) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(source)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            temporary.unlink()
+            raise
+    return temporary
+
+
+def write_pair(files: list[tuple[Path, str, str]]) -> None:
+    """Stage both files first and restore earlier replacements if a write fails."""
+    staged: list[tuple[Path, Path]] = []
+    replaced: list[tuple[Path, str, int | None]] = []
+    try:
+        for path, source, _ in files:
+            staged.append((path, stage(path, source)))
+        for (path, temporary), (_, _, previous) in zip(staged, files, strict=True):
+            old_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
+            if (
+                path.is_symlink()
+                or (path.read_text() if path.exists() else "") != previous
+            ):
+                raise SetupError("Env files changed during setup; retry")
+            os.replace(temporary, path)
+            replaced.append((path, previous, old_mode))
+    except BaseException:
+        for path, previous, old_mode in reversed(replaced):
+            if old_mode is None:
+                path.unlink()
+            else:
+                rollback = stage(path, previous)
+                try:
+                    os.chmod(rollback, old_mode)
+                    os.replace(rollback, path)
+                finally:
+                    rollback.unlink(missing_ok=True)
+        raise
+    finally:
+        for _, temporary in staged:
+            temporary.unlink(missing_ok=True)
+
+
+def validate_pair(root: dict[str, str], web: dict[str, str]) -> None:
+    """Validate the local auth contract without making a WorkOS request."""
+    for values in (root, web):
+        if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
+            raise SetupError("Only GE_ENVIRONMENT_NAME=local is supported")
+        if values.get("GE_IDENTITY__BACKEND") != "oidc":
+            raise SetupError("Both env files must select oidc")
+    client = root.get("GE_IDENTITY__WORKOS_CLIENT_ID", "")
+    if not re.fullmatch(r"client_[A-Za-z0-9]+", client):
+        raise SetupError("Supply the owner-provided WorkOS client ID")
+    if web.get("WORKOS_CLIENT_ID") != client:
+        raise SetupError("Backend and web WorkOS client IDs must match")
+    if root.get("GE_IDENTITY__OIDC_ISSUER") != ISSUER:
+        raise SetupError("WorkOS issuer must include its trailing slash")
+    if not root.get("GE_API_DATABASE_URL"):
+        raise SetupError("Configure GE_API_DATABASE_URL before WorkOS setup")
+    if not re.fullmatch(r"sk_test_[A-Za-z0-9_-]+", web.get("WORKOS_API_KEY", "")):
+        raise SetupError("Supply an owner-provided WorkOS staging API key")
+    if len(web.get("WORKOS_COOKIE_PASSWORD", "")) < 32:
+        raise SetupError("WORKOS_COOKIE_PASSWORD must contain at least 32 characters")
+    web_origin = origin(web.get("GE_WEB_ORIGIN", ""))
+    origin(web.get("GE_API_INTERNAL_URL", ""))
+    if web.get("NEXT_PUBLIC_WORKOS_REDIRECT_URI") != web_origin + "/auth/callback":
+        raise SetupError("Callback must match GE_WEB_ORIGIN plus /auth/callback")
+    for values in (root, web):
+        for key, value in values.items():
+            if key in os.environ and os.environ[key] != value:
+                raise SetupError(f"Unset the exported {key} override before setup")
+
+
+def configure(args: argparse.Namespace) -> None:
+    """Check existing configuration or install the local WorkOS auth settings."""
+    root_path, web_path = REPO_ROOT / ".env", REPO_ROOT / "web/.env.local"
+    root_source, root = read_env(root_path, required=True)
+    web_source, web = read_env(web_path, required=args.check)
+    for values in (root, web):
+        if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
+            raise SetupError("Only GE_ENVIRONMENT_NAME=local is supported")
+    if args.check:
+        validate_pair(root, web)
+        for path in (root_path, web_path):
+            if stat.S_IMODE(path.stat().st_mode) != 0o600:
+                raise SetupError(f"Set {path.name} permissions to 0600")
+        print("Local WorkOS config is consistent; values are hidden.")
+        return
+    if not args.client_id:
+        raise SetupError("Pass --client-id with the owner's existing staging client ID")
+    for values, key in (
+        (root, "GE_IDENTITY__WORKOS_CLIENT_ID"),
+        (web, "WORKOS_CLIENT_ID"),
+    ):
+        if values.get(key) and values[key] != args.client_id:
+            raise SetupError("Existing WorkOS client differs; use the same application")
+    if args.key_file:
+        key_path = args.key_file
+        mode = key_path.lstat().st_mode
+        if (
+            not stat.S_ISREG(mode)
+            or stat.S_IMODE(mode) & 0o077
+            or key_path.stat().st_uid != os.getuid()
+        ):
+            raise SetupError("Key file must be a private regular file (0600)")
+        api_key = key_path.read_text().strip()
+    else:
+        api_key = os.environ.get("WORKOS_API_KEY") or web.get("WORKOS_API_KEY")
+        if not api_key:
+            if not sys.stdin.isatty():
+                raise SetupError("Use --key-file or WORKOS_API_KEY without a terminal")
+            api_key = getpass.getpass("Owner-provided WorkOS staging API key: ")
+    web_origin, api_origin = origin(args.web_origin), origin(args.api_origin)
+    root_updates = {
+        "GE_ENVIRONMENT_NAME": "local",
+        "GE_IDENTITY__BACKEND": "oidc",
+        "GE_IDENTITY__WORKOS_CLIENT_ID": args.client_id,
+        "GE_IDENTITY__OIDC_ISSUER": ISSUER,
+    }
+    web_updates = {
+        "GE_ENVIRONMENT_NAME": "local",
+        "GE_IDENTITY__BACKEND": "oidc",
+        "WORKOS_CLIENT_ID": args.client_id,
+        "WORKOS_API_KEY": api_key,
+        "WORKOS_COOKIE_PASSWORD": web.get("WORKOS_COOKIE_PASSWORD")
+        or secrets.token_urlsafe(48),
+        "GE_WEB_ORIGIN": web_origin,
+        "GE_API_INTERNAL_URL": api_origin,
+        "NEXT_PUBLIC_WORKOS_REDIRECT_URI": web_origin + "/auth/callback",
+    }
+    validate_pair(root | root_updates, web | web_updates)
+    write_pair(
+        [
+            (root_path, render(root_source, root_updates), root_source),
+            (web_path, render(web_source, web_updates), web_source),
+        ]
+    )
+    print("Updated .env and web/.env.local (0600); values are hidden.")
+    print("Register /auth/callback and /auth/signed-out for the chosen web origin.")
+    print(
+        "Restart the API and web; sign in and register model credentials in Settings."
+    )
+
+
+def main() -> int:
+    """Expose setup/check options and redact unexpected I/O failures."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client-id")
+    parser.add_argument("--key-file", type=Path)
+    parser.add_argument("--web-origin", default="http://localhost:3000")
+    parser.add_argument("--api-origin", default="http://localhost:8001")
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    try:
+        configure(args)
+    except SetupError as exc:
+        print(f"WorkOS setup refused: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeError):
+        print(
+            "WorkOS setup failed; check local file access and encoding.",
+            file=sys.stderr,
+        )
+        return 2
+    except (EOFError, KeyboardInterrupt):
+        print("WorkOS setup cancelled.", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
