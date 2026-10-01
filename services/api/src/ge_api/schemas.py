@@ -723,11 +723,15 @@ class RunGroupAllSelection(BaseModel):
     mode: Literal["all"]
 
 
+#: The most tasks one run group's subset may name; round completion splits by it.
+RUN_GROUP_SUBSET_LIMIT = 500
+
+
 class RunGroupSubsetSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal["subset"]
-    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    task_ids: list[UUID] = Field(min_length=1, max_length=RUN_GROUP_SUBSET_LIMIT)
 
     @field_validator("task_ids")
     @classmethod
@@ -2820,6 +2824,14 @@ class DatasetLeaderboardProgressRead(BaseModel):
     missing_task_limit: int = Field(ge=1)
     missing_task_offset: int = Field(ge=0)
     missing_tasks: list[DatasetLeaderboardMissingTaskRead]
+
+
+class RoundCompletionRead(BaseModel):
+    """An incomplete round and the run-group requests that run its missing tasks
+    with its exact configuration; post each to `POST /run-groups` unchanged."""
+
+    progress: DatasetLeaderboardProgressRead
+    requests: list[RunGroupSubmitRequest] = Field(min_length=1)
 
 
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):

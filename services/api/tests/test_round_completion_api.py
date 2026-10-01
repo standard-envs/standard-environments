@@ -1,0 +1,507 @@
+"""The leaderboard completion route: finish a round with its exact launch."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import USER, _children, _versioned_codex_launch
+
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward, UserCredential
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_api.services.run_groups import execution_snapshot
+from ge_api.testing import as_user
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.market import CredentialSource
+from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
+
+OTHER = "dev-reviewer"
+
+
+@pytest.fixture
+def visitors_app(api_app):
+    """No default fixture user, so a request without a credential is a visitor."""
+    from dataclasses import replace
+
+    from ge_core.adapters.dev_identity import DevHeaderIdentity
+    from ge_core.config import IdentitySettings
+
+    api_app.state.services = replace(
+        api_app.state.services,
+        identity=DevHeaderIdentity(IdentitySettings(dev_default_user_id=None)),
+    )
+
+
+ROUND_DIGEST = "sha256:" + "5" * 64
+
+
+async def _round_source(
+    client, session, fake_catalogs, *, count: int = 2
+) -> tuple[UUID, list, object]:
+    """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
+    round misses one task while the newest cataloged release is 0.156.1."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=count
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "round-source",
+            run={
+                "harness_versions": {"codex": "0.155.0"},
+                "agent_options": {"reasoning_effort": "high"},
+            },
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    source = children[0]
+    await _score(session, source, harness_version="0.155.0")
+    return UUID(request("unused")["dataset_id"]), children, request
+
+
+async def _score(session, job: JobSubmission, *, harness_version: str) -> None:
+    """Score `job` as the production ingest does, under ROUND_DIGEST."""
+    job.status = RunStatus.SUCCEEDED
+    session.add(
+        Job(
+            job_id=job.job_id, n_total_trials=1, n_completed_trials=1, harbor_payload={}
+        )
+    )
+    await session.flush()
+    finished = datetime(2026, 9, 30, tzinfo=UTC)
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{job.job_id}",
+        finished_at=finished,
+        started_at=finished - timedelta(minutes=5),
+        task_id=job.task_id,
+        task_name="task-0",
+        task_digest=await _task_digest(session, job.task_id),
+        agent_name="codex",
+        model_name="gpt-5.4-mini",
+        model_provider="openai",
+        evaluation_config={
+            "model_provider": "openai",
+            "model_name": "gpt-5.4-mini",
+            "harness": "codex",
+            "harness_version": harness_version,
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "credential_source": CredentialSource.BYO_API_KEY.value,
+            "environment": {"type": "docker", "source_build": False},
+            "judge": {
+                "backend": "task_default",
+                "model": "task_default",
+                "effort": "provider_default",
+            },
+        },
+        evaluation_config_digest=ROUND_DIGEST,
+        submitted_by=job.submitted_by,
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_payload={"_ge_evidence_authority": "batch_attested"},
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=1.0,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+
+async def _task_digest(session, task_id: UUID) -> str:
+    """The task version's digest, which a scored trial must carry."""
+    from ge_api.db.tables import Task
+
+    task = await session.get(Task, task_id)
+    assert task is not None
+    return task.digest
+
+
+async def _own_api_key(client, user: str) -> str:
+    """A second contributor's own OpenAI API key, the round's credential route."""
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": f"{user} key",
+            "secret": "sk-proj-" + "R0undC0mp" * 6,
+        },
+        headers=as_user(user),
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["credential_id"]
+
+
+def _completion_url(dataset_id: UUID, digest: str = ROUND_DIGEST) -> str:
+    """The completion route URL for a dataset and round digest."""
+    return f"/datasets/{dataset_id}/leaderboard/completion?config_digest={digest}"
+
+
+async def test_completion_replays_the_round_launch_on_the_callers_own_credential(
+    client, session, users, fake_catalogs
+) -> None:
+    """Another contributor's completion runs the missing task with the source
+    launch's exact snapshot, the round's version pinned, on their own key."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    own_key = await _own_api_key(client, OTHER)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["progress"]["configuration"]["digest"] == ROUND_DIGEST
+    [request] = body["requests"]
+    assert request["selection"]["task_ids"] == [str(children[1].task_id)]
+    assert request["run"]["harness_versions"] == {"codex": "0.155.0"}
+    assert request["run"]["credential_id"] == own_key
+
+    launched = await client.post("/run-groups", json=request, headers=as_user(OTHER))
+
+    assert launched.status_code == 202, launched.text
+    [child] = await _children(session, launched)
+    source_snapshot = execution_snapshot(children[0])
+    child_snapshot = execution_snapshot(child)
+    assert child_snapshot.targets == source_snapshot.targets
+    assert child_snapshot.agent_kwargs == source_snapshot.agent_kwargs
+    assert child_snapshot.env == source_snapshot.env
+    assert child_snapshot.gateway == source_snapshot.gateway
+    assert child_snapshot.environment == source_snapshot.environment
+    assert child_snapshot.harness_versions == (("codex", "0.155.0"),)
+    assert {str(cred) for _, cred in child_snapshot.credentials} == {own_key}
+
+
+async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
+    client, session, users, fake_catalogs
+) -> None:
+    """A source job that fanned out two models replays only the round's model."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    fake_catalogs(
+        codex=[
+            ("gpt-5.4-mini", ["low", "medium", "high", "xhigh"]),
+            ("gpt-5.5", ["low", "medium", "high", "xhigh"]),
+        ]
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "matrix-source",
+            run={
+                "models": ["openai/gpt-5.4-mini", "openai/gpt-5.5"],
+                "harness_versions": {"codex": "0.155.0"},
+            },
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    assert len(children[0].harbor_job_config["agents"]) == 2
+    await _score(session, children[0], harness_version="0.155.0")
+    await _own_api_key(client, OTHER)
+
+    preview = await client.get(
+        _completion_url(UUID(request("unused")["dataset_id"])), headers=as_user(OTHER)
+    )
+
+    assert preview.status_code == 200, preview.text
+    run = preview.json()["requests"][0]["run"]
+    assert run["agents"] == ["codex"]
+    assert run["models"] == ["openai/gpt-5.4-mini"]
+
+
+async def test_completion_is_idempotent_for_one_round_and_task_set(
+    client, session, users, fake_catalogs
+) -> None:
+    """Two clicks on one round post the same request, which replays one group."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    first = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    second = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    assert first["requests"] == second["requests"]
+
+    one = await client.post(
+        "/run-groups", json=first["requests"][0], headers=as_user(OTHER)
+    )
+    two = await client.post(
+        "/run-groups", json=second["requests"][0], headers=as_user(OTHER)
+    )
+
+    assert one.status_code == 202, one.text
+    assert two.json()["group_id"] == one.json()["group_id"]
+
+
+async def test_completion_refuses_a_caller_without_the_rounds_credential_route(
+    client, session, users, fake_catalogs
+) -> None:
+    """No guessing at a credential: the refusal names the route to add."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409
+    assert "your own openai API key credential" in refused.json()["detail"]
+
+
+async def test_completion_refuses_a_version_that_can_no_longer_launch(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round on a release the catalog no longer offers is refused with why."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    await session.execute(
+        sa.delete(HarnessReleaseRow).where(
+            HarnessReleaseRow.harness == "codex", HarnessReleaseRow.version == "0.155.0"
+        )
+    )
+    await session.commit()
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409
+    assert "codex 0.155.0 can no longer be launched" in refused.json()["detail"]
+
+
+async def test_completion_refuses_when_the_round_moved(
+    client, session, users, fake_catalogs
+) -> None:
+    """A stale digest from an old page is refused instead of launching a neighbour."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+
+    refused = await client.get(
+        _completion_url(dataset_id, "sha256:" + "6" * 64), headers=as_user(OTHER)
+    )
+
+    assert refused.status_code == 409
+    assert "changed since this page loaded" in refused.json()["detail"]
+
+
+async def test_completion_refuses_when_versions_cannot_be_pinned(
+    client, session, users, fake_catalogs
+) -> None:
+    """Without the version picker a launch cannot match the round's CLI version."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    app = client._transport.app  # type: ignore[attr-defined]
+    from dataclasses import replace
+
+    app.state.services = replace(
+        app.state.services,
+        settings=app.state.services.settings.model_copy(
+            update={"harness_versions_enabled": False}
+        ),
+    )
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409
+    assert "cannot pin a CLI version" in refused.json()["detail"]
+
+
+async def test_completion_refuses_a_round_no_platform_run_produced(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round whose source job cannot be replayed has no launch to copy."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    children[0].harbor_job_config = {**children[0].harbor_job_config, "agents": []}
+    await session.commit()
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409
+    assert "no platform run produced this round" in refused.json()["detail"]
+
+
+async def test_completion_requires_a_signed_in_caller(
+    client, session, users, fake_catalogs, visitors_app
+) -> None:
+    """A visitor can read the leaderboard but cannot be handed a launch."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+
+    refused = await client.get(_completion_url(dataset_id))
+
+    assert refused.status_code == 401
+
+
+async def test_completion_refuses_while_a_previous_completion_still_runs(
+    client, session, users, fake_catalogs
+) -> None:
+    """A second completion while the first is in flight names it, launching nothing."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    first = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    launched = await client.post(
+        "/run-groups", json=first["requests"][0], headers=as_user(OTHER)
+    )
+    assert launched.status_code == 202, launched.text
+
+    again = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert again.status_code == 409
+    assert launched.json()["group_id"] in again.json()["detail"]
+
+
+async def test_completion_after_a_failed_completion_launches_a_fresh_group(
+    client, session, users, fake_catalogs
+) -> None:
+    """A finished completion that left the task missing never replays as a launch."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    first = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    launched = await client.post(
+        "/run-groups", json=first["requests"][0], headers=as_user(OTHER)
+    )
+    for child in await _children(session, launched):
+        child.status = RunStatus.FAILED
+    await session.commit()
+
+    second = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    relaunched = await client.post(
+        "/run-groups", json=second["requests"][0], headers=as_user(OTHER)
+    )
+
+    key = second["requests"][0]["idempotency_key"]
+    assert key != first["requests"][0]["idempotency_key"]
+    assert relaunched.status_code == 202, relaunched.text
+    assert relaunched.json()["group_id"] != launched.json()["group_id"]
+
+
+def _other_credential(**overrides: object) -> UserCredential:
+    """A credential row for OTHER; overrides make it revoked, expired or other-kind."""
+    values: dict[str, object] = {
+        "user_id": OTHER,
+        "provider": CredentialProvider.OPENAI,
+        "kind": CredentialKind.API_KEY,
+        "label": f"other-{uuid4().hex[:6]}",
+        "secret_ref": f"test:{uuid4().hex}",
+        "fingerprint": uuid4().hex,
+        "hint": "sk-",
+    }
+    return UserCredential(**{**values, **overrides})
+
+
+@pytest.mark.parametrize(
+    "unusable",
+    [
+        {"revoked_at": datetime.now(UTC)},
+        {"expires_at": datetime.now(UTC) - timedelta(days=1)},
+        {"kind": CredentialKind.OAUTH_SUBSCRIPTION},
+        {"provider": CredentialProvider.ANTHROPIC},
+    ],
+    ids=["revoked", "expired", "other-kind", "other-provider"],
+)
+async def test_completion_refuses_a_credential_that_does_not_match_the_route(
+    client, session, users, fake_catalogs, unusable
+) -> None:
+    """Only a live credential of the source's provider and kind is ever bound."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    session.add(_other_credential(**unusable))
+    await session.commit()
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409
+    assert "your own openai API key credential" in refused.json()["detail"]
+
+
+async def test_completion_prefers_the_callers_default_matching_credential(
+    client, session, users, fake_catalogs
+) -> None:
+    """Of two live matching keys, the caller's default is the one bound."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    plain, default = _other_credential(), _other_credential(is_default=True)
+    session.add_all([plain, default])
+    await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    run = preview.json()["requests"][0]["run"]
+    assert run["credential_id"] == str(default.credential_id)
+
+
+async def test_completion_never_replans_a_task_an_earlier_completion_still_runs(
+    client, session, users, fake_catalogs
+) -> None:
+    """Once one task fills, the remaining set differs, yet a task still running in
+    the first completion is not launched again: the second click is refused."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    await _own_api_key(client, OTHER)
+    plan = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    assert len(plan["requests"][0]["selection"]["task_ids"]) == 2
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(OTHER)
+    )
+    first, _still_running = await _children(session, launched)
+    await _score(session, first, harness_version="0.155.0")
+
+    again = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert again.status_code == 409, again.text
+    assert launched.json()["group_id"] in again.json()["detail"]
+
+
+async def test_completion_counts_a_running_retry_as_in_flight(
+    client, session, users, fake_catalogs
+) -> None:
+    """A failed first attempt whose retry still runs is in flight, not finished."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+    plan = (
+        await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    ).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(OTHER)
+    )
+    [initial] = await _children(session, launched)
+    initial.status = RunStatus.FAILED
+    initial.terminal_status = RunStatus.FAILED
+    initial.failure_stage = "agent"
+    initial.failure_reason = "model_execution"
+    initial.failure_retryable = False
+    await session.commit()
+    retried = await client.post(
+        f"/run-groups/{launched.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "complete-round-retry",
+            "reason_codes": ["platform_failure"],
+            "max_replacements": 1,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(OTHER),
+    )
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["created_count"] == 1, retried.text
+
+    again = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert again.status_code == 409, again.text
+    assert launched.json()["group_id"] in again.json()["detail"]
