@@ -18,7 +18,7 @@ import {
   loadDraftTextFile,
   previewDraftAuthoring,
 } from "@/data/authoring-client";
-import { queryKeys } from "@/data/hooks";
+import { draftMutationKeys, queryKeys } from "@/data/hooks";
 
 type JsonObject = Record<string, JsonValue>;
 type SchemaNode = Record<string, JsonValue>;
@@ -346,6 +346,7 @@ export function HarborAuthoringEditor({
   }, [operations, principalId, schema.data, schemaMatches, workspace]);
 
   const compile = useMutation({
+    mutationKey: draftMutationKeys.write(workspace.draftId),
     mutationFn: async (fileMutations: readonly AuthoringFileMutation[] = []) => {
       compileController.current?.abort();
       const controller = new AbortController();

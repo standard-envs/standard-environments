@@ -196,7 +196,8 @@ export function Workbench({
     task?.authorRunStatus === "completed" ||
     task?.authorRunStatus === "not_applicable";
   const taskIsSubmittable = task?.state === "draft";
-  /* The owner's private task (a fork) is edited in a draft and saved without review. */
+  /* The owner's private task (a fork) is edited in a draft and saved without review,
+     so its current version offers Edit in place of Submit. */
   const editsPrivately =
     capabilities.canWrite &&
     task?.canEdit === true &&
@@ -321,9 +322,13 @@ export function Workbench({
               setDraftError(null);
               void openTaskDraft(task.id, controller.signal)
                 .then((draftId) => {
-                  // My tasks lists drafts; the one just opened may be new.
+                  // My tasks lists drafts; the one just opened may be new, and a
+                  // resumed one may have moved on since its workspace was cached.
                   void queryClient.invalidateQueries({
                     queryKey: queryKeys.draftList(identity.userId),
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: queryKeys.draftAuthoring(draftId, identity.userId),
                   });
                   if (!controller.signal.aborted) router.push(`/tasks/drafts/${draftId}`);
                 })
@@ -337,45 +342,47 @@ export function Workbench({
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
-        <Button
-          variant="primary"
-          disabled={
-            !taskIsSubmittable ||
-            !gatePassed ||
-            !authorRunComplete ||
-            !capabilities.canWrite ||
-            submitting
-          }
-          title={
-            !capabilities.canWrite
-              ? "Read-only identity"
-              : !taskIsSubmittable
-                ? "This task has already been submitted"
-              : !authorRunComplete
-                ? "Run this exact authored task before submitting"
-                : gatePassed
-                ? "Ready to submit"
-                : "Validity gate must pass first"
-          }
-          onClick={() => {
-            setSubmitting(true);
-            setSubmissionError(null);
-            void submitTaskForReview(task.id)
-              .then(() =>
-                queryClient.invalidateQueries({
-                  queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
-                }),
-              )
-              .catch((cause: unknown) => {
-                setSubmissionError(
-                  cause instanceof Error ? cause.message : "Submission failed",
-                );
-              })
-              .finally(() => setSubmitting(false));
-          }}
-        >
-          {submitting ? "Submitting…" : "Submit"}
-        </Button>
+        {editsPrivately ? null : (
+          <Button
+            variant="primary"
+            disabled={
+              !taskIsSubmittable ||
+              !gatePassed ||
+              !authorRunComplete ||
+              !capabilities.canWrite ||
+              submitting
+            }
+            title={
+              !capabilities.canWrite
+                ? "Read-only identity"
+                : !taskIsSubmittable
+                  ? "This task has already been submitted"
+                : !authorRunComplete
+                  ? "Run this exact authored task before submitting"
+                  : gatePassed
+                  ? "Ready to submit"
+                  : "Validity gate must pass first"
+            }
+            onClick={() => {
+              setSubmitting(true);
+              setSubmissionError(null);
+              void submitTaskForReview(task.id)
+                .then(() =>
+                  queryClient.invalidateQueries({
+                    queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+                  }),
+                )
+                .catch((cause: unknown) => {
+                  setSubmissionError(
+                    cause instanceof Error ? cause.message : "Submission failed",
+                  );
+                })
+                .finally(() => setSubmitting(false));
+            }}
+          >
+            {submitting ? "Submitting…" : "Submit"}
+          </Button>
+        )}
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">

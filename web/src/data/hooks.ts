@@ -53,6 +53,13 @@ import {
   type TrialStreamEvent,
 } from "./trial-stream";
 
+/** Mutation keys a draft's writers share, so Save version can wait on them. */
+export const draftMutationKeys = {
+  /** Any write that advances the draft's revision: instruction, apps, compile. */
+  write: (draftId: string) => ["draft-write", draftId] as const,
+  saveVersion: (draftId: string) => ["draft-save-version", draftId] as const,
+};
+
 export const queryKeys = {
   taskList: (
     devUserId: string,

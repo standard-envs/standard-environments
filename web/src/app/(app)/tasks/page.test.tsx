@@ -191,6 +191,33 @@ describe("TasksPage", () => {
     expect(create.mock.calls[0]?.[1]?.aborted).toBe(true);
   });
 
+  // Code review, PR 577: the header toggle closed the form mid-create, which then
+  // still created the benchmark and navigated to it.
+  it("holds the header toggle while a benchmark create is in flight", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    const toggle = await screen.findByRole("button", { name: "Create custom benchmark" });
+    await user.click(toggle);
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(toggle).toBeDisabled();
+  });
+
   it("creates a custom benchmark and opens it", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const create = vi

@@ -279,6 +279,38 @@ describe("editing a private fork", () => {
     expect(open.mock.calls[0]?.[1]?.aborted).toBe(true);
   });
 
+  // Code review, PR 577: a saved private version is a draft with a passing gate,
+  // so Submit offered human review of a task that "saves without review".
+  it("offers Edit in place of Submit on the owner's current private version", async () => {
+    renderTask(
+      forkTask({
+        state: "draft",
+        gate: [{ id: "oracle", label: "oracle 1.0", status: "pass", kind: "check" }],
+        gatePassed: true,
+        authorRunStatus: "completed",
+      }),
+    );
+
+    await screen.findAllByText(/apex-0001-fork/);
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+  });
+
+  // Code review, PR 577: resuming a draft whose workspace was cached reopened the
+  // older revision, and the next write was refused as stale.
+  it("marks the resumed draft's cached workspace stale before opening it", async () => {
+    const draftId = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
+    vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(draftId);
+    const client = renderTask(forkTask());
+    client.setQueryData(queryKeys.draftAuthoring(draftId, "dev-contributor"), { cached: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/tasks/drafts/${draftId}`));
+    expect(
+      client.getQueryState(queryKeys.draftAuthoring(draftId, "dev-contributor"))?.isInvalidated,
+    ).toBe(true);
+  });
+
   // Code review, PR 577: My tasks' cached draft list missed the draft Edit made.
   it("marks the cached draft list stale once Edit opens a draft", async () => {
     vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(

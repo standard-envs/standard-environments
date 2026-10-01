@@ -260,6 +260,34 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(pushRoute).not.toHaveBeenCalled();
   });
 
+  // Code review, PR 577: a version saved while an edit was still being written
+  // could mint the revision before it, then open a version without the edit.
+  it("holds Save version while a draft write is in flight", async () => {
+    const fetchMock = privateForkServer();
+    const serve = fetchMock.getMockImplementation()!;
+    // The helper's mock takes only a URL; this one also reads the method.
+    fetchMock.mockImplementation(((url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise<Response>(() => undefined)
+        : serve(url)) as unknown as typeof serve);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    const save = await screen.findByRole("button", { name: "Save version" });
+    expect(save).toBeEnabled();
+    const instruction = await screen.findByDisplayValue("Edit this exact fork instruction.");
+    fireEvent.change(instruction, { target: { value: "A later edit." } });
+    fireEvent.blur(instruction);
+    await waitFor(() =>
+      expect(
+        (fetchMock.mock.calls as unknown as [string, RequestInit?][]).some(
+          ([, init]) => init?.method === "PUT",
+        ),
+      ).toBe(true),
+    );
+
+    await waitFor(() => expect(save).toBeDisabled());
+  });
+
   it("shows why a save was refused", async () => {
     privateForkServer(
       {},

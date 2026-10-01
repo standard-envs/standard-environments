@@ -162,6 +162,7 @@ function IdentityTasksPage({
               <button
                 type="button"
                 className="button-secondary"
+                disabled={benchmarkBusy}
                 onClick={() => {
                   setBenchmarkOpen((open) => !open);
                   setBenchmarkError(undefined);

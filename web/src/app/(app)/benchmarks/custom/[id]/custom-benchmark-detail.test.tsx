@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -365,6 +365,28 @@ it("archives after confirming and returns to My tasks", async () => {
 
   expect(archive).toHaveBeenCalledWith(BENCHMARK_ID);
   expect(routerPush).toHaveBeenCalledWith("/tasks");
+});
+
+// Code review, PR 577: an archive that finished after the reader left still pulled
+// them back to My tasks.
+it("drops the archive redirect once the page unmounts", async () => {
+  serve([member(1)]);
+  let finish: (benchmark: ReturnType<typeof customBenchmark>) => void = () => undefined;
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  cleanup();
+  finish(customBenchmark({ archivedAt: "2026-09-30T13:00:00Z" }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(routerPush).not.toHaveBeenCalled();
 });
 
 // Code review, PR 577: Keep hid the confirmation while the archive went on.

@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
+import { useMountedRef } from "@/lib/use-mounted";
 
 type View = "tasks" | "runs";
 
@@ -117,6 +118,9 @@ function CustomBenchmarkDetailView({
     }
   }
 
+  // An archive that finishes after the reader left must not navigate them back.
+  const mounted = useMountedRef();
+
   /** Archives the benchmark and returns to My tasks; a refusal shows inline. */
   async function archive() {
     setBusy(true);
@@ -124,7 +128,7 @@ function CustomBenchmarkDetailView({
     try {
       await archiveCustomBenchmark(benchmarkId);
       await refresh();
-      router.push("/tasks");
+      if (mounted.current) router.push("/tasks");
     } catch (error) {
       setActionError(errorText(error, "Archive failed"));
       setBusy(false);

@@ -20,7 +20,7 @@ import {
   submitDraftForReview,
   writeDraftInstruction,
 } from "@/data/authoring-client";
-import { queryKeys } from "@/data/hooks";
+import { draftMutationKeys, queryKeys } from "@/data/hooks";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
@@ -30,6 +30,7 @@ import { JobLogs } from "@/components/job-logs";
 
 import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
+import { useMountedRef } from "@/lib/use-mounted";
 
 const draftInstructionLayout: LayoutConfig = {
   id: "draft.instruction",
@@ -67,13 +68,14 @@ export function DraftWorkbench({
     retry: false,
   });
   // An edit landing mid-save would be a revision the saved version never held.
-  const saving = useIsMutating({ mutationKey: savingVersionKey(draftId) }) > 0;
+  const saving = useIsMutating({ mutationKey: draftMutationKeys.saveVersion(draftId) }) > 0;
   const catalog = useQuery({
     queryKey: queryKeys.appSelectionCatalog(identity.userId),
     queryFn: ({ signal }) => loadAppSelectionCatalog(signal),
     retry: false,
   });
   const selectApps = useMutation({
+    mutationKey: draftMutationKeys.write(draftId),
     mutationFn: async ({
       baseImageId,
       appIds,
@@ -98,6 +100,7 @@ export function DraftWorkbench({
     onSuccess: (updated) => queryClient.setQueryData(queryKey, updated),
   });
   const writeInstruction = useMutation({
+    mutationKey: draftMutationKeys.write(draftId),
     mutationFn: async (instruction: string) => {
       if (!workspace.data) throw new Error("Draft workspace is not loaded");
       const controller = new AbortController();
@@ -232,11 +235,6 @@ export function DraftWorkbench({
   );
 }
 
-/** The mutation key of a draft's Save version, so the editors can lock while it runs. */
-function savingVersionKey(draftId: string) {
-  return ["draft-save-version", draftId] as const;
-}
-
 function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
   const label: Record<AuthorRunStatus, string> = {
     not_applicable: "run not required",
@@ -319,16 +317,14 @@ function DraftRunControls({
   // Submit is offered only once the base is known not to be the caller's private task;
   // a failed refetch keeps the base it already read.
   const baseKnown = workspace.baseTaskId === null || base.data !== undefined;
-  // The hook-level onSuccess outlives the page, so leaving it must cancel the redirect.
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  // Reviewed: the hook-level onSuccess outlives the page, so it navigates only while
+  // mounted. The save is not aborted: aborting the POST would not stop the server
+  // minting the version, only lose the response and the cache invalidations below.
+  const mounted = useMountedRef();
+  // A write still landing would make the minted revision miss it; wait for it.
+  const writing = useIsMutating({ mutationKey: draftMutationKeys.write(workspace.draftId) }) > 0;
   const save = useMutation({
-    mutationKey: savingVersionKey(workspace.draftId),
+    mutationKey: draftMutationKeys.saveVersion(workspace.draftId),
     mutationFn: () => savePrivateVersion(workspace),
     onSuccess: (taskId) => {
       // The version this draft replaced is superseded, so its cached Edit is stale.
@@ -388,7 +384,9 @@ function DraftRunControls({
         ) : savesPrivately ? (
           <Button
             variant="primary"
-            disabled={!capabilities.canWrite || workspace.state !== "draft" || save.isPending}
+            disabled={
+              !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing
+            }
             title="Save this revision as your task's next private version; nothing private is reviewed"
             onClick={() => void save.mutateAsync().catch(() => undefined)}
           >
