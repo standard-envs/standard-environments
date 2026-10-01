@@ -47,7 +47,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 from uuid import UUID, uuid4
 
 import httpx
@@ -110,7 +110,17 @@ from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyJournal,
     ControlledTaxonomyRolloutRefused,
     OpenRouterKeyMetadata,
+    TaxonomyExit,
     fetch_openrouter_key_metadata,
+)
+from ge_api.services.controlled_taxonomy_rollout import (
+    taxonomy_fallback as _taxonomy_fallback,
+)
+from ge_api.services.controlled_taxonomy_rollout import (
+    taxonomy_mode as _taxonomy_mode,
+)
+from ge_api.services.controlled_taxonomy_rollout import (
+    taxonomy_scope as _taxonomy_scope,
 )
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
@@ -233,9 +243,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
-    OpenRouterStructuredTaxonomyClassifier,
 )
-from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -246,11 +254,9 @@ from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
-    parse_subscription_routes,
 )
 from ge_core.taxonomy_report import (
     TaxonomyReportInvalid,
@@ -319,6 +325,17 @@ def _positive_decimal(value: str) -> Decimal:
         raise argparse.ArgumentTypeError(f"{value!r} is not a decimal") from None
     if not parsed.is_finite() or parsed <= 0:
         raise argparse.ArgumentTypeError("must be a finite positive decimal")
+    return parsed
+
+
+def _non_negative_decimal(value: str) -> Decimal:
+    """Parse a known request cost, including a confirmed zero charge."""
+    try:
+        parsed = Decimal(value)
+    except ArithmeticError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a decimal") from None
+    if not parsed.is_finite() or parsed < 0:
+        raise argparse.ArgumentTypeError("must be a finite nonnegative decimal")
     return parsed
 
 
@@ -814,6 +831,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     controlled_taxonomy.add_argument("--budget-ledger", type=Path)
     controlled_taxonomy.add_argument("--total-cost-usd", type=_positive_decimal)
+    controlled_taxonomy.add_argument("--reconcile-request")
+    controlled_taxonomy.add_argument(
+        "--reconciled-cost-usd", type=_non_negative_decimal
+    )
+    controlled_taxonomy.add_argument("--reconciliation-evidence")
     controlled_taxonomy.add_argument(
         "--limit", "--max-tasks", dest="max_tasks", type=int, required=True
     )
@@ -1940,11 +1962,11 @@ async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
-_TAXONOMY_INCOMPLETE = 3
-_TAXONOMY_UNRESOLVED = 4
-_TAXONOMY_BUDGET_EXHAUSTED = 5
-_TAXONOMY_LOCKED = 6
-_TAXONOMY_ACCOUNTING_BLOCKED = 7
+_TAXONOMY_INCOMPLETE = TaxonomyExit.INCOMPLETE
+_TAXONOMY_UNRESOLVED = TaxonomyExit.UNRESOLVED
+_TAXONOMY_BUDGET_EXHAUSTED = TaxonomyExit.BUDGET_EXHAUSTED
+_TAXONOMY_LOCKED = TaxonomyExit.LOCKED
+_TAXONOMY_ACCOUNTING_BLOCKED = TaxonomyExit.ACCOUNTING_BLOCKED
 _TAXONOMY_LOCK_HEARTBEAT_SECONDS = 30.0
 
 
@@ -2021,7 +2043,8 @@ def _ensure_taxonomy_lock(lock: bool | _TaxonomyRolloutLease) -> None:
 @asynccontextmanager
 async def _taxonomy_rollout_lock(
     settings: ApiSettings,
-) -> AsyncIterator[bool | _TaxonomyRolloutLease]:
+) -> AsyncIterator[Literal[False] | _TaxonomyRolloutLease]:
+    """Hold one taxonomy lease without an open database transaction."""
     async with get_engine(settings).connect() as connection:
         locked = bool(
             await connection.scalar(
@@ -2096,22 +2119,6 @@ def _taxonomy_commit_sha(explicit: str | None) -> str:
             "taxonomy commit SHA is not reachable from origin/main"
         )
     return value
-
-
-def _taxonomy_scope(args: argparse.Namespace) -> str:
-    if args.current_only:
-        return "current"
-    if args.historical_only:
-        return "historical"
-    if not args.apply and not args.task_id:
-        return "current"
-    return "all"
-
-
-def _taxonomy_mode(args: argparse.Namespace) -> str:
-    if args.task_id:
-        return "correction"
-    return "apply" if args.apply else "dry_run"
 
 
 def _taxonomy_identity(
@@ -2414,21 +2421,6 @@ def _taxonomy_provider_cost(
             "OpenRouter usage moved backwards during the taxonomy batch"
         )
     return cost
-
-
-def _taxonomy_fallback(
-    settings: ApiSettings, client: httpx.AsyncClient, secret: str
-) -> TaxonomyClassifier:
-    # Backfill reuse is by digest across routes on purpose: a paid row stays valid.
-    if settings.taxonomy_fallback_transport == "subscription":
-        return SubscriptionTaxonomyClassifier(
-            routes=parse_subscription_routes(
-                settings.taxonomy_subscription_fallback_routes
-            ),
-            max_concurrency=settings.taxonomy_subscription_max_concurrency,
-            timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
-        )
-    return OpenRouterStructuredTaxonomyClassifier(client, api_key=secret)
 
 
 async def _taxonomy_batch(

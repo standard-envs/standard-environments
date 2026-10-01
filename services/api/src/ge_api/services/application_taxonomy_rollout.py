@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import tempfile
 from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import httpx
@@ -29,13 +31,15 @@ from ge_api.services.controlled_taxonomy_backfill import (
 )
 from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyAccountingBlocked,
+    TaxonomyExit,
+    taxonomy_fallback,
+    taxonomy_scope,
 )
 from ge_api.services.controlled_taxonomy_status import controlled_taxonomy_status
+from ge_api.settings import ApiSettings
 from ge_core.adapters.openrouter_taxonomy import OpenRouterJevTaxonomyClassifier
-from ge_core.adapters.subscription_taxonomy import (
-    SubscriptionTaxonomyClassifier,
-    parse_subscription_routes,
-)
+from ge_core.config import Settings
+from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import (
     OPENROUTER_JEV_MODEL,
     TAXONOMY_CLASSIFIER_VERSION,
@@ -43,9 +47,19 @@ from ge_core.task_taxonomy import (
     TAXONOMY_REGISTRY,
 )
 
+if TYPE_CHECKING:
+    from ge_api.cli import _TaxonomyRolloutLease
+
 
 async def run_application_taxonomy_rollout(
-    args, *, settings, core, secret: str, commit_sha: str, lease, storage
+    args: argparse.Namespace,
+    *,
+    settings: ApiSettings,
+    core: Settings,
+    secret: str,
+    commit_sha: str,
+    lease: _TaxonomyRolloutLease,
+    storage: ObjectStorage,
 ) -> int:
     """Freeze a stage's scope and commit bounded batches under the taxonomy lease."""
     if settings.taxonomy_fallback_transport != "subscription" or args.task_id:
@@ -68,16 +82,35 @@ async def run_application_taxonomy_rollout(
         "fallback_routes": settings.taxonomy_subscription_fallback_routes,
         "key_digest": hashlib.sha256(secret.encode()).hexdigest(),
     }
+    reconciliation = None
+    if any(
+        value is not None
+        for value in (
+            args.reconcile_request,
+            args.reconciled_cost_usd,
+            args.reconciliation_evidence,
+        )
+    ):
+        if any(
+            value is None
+            for value in (
+                args.reconcile_request,
+                args.reconciled_cost_usd,
+                args.reconciliation_evidence,
+            )
+        ):
+            raise ControlledTaxonomyAccountingBlocked(
+                "reconciliation requires request id, cost and evidence"
+            )
+        reconciliation = (
+            args.reconcile_request,
+            args.reconciled_cost_usd,
+            args.reconciliation_evidence,
+        )
     budget = ApplicationTaxonomyBudget(
         args.budget_ledger, limit=args.total_cost_usd, identity=identity
     )
-    scope = (
-        "current"
-        if args.current_only
-        else "historical"
-        if args.historical_only
-        else "all"
-    )
+    scope = taxonomy_scope(args)
     stage_identity = {
         **identity,
         "commit_sha": commit_sha,
@@ -89,6 +122,8 @@ async def run_application_taxonomy_rollout(
         "seed": args.seed,
         "budget_ledger": str(args.budget_ledger.resolve()),
     }
+    # Provider journals rewrite their history and reconcile exclusive-key usage.
+    # Shared-key stages append commits while the request ledger owns exact costs.
     records = read_records(args.report_json)
     if not records:
         async with session_scope(settings) as session:
@@ -143,7 +178,8 @@ async def run_application_taxonomy_rollout(
                             sa.select(TaskTaxonomyClassificationRun.task_id).where(
                                 TaskTaxonomyClassificationRun.rollout_operation_id.in_(
                                     operation_ids
-                                )
+                                ),
+                                TaskTaxonomyClassificationRun.status == "accepted",
                             )
                         )
                     )
@@ -163,7 +199,7 @@ async def run_application_taxonomy_rollout(
             )
             completed.update(recovered)
             processed += len(recovered)
-    exit_status = 3
+    exit_status = TaxonomyExit.INCOMPLETE
     async with httpx.AsyncClient() as client:
         primary = BudgetedTaxonomyClassifier(
             OpenRouterJevTaxonomyClassifier(client, api_key=secret),
@@ -172,13 +208,7 @@ async def run_application_taxonomy_rollout(
             paid=True,
         )
         fallback = BudgetedTaxonomyClassifier(
-            SubscriptionTaxonomyClassifier(
-                routes=parse_subscription_routes(
-                    settings.taxonomy_subscription_fallback_routes
-                ),
-                max_concurrency=settings.taxonomy_subscription_max_concurrency,
-                timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
-            ),
+            taxonomy_fallback(settings, client, secret),
             budget,
             route=settings.taxonomy_subscription_fallback_routes,
             paid=False,
@@ -189,7 +219,7 @@ async def run_application_taxonomy_rollout(
                 budget.remaining, args.max_cost_usd - (budget.spent - starting_cost)
             )
             if remaining_cost <= 0:
-                exit_status = 5
+                exit_status = TaxonomyExit.BUDGET_EXHAUSTED
                 break
             selected = tuple(
                 task_id for task_id in task_ids if task_id not in completed
@@ -289,15 +319,15 @@ async def run_application_taxonomy_rollout(
                     flush=True,
                 )
                 if not report.cost_complete:
-                    exit_status = 7
+                    exit_status = TaxonomyExit.ACCOUNTING_BLOCKED
                     break
                 if report.unresolved:
-                    exit_status = 4
+                    exit_status = TaxonomyExit.UNRESOLVED
                     break
                 if not report.selected:
                     break
             except TaxonomyBudgetExhausted:
-                exit_status = 5
+                exit_status = TaxonomyExit.BUDGET_EXHAUSTED
                 break
             except ControlledBackfillRetryableError as exc:
                 append_record(
@@ -310,13 +340,14 @@ async def run_application_taxonomy_rollout(
                     },
                 )
                 print(f"retry_after_seconds={exc.retry_after_seconds}", flush=True)
-                return 75
+                return TaxonomyExit.RETRYABLE
     async with session_scope(settings) as session:
         status = await lease.run(controlled_taxonomy_status(session))
-    if status.complete:
-        exit_status = 0
-    elif status.latest_unresolved:
-        exit_status = 4
+    if exit_status == TaxonomyExit.INCOMPLETE:
+        if status.complete:
+            exit_status = TaxonomyExit.COMPLETE
+        elif status.latest_unresolved:
+            exit_status = TaxonomyExit.UNRESOLVED
     append_record(
         args.report_json,
         {

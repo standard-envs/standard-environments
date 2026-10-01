@@ -441,6 +441,12 @@ async def test_backfill_matches_publications_flagged_best_guess_and_subscription
     )
     assert run.fallback_reason == "low_confidence_best_guess"
     assert run.resolved_model == "codex/gpt-6-luna:medium"
+    from ge_api.services.controlled_taxonomy_reports import replay_decision_from_report
+
+    replayed = replay_decision_from_report(report.tasks[0])
+    assert replayed.resolution.assignments[0].confidence == 0.7
+    with pytest.raises(ValueError, match="invalid replayed"):
+        replay_decision_from_report(replace(report.tasks[0], fallback_reason=None))
 
 
 async def test_backfill_dry_run_and_apply_make_the_same_decisions(

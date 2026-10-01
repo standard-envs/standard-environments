@@ -37,7 +37,10 @@ The ledger records intent before each call and the response before its charge.
 A crash after response storage recovers without another paid call. A pending paid
 request without a readable response, or a response without a known charge, stops
 the operation with accounting status 7. Do not clear or replace the ledger to
-resume: reconcile the exact request first. Shared-key usage cannot establish that
+resume. After establishing the exact request charge, rerun the same stage with
+`--reconcile-request <ledger-request-id> --reconciled-cost-usd <known-cost>` and
+`--reconciliation-evidence <receipt-reference>`. The CLI appends the evidence and
+charge before resuming; it refuses changes to already-known costs. Shared-key usage cannot establish that
 request's charge. Budget exhaustion stops scheduling, with at most the cost of the
 already-started decision beyond the allowance. Report any overshoot.
 

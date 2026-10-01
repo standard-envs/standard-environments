@@ -74,7 +74,14 @@ def read_records(path: Path) -> list[dict[str, Any]]:
 class ApplicationTaxonomyBudget:
     """One cumulative paid-call budget shared by sampling, canary and apply stages."""
 
-    def __init__(self, path: Path, *, limit: Decimal, identity: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        limit: Decimal,
+        identity: dict[str, Any],
+        reconciliation: tuple[str, Decimal, str] | None = None,
+    ) -> None:
         """Restore exact request costs and recover responses written before a crash."""
         if not limit.is_finite() or limit <= 0:
             raise ControlledTaxonomyAccountingBlocked(
@@ -90,6 +97,7 @@ class ApplicationTaxonomyBudget:
         self.responses.mkdir(mode=0o700, exist_ok=True)
         self.cached: dict[tuple[str, str], dict[str, Any]] = {}
         self.pending: dict[str, dict[str, Any]] = {}
+        self.reconciled: dict[str, ClassifierResponse] = {}
         header = {"type": "header", "limit_usd": str(limit), "identity": identity}
         records = read_records(path)
         if not records:
@@ -111,6 +119,15 @@ class ApplicationTaxonomyBudget:
                 )
             if kind == "started" and request_id not in self.pending:
                 self.pending[request_id] = record
+            elif kind == "reconciliation" and request_id in self.pending:
+                response = _RESPONSE.validate_json(record["response"])
+                if not record.get("evidence") or str(
+                    self.cost(self.pending[request_id], response)
+                ) != record.get("cost_usd"):
+                    raise ControlledTaxonomyAccountingBlocked(
+                        "invalid taxonomy reconciliation record"
+                    )
+                self.reconciled[request_id] = response
             elif kind == "completed" and request_id in self.pending:
                 request = self.pending.pop(request_id)
                 response = self.read_response(request)
@@ -126,7 +143,14 @@ class ApplicationTaxonomyBudget:
                     "invalid taxonomy request sequence"
                 )
         for request in tuple(self.pending.values()):
+            if reconciliation is not None and request["id"] == reconciliation[0]:
+                self.reconcile(request, reconciliation[1], reconciliation[2])
+                reconciliation = None
             self.finish(request, self.read_response(request))
+        if reconciliation is not None:
+            raise ControlledTaxonomyAccountingBlocked(
+                "reconciliation does not name a pending request"
+            )
 
     @property
     def remaining(self) -> Decimal:
@@ -174,6 +198,8 @@ class ApplicationTaxonomyBudget:
 
     def read_response(self, request: dict[str, Any]) -> ClassifierResponse:
         """Require a durable response to establish a pending request's charge."""
+        if request["id"] in self.reconciled:
+            return self.reconciled[request["id"]]
         target = self.responses / (request["id"] + ".json")
         try:
             if target.is_symlink():
@@ -208,8 +234,44 @@ class ApplicationTaxonomyBudget:
 
     def cache(self, request: dict[str, Any], response: ClassifierResponse) -> None:
         """Reuse decisions while allowing failed routes to retry."""
-        if response.error in {None, ClassificationError.SCHEMA}:
+        if response.error is None or (
+            response.error is ClassificationError.SCHEMA and request["paid"]
+        ):
             self.cached[(request["route"], request["digest"])] = request
+
+    def reconcile(self, request: dict[str, Any], cost: Decimal, evidence: str) -> None:
+        """Attach an operator-established cost to one unknown paid request."""
+        if (
+            not cost.is_finite()
+            or cost < 0
+            or not evidence.strip()
+            or request["paid"] is not True
+        ):
+            raise ControlledTaxonomyAccountingBlocked(
+                "invalid taxonomy request reconciliation"
+            )
+        try:
+            response = self.read_response(request)
+        except ControlledTaxonomyAccountingBlocked:
+            response = ClassifierResponse(error=ClassificationError.TRANSPORT)
+        if response.usage is not None and response.usage.cost_usd is not None:
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy request already has a known charge"
+            )
+        response = replace(
+            response, usage=replace(response.usage or ClassifierUsage(), cost_usd=cost)
+        )
+        append_record(
+            self.path,
+            {
+                "type": "reconciliation",
+                "id": request["id"],
+                "cost_usd": str(cost),
+                "evidence": evidence,
+                "response": _RESPONSE.dump_json(response).decode(),
+            },
+        )
+        self.reconciled[request["id"]] = response
 
     def finish(self, request: dict[str, Any], response: ClassifierResponse) -> None:
         """Record the known charge before the next request can start."""
