@@ -78,10 +78,10 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     assert report.failures == []
     assert task.runtime_verifier_environment_mode == "separate"
     assert task.runtime_has_explicit_steps is False
+    # `grader:latest` is pulled, so the tests/Dockerfile it replaces is never built.
     assert task.runtime_image_references == [
         "example:latest",
         "grader:latest",
-        "verifier:latest",
         "sql-tools:latest",
     ]
 
@@ -116,7 +116,7 @@ async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
 def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
     runtime = inspect_task_runtime_files(
         '[verifier]\nenvironment_mode = "future-mode"\n',
-        [],
+        {},
     )
 
     assert runtime.verifier_environment_mode == "shared"

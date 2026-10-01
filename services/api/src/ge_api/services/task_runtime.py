@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -47,14 +47,21 @@ def inspect_image_references(
             for ref in sources.external_images
             if include_pinned or not _registry_digest_reference(ref)
         )
-    dockerfiles = (
-        path.read_text(encoding="utf-8")
-        for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
-        if path.is_file()
-    )
     return image_references(
-        raw, dockerfiles, _compose_texts(root), include_pinned=include_pinned
+        raw,
+        _dockerfile_texts(root),
+        _compose_texts(root),
+        include_pinned=include_pinned,
     )
+
+
+def _dockerfile_texts(root: Path) -> dict[str, str]:
+    """Each role's Dockerfile, keyed by the directory Harbor builds it from."""
+    return {
+        role: path.read_text(encoding="utf-8")
+        for role in ("tests", "environment")
+        if (path := root / role / "Dockerfile").is_file()
+    }
 
 
 def _compose_texts(root: Path) -> list[str]:
@@ -87,23 +94,33 @@ def compose_image_references(compose_files: Iterable[str]) -> list[str]:
 
 def image_references(
     raw: dict[str, Any],
-    dockerfiles: Iterable[str],
+    dockerfiles: Mapping[str, str],
     compose_files: Iterable[str] = (),
     *,
     include_pinned: bool = False,
 ) -> tuple[str, ...]:
-    """Collect runtime image references from already-read task files."""
+    """Collect runtime image references from already-read task files.
+    `dockerfiles` maps a role directory (`tests`, `environment`) to its Dockerfile."""
     references: list[str] = []
     verifier = raw.get("verifier")
     verifier_environment = (
         verifier.get("environment") if isinstance(verifier, dict) else None
     )
-    for environment in (raw.get("environment"), verifier_environment):
+    prebuilt: set[str] = set()
+    for role, environment in (
+        ("environment", raw.get("environment")),
+        ("tests", verifier_environment),
+    ):
         if isinstance(environment, dict):
             image = environment.get("docker_image")
             if isinstance(image, str) and image:
                 references.append(image)
-    for dockerfile in dockerfiles:
+                prebuilt.add(role)
+    for role, dockerfile in dockerfiles.items():
+        # Harbor pulls a set docker_image and never builds this Dockerfile
+        # (`should_use_prebuilt_docker_image`; GE never sets force_build).
+        if role in prebuilt:
+            continue
         matches = list(_FROM.finditer(dockerfile))
         stages = {match.group(2).lower() for match in matches if match.group(2)}
         references.extend(
@@ -124,19 +141,14 @@ def image_references(
 def inspect_task_runtime(root: Path) -> TaskRuntimeRequirements:
     """Read the small task files needed to admit remote execution."""
     task_toml = (root / "task.toml").read_text(encoding="utf-8")
-    dockerfiles = [
-        path.read_text(encoding="utf-8")
-        for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
-        if path.is_file()
-    ]
     requirements = inspect_task_runtime_files(
-        task_toml, dockerfiles, _compose_texts(root)
+        task_toml, _dockerfile_texts(root), _compose_texts(root)
     )
     return replace(requirements, image_references=inspect_image_references(root))
 
 
 def inspect_task_runtime_files(
-    task_toml: str, dockerfiles: Iterable[str], compose_files: Iterable[str] = ()
+    task_toml: str, dockerfiles: Mapping[str, str], compose_files: Iterable[str] = ()
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)

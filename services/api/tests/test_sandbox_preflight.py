@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,8 @@ import pytest
 
 from ge_api.services.regrade import task_regrade_reasons
 from ge_api.testing import view_of
+
+FRONTIER_SWE_FLASH_FS = Path(__file__).parent / "data/frontier-swe-v2-flash-fs"
 
 BASE = """schema_version = "1.4"
 [task]
@@ -48,9 +51,7 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
 
     (tmp_path / "tests").mkdir()
     (tmp_path / "task.toml").write_text(
-        BASE
-        + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
-        + '[verifier.environment]\ndocker_image = "ge-verifier-prebuilt:0.4.0"\n'
+        BASE + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
     )
     (tmp_path / "tests" / "Dockerfile").write_text(
         "FROM ge-verifier:0.4.0\nCOPY . /tests\n"
@@ -60,9 +61,73 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
     )
     assert local_image_references(tmp_path) == [
         "ge-minimal:0.1.0",
-        "ge-verifier-prebuilt:0.4.0",
         "ge-verifier:0.4.0",
     ]
+
+
+def test_a_prebuilt_docker_image_skips_its_roles_dockerfile(tmp_path) -> None:
+    """Harbor pulls `docker_image` and never builds that role's Dockerfile."""
+    from ge_api.services.sandbox import local_image_references
+
+    for role in ("tests", "environment"):
+        (tmp_path / role).mkdir()
+        (tmp_path / role / "Dockerfile").write_text(f"FROM {role}-base:1\n")
+    (tmp_path / "task.toml").write_text(
+        BASE
+        + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
+        + '[verifier.environment]\ndocker_image = "ge-verifier-prebuilt:0.4.0"\n'
+    )
+    assert local_image_references(tmp_path) == [
+        "ge-minimal:0.1.0",
+        "ge-verifier-prebuilt:0.4.0",
+    ]
+
+
+def test_frontier_swe_pinned_images_need_no_mapping(tmp_path) -> None:
+    """FrontierSWE v2 pins both images; its `FROM ubuntu:24.04` is never built."""
+    from ge_api.services.sandbox import local_image_references
+
+    root = shutil.copytree(FRONTIER_SWE_FLASH_FS, tmp_path / "flash-fs")
+    assert local_image_references(root) == []
+
+
+async def test_gcpbatch_admits_a_frontier_swe_task_without_mapping_its_from_lines(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Every FROM would be unmapped, so admission passes only if none is required."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_sandbox
+    from ge_core.config import Settings
+
+    root = shutil.copytree(FRONTIER_SWE_FLASH_FS, tmp_path / "flash-fs")
+
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        """Serve the fixture as the stored bundle."""
+        yield root
+
+    async def unmapped(_session, references):
+        """No image has a registry row."""
+        return {}, list(references)
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
+    task = SimpleNamespace(
+        task_id=None, archive_digest="sha256:archive", org="frontier-swe-v2"
+    )
+
+    environment, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        storage=object(),
+        task=task,
+        session=AsyncMock(),
+    )
+    assert environment == "gcpbatch"
+    assert "images" not in kwargs
 
 
 def test_local_image_references_includes_compose_service_images(tmp_path) -> None:
@@ -233,7 +298,7 @@ async def test_run_group_defers_a_prebuilt_verifier_images_liveness_probe(
         BASE
         + '[verifier]\nenvironment_mode = "separate"\n'
         + '[verifier.environment]\ndocker_image = "grader:latest"\n',
-        [],
+        {},
     )
 
     async def mapped(_session, references):
