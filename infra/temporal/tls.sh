@@ -33,7 +33,10 @@ mint() {
     -out "${out}.pem" 2>/dev/null
 }
 
-leaf="basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+# Key identifiers are stated, not left to OpenSSL's defaults: 4.0 stopped adding them, and
+# Python 3.13's strict verification rejects a chain without an Authority Key Identifier.
+ids="subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
+leaf="basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n${ids}"
 
 case "${1:-}" in
   init)
@@ -42,7 +45,8 @@ case "${1:-}" in
     else
       openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
         -subj "/CN=${p} CA" -keyout "${work}/ca-key.pem" -out "${work}/ca.pem" \
-        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" -addext "authorityKeyIdentifier=keyid:always" 2>/dev/null
       # The key first, so a CA certificate never exists without the key that signs for it.
       put "${p}-ca-key" "${work}/ca-key.pem"
       put "${p}-ca-cert" "${work}/ca.pem"
