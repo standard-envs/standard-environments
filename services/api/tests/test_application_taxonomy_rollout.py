@@ -27,6 +27,7 @@ from ge_core.task_taxonomy import ClassifierResponse, ClassifierUsage, TaxonomyE
         ("retryable", 75),
         ("skip", 3),
         ("recover", 3),
+        ("reconcile", 3),
     ],
 )
 async def test_application_stages_reuse_sampled_calls_without_provider_cap(
@@ -179,6 +180,15 @@ async def test_application_stages_reuse_sampled_calls_without_provider_cap(
                     "task_ids": [str(task_id)],
                 },
             )
+        if failure == "reconcile" and apply:
+            header = rollout.read_records(args.budget_ledger)[0]
+            budget = rollout.ApplicationTaxonomyBudget(
+                args.budget_ledger, limit=Decimal(10), identity=header["identity"]
+            )
+            pending = budget.start("unknown-digest", "jev", paid=True)
+            args.reconcile_request = pending["id"]
+            args.reconciled_cost_usd = Decimal("0.01")
+            args.reconciliation_evidence = "receipt-reference"
         result = await rollout.run_application_taxonomy_rollout(
             args,
             settings=settings,
@@ -193,7 +203,7 @@ async def test_application_stages_reuse_sampled_calls_without_provider_cap(
     budget = rollout.read_records(tmp_path / "budget.jsonl")
     assert [
         record["cost_usd"] for record in budget if record["type"] == "completed"
-    ] == ["0.2"]
+    ] == (["0.2", "0.01"] if failure == "reconcile" else ["0.2"])
 
 
 def test_application_budget_is_explicit_and_provider_mode_remains_default(tmp_path):

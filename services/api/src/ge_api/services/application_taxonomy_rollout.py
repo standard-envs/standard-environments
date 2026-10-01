@@ -108,7 +108,10 @@ async def run_application_taxonomy_rollout(
             args.reconciliation_evidence,
         )
     budget = ApplicationTaxonomyBudget(
-        args.budget_ledger, limit=args.total_cost_usd, identity=identity
+        args.budget_ledger,
+        limit=args.total_cost_usd,
+        identity=identity,
+        reconciliation=reconciliation,
     )
     scope = taxonomy_scope(args)
     stage_identity = {
