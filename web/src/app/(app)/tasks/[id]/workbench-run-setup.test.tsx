@@ -295,6 +295,24 @@ describe("editing a private fork", () => {
     expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
   });
 
+  // Code review, PR 577: a superseded private version is no longer editable, and
+  // that brought Submit back, though private work is saved, not reviewed.
+  it("offers no Submit on the owner's superseded private version either", async () => {
+    renderTask(
+      forkTask({
+        state: "draft",
+        canEdit: false,
+        gate: [{ id: "oracle", label: "oracle 1.0", status: "pass", kind: "check" }],
+        gatePassed: true,
+        authorRunStatus: "completed",
+      }),
+    );
+
+    await screen.findAllByText(/apex-0001-fork/);
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
+
   // Code review, PR 577: resuming a draft whose workspace was cached reopened the
   // older revision, and the next write was refused as stale.
   it("marks the resumed draft's cached workspace stale before opening it", async () => {
@@ -334,8 +352,7 @@ describe("editing a private fork", () => {
   it.each([
     ["a benchmark task", { visibility: "benchmark" as const }],
     ["someone else's private task", { contributorId: "dev-reviewer" }],
-    ["a superseded version of mine", { canEdit: false }],
-  ])("offers no Edit on %s", async (_label, overrides) => {
+  ])("offers Submit and no Edit on %s", async (_label, overrides) => {
     renderTask(forkTask(overrides));
 
     expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();

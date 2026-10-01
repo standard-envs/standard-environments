@@ -196,13 +196,13 @@ export function Workbench({
     task?.authorRunStatus === "completed" ||
     task?.authorRunStatus === "not_applicable";
   const taskIsSubmittable = task?.state === "draft";
-  /* The owner's private task (a fork) is edited in a draft and saved without review,
-     so its current version offers Edit in place of Submit. */
-  const editsPrivately =
+  /* The owner's private task (a fork) is saved without review, so no version of it
+     offers Submit; only the current one (`canEdit`) offers Edit in its place. */
+  const ownsPrivately =
     capabilities.canWrite &&
-    task?.canEdit === true &&
-    task.visibility === "private" &&
+    task?.visibility === "private" &&
     task.contributorId === identity.userId;
+  const editsPrivately = ownsPrivately && task?.canEdit === true;
 
   /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
      free rung. It is offered while any rung has never run (principal,
@@ -342,7 +342,7 @@ export function Workbench({
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
-        {editsPrivately ? null : (
+        {ownsPrivately ? null : (
           <Button
             variant="primary"
             disabled={

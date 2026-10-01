@@ -57,6 +57,7 @@ import {
 export const draftMutationKeys = {
   /** Any write that advances the draft's revision: instruction, apps, compile. */
   write: (draftId: string) => ["draft-write", draftId] as const,
+  /** Saving the draft as its task's next private version. */
   saveVersion: (draftId: string) => ["draft-save-version", draftId] as const,
 };
 

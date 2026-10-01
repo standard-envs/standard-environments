@@ -113,7 +113,7 @@ function serve(members: readonly CustomBenchmarkMember[], archived = false) {
 function rowNames(): string[] {
   const table = screen.getByRole("table", { name: "Benchmark tasks" });
   return within(table)
-    .getAllByRole("link")
+    .queryAllByRole("link")
     .map((link) => link.textContent?.match(/task-\d+-fork/)?.[0] ?? "");
 }
 
@@ -375,6 +375,47 @@ it("holds the selection and the order while a launch is in flight", async () => 
 
   expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Move task-1-fork down" })).toBeDisabled();
+});
+
+// Code review, PR 577: removing every member left an order with no held id, which
+// a refetch read as abandoned and replaced with the server's list.
+it("keeps an order emptied on purpose when the members are read again", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError(
+      "the benchmark's members changed since they were read; reload before saving",
+      409,
+    ),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  for (const index of [1, 2]) {
+    const remove = await screen.findByRole("button", { name: `Remove task-${index}-fork` });
+    await user.click(remove);
+    await user.click(screen.getByRole("button", { name: `Remove task-${index}-fork` }));
+  }
+  expect(rowNames()).toEqual([]);
+  serve([member(1), member(2), member(3)]);
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+
+  expect(await screen.findByText(/members changed since you began/)).toBeInTheDocument();
+  expect(rowNames()).toEqual([]);
+});
+
+// Code review, PR 577: the Runs tab unmounted the table, the only copy of an
+// unsaved order, so coming back to Tasks lost it.
+it("keeps an unsaved order across a visit to Runs", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("tab", { name: "Runs" }));
+  await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  expect(screen.getByRole("button", { name: "Save order" })).toBeInTheDocument();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {

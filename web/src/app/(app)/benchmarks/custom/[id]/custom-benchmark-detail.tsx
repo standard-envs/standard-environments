@@ -280,27 +280,31 @@ function CustomBenchmarkDetailView({
 
           {view === "runs" ? (
             <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
-          ) : !members.data ? (
-            members.error ? (
-              <LoadError error={members.error} onRetry={() => void members.refetch()} />
-            ) : (
-              <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
-            )
-          ) : (
-            <>
-              {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
-              {members.error ? (
+          ) : null}
+          {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
+          <div hidden={view !== "tasks"}>
+            {!members.data ? (
+              members.error ? (
                 <LoadError error={members.error} onRetry={() => void members.refetch()} />
-              ) : null}
-              <MemberTable
-                benchmark={data}
-                members={members.data}
-                editable={editable}
-                devUserId={identity.userId}
-                onSaved={refresh}
-              />
-            </>
-          )}
+              ) : view === "tasks" ? (
+                <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+              ) : null
+            ) : (
+              <>
+                {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
+                {members.error ? (
+                  <LoadError error={members.error} onRetry={() => void members.refetch()} />
+                ) : null}
+                <MemberTable
+                  benchmark={data}
+                  members={members.data}
+                  editable={editable}
+                  devUserId={identity.userId}
+                  onSaved={refresh}
+                />
+              </>
+            )}
+          </div>
         </>
       )}
     </div>
@@ -358,12 +362,12 @@ function MemberTable({
   const [launching, setLaunching] = useState(false);
   const dirty = order.length !== base.length || order.some((id, index) => id !== base[index]);
   // A new saved order re-seeds a clean local one in place; unsaved edits are kept,
-  // unless no member they hold is left, when nothing in them could be saved.
+  // unless they hold members and none is left. An order emptied on purpose is kept.
   const savedKey = saved.join();
   const [seenKey, setSeenKey] = useState(savedKey);
   if (seenKey !== savedKey) {
     setSeenKey(savedKey);
-    if (!dirty || !order.some((id) => byId.has(id))) {
+    if (!dirty || (order.length > 0 && !order.some((id) => byId.has(id)))) {
       setOrder(saved);
       setBase(saved);
     }
