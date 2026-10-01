@@ -100,14 +100,40 @@ class ApplicationTaxonomyBudget:
         self.reconciled: dict[str, ClassifierResponse] = {}
         self.reconciliation_receipts: dict[str, tuple[Decimal, str]] = {}
         self.completed: set[str] = set()
+        self.classifier_version = identity.get("classifier_version")
+        if self.classifier_version is not None and (
+            not isinstance(self.classifier_version, str) or not self.classifier_version
+        ):
+            raise ControlledTaxonomyAccountingBlocked("invalid classifier version")
         header = {"type": "header", "limit_usd": str(limit), "identity": identity}
         records = read_records(path)
         if not records:
             append_record(path, header)
         elif records[0] != header:
-            raise ControlledTaxonomyAccountingBlocked(
-                "taxonomy budget identity changed"
+            original_identity = records[0].get("identity")
+            original_version = (
+                original_identity.get("classifier_version")
+                if isinstance(original_identity, dict)
+                else None
             )
+            compatible_header = {
+                **header,
+                "identity": {**identity, "classifier_version": original_version},
+            }
+            if (
+                not isinstance(original_version, str)
+                or not original_version
+                or self.classifier_version is None
+                or records[0] != compatible_header
+            ):
+                raise ControlledTaxonomyAccountingBlocked(
+                    "taxonomy budget identity changed"
+                )
+        self.original_classifier_version = (
+            records[0]["identity"].get("classifier_version")
+            if records
+            else self.classifier_version
+        )
         for record in records[1:]:
             kind = record.get("type")
             request_id = record.get("id")
@@ -198,6 +224,7 @@ class ApplicationTaxonomyBudget:
             "digest": digest,
             "route": route,
             "paid": paid,
+            "classifier_version": self.classifier_version,
         }
         append_record(self.path, request)
         self.pending[request["id"]] = request
@@ -260,7 +287,12 @@ class ApplicationTaxonomyBudget:
         return cost
 
     def cache(self, request: dict[str, Any], response: ClassifierResponse) -> None:
-        """Reuse decisions while allowing failed routes to retry."""
+        """Reuse this classifier revision's decisions while retaining all charges."""
+        if (
+            request.get("classifier_version", self.original_classifier_version)
+            != self.classifier_version
+        ):
+            return
         if response.error is None or (
             response.error is ClassificationError.SCHEMA and request["paid"]
         ):

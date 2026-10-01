@@ -190,7 +190,8 @@ function BenchmarkRunLauncherIntent({
   );
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
-  const [maxConcurrency, setMaxConcurrency] = useState("");
+  // `null` until the user edits the cap; a cleared field stays uncapped.
+  const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -290,7 +291,7 @@ function BenchmarkRunLauncherIntent({
     (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
       ? "Enter a positive whole number for simultaneous executions."
       : null;
-  // 429: the cap appears when an ordered target or the judge rides a subscription.
+  // 429: a subscription target or judge pre-fills the cap; every route shows it.
   const subscriptionTargets = targets.filter(
     (target) => target.credentialSource === "byo_oauth",
   );
@@ -317,8 +318,14 @@ function BenchmarkRunLauncherIntent({
   if (subscriptionDefaultMaxConcurrency === null && hasSubscriptionJudge) {
     subscriptionDefaultMaxConcurrency = judgeCredential?.defaultMaxConcurrency ?? null;
   }
+  // 429: an untouched cap follows its source, the subscription registry default or none.
+  const maxConcurrency =
+    maxConcurrencyInput ??
+    (hasSubscriptionTarget && subscriptionDefaultMaxConcurrency
+      ? String(subscriptionDefaultMaxConcurrency)
+      : "");
   const maxConcurrencyRefusal =
-    hasSubscriptionTarget && maxConcurrency &&
+    maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
       ? "Enter a positive whole number for the concurrency cap."
       : null;
@@ -364,20 +371,6 @@ function BenchmarkRunLauncherIntent({
     setLaunched(null);
     setLaunchNotice(null);
   }, [controlledSelectionKey]);
-
-  // 429: pre-fill from the registry default until the user edits the field; a
-  // cleared field stays uncapped. Codex (442): an untouched prefill follows its source.
-  const maxConcurrencyEdited = useRef(false);
-  useEffect(() => {
-    if (
-      hasSubscriptionTarget &&
-      subscriptionDefaultMaxConcurrency &&
-      !maxConcurrencyEdited.current &&
-      maxConcurrency !== String(subscriptionDefaultMaxConcurrency)
-    ) {
-      setMaxConcurrency(String(subscriptionDefaultMaxConcurrency));
-    }
-  }, [hasSubscriptionTarget, subscriptionDefaultMaxConcurrency, maxConcurrency]);
 
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
@@ -453,7 +446,7 @@ function BenchmarkRunLauncherIntent({
       ...(selectedLaneStatus?.supportsParallelism && parallelism
         ? { parallelism: Number(parallelism) }
         : {}),
-      ...(hasSubscriptionTarget && maxConcurrency
+      ...(maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
       ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
@@ -770,37 +763,33 @@ function BenchmarkRunLauncherIntent({
             ) : null}
           </label>
         ) : null}
-        {hasSubscriptionTarget ? (
-          <label className="grid gap-1 font-mono text-[11px] text-faint">
-            Max concurrent trials
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={maxConcurrency}
-              placeholder="Uncapped"
-              disabled={isSubmitting}
-              className="input w-56"
-              aria-label="Max concurrent trials"
-              onChange={(event) =>
-                changeIntent(() => {
-                  maxConcurrencyEdited.current = true;
-                  setMaxConcurrency(event.target.value);
-                })
-              }
-            />
-            {maxConcurrencyRefusal ? (
-              <span role="alert">{maxConcurrencyRefusal}</span>
-            ) : null}
-            <span>
-              A subscription credential shares one account&apos;s rate limit across
-              every concurrent trial; cap it to avoid self-inflicted 429s.
-            </span>
-            {comparedVersions > 1 ? (
-              <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
-            ) : null}
-          </label>
-        ) : null}
+        <label className="grid gap-1 font-mono text-[11px] text-faint">
+          Max concurrent trials
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={maxConcurrency}
+            placeholder="Uncapped"
+            disabled={isSubmitting}
+            className="input w-56"
+            aria-label="Max concurrent trials"
+            onChange={(event) =>
+              changeIntent(() => setMaxConcurrencyInput(event.target.value))
+            }
+          />
+          {maxConcurrencyRefusal ? (
+            <span role="alert">{maxConcurrencyRefusal}</span>
+          ) : null}
+          <span>
+            {hasSubscriptionTarget
+              ? "A subscription credential shares one account's rate limit across every concurrent trial; cap it to avoid self-inflicted 429s."
+              : "Leave blank to start every trial at once."}
+          </span>
+          {comparedVersions > 1 ? (
+            <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
+          ) : null}
+        </label>
         <div
           data-launch-step="automatic-retries"
           className="grid justify-items-start gap-1"

@@ -7,13 +7,22 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, _children, _versioned_codex_launch
+from run_groups_api_support import (
+    USER,
+    _children,
+    _oauth_credential,
+    _versioned_codex_launch,
+)
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward, UserCredential
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    subscription_max_concurrency_default,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
@@ -39,7 +48,7 @@ ROUND_DIGEST = "sha256:" + "5" * 64
 
 
 async def _round_source(
-    client, session, fake_catalogs, *, count: int = 2
+    client, session, fake_catalogs, *, count: int = 2, credential_id: str | None = None
 ) -> tuple[UUID, list, object]:
     """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
     round misses one task while the newest cataloged release is 0.156.1."""
@@ -53,6 +62,7 @@ async def _round_source(
             run={
                 "harness_versions": {"codex": "0.155.0"},
                 "agent_options": {"reasoning_effort": "high"},
+                **({"credential_id": credential_id} if credential_id else {}),
             },
         ),
         headers=as_user(USER),
@@ -505,3 +515,39 @@ async def test_completion_counts_a_running_retry_as_in_flight(
 
     assert again.status_code == 409, again.text
     assert launched.json()["group_id"] in again.json()["detail"]
+
+
+async def test_completion_caps_a_subscription_round_at_the_launcher_default(
+    client, session, users, fake_catalogs
+) -> None:
+    """A subscription round's plan carries the launcher's pre-filled cap, so one
+    click does not fire every missing task at a shared account's rate limit."""
+    subscription = _oauth_credential(label="codex subscription", default=True)
+    session.add(subscription)
+    await session.commit()
+    dataset_id, _, _ = await _round_source(
+        client, session, fake_catalogs, credential_id=str(subscription.credential_id)
+    )
+    session.add(_other_credential(kind=CredentialKind.OAUTH_SUBSCRIPTION))
+    await session.commit()
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert plan.status_code == 200, plan.text
+    [request] = plan.json()["requests"]
+    assert request["run"]["max_concurrency"] == subscription_max_concurrency_default(
+        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION
+    )
+
+
+async def test_completion_leaves_an_api_key_round_uncapped(
+    client, session, users, fake_catalogs
+) -> None:
+    """An API-key round keeps no default cap; the caller may still set one."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, OTHER)
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["requests"][0]["run"]["max_concurrency"] is None

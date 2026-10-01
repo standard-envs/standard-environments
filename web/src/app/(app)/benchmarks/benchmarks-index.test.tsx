@@ -445,6 +445,72 @@ describe("BenchmarksPage", () => {
       await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
     };
 
+    it("shows completion as the round's primary action beside its progress", async () => {
+      const user = userEvent.setup();
+      await showRound(user);
+
+      const action = await screen.findByRole("button", { name: "Complete this round (4 tasks)" });
+      const progress = screen.getByText("236/240 tasks complete · 4 remaining");
+
+      expect(progress.nextElementSibling).toContainElement(action);
+      expect(action).toHaveClass("bg-accent", "text-accent-fg");
+    });
+
+    it("posts the cap set in the confirm, pre-filled from the plan", async () => {
+      const user = userEvent.setup();
+      const request = { idempotency_key: "complete-round:cap", run: { max_concurrency: 2 } };
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, requests: [request],
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      await showRound(user);
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
+      expect(cap).toHaveValue(2);
+      await user.clear(cap);
+      await user.type(cap, "3");
+      await user.click(screen.getByRole("button", { name: "Launch 4 tasks" }));
+
+      expect(submit).toHaveBeenCalledWith({ ...request, run: { max_concurrency: 3 } });
+    });
+
+    it("launches every task at once when the cap is cleared", async () => {
+      const user = userEvent.setup();
+      const request = { idempotency_key: "complete-round:uncapped", run: { max_concurrency: 2 } };
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, requests: [request],
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      await showRound(user);
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      await user.clear(await screen.findByRole("spinbutton", { name: "Tasks at a time" }));
+      await user.click(screen.getByRole("button", { name: "Launch 4 tasks" }));
+
+      expect(submit).toHaveBeenCalledWith({ ...request, run: { max_concurrency: null } });
+    });
+
+    it("refuses a cap that is not a positive whole number", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: null } }],
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
+      await showRound(user);
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      await user.type(await screen.findByRole("spinbutton", { name: "Tasks at a time" }), "0");
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a positive whole number, or leave it blank");
+      expect(screen.getByRole("button", { name: "Launch 4 tasks" })).toBeDisabled();
+      expect(submit).not.toHaveBeenCalled();
+    });
+
     it("confirms the round's exact configuration, then posts the server-built request", async () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:abc", run: { harness_versions: { codex: "0.159.2" } } };

@@ -96,7 +96,19 @@ def canonical_taxonomy_report_json(value: object) -> bytes:
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode() + b"\n"
 
 
+def _model_revision_matches(model: str, requested: str) -> bool:
+    """Recognize a configured model alias or its dated provider revision."""
+    return (
+        model == requested
+        or re.fullmatch(
+            re.escape(requested) + r"-(?:[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})", model
+        )
+        is not None
+    )
+
+
 def taxonomy_report_from_document(value: object) -> TaxonomyReport:
+    """Validate assignments and exact provenance for configured classifier routes."""
     if not isinstance(value, Mapping) or set(value) != {
         "format_version",
         "taxonomy_version",
@@ -148,8 +160,10 @@ def taxonomy_report_from_document(value: object) -> TaxonomyReport:
             or _DIGEST(strings["evidence_digest"]) is None
             or strings["provider"] != OPENROUTER_TAXONOMY_PROVIDER
             or strings["requested_model"] != OPENROUTER_JEV_MODEL
-            or strings["resolved_model"]
-            not in {OPENROUTER_JEV_MODEL, OPENROUTER_FALLBACK_MODEL}
+            or not any(
+                _model_revision_matches(strings["resolved_model"], model)
+                for model in (OPENROUTER_JEV_MODEL, OPENROUTER_FALLBACK_MODEL)
+            )
             and not is_subscription_route(strings["resolved_model"])
         ):
             raise TaxonomyReportInvalid
@@ -201,9 +215,9 @@ def taxonomy_report_from_document(value: object) -> TaxonomyReport:
             materialized, allow_low_confidence_primary=best_guess
         ):
             raise TaxonomyReportInvalid
-        if not best_guess and (strings["resolved_model"] == OPENROUTER_JEV_MODEL) != (
-            fallback_reason is None
-        ):
+        if not best_guess and _model_revision_matches(
+            strings["resolved_model"], OPENROUTER_JEV_MODEL
+        ) != (fallback_reason is None):
             raise TaxonomyReportInvalid
         results.append(
             TaskTaxonomyResult(
