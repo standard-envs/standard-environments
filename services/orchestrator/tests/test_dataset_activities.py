@@ -853,6 +853,7 @@ async def test_mark_failed_persists_the_error_detail() -> None:
     updates: list[dict[str, object]] = []
 
     async def record_update(run_id: str, **values: object) -> None:
+        """Keep the values mark_failed writes."""
         updates.append(values)
 
     activities._update = record_update  # type: ignore[method-assign]

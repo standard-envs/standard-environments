@@ -394,6 +394,12 @@ class FakeImages:
         self.asked: list[str] = []
         #: 233a: OCI labels the resolved digest carries, over a current toolchain.
         self.labels = {**current_labels(), **(labels or {})}
+        #: The OCI Entrypoint: the gcpbatch target's unless a test sets another.
+        self.entrypoint: list[str] | None = [
+            "python",
+            "/opt/ge/runner_bootstrap.py",
+            "ge_core.gcp_batch.runner",
+        ]
 
     async def digest_for(self, reference: str) -> str:
         self.asked.append(reference)
@@ -403,6 +409,10 @@ class FakeImages:
 
     async def labels_for(self, reference: str) -> dict[str, str]:
         return self.labels
+
+    async def entrypoint_for(self, reference: str) -> list[str] | None:
+        """The fake image's entrypoint."""
+        return self.entrypoint
 
 
 class Harness:

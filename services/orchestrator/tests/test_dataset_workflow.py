@@ -222,6 +222,7 @@ async def test_workflow_keeps_a_failed_activity_message_as_the_run_detail() -> N
     class RefusedActivities(SuccessfulActivities):
         @activity.defn(name="dataset_prepare")
         async def prepare(self, request: DatasetWorkflowInput) -> int:
+            """Refuse with a message that names the oversized task."""
             raise ApplicationError(
                 "task ale/big exceeds max_task_bytes (9 bytes > 8)",
                 type="output_inventory:limit_exceeded",
@@ -231,6 +232,7 @@ async def test_workflow_keeps_a_failed_activity_message_as_the_run_detail() -> N
     class BareCodeActivities(SuccessfulActivities):
         @activity.defn(name="dataset_prepare")
         async def prepare(self, request: DatasetWorkflowInput) -> int:
+            """Refuse with a message that only repeats the code."""
             raise ApplicationError(
                 "admission_receipt:missing",
                 type="admission_receipt:missing",
