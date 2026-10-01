@@ -275,15 +275,20 @@ def test_only_tracked_manifests_are_policed(tmp_path: Path) -> None:
     assert "dependencies.axios is not exactly pinned" in tracked.stderr
 
 
-def _write_terraform(root: Path, *, mise: str, required: list[str]) -> None:
-    """A mise.toml Terraform pin and one root module per `required_version`."""
-    (root / "mise.toml").write_text(f'[tools]\nterraform = "{mise}"\n')
+def _write_terraform(
+    root: Path, *, mise: str | None, required: list[str | None]
+) -> None:
+    """A mise.toml Terraform pin and one root module per entry, each committing its
+    lock file as `terraform init` does; `None` omits the pin or the declaration."""
+    (root / "mise.toml").write_text(
+        f'[tools]\nterraform = "{mise}"\n' if mise else "[tools]\n"
+    )
     for index, version in enumerate(required):
         module = root / "infra" / f"stack{index}"
         module.mkdir(parents=True)
-        (module / "versions.tf").write_text(
-            f'terraform {{\n  required_version = "{version}"\n}}\n'
-        )
+        (module / ".terraform.lock.hcl").write_text("# lock\n")
+        declaration = f'  required_version = "{version}"\n' if version else ""
+        (module / "versions.tf").write_text(f"terraform {{\n{declaration}}}\n")
 
 
 def test_terraform_required_versions_match_the_mise_pin(tmp_path: Path) -> None:
@@ -305,4 +310,28 @@ def test_a_terraform_required_version_off_the_mise_pin_fails(tmp_path: Path) -> 
     assert (
         'infra/stack1/versions.tf: required_version "= 1.16.0" must be "= 1.16.4" '
         "(mise.toml's terraform pin)" in result.stderr
+    )
+
+
+def test_terraform_roots_without_a_mise_pin_fail(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise=None, required=["= 1.16.4"])
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "mise.toml: [tools].terraform must pin the version every root requires" in (
+        result.stderr
+    )
+
+
+def test_a_terraform_root_without_required_version_fails(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4", None])
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'infra/stack1: root module must declare required_version = "= 1.16.4"' in (
+        result.stderr
     )

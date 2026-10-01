@@ -157,8 +157,9 @@ def _check_node(root: Path, errors: list[str]) -> None:
 
 
 def _check_terraform(root: Path, errors: list[str]) -> None:
-    """Every root module requires exactly mise.toml's Terraform pin, so a bump is one
-    edit there and a stray `required_version` fails here instead of at plan time."""
+    """Every root module (a directory committing `.terraform.lock.hcl`) requires exactly
+    mise.toml's Terraform pin, so a bump is one edit there and drift fails here."""
+    roots = sorted({path.parent for path in _files(root, ".terraform.lock.hcl")})
     mise = root / "mise.toml"
     pin = (
         tomllib.loads(mise.read_text()).get("tools", {}).get("terraform")
@@ -166,14 +167,26 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
         else None
     )
     if not isinstance(pin, str):
+        if roots:
+            errors.append(
+                "mise.toml: [tools].terraform must pin the version every root requires"
+            )
         return
+    declared: set[Path] = set()
     for path in _files(root, "*.tf"):
         for version in REQUIRED_VERSION.findall(path.read_text()):
+            declared.add(path.parent)
             if version != f"= {pin}":
                 errors.append(
                     f'{path.relative_to(root)}: required_version "{version}" must be '
                     f'"= {pin}" (mise.toml\'s terraform pin)'
                 )
+    for module in roots:
+        if module not in declared:
+            errors.append(
+                f"{module.relative_to(root)}: root module must declare "
+                f'required_version = "= {pin}"'
+            )
 
 
 def main() -> int:
