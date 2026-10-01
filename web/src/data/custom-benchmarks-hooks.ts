@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   fetchCustomBenchmark,
@@ -7,6 +8,11 @@ import {
   fetchTaxonomyRegistry,
   type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
+import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
+import { useRunGroups } from "./run-groups-hooks";
+
+/** How often a group pushed off the watched page is reread until it settles. */
+const FOLLOWED_GROUP_POLL_MS = 5_000;
 
 export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
@@ -66,4 +72,60 @@ export function useCustomBenchmarkMembers(
       }
     },
   });
+}
+
+/** Whether a run group still has tasks queued or running. */
+function groupActive(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
+  return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
+}
+
+/** Rereads a benchmark's members once a run group over it settles: seen going inactive, first
+ * seen already inactive, or settling after newer groups pushed it off the watched page. */
+export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
+  const queryClient = useQueryClient();
+  const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
+  const seen = useRef<{ readonly active: ReadonlySet<string>; readonly inactive: ReadonlySet<string> } | null>(null);
+  const [offPage, setOffPage] = useState<readonly string[]>([]);
+  const followed = useQueries({
+    queries: offPage.map((groupId) => ({
+      queryKey: ["run-group", devUserId, groupId],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
+      // A followed group stops polling once it settles.
+      refetchInterval: (query: { state: { data?: { progress: { queuedCount: number; runningCount: number } } } }) =>
+        query.state.data && !groupActive(query.state.data) ? false : FOLLOWED_GROUP_POLL_MS,
+    })),
+  });
+  const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
+      exact: true,
+    });
+  }, [benchmarkId, devUserId, queryClient]);
+
+  useEffect(() => {
+    const items = groups.data?.items;
+    if (!items) return;
+    const active = new Set(items.filter(groupActive).map((group) => group.groupId));
+    const inactive = new Set(items.filter((group) => !groupActive(group)).map((group) => group.groupId));
+    const previous = seen.current;
+    seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
+    if (!previous) return;
+    if ([...inactive].some((id) => !previous.inactive.has(id))) refresh();
+    const left = [...previous.active].filter((id) => !active.has(id) && !inactive.has(id));
+    if (left.length > 0) setOffPage((current) => [...new Set([...current, ...left])]);
+  }, [groups.data, refresh]);
+
+  const settledKey = offPage
+    .filter((_, index) => {
+      const group = followed[index]?.data;
+      return group !== undefined && !groupActive(group);
+    })
+    .join();
+  const handled = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh = settledKey.split(",").filter((id) => id && !handled.current.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) handled.current.add(id);
+    refresh();
+  }, [settledKey, refresh]);
 }

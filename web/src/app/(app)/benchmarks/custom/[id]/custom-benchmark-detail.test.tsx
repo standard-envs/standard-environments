@@ -114,10 +114,10 @@ function serve(members: readonly CustomBenchmarkMember[], archived = false) {
   });
 }
 
-/** A run group over this benchmark with `active` tasks still queued, as the list returns it. */
-function runGroupWith(active: number): RunGroup {
+/** A run group over this benchmark with `active` tasks still queued, as the API returns it. */
+function runGroupWith(active: number, groupId = "11111111-0000-4000-8000-0000000000aa"): RunGroup {
   return {
-    groupId: "11111111-0000-4000-8000-0000000000aa",
+    groupId,
     progress: { queuedCount: active, runningCount: 0 },
   } as unknown as RunGroup;
 }
@@ -585,6 +585,57 @@ it("rereads the members when a run group settles, and not on a timer", async () 
     await waitFor(() => expect(reads()).toBe(before + 1));
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(reads()).toBe(before + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// Code review, PR 577: settlement was inferred from a group leaving the first page,
+// so a group first seen finished, or pushed off by newer ones, was missed or early.
+it("rereads the members for a group first seen finished, once", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([member(1)]);
+    const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([]));
+    renderDetail();
+    await screen.findByRole("table", { name: "Benchmark tasks" });
+    await waitFor(() => expect(groups).toHaveBeenCalled());
+    const reads = () => vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length;
+    const before = reads();
+
+    groups.mockResolvedValue(groupPage([runGroupWith(0, "finished-fast")]));
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(reads()).toBe(before + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("follows a running group pushed off the first page until it really settles", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([member(1)]);
+    const groups = vi
+      .spyOn(runGroupsApi, "fetchRunGroups")
+      .mockResolvedValue(groupPage([runGroupWith(1, "long-runner")]));
+    const one = vi.spyOn(runGroupsApi, "fetchRunGroup").mockResolvedValue(runGroupWith(1, "long-runner"));
+    renderDetail();
+    await screen.findByRole("table", { name: "Benchmark tasks" });
+    await waitFor(() => expect(groups).toHaveBeenCalled());
+    const reads = () => vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length;
+    const before = reads();
+
+    const newer = Array.from({ length: 50 }, (_, index) => runGroupWith(1, `newer-${index}`));
+    groups.mockResolvedValue(groupPage(newer));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => expect(one).toHaveBeenCalled());
+    expect(reads()).toBe(before);
+
+    one.mockResolvedValue(runGroupWith(0, "long-runner"));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => expect(reads()).toBe(before + 1));
   } finally {
     vi.useRealTimers();
   }

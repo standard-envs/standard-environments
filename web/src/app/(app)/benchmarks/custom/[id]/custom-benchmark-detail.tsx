@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
@@ -24,9 +24,9 @@ import {
   customBenchmarkKeys,
   useCustomBenchmark,
   useCustomBenchmarkMembers,
+  useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
-import { useRunGroups } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
@@ -84,27 +84,9 @@ function CustomBenchmarkDetailView({
   const [view, selectView] = useUrlView(initialView);
   // The Runs view never shows members, so they are read only once Tasks opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
-  // Run counts move only when a run group over this benchmark settles, so members are
-  // reread then, never on a timer: a full reread walks every member page.
-  const groups = useRunGroups(identity.userId, source, { limit: 50, offset: 0 });
-  const activeGroupIds = useMemo(
-    () =>
-      (groups.data?.items ?? [])
-        .filter((group) => group.progress.queuedCount > 0 || group.progress.runningCount > 0)
-        .map((group) => group.groupId),
-    [groups.data],
-  );
-  const lastActive = useRef<readonly string[]>([]);
-  useEffect(() => {
-    const settled = lastActive.current.some((id) => !activeGroupIds.includes(id));
-    lastActive.current = activeGroupIds;
-    if (settled) {
-      void queryClient.invalidateQueries({
-        queryKey: customBenchmarkKeys.members(identity.userId, benchmarkId),
-        exact: true,
-      });
-    }
-  }, [activeGroupIds, benchmarkId, identity.userId, queryClient]);
+  // Run counts move only when a run group over this benchmark settles; members are reread
+  // then, never on a timer, since a reread walks every member page.
+  useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
