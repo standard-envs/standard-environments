@@ -271,27 +271,30 @@ function CustomBenchmarkDetailView({
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>
-            {!members.data ? (
-              members.error ? (
-                <LoadError error={members.error} onRetry={() => void members.refetch()} />
-              ) : view === "tasks" ? (
-                <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
-              ) : null
-            ) : (
-              <>
-                {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
-                {members.error ? (
+            {/* An archive or field save in flight holds the table and the launcher too. */}
+            <fieldset disabled={busy} className="contents">
+              {!members.data ? (
+                members.error ? (
                   <LoadError error={members.error} onRetry={() => void members.refetch()} />
-                ) : null}
-                <MemberTable
-                  benchmark={data}
-                  members={members.data}
-                  editable={editable}
-                  devUserId={identity.userId}
-                  onSaved={refresh}
-                />
-              </>
-            )}
+                ) : view === "tasks" ? (
+                  <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+                ) : null
+              ) : (
+                <>
+                  {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
+                  {members.error ? (
+                    <LoadError error={members.error} onRetry={() => void members.refetch()} />
+                  ) : null}
+                  <MemberTable
+                    benchmark={data}
+                    members={members.data}
+                    editable={editable}
+                    devUserId={identity.userId}
+                    onSaved={refresh}
+                  />
+                </>
+              )}
+            </fieldset>
           </div>
         </>
       )}

@@ -420,6 +420,23 @@ it("keeps an unsaved order across a visit to Runs", async () => {
   expect(screen.getByRole("button", { name: "Save order" })).toBeInTheDocument();
 });
 
+// Code review, PR 577: an archive in flight held only the header, so an order save
+// or a paid launch could still race it from the table below.
+it("holds the table and the launcher while an archive is in flight", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+
+  expect(screen.getByRole("button", { name: "Move task-1-fork down" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Start mocked launch" })).toBeDisabled();
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);
