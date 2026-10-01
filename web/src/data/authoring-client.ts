@@ -90,6 +90,14 @@ const taskWireSchema = z.object({
   digest,
   state: reviewState,
   provenance: z.enum(["contributed", "benchmark_reference"]),
+  visibility: z.enum([
+    "private",
+    "shared",
+    "collaborative",
+    "rfq_submitted",
+    "benchmark",
+    "listed",
+  ]),
   contributor_id: z.string().min(1),
   title: z.string().min(1),
   domain: z.string().min(1).nullable(),
@@ -351,6 +359,8 @@ export interface DraftAuthoringWorkspace {
   readonly updatedAt: string;
   readonly digest: string;
   readonly parentTaskId: string | null;
+  /** The task this draft edits into its next version; null for a new task. */
+  readonly baseTaskId: string | null;
   readonly forkedFromDigest: string | null;
   readonly document: AuthoringDocument;
   readonly apps: readonly AppRef[];
@@ -432,6 +442,7 @@ export async function loadDraftAuthoringWorkspace(
     updatedAt: wire.draft.updated_at,
     digest: wire.harbor_digest,
     parentTaskId: wire.parent_task_id,
+    baseTaskId: wire.draft.base_task_id,
     forkedFromDigest: wire.forked_from_digest,
     document: { instruction: wire.instruction },
     apps: wire.app_slugs.map((slug) => ({ id: slug, name: slug })),
@@ -463,6 +474,37 @@ export async function submitDraftForReview(
       expected_revision_id: workspace.revisionId,
     }),
   });
+}
+
+/** Opens (or resumes) the caller's draft of an existing task's next version. */
+export async function openTaskDraft(taskId: string, signal?: AbortSignal): Promise<string> {
+  const wire = draftWireSchema.parse(
+    await authoringJson(`/tasks/${taskId}/drafts`, { method: "POST", signal }),
+  );
+  return wire.draft_id;
+}
+
+/** Whether a draft's base is the caller's own private task, which saves without review. */
+export async function fetchDraftBase(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<{ readonly visibility: string; readonly contributorId: string }> {
+  const wire = taskWireSchema.parse(await authoringJson(`/tasks/${taskId}`, { signal }));
+  return { visibility: wire.visibility, contributorId: wire.contributor_id };
+}
+
+/** Mints the private task's next version from this revision; returns its task id. */
+export async function savePrivateVersion(
+  workspace: Pick<DraftAuthoringWorkspace, "draftId" | "revisionId">,
+): Promise<string> {
+  const wire = taskWireSchema.parse(
+    await authoringJson(`/drafts/${workspace.draftId}/versions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expected_revision_id: workspace.revisionId }),
+    }),
+  );
+  return wire.task_id;
 }
 
 export async function submitTaskForReview(
@@ -809,27 +851,6 @@ export async function fetchDraftList(
     state: draft.state,
     updatedAt: draft.updated_at,
   }));
-}
-
-export async function createOrResumeForkDraft(
-  taskId: string,
-  name: string,
-  signal?: AbortSignal,
-): Promise<ForkDraftResult> {
-  const wire = draftDetailWireSchema.parse(
-    await authoringJson(`/tasks/${taskId}/fork`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-      signal,
-    }),
-  );
-  return {
-    draftId: wire.draft_id,
-    revisionId: wire.current.revision_id,
-    org: wire.org,
-    name: wire.name,
-  };
 }
 
 export async function createNewDraft(
@@ -1225,6 +1246,8 @@ export async function loadTaskPreviewWorkspace(
       authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,
+      visibility: task.visibility,
+      canEdit: wire.can_edit,
     },
     criteria: mapCriteria({
       ...wire.criteria,

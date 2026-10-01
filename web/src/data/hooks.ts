@@ -53,6 +53,14 @@ import {
   type TrialStreamEvent,
 } from "./trial-stream";
 
+/** Mutation keys a draft's writers share, so Save version can wait on them. */
+export const draftMutationKeys = {
+  /** Any write that advances the draft's revision: instruction, apps, compile. */
+  write: (draftId: string) => ["draft-write", draftId] as const,
+  /** Saving the draft as its task's next private version. */
+  saveVersion: (draftId: string) => ["draft-save-version", draftId] as const,
+};
+
 export const queryKeys = {
   taskList: (
     devUserId: string,
@@ -67,6 +75,7 @@ export const queryKeys = {
       limit,
       filters?.contributorId ?? "",
       filters?.provenance ?? "",
+      filters?.forked === undefined ? "" : filters.forked ? "forked" : "unforked",
     ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
   previewWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
@@ -421,13 +430,15 @@ export function useTaskList(
 ) {
   const contributorId = filters?.contributorId;
   const provenance = filters?.provenance;
+  const forked = filters?.forked;
   const queryKey = useMemo(
     () =>
       queryKeys.taskList(devUserId, offset, limit, {
         contributorId,
         provenance,
+        forked,
       }),
-    [contributorId, devUserId, limit, offset, provenance],
+    [contributorId, devUserId, forked, limit, offset, provenance],
   );
   return useQuery({
     queryKey,
@@ -435,6 +446,7 @@ export function useTaskList(
       api.fetchTaskList(offset, limit, signal, {
         contributorId,
         provenance,
+        forked,
       }),
     staleTime: 30_000,
     gcTime: 5 * 60_000,
@@ -576,6 +588,9 @@ export function useBenchmarkTaxonomyFacets(
     staleTime: 5 * 60_000,
   });
 }
+
+/** How often a benchmark's Tasks view rereads its members' per-task run counts. */
+export const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
 /** One benchmark's membership and grade counts; refresh only when its caller opts in. */
 export function useBenchmarkTaskNames(

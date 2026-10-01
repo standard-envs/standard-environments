@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
+import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
 import { StateChip } from "@/components/state-chip";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
@@ -11,8 +11,10 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
+  fetchPublicationTaskPage,
   knownLicense,
   qualifiedTaskName,
+  type CorpusTask,
   type DatasetSummary,
 } from "@/data/dataset-client";
 import {
@@ -20,11 +22,13 @@ import {
   useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
+  GRADED_RESULTS_POLL_INTERVAL_MS,
 } from "@/data/hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
 import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
+import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { CompletedRunsTable } from "../completed-runs-table";
@@ -43,10 +47,31 @@ function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
 
-type View = "tasks" | "runs";
 
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
+/* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
+const FORK_RESOLVE_PAGE_SIZE = 500;
+
+/** Every distinct task of one publication, in table order, for a whole-benchmark fork.
+ * Membership is keyed by ordinal, so a task held twice is forked once, at its first place. */
+async function allBenchmarkTasks(
+  datasetId: string,
+  signal: AbortSignal,
+): Promise<readonly CorpusTask[]> {
+  const tasks = new Map<string, CorpusTask>();
+  let read = 0;
+  for (;;) {
+    const page = await fetchPublicationTaskPage(
+      datasetId,
+      { limit: FORK_RESOLVE_PAGE_SIZE, offset: read },
+      signal,
+    );
+    read += page.items.length;
+    for (const task of page.items) if (!tasks.has(task.id)) tasks.set(task.id, task);
+    if (page.items.length === 0 || read >= page.total) return [...tasks.values()];
+  }
+}
 
 /** One benchmark with server-filtered tasks and taxonomy, plus retained runs.
  * Initial query state arrives through the server component. */
@@ -65,7 +90,7 @@ export function BenchmarkDetail({
 }) {
   return (
     <BenchmarkDetailForDataset
-      key={`${datasetId}:${initialView}:${initialGroupId ?? ""}`}
+      key={datasetId}
       datasetId={datasetId}
       initialDomain={initialDomain}
       initialCategory={initialCategory}
@@ -88,23 +113,17 @@ function BenchmarkDetailForDataset({
   initialView?: View;
   initialGroupId?: string;
 }) {
-  const { identity } = useIdentity();
-  const router = useRouter();
-  const [view, setView] = useState<View>(initialView);
+  const { identity, capabilities } = useIdentity();
+  const [view, selectView] = useUrlView(initialView);
+  const [forking, setForking] = useState<{
+    count: number;
+    resolve: (signal: AbortSignal) => Promise<readonly ForkCandidate[]>;
+  } | null>(null);
+  /* Rows seen on any page, so a subset picked across pages resolves to names. */
+  const seenTasks = useRef(new Map<string, CorpusTask>());
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialDomain);
 
-  function selectView(nextView: View) {
-    setView(nextView);
-    const url = new URL(document.URL);
-    if (nextView === "runs") {
-      url.searchParams.set("view", "runs");
-    } else {
-      url.searchParams.delete("view");
-      url.searchParams.delete("group");
-    }
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
-  }
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
@@ -154,6 +173,9 @@ function BenchmarkDetailForDataset({
   });
 
   const page = tasks.data;
+  useEffect(() => {
+    for (const task of page?.items ?? []) seenTasks.current.set(task.id, task);
+  }, [page]);
 
   const runCounts = membership.data?.runCounts ?? EMPTY_RUN_COUNTS;
   const shown = page ? page.items.length : 0;
@@ -180,6 +202,7 @@ function BenchmarkDetailForDataset({
   // Mounted from the first selection on, so unselecting every task keeps its picks.
   const launcherKey = `${datasetId}:${identity.userId}`;
   const [launcherOpenedFor, setLauncherOpenedFor] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
   if (selectedTaskCount > 0 && launcherOpenedFor !== launcherKey) {
     setLauncherOpenedFor(launcherKey);
   }
@@ -304,6 +327,29 @@ function BenchmarkDetailForDataset({
     });
   }
 
+  /** Opens the fork dialog on the selection, resolving the whole benchmark's ids only when needed. */
+  // Reviewed (2026-09-30): a whole benchmark forks with no total cap by the
+  // principal's choice (catalog benchmarks reach 12k tasks); the server bounds
+  // each request at 50 ids, and the dialog sends them 25 at a time.
+  function forkSelection() {
+    const ids = [...selectedTaskIds];
+    setForking({
+      count: selectedTaskCount,
+      resolve: wholeBenchmarkSelected
+        ? (signal: AbortSignal) => allBenchmarkTasks(datasetId, signal)
+        : async () =>
+            ids.map(
+              (id) =>
+                seenTasks.current.get(id) ?? {
+                  id,
+                  org: "",
+                  name: id,
+                  title: id,
+                },
+            ),
+    });
+  }
+
   function clearSelection() {
     setSelectionState({
       userId: identity.userId,
@@ -387,9 +433,10 @@ function BenchmarkDetailForDataset({
       </div>
 
       {view === "runs" ? (
-        <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
-      ) : (
-      <>
+        <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
+      ) : null}
+      {/* Tasks stays mounted under Runs: its launcher may hold a launch in flight. */}
+      <div hidden={view !== "tasks"}>
       {/* Report incomplete membership instead of presenting unknown counts as empty. */}
       {membership.error ? (
         <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
@@ -474,31 +521,40 @@ function BenchmarkDetailForDataset({
       ) : null}
 
       {datasetId !== DERIVED_CORPUS_ID ? (
-        <div className="flex flex-wrap items-center gap-3 border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
-          {wholeBenchmarkSelected ? (
-            <span>All {totalTaskCount} tasks selected.</span>
-          ) : selectedOffPageCount > 0 ? (
-            <span>
-              {selectedOffPageCount} selected task
-              {selectedOffPageCount === 1 ? "" : "s"} outside this page.
-            </span>
-          ) : null}
-          {selectedTaskCount > 0 ? (
-            <Button size="sm" variant="ghost" onClick={clearSelection}>
-              Clear selection
-            </Button>
-          ) : null}
-          {!wholeBenchmarkSelected && totalTaskCount > 0 ? (
-            <Button size="sm" variant="ghost" onClick={selectWholeBenchmark}>
-              Select entire benchmark ({totalTaskCount} tasks)
-            </Button>
-          ) : null}
-          {selectedTaskCount === 0 && pageGradedTaskIds.length > 0 ? (
-            <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
-              {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
-            </Button>
-          ) : null}
-        </div>
+        <fieldset disabled={launching} className="contents">
+          <div className="flex flex-wrap items-center gap-3 border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
+            {wholeBenchmarkSelected ? (
+              <span>All {totalTaskCount} tasks selected.</span>
+            ) : selectedOffPageCount > 0 ? (
+              <span>
+                {selectedOffPageCount} selected task
+                {selectedOffPageCount === 1 ? "" : "s"} outside this page.
+              </span>
+            ) : null}
+            {/* Reviewed: Fork is gated by write capability alone, on purpose. CLAUDE.md
+                no longer asks for new controls to ship hidden (PR 582 dropped the clause). */}
+            {selectedTaskCount > 0 && capabilities.canWrite ? (
+              <Button size="sm" onClick={forkSelection}>
+                Fork selected ({selectedTaskCount})
+              </Button>
+            ) : null}
+            {selectedTaskCount > 0 ? (
+              <Button size="sm" variant="ghost" onClick={clearSelection}>
+                Clear selection
+              </Button>
+            ) : null}
+            {!wholeBenchmarkSelected && totalTaskCount > 0 ? (
+              <Button size="sm" variant="ghost" onClick={selectWholeBenchmark}>
+                Select entire benchmark ({totalTaskCount} tasks)
+              </Button>
+            ) : null}
+            {selectedTaskCount === 0 && pageGradedTaskIds.length > 0 ? (
+              <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
+                {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
+              </Button>
+            ) : null}
+          </div>
+        </fieldset>
       ) : null}
 
       {launcherOpenedFor === launcherKey && datasetId !== DERIVED_CORPUS_ID ? (
@@ -509,6 +565,7 @@ function BenchmarkDetailForDataset({
             taskSelection={taskSelection}
             selectedTaskCount={selectedTaskCount}
             totalTaskCount={totalTaskCount}
+            onLaunchingChange={setLaunching}
           />
         </div>
       ) : null}
@@ -545,181 +602,196 @@ function BenchmarkDetailForDataset({
         </p>
       ) : (
         <>
-          <table
-            aria-label="Benchmark tasks"
-            className="w-full border-collapse text-[12.5px]"
-          >
-            <thead>
-              <tr className="border-b border-border-soft text-left">
-                {["Task", "Domain", "Capability", "Graded runs", "Difficulty", "Apps", "Digest", ""].map(
-                  (heading, index) => (
-                    <th
-                      key={heading || `actions-${index}`}
-                      className="section-label px-3.5 py-2 font-semibold"
-                    >
-                      {index === 0 ? (
-                        <label className="flex items-center gap-2">
-                          <input
-                            ref={(input) => {
-                              if (input) {
-                                input.indeterminate = pageSomeSelected;
-                              }
-                            }}
-                            type="checkbox"
-                            aria-label="Select all tasks on this page"
-                            checked={pageAllSelected}
-                            disabled={headerDisabled}
-                            aria-disabled={headerDisabled}
-                            title={headerTitle}
-                            onChange={toggleCurrentPageSelection}
-                          />
-                          {heading}
-                        </label>
-                      ) : heading}
-                    </th>
-                  ),
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {page?.items.map((task) => (
-                <Fragment key={task.id}>
-                <tr className="border-b border-border-soft hover:bg-elev">
-                  <td className="px-3.5 py-2.5">
-                    <div className="flex items-start gap-2">
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        aria-label={`Select ${task.title}`}
-                        checked={
-                          wholeBenchmarkSelected || selectedTaskIds.has(task.id)
-                        }
-                        disabled={
-                          wholeBenchmarkSelected ||
-                          (!selectedTaskIds.has(task.id) &&
-                            selectedTaskIds.size >= MAX_SUBSET_TASKS)
-                        }
-                        onChange={() => toggleTaskSelection(task.id)}
-                      />
-                      <Link href={`/tasks/${task.id}/inspect`} className="block">
-                        <span className="font-mono text-[12px] text-faint">
-                          {task.org}/
-                        </span>
-                        <span className="font-mono text-[12.5px] font-medium">
-                          {task.name}
-                        </span>
-                        <span className="ml-2 font-mono text-[10.5px] text-faint">
-                          v{task.version}
-                        </span>
-                        <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
-                          {task.title}
-                          <StateChip
-                            state={task.state}
-                            provenance={task.provenance}
-                          />
-                        </div>
-                      </Link>
-                    </div>
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.domain ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.category ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-                    {(() => {
-                      const qualified = qualifiedTaskName(task);
-                      const count = runCounts.get(qualified);
-                      const expanded = runExpansion.has(task.id);
-                      if (count === undefined) {
-                        return expanded ? (
-                          <button
-                            type="button"
-                            className="text-left underline decoration-dotted"
-                            aria-expanded
-                            onClick={() => toggleTaskRuns(task.id)}
-                          >
-                            Hide graded runs
-                          </button>
-                        ) : <span className="text-faint">—</span>;
-                      }
-                      if (count === 0) {
-                        return expanded ? (
-                          <button
-                            type="button"
-                            className="text-left underline decoration-dotted"
-                            aria-expanded
-                            onClick={() => toggleTaskRuns(task.id)}
-                          >
-                            Hide graded runs
-                          </button>
-                        ) : <span className="text-faint">0 graded runs</span>;
-                      }
-                      return (
-                        <button
-                          type="button"
-                          className="text-left underline decoration-dotted"
-                          aria-expanded={expanded}
-                          onClick={() => toggleTaskRuns(task.id)}
-                        >
-                          {count} graded {count === 1 ? "run" : "runs"}
-                        </button>
-                      );
-                    })()}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.difficulty ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <span className="flex flex-wrap gap-1">
-                      {task.appSlugs.length === 0 ? (
-                        <span className="font-mono text-[11px] text-faint">—</span>
-                      ) : (
-                        task.appSlugs.map((slug) => <Chip key={slug}>{slug}</Chip>)
-                      )}
-                    </span>
-                  </td>
-                  <td
-                    className="px-3.5 py-2.5 font-mono text-[11px] text-faint"
-                    title={task.digest}
-                  >
-                    {task.digest.slice(0, 13)}…
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <span className="flex gap-1.5">
-                      <Link href={`/tasks/${task.id}/inspect`}>
-                        <Button size="sm">Inspect</Button>
-                      </Link>
-                      <Link href={`/tasks/${task.id}`}>
-                        <Button size="sm" variant="ghost">
-                          Run
-                        </Button>
-                      </Link>
-                    </span>
-                  </td>
+          {/* A launch captured this selection; nothing in the table moves until it lands. */}
+          <fieldset disabled={launching} className="contents">
+            <table
+              aria-label="Benchmark tasks"
+              className="w-full border-collapse text-[12.5px]"
+            >
+              <thead>
+                <tr className="border-b border-border-soft text-left">
+                  {["Task", "Domain", "Capability", "Graded runs", "Difficulty", "Apps", "Digest", ""].map(
+                    (heading, index) => (
+                      <th
+                        key={heading || `actions-${index}`}
+                        className="section-label px-3.5 py-2 font-semibold"
+                      >
+                        {index === 0 ? (
+                          <label className="flex items-center gap-2">
+                            <input
+                              ref={(input) => {
+                                if (input) {
+                                  input.indeterminate = pageSomeSelected;
+                                }
+                              }}
+                              type="checkbox"
+                              aria-label="Select all tasks on this page"
+                              checked={pageAllSelected}
+                              disabled={headerDisabled}
+                              aria-disabled={headerDisabled}
+                              title={headerTitle}
+                              onChange={toggleCurrentPageSelection}
+                            />
+                            {heading}
+                          </label>
+                        ) : heading}
+                      </th>
+                    ),
+                  )}
                 </tr>
-                {runExpansion.has(task.id) ? (
-                  <tr className="border-b border-border-soft bg-elev/50">
-                    <td colSpan={8} className="px-3.5 py-2">
-                      <TaskRunExpansion
-                        key={`${identity.userId}:${runExpansion.get(task.id)}`}
-                        taskId={task.id}
-                        devUserId={identity.userId}
-                        batchResult={pageBatchTaskIds.includes(task.id) ? {
-                          page: batchRuns.data?.get(task.id),
-                          unavailable: batchRuns.data === null,
-                          error: batchRuns.error,
-                          isFetching: batchRuns.isFetching,
-                        } : undefined}
-                      />
+              </thead>
+              <tbody>
+                {page?.items.map((task) => (
+                  <Fragment key={task.id}>
+                  <tr className="border-b border-border-soft hover:bg-elev">
+                    <td className="px-3.5 py-2.5">
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          aria-label={`Select ${task.title}`}
+                          checked={
+                            wholeBenchmarkSelected || selectedTaskIds.has(task.id)
+                          }
+                          disabled={
+                            wholeBenchmarkSelected ||
+                            (!selectedTaskIds.has(task.id) &&
+                              selectedTaskIds.size >= MAX_SUBSET_TASKS)
+                          }
+                          onChange={() => toggleTaskSelection(task.id)}
+                        />
+                        <Link href={`/tasks/${task.id}/inspect`} className="block">
+                          <span className="font-mono text-[12px] text-faint">
+                            {task.org}/
+                          </span>
+                          <span className="font-mono text-[12.5px] font-medium">
+                            {task.name}
+                          </span>
+                          <span className="ml-2 font-mono text-[10.5px] text-faint">
+                            v{task.version}
+                          </span>
+                          <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+                            {task.title}
+                            <StateChip
+                              state={task.state}
+                              provenance={task.provenance}
+                            />
+                          </div>
+                        </Link>
+                      </div>
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                      {task.domain ?? <span className="text-faint">—</span>}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                      {task.category ?? <span className="text-faint">—</span>}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+                      {(() => {
+                        const qualified = qualifiedTaskName(task);
+                        const count = runCounts.get(qualified);
+                        const expanded = runExpansion.has(task.id);
+                        if (count === undefined) {
+                          return expanded ? (
+                            <button
+                              type="button"
+                              className="text-left underline decoration-dotted"
+                              aria-expanded
+                              onClick={() => toggleTaskRuns(task.id)}
+                            >
+                              Hide graded runs
+                            </button>
+                          ) : <span className="text-faint">—</span>;
+                        }
+                        if (count === 0) {
+                          return expanded ? (
+                            <button
+                              type="button"
+                              className="text-left underline decoration-dotted"
+                              aria-expanded
+                              onClick={() => toggleTaskRuns(task.id)}
+                            >
+                              Hide graded runs
+                            </button>
+                          ) : <span className="text-faint">0 graded runs</span>;
+                        }
+                        return (
+                          <button
+                            type="button"
+                            className="text-left underline decoration-dotted"
+                            aria-expanded={expanded}
+                            onClick={() => toggleTaskRuns(task.id)}
+                          >
+                            {count} graded {count === 1 ? "run" : "runs"}
+                          </button>
+                        );
+                      })()}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                      {task.difficulty ?? <span className="text-faint">—</span>}
+                    </td>
+                    <td className="px-3.5 py-2.5">
+                      <span className="flex flex-wrap gap-1">
+                        {task.appSlugs.length === 0 ? (
+                          <span className="font-mono text-[11px] text-faint">—</span>
+                        ) : (
+                          task.appSlugs.map((slug) => <Chip key={slug}>{slug}</Chip>)
+                        )}
+                      </span>
+                    </td>
+                    <td
+                      className="px-3.5 py-2.5 font-mono text-[11px] text-faint"
+                      title={task.digest}
+                    >
+                      {task.digest.slice(0, 13)}…
+                    </td>
+                    <td className="px-3.5 py-2.5">
+                      <span className="flex gap-1.5">
+                        <Link href={`/tasks/${task.id}/inspect`}>
+                          <Button size="sm">Inspect</Button>
+                        </Link>
+                        <Link href={`/tasks/${task.id}`}>
+                          <Button size="sm" variant="ghost">
+                            Run
+                          </Button>
+                        </Link>
+                        {capabilities.canWrite ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Fork ${task.org}/${task.name}`}
+                            onClick={() =>
+                              setForking({ count: 1, resolve: async () => [task] })
+                            }
+                          >
+                            Fork
+                          </Button>
+                        ) : null}
+                      </span>
                     </td>
                   </tr>
-                ) : null}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
+                  {runExpansion.has(task.id) ? (
+                    <tr className="border-b border-border-soft bg-elev/50">
+                      <td colSpan={8} className="px-3.5 py-2">
+                        <TaskRunExpansion
+                          key={`${identity.userId}:${runExpansion.get(task.id)}`}
+                          taskId={task.id}
+                          devUserId={identity.userId}
+                          batchResult={pageBatchTaskIds.includes(task.id) ? {
+                            page: batchRuns.data?.get(task.id),
+                            unavailable: batchRuns.data === null,
+                            error: batchRuns.error,
+                            isFetching: batchRuns.isFetching,
+                          } : undefined}
+                        />
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </fieldset>
 
           <nav
             aria-label="Corpus pages"
@@ -740,8 +812,7 @@ function BenchmarkDetailForDataset({
           </nav>
         </>
       )}
-      </>
-      )}
+      </div>
 
       {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (
@@ -778,13 +849,20 @@ function BenchmarkDetailForDataset({
           the corpus by provenance rather than by dataset id.
         </UnavailablePanel>
       )}
+      {forking ? (
+        <ForkDialog
+          devUserId={identity.userId}
+          count={forking.count}
+          resolveTasks={forking.resolve}
+          onClose={() => setForking(null)}
+        />
+      ) : null}
     </div>
   );
 }
 
 const GRADED_RUN_PAGE_SIZE = 20;
 const BATCH_GRADED_RUN_PAGE_SIZE = 5;
-const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
 function TaskRunExpansion({
   taskId,

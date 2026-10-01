@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
-import { apiUrl } from "@/data/test-support";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -57,32 +58,19 @@ function taskPage(offset: number, title: string): Page<TaskSummary> {
   };
 }
 
-function forkSuccessPayload() {
-  return {
-    draft_id: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
-    base_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-    forked_from_digest: `sha256:${"a".repeat(64)}`,
-    org: "acme",
-    name: "my-private-fork",
-    current: {
-      revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
-      sequence: 1,
-      manifest_digest: `sha256:${"b".repeat(64)}`,
-      harbor_digest: `sha256:${"c".repeat(64)}`,
-    },
-    contributor_id: "dev-contributor",
-    updated_at: "2026-08-22T12:00:00Z",
-    state: "draft",
-    submission_id: null,
-    author_run_status: "not_run",
-  };
-}
+const EMPTY_PAGE: Page<TaskSummary> = { items: [], total: 0, limit: 50, offset: 0 };
 
-function forkSuccessResponse(status = 201): Response {
-  return new Response(
-    JSON.stringify(forkSuccessPayload()),
-    { status, headers: { "content-type": "application/json" } },
-  );
+/** Answers the own-tasks listing with `mine` and the forks listing with `forks`. */
+function mockTaskLists(
+  mine: (offset: number) => Page<TaskSummary>,
+  forks: Page<TaskSummary> | (() => Promise<Page<TaskSummary>>) = EMPTY_PAGE,
+) {
+  return vi
+    .spyOn(api, "fetchTaskList")
+    .mockImplementation(async (offset = 0, _limit, _signal, filters) => {
+      if (!filters?.forked) return mine(offset);
+      return typeof forks === "function" ? forks() : forks;
+    });
 }
 
 beforeEach(() => {
@@ -90,6 +78,8 @@ beforeEach(() => {
   // Every render mounts the drafts strip's query; default it to empty so
   // task-list tests stay about the task list.
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
 });
 
 afterEach(() => {
@@ -100,9 +90,8 @@ afterEach(() => {
 
 describe("TasksPage", () => {
   it("keeps only the current bounded visible page", async () => {
-    vi.spyOn(api, "fetchTaskList").mockImplementation(
-      async (offset) =>
-        offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
+    mockTaskLists((offset) =>
+      offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
     );
     const user = userEvent.setup();
 
@@ -117,7 +106,7 @@ describe("TasksPage", () => {
   });
 
   it("creates a blank draft and opens its workbench", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Mine"));
+    mockTaskLists(() => taskPage(0, "Mine"));
     const create = vi
       .spyOn(authoringApi, "createNewDraft")
       .mockResolvedValue({
@@ -149,8 +138,197 @@ describe("TasksPage", () => {
   });
 
 
+  it("lists my benchmarks, or says how to make one", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([customBenchmark({ taskCount: 12 })]);
+
+    const first = renderPage();
+    expect(
+      await screen.findByText(/No custom benchmarks yet/),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    renderPage();
+    const section = await screen.findByRole("region", { name: "My benchmarks" });
+    expect(await screen.findByRole("link", { name: /Tuning set/ })).toHaveTextContent(
+      "12 tasks",
+    );
+    expect(section).toHaveTextContent("1");
+  });
+
+  // Code review, PR 577: a create that finished after the reader left My tasks
+  // still pulled them onto the new benchmark.
+  it("drops a pending benchmark create's navigation once the page unmounts", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    let finish: (benchmark: ReturnType<typeof customBenchmark>) => void = () => undefined;
+    const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+    cleanup();
+    finish(customBenchmark());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(create.mock.calls[0]?.[1]?.aborted).toBe(true);
+  });
+
+  // Code review, PR 577: the header toggle closed the form mid-create, which then
+  // still created the benchmark and navigated to it.
+  it("holds the header toggle while a benchmark create is in flight", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    const toggle = await screen.findByRole("button", { name: "Create custom benchmark" });
+    await user.click(toggle);
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(toggle).toBeDisabled();
+  });
+
+  // Code review, PR 577: a benchmark create could start while a new task was still
+  // being created, and whichever finished last decided where the page went.
+  it("holds each create flow while the other is in flight", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
+  });
+
+  it("creates a custom benchmark and opens it", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const create = vi
+      .spyOn(customBenchmarksApi, "createCustomBenchmark")
+      .mockResolvedValue(customBenchmark());
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    const submit = within(form).getByRole("button", { name: "Create benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    expect(submit).toBeDisabled();
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(submit);
+
+    expect(create).toHaveBeenCalledWith(
+      {
+        name: "Tuning set",
+        description: "",
+        domainKeys: ["software_computing"],
+        capabilityKeys: ["coding_software_maintenance"],
+        environmentKeys: [],
+        tags: [],
+      },
+      expect.any(AbortSignal),
+    );
+    expect(routerPush).toHaveBeenCalledWith(
+      "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+  });
+
+  // Code review, PR 577: the list stayed fresh for 30 seconds without the new one.
+  it("refetches the benchmark list after a create", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
+    const list = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks);
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText(/No custom benchmarks yet/);
+    const fetchesBefore = list.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    await waitFor(() => expect(routerPush).toHaveBeenCalled());
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(fetchesBefore));
+  });
+
+  // Code review, PR 577: a failed list read the same as having no benchmarks.
+  it("says the benchmark list failed, and retries it", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockRejectedValueOnce(new Error("Custom benchmark request failed with status 503"))
+      .mockResolvedValue([customBenchmark({ taskCount: 12 })]);
+    const user = userEvent.setup();
+
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load your benchmarks");
+    expect(screen.queryByText(/No custom benchmarks yet/)).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
+  });
+
   it("lists the caller's drafts above the task table", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Mine"));
+    mockTaskLists(() => taskPage(0, "Mine"));
     vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
       {
         draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
@@ -174,9 +352,7 @@ describe("TasksPage", () => {
   it("asks for the caller's own contributed tasks, not the corpus", async () => {
     // My Tasks: the corpus lives under /benchmarks. This page must always
     // narrow to the signed-in contributor's own authored work.
-    const load = vi
-      .spyOn(api, "fetchTaskList")
-      .mockResolvedValue(taskPage(0, "Mine"));
+    const load = mockTaskLists(() => taskPage(0, "Mine"));
 
     renderPage();
     await screen.findByText("Mine");
@@ -187,13 +363,16 @@ describe("TasksPage", () => {
       expect.anything(),
       { contributorId: "dev-contributor", provenance: "contributed" },
     );
+    // Forks keep benchmark provenance, so they are asked for separately.
+    expect(load).toHaveBeenCalledWith(0, 50, expect.anything(), {
+      contributorId: "dev-contributor",
+      provenance: "benchmark_reference",
+      forked: true,
+    });
   });
 
-  it("shows the benchmark org as author instead of Fork, and no status chip", async () => {
-    // provenance: benchmark_reference — an imported task, never forked by
-    // anyone at this org, and its wire `state` is an ingest default rather
-    // than a meaningful review status.
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue({
+  it("shows the org as author and offers no Fork on any row", async () => {
+    mockTaskLists(() => ({
       items: [
         {
           id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
@@ -208,40 +387,86 @@ describe("TasksPage", () => {
           lastScore: null,
           provenance: "benchmark_reference",
         },
+        taskPage(0, "Page zero").items[0]!,
       ],
-      total: 1,
+      total: 2,
       limit: 50,
       offset: 0,
-    });
+    }));
 
     renderPage();
 
     await screen.findByText("Research scenario 1");
-    expect(
-      screen.queryByRole("button", { name: /Fork apex-agents/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("Page zero")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Fork/ })).not.toBeInTheDocument();
     expect(screen.getByText("apex-agents")).toBeInTheDocument();
+    expect(screen.getByText("acme")).toBeInTheDocument();
+    // An imported row's wire state is an ingest default, not a review status.
     expect(screen.queryByText("draft")).not.toBeInTheDocument();
-  });
-
-  it("keeps Fork and the status chip for a contributed task", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Page zero"));
-
-    renderPage();
-
-    expect(
-      await screen.findByRole("button", { name: "Fork acme/page-zero" }),
-    ).toBeInTheDocument();
     expect(screen.getByText("accepted")).toBeInTheDocument();
   });
 
+  // Code review, PR 576: a failed forks query hid the section as if there were none.
+  it("says the forks list failed, and retries it", async () => {
+    let calls = 0;
+    mockTaskLists(
+      () => EMPTY_PAGE,
+      async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("Task list request failed with status 503");
+        return {
+          items: [{ ...taskPage(0, "Reconcile the ledger").items[0]!, name: "apex-0001-fork" }],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        };
+      },
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    const alert = (await screen.findByText(/Could not load your forks/)).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    expect(alert).not.toBeNull();
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Forks" })).toBeInTheDocument();
+  });
+
+  it("lists the caller's forks apart from their own tasks", async () => {
+    mockTaskLists(
+      () => EMPTY_PAGE,
+      {
+        items: [
+          {
+            ...taskPage(0, "Reconcile the ledger").items[0]!,
+            id: "5d0c1e2f-0000-4000-8000-0000000f0f0f",
+            org: "dev-contributor",
+            name: "apex-0001-fork",
+            provenance: "benchmark_reference",
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      },
+    );
+
+    renderPage();
+
+    const forks = await screen.findByRole("region", { name: "Forks" });
+    expect(forks).toHaveTextContent("1");
+    // Code review, PR 576: the header counted only authored tasks above the forks.
+    expect(screen.getByText("0 tasks · 1 fork")).toBeInTheDocument();
+    expect(forks).not.toHaveTextContent("private");
+    expect(screen.getByRole("link", { name: /apex-0001-fork/ })).toHaveAttribute(
+      "href",
+      "/tasks/5d0c1e2f-0000-4000-8000-0000000f0f0f",
+    );
+  });
+
   it("renders empty and failed source pages without fixture fallback", async () => {
-    const load = vi.spyOn(api, "fetchTaskList").mockResolvedValue({
-      items: [],
-      total: 0,
-      limit: 50,
-      offset: 0,
-    });
+    const load = vi.spyOn(api, "fetchTaskList").mockResolvedValue(EMPTY_PAGE);
 
     const empty = renderPage();
     expect(
@@ -252,147 +477,10 @@ describe("TasksPage", () => {
 
     load.mockRejectedValue(new Error("Task request failed with HTTP 503"));
     renderPage();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Task request failed with HTTP 503",
-    );
+    // Both listings failed, so both say so: the task table and the Forks list.
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
+    expect(screen.getByText(/Could not load your forks/)).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
-  });
-
-  it("forks the exact selected server UUID and exposes the returned draft UUID", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Page zero"));
-    const fetch = vi.fn().mockResolvedValue(forkSuccessResponse());
-    vi.stubGlobal("fetch", fetch);
-    const user = userEvent.setup();
-
-    renderPage();
-    expect(await screen.findByText("Page zero")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Fork acme/page-zero" }));
-    await user.clear(screen.getByLabelText("Fork name"));
-    await user.type(screen.getByLabelText("Fork name"), "my-private-fork");
-    await user.click(screen.getByRole("button", { name: "Create fork" }));
-
-    expect(
-      await screen.findByText("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd"),
-    ).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledWith(
-      apiUrl("/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3/fork"),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "my-private-fork" }),
-        signal: expect.any(AbortSignal),
-      },
-    );
-  });
-
-  it("submits one fork while pending", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Page zero"));
-    let resolveResponse!: (response: Response) => void;
-    const fetch = vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveResponse = resolve;
-        }),
-    );
-    vi.stubGlobal("fetch", fetch);
-    const user = userEvent.setup();
-
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Fork acme/page-zero" }),
-    );
-    const submit = screen.getByRole("button", { name: "Create fork" });
-    await user.click(submit);
-
-    expect(submit).toBeDisabled();
-    await user.click(submit);
-    expect(fetch).toHaveBeenCalledTimes(1);
-
-    resolveResponse(forkSuccessResponse());
-    expect(
-      await screen.findByText("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd"),
-    ).toBeInTheDocument();
-  });
-
-  it("keeps fork conflicts beside the editable name", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Page zero"));
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            code: "authoring_conflict",
-            detail: "That name belongs to a different source task",
-          }),
-          { status: 409 },
-        ),
-      )
-      .mockResolvedValueOnce(forkSuccessResponse(200));
-    vi.stubGlobal("fetch", fetch);
-    const user = userEvent.setup();
-
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Fork acme/page-zero" }),
-    );
-    await user.click(screen.getByRole("button", { name: "Create fork" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That name belongs to a different source task",
-    );
-    expect(routerPush).not.toHaveBeenCalled();
-
-    await user.clear(screen.getByLabelText("Fork name"));
-    await user.type(screen.getByLabelText("Fork name"), "my-private-fork");
-    await user.click(screen.getByRole("button", { name: "Create fork" }));
-    expect(fetch).toHaveBeenCalledTimes(2);
-  });
-
-  it("navigates only to the returned draft UUID", async () => {
-    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Page zero"));
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(forkSuccessResponse()));
-    const user = userEvent.setup();
-
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Fork acme/page-zero" }),
-    );
-    await user.click(screen.getByRole("button", { name: "Create fork" }));
-
-    await waitFor(() =>
-      expect(routerPush).toHaveBeenCalledWith(
-        "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
-      ),
-    );
-    expect(routerPush).toHaveBeenCalledTimes(1);
-  });
-
-  it("hides writes and ignores stale fork success in the response navigation gap", async () => {
-    vi.spyOn(api, "fetchTaskList")
-      .mockResolvedValueOnce(taskPage(0, "Page zero"))
-      .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 201,
-        json: async () => {
-          act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
-          return forkSuccessPayload();
-        },
-      } satisfies Partial<Response>),
-    );
-    const user = userEvent.setup();
-
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Fork acme/page-zero" }),
-    );
-    await user.click(screen.getByRole("button", { name: "Create fork" }));
-
-    expect(await screen.findByText(/Read-only identity/)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Fork acme/page-zero" }),
-    ).not.toBeInTheDocument();
-    expect(routerPush).not.toHaveBeenCalled();
   });
 });

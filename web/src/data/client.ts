@@ -480,6 +480,12 @@ export const credentialWireSchema = z
 
 const digestWireSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
+const taxonomyAssignmentWireSchema = z.object({
+  key: z.string().min(1),
+  label: z.string(),
+  primary: z.boolean(),
+});
+
 /**
  * Exported so the corpus browser can map the same rows into a wider shape
  * without a second copy of the wire contract. `fetchTaskList` narrows to
@@ -517,6 +523,8 @@ export const taskReadWireSchema = z.object({
   summary: z.string().nullable(),
   domain: z.string().min(1).nullable(),
   category: z.string().min(1).nullable(),
+  domains: z.array(taxonomyAssignmentWireSchema).default([]),
+  capabilities: z.array(taxonomyAssignmentWireSchema).default([]),
   difficulty: z.string().nullable(),
   tags: z.array(z.string()),
   profile_version: z.string().nullable(),
@@ -605,7 +613,8 @@ export function requestErrorDetail(
     | "Credential"
     | "Endpoint"
     | "Gate run"
-    | "Run group",
+    | "Run group"
+    | "Custom benchmark",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
@@ -746,6 +755,8 @@ export interface TaskListFilters {
   /* Narrows to one contributor's rows — "My tasks" passes the caller's own id. */
   readonly contributorId?: string;
   readonly provenance?: TaskProvenance;
+  /* True lists only forks, by lineage, so a fork its author shared stays listed. */
+  readonly forked?: boolean;
 }
 
 export async function fetchTaskList(
@@ -761,6 +772,7 @@ export async function fetchTaskList(
   if (filters?.contributorId)
     params.set("contributor_id", filters.contributorId);
   if (filters?.provenance) params.set("provenance", filters.provenance);
+  if (filters?.forked !== undefined) params.set("forked", String(filters.forked));
   const response = await fetch(`${API_BASE_URL}/tasks?${params.toString()}`, {
     method: "GET",
     signal,
