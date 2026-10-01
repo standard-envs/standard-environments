@@ -305,6 +305,24 @@ it.each([
   expect(await screen.findByRole("checkbox", { name: "Select Task 1" })).toBeInTheDocument();
 });
 
+// Code review, PR 577: a dirty order survived the membership emptying, so the next
+// fork never reseeded the table and "Unsaved order" stuck to ids that were gone.
+it("drops a dirty order once every member it held is gone", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  serve([]);
+  await client.invalidateQueries();
+  expect(await screen.findByText(/No tasks yet/)).toBeInTheDocument();
+  serve([member(3)]);
+  await client.invalidateQueries();
+
+  await waitFor(() => expect(rowNames()).toEqual(["task-3-fork"]));
+  expect(screen.queryByText(/Unsaved order/)).not.toBeInTheDocument();
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);

@@ -355,12 +355,13 @@ function MemberTable({
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
   const dirty = order.length !== base.length || order.some((id, index) => id !== base[index]);
-  // A new saved order re-seeds a clean local one in place; unsaved edits are kept.
+  // A new saved order re-seeds a clean local one in place; unsaved edits are kept,
+  // unless no member they hold is left, when nothing in them could be saved.
   const savedKey = saved.join();
   const [seenKey, setSeenKey] = useState(savedKey);
   if (seenKey !== savedKey) {
     setSeenKey(savedKey);
-    if (!dirty) {
+    if (!dirty || !order.some((id) => byId.has(id))) {
       setOrder(saved);
       setBase(saved);
     }
