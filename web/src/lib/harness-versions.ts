@@ -3,6 +3,76 @@ import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 /** Versions one comparison holds; POST /run-groups/comparisons refuses more. */
 export const MAX_COMPARED_VERSIONS = 4;
 
+/** How often a card re-reads a list the main VM is still producing. */
+export const LISTING_POLL_MS = 3_000;
+/** How long a card polls before it says the main VM has not listed it yet. */
+export const LISTING_DEADLINE_MS = 120_000;
+
+/** What a card reads its full row by: its harness and the release it picked. */
+export type CardPick = Pick<RunTargetSelection, "harness" | "harnessVersion">;
+
+/** A card's row key; a picked release reads and holds its own model list. */
+export function cardRowKey(pick: CardPick): string {
+  return pick.harnessVersion ? `${pick.harness}@${pick.harnessVersion}` : pick.harness;
+}
+
+/** The key a full row is held under: the release it was read at. */
+export function rowKeyOf(row: AgentRosterEntry): string {
+  return cardRowKey({ harness: row.name, harnessVersion: row.listedVersion });
+}
+
+/** The row a card shows and is judged against: the one read at its own release,
+ *  so a sibling card's list never stands in while it loads. */
+export function cardRow(
+  roster: readonly AgentRosterEntry[],
+  pick: CardPick,
+): AgentRosterEntry | undefined {
+  return roster.find(
+    (entry) => entry.name === pick.harness && entry.listedVersion === pick.harnessVersion,
+  );
+}
+
+/** Any full row of `name`, for what every release shares (versions, credentials). */
+export function rowNamed(
+  rows: ReadonlyMap<string, AgentRosterEntry>,
+  name: string,
+): AgentRosterEntry | undefined {
+  return rows.get(name) ?? [...rows.values()].find((row) => row.name === name);
+}
+
+/** The row with no wait; the next listing read then starts a fresh one. */
+export function withoutListingWait(row: AgentRosterEntry): AgentRosterEntry {
+  if (!row.listingWait) return row;
+  const next: { -readonly [K in keyof AgentRosterEntry]: AgentRosterEntry[K] } = { ...row };
+  delete next.listingWait;
+  return next;
+}
+
+function rowIsListing(row: AgentRosterEntry): boolean {
+  return (
+    row.modelCatalog.reason === "listing" ||
+    (row.credentialChoices ?? []).some((choice) => choice.modelCatalog.reason === "listing")
+  );
+}
+
+/** Stamps a fresh read with how long its card has waited on the main VM, from
+ *  the first read that saw `listing`; a row that is not listing carries none. */
+export function withListingWait(
+  row: AgentRosterEntry,
+  previous: AgentRosterEntry | undefined,
+  now: number,
+): AgentRosterEntry {
+  const bare = withoutListingWait(row);
+  if (!rowIsListing(row)) return bare;
+  const since = previous?.listingWait?.since ?? now;
+  return { ...bare, listingWait: { since, stalled: now - since >= LISTING_DEADLINE_MS } };
+}
+
+/** The per-agent query's refetch interval: poll while listing, until stalled. */
+export function listingPollInterval(row: AgentRosterEntry | undefined): number | false {
+  return row?.listingWait && !row.listingWait.stalled ? LISTING_POLL_MS : false;
+}
+
 /** Group i takes each harness's i-th card: one run group never holds two
  *  versions of one harness, so an A/B launches as linked sibling groups. */
 export function siblingRunGroups(

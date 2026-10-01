@@ -283,6 +283,8 @@ const catalogReasonWireSchema = z.enum([
   "platform_key_missing",
   "listing_unsupported",
   "platform_key_unusable",
+  "listing",
+  "listing_timed_out",
 ]);
 const nullableDecimal = z.string().nullable();
 const agentModelPriceWireSchema = z.object({
@@ -336,6 +338,7 @@ const agentModelCatalogWireSchema = z.object({
   stale_until: z.string().datetime({ offset: true }).nullable().optional(),
   provider_total: z.number().int().nonnegative().optional(),
   truncated: z.boolean().optional(),
+  user_listed: z.boolean().optional(),
 });
 const harnessRoutingWireSchema = z.object({
   classification: z.enum([
@@ -1003,6 +1006,7 @@ function modelCatalogFromWire(
       ? { providerTotal: wire.provider_total }
       : {}),
     ...(wire.truncated !== undefined ? { truncated: wire.truncated } : {}),
+    ...(wire.user_listed ? { userListed: true } : {}),
   };
 }
 
@@ -1087,12 +1091,15 @@ export async function fetchAgentVerdicts(signal?: AbortSignal): Promise<AgentVer
   return { verdicts, unreadable };
 }
 
-/** One picked agent's full row: its model catalogs, credential choices and routes. */
+/** One picked agent's full row: its model catalogs, credential choices and routes,
+ *  with stored CLI lists read at `version` (default the newest release). */
 export async function fetchAgentModels(
   name: string,
   signal?: AbortSignal,
+  version?: string,
 ): Promise<AgentRosterEntry> {
   const query = new URLSearchParams({ compact_models: "true", agent: name });
+  if (version) query.set("version", version);
   const { rows, sharedModels } = await fetchAgentRosterRows(query, signal);
   const [row] = rows;
   if (rows.length !== 1 || rosterRowName(row) !== name) {
@@ -1102,7 +1109,8 @@ export async function fetchAgentModels(
   if (!parsed.success) {
     throw new Error(`${name}'s roster row is unreadable (${firstIssue(parsed.error)}).`);
   }
-  return agentRosterEntryFromWire(parsed.data, sharedModels);
+  const entry = agentRosterEntryFromWire(parsed.data, sharedModels);
+  return version ? { ...entry, listedVersion: version } : entry;
 }
 
 type AgentVerdictWire = z.infer<typeof agentVerdictWireSchema>;
@@ -1693,6 +1701,29 @@ export async function setDefaultCredential(
       { method: "PUT" },
     ),
   );
+}
+
+const credentialModelsRefreshWireSchema = z.object({
+  requested: z.array(z.object({ harness: z.string(), version: z.string() })),
+});
+
+/** Asks the main VM to list this sign-in again at every release it has a list
+ *  for; resolves with the `harness`/`version` pairs it queued. */
+export async function refreshCredentialModels(
+  credentialId: string,
+): Promise<readonly { harness: string; version: string }[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}/models/refresh`,
+    { method: "POST" },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return credentialModelsRefreshWireSchema.parse(payload).requested;
 }
 
 /* ── self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */

@@ -47,8 +47,13 @@ import {
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { HarnessVersionPicker } from "@/components/harness-version-picker";
 import {
+  type CardPick,
+  cardRow,
+  cardRowKey,
   carryHarnessVersions,
   MAX_COMPARED_VERSIONS,
+  resolvedHarnessVersion,
+  rowNamed,
   withHarnessVersion,
 } from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
@@ -125,6 +130,28 @@ function agentOffersNativeModel(
   return agent.modelCatalog.choices.includes(providerModelId);
 }
 
+/** A card whose release's stored list lacks its model takes that list's default,
+ *  so a version switch never keeps a model the release does not list. */
+function targetsOnListedModels(
+  targets: readonly RunTargetSelection[],
+  rows: ReadonlyMap<string, AgentRosterEntry>,
+): readonly RunTargetSelection[] {
+  let changed = false;
+  const next = targets.map((target) => {
+    const row = rows.get(cardRowKey(target));
+    if (!row || target.gateway || !target.providerModelId) return target;
+    const agent = agentForCredential(row, target.credentialId);
+    const catalog = agent.modelCatalog;
+    if (!catalog.userListed || catalog.freshness !== "fresh") return target;
+    if (agentOffersNativeModel(agent, target.providerModelId)) return target;
+    const fallback = firstSelectableNativeModel(agent);
+    if (!fallback) return target;
+    changed = true;
+    return { ...target, providerModelId: fallback };
+  });
+  return changed ? next : targets;
+}
+
 function targetFor(
   agent: AgentRosterEntry,
   preferredModel?: string,
@@ -171,7 +198,7 @@ function selectionUsesOrderedRoute(
 ): boolean {
   return targets.every((target) =>
     agentUsesOrderedRoute(
-      agents.find((candidate) => candidate.name === target.harness),
+      cardRow(agents, target),
       target,
     ),
   );
@@ -211,7 +238,7 @@ function harnessReason(
   // Same rule as runTargetRefusal: only a proven ordered route can join.
   const routed = agentUsesOrderedRoute;
   const selectedAgents = targets.map((target) =>
-    targetRows.find((candidate) => candidate.name === target.harness),
+    cardRow(targetRows, target),
   );
   const selectedUsesGateway = selectedAgents.some((candidate, index) =>
     agentUsesGatewayRoute(
@@ -695,6 +722,7 @@ export function AgentSelector({
   onStudioLoadActive,
   pickHarnessVersions = false,
   onLoadAgentModels,
+  onRelist,
   rows,
   rowErrors = NO_ROW_ERRORS,
   unreadable = NO_UNREADABLE,
@@ -744,6 +772,8 @@ export function AgentSelector({
   pickHarnessVersions?: boolean;
   /** Reads a picked agent in full; a target is added from the row this resolves with. */
   onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>;
+  /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
+  onRelist?: (pick: CardPick, credentialId: string) => Promise<void>;
 }) {
   // Route and model controls rebuild targets; each card keeps its version pick.
   const emitCarried = (
@@ -875,7 +905,7 @@ export function AgentSelector({
         agent,
         reason: harnessReason(
           agent,
-          rows.get(agent.name),
+          rowNamed(rows, agent.name),
           peers,
           targetRows,
           credentials,
@@ -891,6 +921,11 @@ export function AgentSelector({
   useEffect(() => {
     latest.current = { rows, targets };
   }, [rows, targets]);
+  // A card's picked release arrives after the switch; its list decides the model.
+  useEffect(() => {
+    const next = targetsOnListedModels(targets, rows);
+    if (next !== targets) emitTargets(next);
+  }, [targets, rows, emitTargets]);
   // Picks of different harnesses all land; a newer pick of the same harness,
   // or any newer pick once one target fills the selector, supersedes.
   const pickSeq = useRef(new Map<string, number>());
@@ -902,7 +937,7 @@ export function AgentSelector({
     const key = maxTargets === 1 ? "" : name;
     const seq = (pickSeq.current.get(key) ?? 0) + 1;
     pickSeq.current.set(key, seq);
-    const loaded = rows.get(name);
+    const loaded = rowNamed(rows, name);
     if (loaded) {
       addHarness(name, loaded, targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
@@ -1083,9 +1118,9 @@ export function AgentSelector({
       ) : null}
       <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
-          const rosterAgent = rows.get(target.harness);
+          const rosterAgent = rows.get(cardRowKey(target));
           if (!rosterAgent) {
-            const rowError = rowErrors.get(target.harness);
+            const rowError = rowErrors.get(cardRowKey(target));
             return (
               <li
                 key={`${target.harness}-${index}`}
@@ -1344,6 +1379,21 @@ export function AgentSelector({
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
+          // A stored CLI list (main VM): past the poll deadline, or failed, the
+          // card says so and offers to list the sign-in again.
+          const listedCatalog = agent.modelCatalog.userListed ? agent.modelCatalog : undefined;
+          const listingStalled = Boolean(listedCatalog && rosterAgent.listingWait?.stalled);
+          const relistCredentialId = target.credentialId ?? agent.satisfyingCredentialId;
+          const relistable =
+            onRelist !== undefined &&
+            relistCredentialId !== undefined &&
+            listedCatalog !== undefined &&
+            listedCatalog.freshness !== "fresh" &&
+            (listingStalled || listedCatalog.reason !== "listing");
+          const cardVersion = resolvedHarnessVersion(targetRows, target);
+          const shownReason = listingStalled
+            ? `The main VM has not listed ${target.harness}${cardVersion ? ` ${cardVersion}` : ""} yet.`
+            : unavailableReason;
           const nothingSelectable =
             !liveSearchAvailable &&
             agent.modelCatalog.freshness !== "fresh" &&
@@ -1865,10 +1915,26 @@ export function AgentSelector({
               >
                 remove
               </button>
-              {unavailableReason ? (
+              {shownReason ? (
                 <span role="status" className="font-mono text-[10px] text-warn">
-                  {unavailableReason}
+                  {shownReason}
                 </span>
+              ) : null}
+              {relistable ? (
+                <button
+                  type="button"
+                  className="font-mono text-[10px] text-faint hover:underline"
+                  aria-label={`Refresh ${target.harness} models`}
+                  onClick={() => {
+                    onRelist(target, relistCredentialId).catch((error: unknown) =>
+                      setPickRefusal(
+                        `${target.harness}: ${error instanceof Error ? error.message : String(error)}`,
+                      ),
+                    );
+                  }}
+                >
+                  refresh models
+                </button>
               ) : null}
             </li>
           );

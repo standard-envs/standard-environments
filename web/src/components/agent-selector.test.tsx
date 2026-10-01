@@ -26,16 +26,25 @@ import type {
 
 import { AgentSelector } from "./agent-selector";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
+import { cardRowKey } from "@/lib/harness-versions";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
 
 /** Full rows as a caller with every row loaded passes them: verdicts as options, rows as picked. */
-function selectorRoster(rows: readonly AgentRosterEntry[]) {
-  return {
-    agents: rows.map(verdictOf),
-    rows: new Map(rows.map((row) => [row.name, row])),
-    onLoadAgentModels: modelsFrom(rows),
-  };
+/** Options from `rows`, and each card's full row as the picker reads it: a card
+ *  on a picked release holds that release's own row. */
+function selectorRoster(
+  rows: readonly AgentRosterEntry[],
+  cards: readonly RunTargetSelection[] = [],
+) {
+  const held = new Map(rows.map((row) => [row.name, row]));
+  for (const card of cards) {
+    const row = rows.find((candidate) => candidate.name === card.harness);
+    if (row && card.harnessVersion) {
+      held.set(cardRowKey(card), { ...row, listedVersion: card.harnessVersion });
+    }
+  }
+  return { agents: rows.map(verdictOf), rows: held, onLoadAgentModels: modelsFrom(rows) };
 }
 
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
@@ -4062,7 +4071,7 @@ describe("harness versions", () => {
   ) =>
     render(
       <AgentSelector
-        {...selectorRoster(agents)}
+        {...selectorRoster(agents, targets)}
         targets={targets}
         onTargetsChange={onTargetsChange}
         pickHarnessVersions
@@ -4414,5 +4423,142 @@ describe("AgentSelector with a deferred roster", () => {
 
     expect(onTargetsChange).toHaveBeenCalledTimes(1);
     expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+  });
+});
+
+describe("stored CLI lists (main VM)", () => {
+  const listed = (providerModelId: string) => ({
+    ...model(providerModelId),
+    harborModelName: `openai/${providerModelId}`,
+    provider: "openai",
+  });
+  // The row `_native_catalog_for` sends for a codex sign-in's stored list.
+  const codex = (
+    catalog: Partial<AgentRosterEntry["modelCatalog"]>,
+    extra: Partial<AgentRosterEntry> = {},
+  ): AgentRosterEntry => ({
+    name: "codex",
+    state: "available",
+    credentialProvider: "openai",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: ["openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
+    harnessVersions: {
+      versions: ["0.159.3", "0.158.0"],
+      newestVersion: "0.159.3",
+      syncedAt: "2026-10-01T20:00:00Z",
+    },
+    modelCatalog: { state: "credential_derived", choices: [], userListed: true, ...catalog },
+    ...extra,
+  });
+  const card: RunTargetSelection = {
+    harness: "codex",
+    providerModelId: "gpt-6.1-sol",
+    credentialId: CREDENTIAL_ID,
+    credentialSource: "byo_oauth",
+  };
+  const renderCard = (
+    row: AgentRosterEntry,
+    target: RunTargetSelection = card,
+    onRelist = vi.fn().mockResolvedValue(undefined),
+    onTargetsChange = vi.fn(),
+  ) => {
+    render(
+      <AgentSelector
+        agents={[verdictOf(row)]}
+        rows={new Map([[cardRowKey(target), row]])}
+        onLoadAgentModels={modelsFrom([row])}
+        targets={[target]}
+        onTargetsChange={onTargetsChange}
+        onRelist={onRelist}
+        pickHarnessVersions
+      />,
+    );
+    return { onRelist, onTargetsChange };
+  };
+
+  it("shows a list being produced as listing, with no refresh until the deadline passes", () => {
+    renderCard(
+      codex(
+        { freshness: "unavailable", reason: "listing", models: [] },
+        { listingWait: { since: 0, stalled: false } },
+      ),
+    );
+
+    expect(screen.getByText(/main VM is listing this sign-in's models/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Refresh codex models" })).toBeNull();
+  });
+
+  it("says the main VM has not listed the release once polling gives up, and refreshes that sign-in", async () => {
+    const view = renderCard(
+      codex(
+        { freshness: "unavailable", reason: "listing", models: [] },
+        { listingWait: { since: 0, stalled: true } },
+      ),
+    );
+
+    expect(screen.getByText("The main VM has not listed codex 0.159.3 yet.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+    expect(view.onRelist).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: "codex" }),
+      CREDENTIAL_ID,
+    );
+  });
+
+  it("shows a failed list's reason with a refresh action", async () => {
+    const view = renderCard(
+      codex({ freshness: "unavailable", reason: "listing_timed_out", models: [] }),
+    );
+
+    expect(screen.getByText(/could not list this sign-in's models/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+    expect(view.onRelist).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no refresh for a catalog the main VM does not store", () => {
+    renderCard({
+      ...openRouterAgent("aider"),
+      modelCatalog: { state: "credential_derived", choices: [], freshness: "unavailable", reason: "provider_unavailable" },
+    }, initialTarget);
+
+    expect(screen.queryByRole("button", { name: /Refresh .* models/ })).toBeNull();
+  });
+
+  it("swaps a model the picked release does not list for that release's default", async () => {
+    const target = { ...card, harnessVersion: "0.158.0" };
+    const { onTargetsChange } = renderCard(
+      codex(
+        { freshness: "fresh", models: [listed("gpt-5.4"), listed("gpt-5.4-mini")], choices: ["gpt-5.4", "gpt-5.4-mini"] },
+        { listedVersion: "0.158.0" },
+      ),
+      target,
+    );
+
+    await waitFor(() =>
+      expect(onTargetsChange).toHaveBeenLastCalledWith([
+        { ...target, providerModelId: "gpt-5.4" },
+      ]),
+    );
+  });
+
+  it("keeps a model the picked release also lists", async () => {
+    const target = { ...card, harnessVersion: "0.158.0" };
+    const { onTargetsChange } = renderCard(
+      codex(
+        { freshness: "fresh", models: [listed("gpt-5.4"), listed("gpt-6.1-sol")], choices: ["gpt-5.4", "gpt-6.1-sol"] },
+        { listedVersion: "0.158.0" },
+      ),
+      target,
+    );
+
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    expect(onTargetsChange).not.toHaveBeenCalled();
   });
 });

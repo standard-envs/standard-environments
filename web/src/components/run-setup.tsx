@@ -49,6 +49,7 @@ import {
   studioLoadRefusal,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
+import { type CardPick, cardRow, cardRowKey, rowKeyOf } from "@/lib/harness-versions";
 import { launchOptionRefusal } from "@/lib/launch-options";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
@@ -101,7 +102,7 @@ function targetIsCurrent(
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
   vaultCredentials?: readonly Credential[],
 ): boolean {
-  const rosterAgent = roster.find((candidate) => candidate.name === target.harness);
+  const rosterAgent = cardRow(roster, target);
   if (!rosterAgent || rosterAgent.state !== "available") return false;
   // Validate against the catalog of the credential on the target (PR 379).
   const agent = agentForCredential(
@@ -141,7 +142,9 @@ function targetIsCurrent(
   if (liveModels) {
     // A pick proven fresh at its own source outranks a stale embedded
     // snapshot (PR 236, Greptile P1): only the pick's own freshness gates it.
-    const pickIsLiveFresh = target.modelFreshness === "fresh";
+    // A stored CLI list has no live source of its own: its release decides.
+    const pickIsLiveFresh =
+      target.modelFreshness === "fresh" && !agent.modelCatalog.userListed;
     if (
       (agent.modelCatalog.freshness !== "fresh" && !pickIsLiveFresh) ||
       !target.providerModelId
@@ -231,7 +234,7 @@ export function selectAvailableTargets(
     chosenTargets.some(
       (target) =>
         !agentUsesOrderedRoute(
-          roster.find((agent) => agent.name === target.harness),
+          cardRow(roster, target),
           target,
         ),
     )
@@ -261,8 +264,8 @@ export function pickedRowRefusal(
   rowErrors: ReadonlyMap<string, Error>,
 ): string | null {
   for (const target of targets) {
-    if (rows.has(target.harness)) continue;
-    const error = rowErrors.get(target.harness);
+    if (rows.has(cardRowKey(target))) continue;
+    const error = rowErrors.get(cardRowKey(target));
     return error
       ? `${target.harness}: ${error.message}`
       : `Loading ${target.harness}'s models…`;
@@ -291,7 +294,7 @@ export function withRosterCredentials(
 ): readonly RunTargetSelection[] {
   return targets.map((target) =>
     withSatisfyingCredential(
-      roster.find((agent) => agent.name === target.harness),
+      cardRow(roster, target),
       target,
     ),
   );
@@ -336,7 +339,7 @@ export function runTargetRefusal(
   if (
     chosenTargets.length > 1 &&
     chosenTargets.some((target) => {
-      const agent = roster.find((entry) => entry.name === target.harness);
+      const agent = cardRow(roster, target);
       return (
         !agentUsesOrderedRoute(agent, target)
       );
@@ -346,7 +349,7 @@ export function runTargetRefusal(
   }
   const gatewayTargets = chosenTargets.filter((target) =>
     agentUsesGatewayRoute(
-      roster.find((entry) => entry.name === target.harness),
+      cardRow(roster, target),
       target.providerModelId,
       target.gateway,
       target.credentialId,
@@ -362,7 +365,7 @@ export function runTargetRefusal(
     return "Platform-gateway targets must use one exact model.";
   }
   for (const target of chosenTargets) {
-    const rosterAgent = roster.find((candidate) => candidate.name === target.harness);
+    const rosterAgent = cardRow(roster, target);
     if (!rosterAgent) return "The selected harness is no longer in the server roster.";
     if (rosterAgent.state !== "available") return rosterAgent.reason ?? "unavailable";
     const agent = agentForCredential(
@@ -413,7 +416,9 @@ export function runTargetRefusal(
     if (agent.modelCatalog.models) {
       // A pick proven fresh at its own source outranks a stale embedded
       // snapshot (PR 236, Greptile P1): skip the snapshot-wide freshness gate.
-      const pickIsLiveFresh = target.modelFreshness === "fresh";
+      // A stored CLI list has no live source of its own: its release decides.
+      const pickIsLiveFresh =
+        target.modelFreshness === "fresh" && !agent.modelCatalog.userListed;
       if (agent.modelCatalog.freshness !== "fresh" && !pickIsLiveFresh) {
         return agent.modelCatalog.reason ?? "unavailable";
       }
@@ -475,7 +480,7 @@ export function useDelistedTargetConfirmation(
     let cancelled = false;
     for (const target of chosenTargets) {
       if (!target.providerModelId) continue;
-      const agent = roster.find((candidate) => candidate.name === target.harness);
+      const agent = cardRow(roster, target);
       if (!agent || agent.credentialProvider !== "openrouter") continue;
       const liveModels = agent.modelCatalog.models;
       if (!liveModels) continue;
@@ -552,11 +557,7 @@ export function useRunSetupController(
   // answered is no snapshot (Codex, PR 346).
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
-  const targetNames = useMemo(
-    () => (chosenTargets ?? NO_CHOSEN_TARGETS).map((target) => target.harness),
-    [chosenTargets],
-  );
-  const agents = usePickerRoster(devUserId, targetNames);
+  const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS);
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
@@ -566,7 +567,7 @@ export function useRunSetupController(
   const picker = useMemo<PickerView>(
     () => ({
       agents: agents.verdicts,
-      rows: new Map(roster.map((agent) => [agent.name, agent])),
+      rows: new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
       rowErrors: agents.rowErrors,
       unreadable: agents.unreadable,
     }),
@@ -673,6 +674,7 @@ export function useRunSetupController(
     agentsLoading: agents.isPending,
     agentsError: agents.error,
     loadAgentModels: agents.loadAgentModels,
+    relistCard: agents.relist,
     ...judge,
     chosenTargets,
     selectedTargets,
@@ -1059,6 +1061,7 @@ export function EmptyRun({
   agentsLoading,
   agentsError,
   loadAgentModels,
+  relistCard,
   target,
   onTargetChange,
   onCredentialListingsChange,
@@ -1109,6 +1112,8 @@ export function EmptyRun({
   ) => void;
   /** Reads a picked harness in full (`usePickerRoster`). */
   loadAgentModels: (name: string) => Promise<AgentRosterEntry>;
+  /** Asks the main VM to list a card's sign-in again (`usePickerRoster`). */
+  relistCard?: (pick: CardPick, credentialId: string) => Promise<void>;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
   credentials?: readonly Credential[];
@@ -1222,6 +1227,7 @@ export function EmptyRun({
             maxTargets={1}
             onCredentialListingsChange={onCredentialListingsChange}
             onLoadAgentModels={loadAgentModels}
+            onRelist={relistCard}
           />
           <JudgeControls
             judgeCredentialId={judgeCredentialId}

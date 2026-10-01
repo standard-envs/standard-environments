@@ -48,6 +48,37 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
   };
 }
 
+describe("launch gate on stored CLI lists", () => {
+  // A codex card switched to 0.158.0 after picking its model on the newest list.
+  const switched = {
+    harness: "codex",
+    harnessVersion: "0.158.0",
+    providerModelId: "acme/one",
+    credentialId: "cred-1",
+    modelFreshness: "fresh" as const,
+  };
+  const codexAt = (catalog: Partial<AgentRosterEntry["modelCatalog"]>) =>
+    agent({
+      name: "codex",
+      listedVersion: "0.158.0",
+      modelCatalog: { ...agent().modelCatalog, userListed: true, ...catalog },
+    });
+
+  it.each([
+    ["listing", { freshness: "unavailable" as const, reason: "listing" as const, models: [] }],
+    [
+      "failed",
+      { freshness: "unavailable" as const, reason: "listing_timed_out" as const, models: [] },
+    ],
+  ])("blocks launch while the card's release is %s, whatever its pick's freshness", (_state, catalog) => {
+    expect(resolveRunTargetRefusal([codexAt(catalog)], [switched])).not.toBeNull();
+  });
+
+  it("launches once the card's release lists its model", () => {
+    expect(resolveRunTargetRefusal([codexAt({})], [switched])).toBeNull();
+  });
+});
+
 describe("resolveRunTargets", () => {
   it("keeps a live-only pick that is fresh but outside the embedded snapshot (PR 236, Greptile P1)", () => {
     const roster = [agent()];

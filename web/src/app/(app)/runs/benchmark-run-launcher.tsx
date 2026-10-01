@@ -16,7 +16,9 @@ import {
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
 import {
+  cardRow,
   harnessVersionsFor,
+  rowKeyOf,
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
@@ -164,11 +166,7 @@ function BenchmarkRunLauncherIntent({
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>([]);
-  const targetNames = useMemo(
-    () => rawTargets.map((target) => target.harness),
-    [rawTargets],
-  );
-  const agents = usePickerRoster(devUserId, targetNames);
+  const agents = usePickerRoster(devUserId, rawTargets);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
@@ -179,7 +177,7 @@ function BenchmarkRunLauncherIntent({
     [agents.rows, credentialListings],
   );
   const pickerRows = useMemo(
-    () => new Map(roster.map((agent) => [agent.name, agent])),
+    () => new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
     [roster],
   );
   // 488: a target built before the roster could name its credential reads with
@@ -301,7 +299,7 @@ function BenchmarkRunLauncherIntent({
     subscriptionTargets.length > 0 || hasSubscriptionJudge;
   let subscriptionDefaultMaxConcurrency: number | null = null;
   for (const target of subscriptionTargets) {
-    const agent = roster.find((entry) => entry.name === target.harness);
+    const agent = cardRow(roster, target);
     const choice = agent?.credentialChoices?.find(
       (candidate) => candidate.credentialId === target.credentialId,
     );
@@ -678,6 +676,7 @@ function BenchmarkRunLauncherIntent({
           onCredentialListingsChange={setCredentialListings}
           pickHarnessVersions
           onLoadAgentModels={agents.loadAgentModels}
+          onRelist={agents.relist}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

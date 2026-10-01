@@ -9,6 +9,7 @@ import type {
 
 import * as api from "./client";
 import type { PickerView } from "@/components/run-setup";
+import { rowKeyOf } from "@/lib/harness-versions";
 
 /** What the list read keeps of a full row; `roster.test-support.test.ts` pins it
  *  to the real verdict parse. */
@@ -51,11 +52,14 @@ export function stubAgentRoster(
       verdicts: current.items.map(verdictOf),
       unreadable,
     }));
-  const models = vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => {
-    const row = current.items.find((agent) => agent.name === name);
-    if (!row) throw new Error(`Agent roster returned no row for ${name}.`);
-    return row;
-  });
+  const models = vi
+    .spyOn(api, "fetchAgentModels")
+    .mockImplementation(async (name, _signal, version) => {
+      const row = current.items.find((agent) => agent.name === name);
+      if (!row) throw new Error(`Agent roster returned no row for ${name}.`);
+      // The client tags a versioned read with its release, as `fetchAgentModels` does.
+      return version ? { ...row, listedVersion: version } : row;
+    });
   const serve = (next: RosterPage) => {
     current = next;
   };
@@ -66,7 +70,7 @@ export function stubAgentRoster(
 export function pickerOf(rows: readonly AgentRosterEntry[]): PickerView {
   return {
     agents: rows.map(verdictOf),
-    rows: new Map(rows.map((row) => [row.name, row])),
+    rows: new Map(rows.map((row) => [rowKeyOf(row), row])),
     rowErrors: new Map(),
     unreadable: [],
   };
