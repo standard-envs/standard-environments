@@ -670,6 +670,9 @@ async def _seal_draft_submission(
         )
     ):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    # Reviewed (2026-09-30): approval does not repoint custom benchmarks. Forks are
+    # saved privately, not reviewed, today; the principal: a public successor will be
+    # noted as a new version, not moved into anyone's benchmark.
     task, _metadata = await mint_task_from_revision(
         session,
         storage,

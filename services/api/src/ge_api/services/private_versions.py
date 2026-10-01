@@ -109,6 +109,9 @@ async def save_private_version(
     except IllegalTransition as exc:
         raise AuthoringConflict("the draft no longer matches its task") from exc
     await _write_gate(session, task, metadata)
+    # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
+    # on the newest image of that name, on purpose; the principal: a task should
+    # change when its image changes.
     await inherit_image_bindings(
         session,
         base.task_id,
