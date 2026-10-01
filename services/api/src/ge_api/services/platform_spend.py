@@ -1,8 +1,4 @@
-"""Who may spend on the platform's own model keys: the owner, once identities are real.
-
-On the laptop (`local`) every identity is one of the owner's dev fixtures, so the
-rule only bites where friends sign in.
-"""
+"""Owner-only platform model spend, with a local dev-header fixture exemption."""
 
 from __future__ import annotations
 
@@ -12,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, RunGroupJob
-from ge_core.config import Settings
+from ge_core.config import IdentityBackend, Settings
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 
@@ -23,7 +19,11 @@ PLATFORM_SPEND_REFUSAL = (
 
 
 def may_spend_platform(principal: Principal, settings: Settings) -> bool:
-    return principal.is_owner or settings.is_local_environment
+    """Require the owner for real identities, preserving local fixture spend."""
+    return principal.is_owner or (
+        settings.is_local_environment
+        and settings.identity.backend is IdentityBackend.DEV_HEADER
+    )
 
 
 def platform_funded(funding_route: str, model: str, judge_model: str | None) -> bool:

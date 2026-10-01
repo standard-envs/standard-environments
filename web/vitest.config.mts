@@ -1,13 +1,20 @@
 import react from "@vitejs/plugin-react";
+import { createRequire } from "node:module";
 import { defineConfig } from "vitest/config";
+
+const authkitRequire = createRequire(import.meta.resolve("@workos-inc/authkit-nextjs"));
 
 // jsdom exercises component and data behavior without a browser server.
 export default defineConfig({
   plugins: [react()],
   // Resolves the `@/*` alias from tsconfig.json, natively -- no plugin.
-  resolve: { tsconfigPaths: true },
+  resolve: {
+    tsconfigPaths: true,
+    alias: { "server-only": authkitRequire.resolve("server-only") },
+  },
   test: {
     environment: "jsdom",
+    server: { deps: { inline: ["@workos-inc/authkit-nextjs", "server-only"] } },
     setupFiles: ["./vitest.setup.ts"],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.mjs"],
     exclude: ["node_modules/**", ".next/**"],
