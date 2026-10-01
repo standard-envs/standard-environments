@@ -4,15 +4,16 @@ title: "Reviewed Harbor wheel acceptance at 104d81c8"
 description: "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [research, harbor, wheels, acceptance]
-timestamp: "2026-09-11T19:05:00+00:00"
+timestamp: "2026-09-30T23:59:00+00:00"
 status: stable
 sources:
   - "okf/research/wheel-104d81c8-evidence/manifest.json"
   - "okf/research/wheel-104d81c8-evidence/trace-review.json"
 verified:
-  by: "claude/parity-wheels"
-  at: "2026-09-30T20:49:26Z"
-  method: "Harbor fork chain (2026-09-30): the What was built section now says the harbor wheel digest in wheel-hashes-104d81c8.json equals the archive hash prod's control-plane install recorded, checked against the probe value, and links okf/architectures/harbor-fork-chain.md; nothing else in the receipt was re-verified. Earlier: Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
+  by: "harbor-codex-continuation-pin"
+  at: "2026-09-30T23:59:00Z"
+  method: "Pin-bump ruling (2026-09-30): read against provider_support (digests now runtime provenance) and harness_registry proof admission; this receipt's proofs remain in gateway-smokes.json and stay admitted at 92832cdd."
+  details: "Earlier: Harbor fork chain (2026-09-30): the What was built section now says the harbor wheel digest in wheel-hashes-104d81c8.json equals the archive hash prod's control-plane install recorded, checked against the probe value, and links okf/architectures/harbor-fork-chain.md; nothing else in the receipt was re-verified. Earlier: Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
   status: pass
 stale_after: "2027-03-09"
 related:
@@ -100,7 +101,9 @@ uses screenshots and a click-revealed code. None of these narrow canaries is a
 general benchmark-quality claim.
 
 The committed proof seed has only fresh source-matching successes. The old
-72b1ef55 ledger and evidence remain historical. The initial Hermes installer
+72b1ef55 ledger and evidence remain historical. Since 2026-09-30 these proofs
+are provenance: they stay admitted at later pins (92832cdd onward), and
+`provider_support.py` no longer keeps per-module digests to compare them with. The initial Hermes installer
 timeout and stopped SWE-agent Ling loop are excluded. Each attempt used an
 exact-model, expiring scoped gateway key, revoked in cleanup. All models were
 free OpenRouter routes.

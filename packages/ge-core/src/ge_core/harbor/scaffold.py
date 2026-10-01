@@ -7,7 +7,7 @@ the first API revision must be the same bundle a contributor gets from
 This is a deliberately small supported subset of Harbor 0.22.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
 as their sole verifier entry point; shipping both makes the authoring contract
-ambiguous.  A Harbor pin change fails closed until this snapshot is reviewed.
+ambiguous.  A Harbor pin bump does not block it; its TaskConfig tests are the check.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
-from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
+from ge_core.harbor.pin import pinned_harbor_version
 from ge_core.harbor.task_instruction import declared_instruction_paths
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
@@ -26,9 +26,6 @@ from ge_core.harbor.task_instruction import declared_instruction_paths
 #: `HarborRecord(version=...)`; the fork builds 0.22.0 like upstream does.
 SUPPORTED_HARBOR_VERSION = "0.22.0"
 
-#: Reviewed against the agent-only Harbor patch; task contracts are unchanged.
-#: Review evidence: okf/datasets/harbor-task-shape.md.
-SUPPORTED_HARBOR_PIN = "git+104d81c8e098"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"
@@ -165,20 +162,6 @@ def build_task_scaffold(
     ):
         raise ValueError("verifier image must be a pinned, single-line image tag")
 
-    # Two questions, deliberately asked separately.
-    #
-    # The gate asks whether the DECLARED pin is the one this scaffold snapshot
-    # was reviewed against. It compares the pin stamp rather than a version,
-    # because a fork commit and its upstream base report the same version -- a
-    # version comparison would wave a fork bump straight through the review it
-    # exists to force.
-    declared = harbor_pin().stamp
-    if declared != SUPPORTED_HARBOR_PIN:
-        raise RuntimeError(
-            f"task scaffold was reviewed against Harbor pin "
-            f"{SUPPORTED_HARBOR_PIN}, but ge-core pins {declared}; review the "
-            "scaffold before creating tasks"
-        )
     # The stamp asks which Harbor *release* the task targets, and reads the
     # installed distribution -- so an environment without Harbor fails loudly
     # here rather than producing a task that names a Harbor nobody verified.
@@ -325,7 +308,6 @@ def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:
 __all__ = [
     "DEFAULT_AGENT_IMAGE",
     "DEFAULT_VERIFIER_IMAGE",
-    "SUPPORTED_HARBOR_PIN",
     "SUPPORTED_HARBOR_VERSION",
     "ScaffoldFile",
     "TaskScaffold",

@@ -192,28 +192,28 @@ def test_scaffolding_fails_loudly_when_harbor_is_absent() -> None:
         monkeypatch.undo()
 
 
-def test_a_moved_pin_still_fails_the_scaffold_review_gate() -> None:
-    """Fail closed on a pin change, which is why the gate exists.
+def test_a_moved_pin_still_scaffolds_a_task() -> None:
+    """A Harbor pin bump is routine: the scaffold keeps working (ruling 2026-09-30)."""
+    import tomllib
 
-    Comparing *versions* would not do it: a fork commit and its upstream base
-    report the same version, so a fork bump would sail through.
-    """
     import pytest
 
+    from ge_core.harbor import pin
     from ge_core.harbor.pin import HarborPin
 
     module = _scaffold_module()
+    moved = HarborPin("git", None, "https://x/y", "d" * 40)
     monkeypatch = pytest.MonkeyPatch()
     try:
-        monkeypatch.setattr(
-            module,
-            "harbor_pin",
-            lambda: HarborPin("git", None, "https://x/y", "d" * 40),
-        )
-        with pytest.raises(RuntimeError, match="review the scaffold"):
-            module.build_task_scaffold(org="acme", name="moved")
+        # Patch the pin where it lives and where the scaffold used to import it.
+        monkeypatch.setattr(pin, "harbor_pin", lambda: moved)
+        monkeypatch.setattr(module, "harbor_pin", lambda: moved, raising=False)
+        scaffold = module.build_task_scaffold(org="acme", name="moved")
     finally:
         monkeypatch.undo()
+    files = {file.path: file for file in scaffold.files}
+    task_toml = tomllib.loads(files["task.toml"].data.decode())
+    assert task_toml["task"]["name"] == "acme/moved"
 
 
 def test_harbor_is_a_required_dependency_not_an_extra() -> None:

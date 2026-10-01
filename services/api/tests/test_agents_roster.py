@@ -3494,6 +3494,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         KeyResolution,
         harness_accepts_provider,
         harness_key_path_is_reachable,
+        provider_support_drift,
         rederive_harness_provider_support,
     )
 
@@ -3505,7 +3506,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
 
     rederived = rederive_harness_provider_support()
-    assert rederived == PINNED_HARNESS_PROVIDER_SUPPORT
+    assert provider_support_drift(rederived) == ()
 
     accepts = {
         name

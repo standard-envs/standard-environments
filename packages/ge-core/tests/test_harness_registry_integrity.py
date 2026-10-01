@@ -334,6 +334,24 @@ def test_litellm_environment_override_is_serialized_and_restored(
     assert os.environ[setting] == "false"
 
 
+def test_discovery_survives_a_pin_bump_that_only_moves_agent_source(
+    monkeypatch, fresh_registry_time
+) -> None:
+    """A new agent digest alone is provenance, not drift (ruling 2026-09-30)."""
+    installed = provider_support.rederive_harness_provider_support()
+    moved = {
+        name: replace(row, source_sha256="e" * 64) for name, row in installed.items()
+    }
+    monkeypatch.setattr(
+        harness_registry, "rederive_harness_provider_support", lambda: moved
+    )
+
+    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
+
+    codex = next(row for row in snapshot["harnesses"] if row["name"] == "codex")
+    assert codex["source_sha256"] == "e" * 64
+
+
 def test_discovery_refuses_provider_facts_that_drifted_from_installed_harbor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -600,9 +618,7 @@ def _goose_smoke_proof(*, source_sha256: str) -> GatewaySmokeProof:
 def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> None:
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     record_gateway_smoke_proof(
         proof_path, _goose_smoke_proof(source_sha256=source_sha256)
     )
@@ -642,16 +658,24 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
         lambda proof: replace(
             proof, harbor_source={**proof.harbor_source, "harbor_version": "0.21.0"}
         ),
+        lambda proof: replace(
+            proof,
+            harness_source_sha256="0" * 64,
+            harbor_source={
+                **proof.harbor_source,
+                "harbor_pin": "https://github.com/davidbzyk/harbor-patches@" + "a" * 40,
+                "installed_harbor_commit": "a" * 40,
+            },
+        ),
     ],
 )
-def test_refresh_fails_closed_for_mismatched_gateway_smoke(
+def test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable(
     tmp_path: Path, mutate
 ) -> None:
+    """A proof from another pin or digest stays admissible (ruling 2026-09-30)."""
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     record_gateway_smoke_proof(
         proof_path, mutate(_goose_smoke_proof(source_sha256=source_sha256))
     )
@@ -659,8 +683,10 @@ def test_refresh_fails_closed_for_mismatched_gateway_smoke(
     result = refresh_harness_registry(path, smoke_proof_path=proof_path, force=True)
 
     goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
-    assert goose["gateway_smoke_proven"] is False
-    assert "gateway_smoke_model" not in goose
+    assert goose["gateway_smoke_proven"] is True
+    assert goose["gateway_smoke_model"] == _LING
+    view = HarnessRegistryView.from_snapshot(result.snapshot)
+    assert view.platform_litellm_plan(("goose",), _LING).gateway_model == _LING
 
 
 @pytest.mark.parametrize(
@@ -672,9 +698,7 @@ def test_refresh_fails_closed_for_mismatched_gateway_smoke(
     ],
 )
 def test_gateway_smoke_refuses_an_invalid_route_identity(change, message) -> None:
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
 
     with pytest.raises(ValueError, match=message):
         replace(_goose_smoke_proof(source_sha256=source_sha256), **change)
@@ -701,9 +725,7 @@ def test_record_gateway_smoke_refuses_to_replace_an_invalid_ledger(
             ledger["digest"] = "sha256:" + "0" * 64
         path.write_text(json.dumps(ledger))
     original = path.read_bytes()
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
 
     with pytest.raises(ValueError, match="existing gateway smoke ledger is invalid"):
         record_gateway_smoke_proof(
@@ -825,9 +847,7 @@ def test_refresh_reloads_proofs_after_acquiring_registry_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "harnesses.json"
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     proof = _goose_smoke_proof(source_sha256=source_sha256)
     reads = iter([((), None), ((proof,), "sha256:new"), ((proof,), "sha256:new")])
     monkeypatch.setattr(
@@ -876,7 +896,7 @@ def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
     seed_path = tmp_path / "okf" / "gateway-smokes.json"
-    source_sha256 = PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     record_gateway_smoke_proof(
         seed_path, _goose_smoke_proof(source_sha256=source_sha256)
     )
@@ -908,24 +928,26 @@ def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
     assert [row["trial_id"] for row in ledger["proofs"]] == ["trial-from-data-dir"]
 
 
-def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
+def test_a_newer_proof_from_another_pin_wins_over_an_older_seed_proof(
     tmp_path: Path,
 ) -> None:
-    """Route keys collide across pins; only the admissible proof may promote."""
+    """Route keys collide across pins; the newest admissible proof sets the model."""
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
     seed_path = tmp_path / "okf" / "gateway-smokes.json"
-    source_sha256 = PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     current = _goose_smoke_proof(source_sha256=source_sha256)
     record_gateway_smoke_proof(seed_path, current)
-    stale = replace(
+    other_pin = replace(
         current,
         harbor_source={**current.harbor_source, "installed_harbor_commit": "0" * 40},
         harness_source_sha256="f" * 64,
+        gateway_model="openrouter/openai/gpt-4.1",
+        harbor_model="openai/openrouter/openai/gpt-4.1",
         trial_id="trial-from-previous-pin",
         recorded_at=current.recorded_at + timedelta(days=1),
     )
-    record_gateway_smoke_proof(proof_path, stale)
+    record_gateway_smoke_proof(proof_path, other_pin)
 
     result = refresh_harness_registry(
         path, smoke_proof_path=proof_path, seed_proof_path=seed_path, force=True
@@ -933,7 +955,7 @@ def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
 
     goose = result.view().by_name()["goose"]
     assert goose.gateway_smoke_proven is True
-    assert goose.gateway_smoke_model == _LING
+    assert goose.gateway_smoke_model == "openrouter/openai/gpt-4.1"
 
 
 @pytest.mark.parametrize(
@@ -969,7 +991,7 @@ def test_host_client_credential_handoff_drift_rejects_route(name, monkeypatch):
 def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
     path = tmp_path / "gateway-smokes.json"
     goose = _goose_smoke_proof(
-        source_sha256=PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+        source_sha256=harness_registry.installed_source_sha256("goose")
     )
     historical = replace(
         goose,
@@ -991,7 +1013,8 @@ def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
     )
     rows = {row["name"]: row for row in result.snapshot["harnesses"]}
     assert rows["goose"]["gateway_smoke_proven"] is True
-    assert rows["nemo-agent"]["gateway_smoke_proven"] is False
+    # A retained proof from an earlier pin keeps its harness proven (ruling 2026-09-30).
+    assert rows["nemo-agent"]["gateway_smoke_proven"] is True
     with pytest.raises(ValueError, match="model mapping is incoherent"):
         replace(historical, harbor_source=goose.harbor_source)
 
@@ -1036,9 +1059,7 @@ def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
     """PR 398 review: a fresh v6 snapshot must not outlive the derivation change."""
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
-    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
-        "goose"
-    ].source_sha256
+    source_sha256 = harness_registry.installed_source_sha256("goose")
     record_gateway_smoke_proof(
         proof_path, _goose_smoke_proof(source_sha256=source_sha256)
     )
@@ -1101,10 +1122,10 @@ def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
     assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
 
 
-def test_an_unproven_wheel_install_admits_nothing(
+def test_an_unproven_wheel_install_still_admits_the_committed_proofs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R2: a wheel nothing vouches for admits no committed proof."""
+    """R2 since 2026-09-30: admission no longer depends on the installed commit."""
     from harbor_wheel_fakes import (
         archive_record,
         install_harbor,
@@ -1112,10 +1133,12 @@ def test_an_unproven_wheel_install_admits_nothing(
         staged_wheel,
     )
 
+    from_git = _proven_rows(tmp_path / "git" / "harnesses.json")
     install_harbor(monkeypatch, archive_record(staged_wheel(tmp_path)))
     no_manifest(monkeypatch, tmp_path)
 
-    assert _proven_rows(tmp_path / "harnesses.json") == {}
+    assert from_git
+    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
 
 
 def test_a_proven_wheel_install_passes_the_direct_port_source_check(

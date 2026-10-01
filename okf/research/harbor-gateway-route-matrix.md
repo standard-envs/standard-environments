@@ -8,15 +8,15 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-09-10T22:15:02Z"
+timestamp: "2026-09-30T23:30:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
-  by: "codex/harness-enablement"
-  at: "2026-09-10T22:15:02Z"
-  method: "pinned source inspection, scoped credential tests and local gateway canaries; current and historical outcomes separated below"
+  by: "harbor-codex-continuation-pin"
+  at: "2026-09-30T23:30:00Z"
+  method: "Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable red before, green after; the committed ledger proves the same 39 harnesses at 92832cdd."
   status: pass
 stale_after: "2027-09-02"
 related:
@@ -102,9 +102,11 @@ at that pin. Refreshing the registry alone cannot turn these failures into proof
 | `acp`, `langgraph`, `eve` | Define the credential/model/endpoint contract for the task-supplied agent or project. A generic model selection does not establish those contracts. |
 | `oracle`, `nop` | Intentional gate probes: use **Run gate** on a task rather than launching a benchmark model run. |
 
-Adapter changes belong in Harbor first. After pinning a reviewed Harbor revision,
-update the source-bound registry evidence and run one trusted canary per affected
-harness through `ge registry smoke-gateway --harness <name> --task <trusted-task> --model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
+Adapter changes belong in Harbor first. Since 2026-09-30 a Harbor pin bump keeps
+every retained proof: its recorded Harbor source and harness digest are provenance,
+and admission matches only the harness and its wire protocol (principal ruling).
+Run one trusted canary when a harness gains a route or its protocol changes,
+through `ge registry smoke-gateway --harness <name> --task <trusted-task> --model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
 platform gateway and a working Docker execution environment. Retain the resulting
 trial proof, refresh the registry, and verify `/agents` and launch admission agree.
 A smoke failure remains unavailable; do not manufacture a ledger entry or route a
@@ -206,10 +208,11 @@ must install the updated lockfile and rebuild/update the Batch runner image.
 
 ## Reviewed wheel acceptance at 104d81c8 (2026-09-09)
 
-GE pins Harbor and RewardKit to `104d81c8e098c5604a10f609503c6536d19f7516`.
+At the time, GE pinned Harbor and RewardKit to `104d81c8e098c5604a10f609503c6536d19f7516`.
 27 exact-pin local Docker canaries passed with reward 1.0 and no trial exception.
-The [current proof ledger](gateway-smokes.json) is source-bound admission input;
-old proofs above remain historical. These are narrow integration results, not
+The [current proof ledger](gateway-smokes.json) is admission input keyed by harness
+and wire protocol; the Harbor source each proof records is provenance, so these
+proofs stay valid across later pins (2026-09-30). These are narrow integration results, not
 general benchmark scores or certification of every model in the catalog.
 
 The [manifest](wheel-104d81c8-evidence/manifest.json) retains result and artifact

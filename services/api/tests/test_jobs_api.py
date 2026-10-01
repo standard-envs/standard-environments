@@ -73,7 +73,10 @@ from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
-from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    installed_source_sha256,
+)
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -256,7 +259,7 @@ def _with_gateway_registry(
             accepted_providers=tuple(sorted(support.accepted_providers)),
             model_name_separator=support.model_name_separator,
             credential_channel=support.key_resolution,
-            source_sha256=support.source_sha256,
+            source_sha256=installed_source_sha256(support.harness),
             gateway_protocol=support.gateway_protocol,
             gateway_blocker=support.gateway_blocker,
             gateway_smoke_proven=(smoke_proven and support.harness == smoke_harness),

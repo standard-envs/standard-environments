@@ -31,7 +31,10 @@ from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import MeterSettings, RelaySettings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
-from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    installed_source_sha256,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import TaskVisibility
@@ -116,7 +119,7 @@ def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
             accepted_providers=tuple(sorted(support.accepted_providers)),
             model_name_separator=support.model_name_separator,
             credential_channel=support.key_resolution,
-            source_sha256=support.source_sha256,
+            source_sha256=installed_source_sha256(support.harness),
             gateway_protocol=support.gateway_protocol,
             gateway_blocker=support.gateway_blocker,
             gateway_smoke_proven=False,
