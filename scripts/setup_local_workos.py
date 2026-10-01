@@ -29,7 +29,9 @@ class SetupError(Exception):
     """A setup refusal whose message contains no configuration values."""
 
 
-def read_env(path: Path, *, required: bool = False) -> tuple[str, dict[str, str]]:
+def read_env(
+    path: Path, *, required: bool = False, case_insensitive: bool = False
+) -> tuple[str, dict[str, str]]:
     """Read a regular env file, rejecting malformed or duplicate assignments."""
     if (
         path.parent.is_symlink()
@@ -43,18 +45,27 @@ def read_env(path: Path, *, required: bool = False) -> tuple[str, dict[str, str]
         return "", {}
     source = path.read_text()
     values: dict[str, str] = {}
+    seen: set[str] = set()
     for binding in parse_stream(io.StringIO(source)):
         if binding.error:
             raise SetupError(f"Malformed {path.name}; repair it before setup")
         if binding.key is not None:
-            if binding.key in values:
+            canonical = binding.key.upper() if case_insensitive else binding.key
+            if canonical in seen:
                 raise SetupError(f"Duplicate setting in {path.name}; repair it first")
+            seen.add(canonical)
+            if (
+                case_insensitive
+                and canonical.startswith("GE_")
+                and binding.key != canonical
+            ):
+                raise SetupError("Use uppercase GE setting names in .env")
             values[binding.key] = binding.value or ""
     return source, values
 
 
 def origin(value: str) -> str:
-    """Accept HTTP loopback origins only, including custom local ports."""
+    """Accept HTTP IPv4 loopback origins matching the documented local binds."""
     try:
         parsed = urlsplit(value)
         port = parsed.port
@@ -62,7 +73,7 @@ def origin(value: str) -> str:
         raise SetupError("Use an HTTP loopback origin with a valid port") from None
     if (
         parsed.scheme != "http"
-        or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or parsed.hostname not in {"localhost", "127.0.0.1"}
         or parsed.username is not None
         or parsed.password is not None
         or parsed.path not in {"", "/"}
@@ -73,7 +84,7 @@ def origin(value: str) -> str:
         or port == 0
     ):
         raise SetupError("Use an HTTP loopback origin without a path or credentials")
-    hostname = "[::1]" if parsed.hostname == "::1" else parsed.hostname
+    hostname = parsed.hostname
     return f"http://{hostname}" + (f":{port}" if port not in {None, 80} else "")
 
 
@@ -156,6 +167,17 @@ def validate_pair(
 ) -> None:
     """Validate the local auth contract without making a WorkOS request."""
     if any(
+        name.upper() == "GE_IDENTITY"
+        for values in (root, web, os.environ)
+        for name in values
+    ):
+        raise SetupError("Unset aggregate GE_IDENTITY and use uppercase leaf settings")
+    if any(
+        name.upper().startswith("GE_IDENTITY__") and name != name.upper()
+        for name in os.environ
+    ):
+        raise SetupError("Unset case-variant identity exports before setup")
+    if any(
         "GE_IDENTITY__OIDC_AUDIENCE" in values for values in (root, web, os.environ)
     ):
         raise SetupError(
@@ -190,8 +212,11 @@ def validate_pair(
     ):
         raise SetupError("WORKOS_COOKIE_MAX_AGE must be 1..28800 seconds")
     web_origin = origin(web.get("GE_WEB_ORIGIN", ""))
-    if origin(web.get("GE_API_INTERNAL_URL", "")) == web_origin:
-        raise SetupError("API and web must use distinct local origins")
+    api_origin = origin(web.get("GE_API_INTERNAL_URL", ""))
+    if (urlsplit(api_origin).port or 80) == (urlsplit(web_origin).port or 80):
+        raise SetupError("API and web must use distinct local server ports")
+    if urlsplit(api_origin).hostname != "127.0.0.1":
+        raise SetupError("Use an explicit IPv4 API origin at 127.0.0.1")
     if web.get("NEXT_PUBLIC_WORKOS_REDIRECT_URI") != web_origin + "/auth/callback":
         raise SetupError("Callback must match GE_WEB_ORIGIN plus /auth/callback")
     for values in (root, web):
@@ -203,7 +228,7 @@ def validate_pair(
 def configure(args: argparse.Namespace) -> None:
     """Check existing configuration or install the local WorkOS auth settings."""
     root_path, web_path = REPO_ROOT / ".env", REPO_ROOT / "web/.env.local"
-    root_source, root = read_env(root_path, required=True)
+    root_source, root = read_env(root_path, required=True, case_insensitive=True)
     web_source, web = read_env(web_path, required=args.check)
     for values in (root, web):
         if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
@@ -258,7 +283,8 @@ def configure(args: argparse.Namespace) -> None:
                         "Use --key-file or WORKOS_API_KEY without a terminal"
                     )
                 api_key = getpass.getpass("Owner-provided WorkOS staging API key: ")
-    web_origin, api_origin = origin(args.web_origin), origin(args.api_origin)
+    web_origin = origin(args.web_origin)
+    api_origin = origin(args.api_origin).replace("://localhost", "://127.0.0.1")
     root_updates = {
         "GE_ENVIRONMENT_NAME": "local",
         "GE_IDENTITY__BACKEND": "oidc",
@@ -308,7 +334,7 @@ def main() -> int:
         help="Owner-only administrative server key mode; public PKCE is the default",
     )
     parser.add_argument("--web-origin", default="http://localhost:3000")
-    parser.add_argument("--api-origin", default="http://localhost:8001")
+    parser.add_argument("--api-origin", default="http://127.0.0.1:8001")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     try:

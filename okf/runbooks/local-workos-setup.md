@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T18:46:31Z"
+timestamp: "2026-10-01T18:57:57Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T18:46:31Z"
-  method: "74 setup tests under the root hermetic pytest configuration, 2119 web tests including real AuthKit public PKCE callback/refresh, ruff, mypy, tsc, eslint and dependency-policy checks passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T18:57:57Z"
+  method: "105 setup tests under the root hermetic pytest configuration, 2119 web tests including real AuthKit public PKCE callback/refresh, ruff, mypy, tsc, eslint and dependency-policy checks passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "scripts/setup_local_workos.py"
@@ -34,7 +34,11 @@ Run `mise run dev:workos` to configure public-client WorkOS authentication in
 one local checkout. It writes auth settings to the root `.env` and
 `web/.env.local`, with permissions `0600`. Existing infrastructure settings
 stay in place. The helper accepts only local environments and HTTP loopback
-origins. Public PKCE sign-in and refresh require no administrative API key.
+origins matching the IPv4 launch commands. API and web need different ports;
+IPv6 loopback origins are refused. The default API origin is
+`http://127.0.0.1:8001`; a custom API `localhost` flag is normalized to
+`127.0.0.1` to avoid Node fetch depending on DNS family order. Check requires
+that explicit IPv4 API address. Public PKCE sign-in and refresh require no administrative API key.
 
 ## Before setup
 
@@ -59,9 +63,12 @@ vault connectivity. It requires `GE_API_DATABASE_URL` to be present.
 
 Do not symlink either env file or the web directory to another checkout.
 The helper refuses symlinks,
-malformed env files, duplicate assignments, mismatched existing WorkOS client
+malformed env files, case-insensitive root duplicates or non-uppercase GE
+aliases, aggregate `GE_IDENTITY` settings, mismatched existing WorkOS client
 IDs, and exported variables that disagree with file settings. Unset a reported
-export before retrying; process exports take precedence over env files.
+export before retrying; process exports take precedence over env files. Use
+uppercase `GE_IDENTITY__...` leaf settings and unset aggregate or case-variant
+identity exports, matching Python settings parsing.
 
 On 2026-10-01 the owner approved and registered these staging URLs in WorkOS,
 preserving the hosted defaults and invite-only access:
@@ -115,7 +122,7 @@ unset the exported variable before retrying.
 The check verifies local auth settings, matching client IDs and issuer,
 the absence of administrative keys (or staging key shape in owner mode),
 cookie password length and lifetime, callback origin,
-distinct API/web origins, exported-variable consistency,
+distinct IPv4 server ports, exported-variable consistency,
 and file permissions. It does not contact WorkOS, prove that a key belongs to
 the client, or check registered dashboard URLs. In owner mode, use a key from
 the same staging environment as the client ID
@@ -128,7 +135,7 @@ other ports:
 
 ```bash
 mise run dev:workos -- --client-id <owner-provided-client-id> \
-  --web-origin http://localhost:3117 --api-origin http://localhost:8117
+  --web-origin http://localhost:3117 --api-origin http://127.0.0.1:8117
 mise run clis
 export PATH="$PWD/.ge-data/tools/clis/bin:$PATH"
 uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8117 --reload
@@ -153,7 +160,7 @@ adopt `dev-admin` credentials; existing approved identity mappings are honored. 
 The synthetic helper tests cover private writes, preserved infrastructure,
 repeat setup, check-mode refusals, custom ports, env parsing, key redaction,
 client/issuer mismatches, stale or empty file/shell audiences, exported
-overrides, cookie lifetime bounds, distinct server origins, symlink refusal,
+overrides, cookie lifetime bounds, distinct IPv4 server ports and settings casing/aggregate boundaries, symlink refusal,
 and rollback
 after a partial write.
 On 2026-10-01 the owner signed in through the staging Google login at
