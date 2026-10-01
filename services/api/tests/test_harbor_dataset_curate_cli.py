@@ -20,6 +20,7 @@ import pytest
 from harbor_dataset_curate_support import write_strict_harbor_tree
 
 from ge_api.cli import main
+from ge_api.settings import get_api_settings
 
 
 def test_dataset_curate_writes_an_envelope_and_prints_its_digest(
@@ -149,3 +150,22 @@ def test_dataset_curate_exits_four_on_a_limit_of_zero(tmp_path: Path) -> None:
 
     assert exit_code == 4
     assert not (tmp_path / "envelope/harbor-dataset-manifest.v1.json").exists()
+
+
+def test_dataset_curate_honours_the_configured_task_byte_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A one-byte per-task limit refuses the tree (exit 4) instead of curating it."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    monkeypatch.setenv("GE_API_DATASET_MAX_TASK_BYTES", "1")
+    get_api_settings.cache_clear()
+
+    try:
+        exit_code = main(
+            ["dataset-curate", str(source), "--out", str(tmp_path / "envelope")]
+        )
+    finally:
+        get_api_settings.cache_clear()
+
+    assert exit_code == 4

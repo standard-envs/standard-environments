@@ -142,6 +142,33 @@ describe("dataset pipeline client", () => {
     });
   });
 
+  it("maps a failed run's error detail and tolerates its absence", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response({
+          items: [
+            runWire({
+              error_code: "output_inventory:limit_exceeded",
+              error_detail: "task ale/big exceeds max_task_bytes (9 bytes > 8)",
+            }),
+            runWire(),
+          ],
+          total: 2,
+          limit: 25,
+          offset: 0,
+        }),
+      ),
+    );
+
+    const page = await fetchDatasetPipelineRuns({ limit: 25, offset: 0 });
+
+    expect(page.items[0].errorDetail).toBe(
+      "task ale/big exceeds max_task_bytes (9 bytes > 8)",
+    );
+    expect(page.items[1].errorDetail).toBeNull();
+  });
+
   it("posts sync, start, and cancel to their exact routes", async () => {
     const request = vi
       .fn()

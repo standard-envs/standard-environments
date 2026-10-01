@@ -79,6 +79,7 @@ function run(overrides: Partial<DatasetPipelineRun> = {}): DatasetPipelineRun {
     uploadSeconds: null,
     replayVerified: null,
     errorCode: null,
+    errorDetail: null,
     createdAt: "2026-08-26T12:00:00Z",
     startedAt: "2026-08-26T12:00:01Z",
     finishedAt: null,
@@ -191,6 +192,7 @@ describe("DatasetImports", () => {
         status: "failed",
         stage: "complete",
         errorCode: "curation_incomplete",
+        errorDetail: "task ale/big exceeds max_task_bytes (9 bytes > 8)",
       }),
     ]);
 
@@ -200,6 +202,9 @@ describe("DatasetImports", () => {
     expect(screen.getByText("0 B logical · 0 B unique · 0× dedup")).toBeInTheDocument();
     expect(screen.getByText("replay verified")).toBeInTheDocument();
     expect(screen.getByText("curation_incomplete")).toBeInTheDocument();
+    expect(
+      screen.getByText("task ale/big exceeds max_task_bytes (9 bytes > 8)"),
+    ).toBeInTheDocument();
     expect(screen.getByText(MISSING_DEFINITION_ID)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open benchmark" })).toHaveAttribute(
       "href",

@@ -4064,6 +4064,17 @@
             ],
             "title": "Error Code"
           },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
           "failure_total": {
             "anyOf": [
               {

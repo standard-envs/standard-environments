@@ -24,6 +24,7 @@ from ge_api.services.dataset_admission import (
 )
 from ge_api.services.harbor_dataset_curate import CurationRefused
 from ge_api.services.harbor_dataset_import import ImportLimits
+from ge_api.settings import ApiSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Role
@@ -38,8 +39,23 @@ from ge_orchestrator.dataset_activities import (
 )
 from ge_orchestrator.dataset_workflow import (
     DatasetCancellationInput,
+    DatasetFailureInput,
     DatasetWorkflowInput,
 )
+
+#: The refusal message is the first finding's detail, which the app now shows.
+_FIRST_FINDING_DETAIL = {
+    "admission_receipt:digest_mismatch": (
+        "receipt bytes do not match the catalog digest"
+    ),
+    "conversion_index:coverage_mismatch": (
+        "conversion index omits a declared source member"
+    ),
+    "execution_evidence:nop_incomplete": (
+        "nop evidence does not cover the real-agent tasks"
+    ),
+    "output_inventory:task_count_mismatch": "task_index digest differs",
+}
 
 
 def _canonical_bytes(value: object) -> bytes:
@@ -526,7 +542,7 @@ async def test_prepare_revalidates_admission_before_side_effects(
         )
 
     assert caught.value.type == expected_code
-    assert caught.value.message == expected_code
+    assert caught.value.message == _FIRST_FINDING_DETAIL[expected_code]
     assert caught.value.non_retryable is True
 
 
@@ -744,6 +760,155 @@ async def test_force_add_does_not_bypass_oracle_calibration_authorization(
         await activities._full_admission_report(context)  # type: ignore[arg-type]
 
     assert caught.value.type == "oracle_calibration:approval_mismatch"
+
+
+async def test_full_admission_uses_the_configured_task_byte_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Full admission enforces the activity settings' per-task byte limit."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    seen: list[ImportLimits] = []
+
+    def fake_validate(*args: object, **kwargs: object) -> AdmissionReport:
+        """Capture the limits and stop before any real validation."""
+        seen.append(kwargs["limits"])  # type: ignore[arg-type]
+        raise RuntimeError("stop after capturing limits")
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission", fake_validate
+    )
+    context = SimpleNamespace(
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=False),
+    )
+    activities = DatasetActivities(
+        settings=ApiSettings(
+            dataset_catalog_root=tmp_path, dataset_max_task_bytes=16 * 1024**3
+        )
+    )
+
+    with pytest.raises(RuntimeError):
+        await activities._full_admission_report(context)  # type: ignore[arg-type]
+
+    assert seen[0].max_task_bytes == 16 * 1024**3
+
+
+def test_task_byte_limit_setting_is_hidden_and_defaults_to_8_gib() -> None:
+    """The setting defaults to 8 GiB, stays out of dumps, and feeds ImportLimits."""
+    assert ApiSettings().dataset_max_task_bytes == 8 * 1024**3
+    assert ImportLimits.from_settings(ApiSettings()).max_task_bytes == 8 * 1024**3
+    assert ImportLimits.from_settings(SimpleNamespace()).max_task_bytes == 8 * 1024**3
+    settings = ApiSettings(dataset_max_task_bytes=16 * 1024**3)
+    assert ImportLimits.from_settings(settings).max_task_bytes == 16 * 1024**3
+    assert "dataset_max_task_bytes" not in settings.model_dump()
+
+
+def test_task_byte_limit_reads_its_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`GE_API_DATASET_MAX_TASK_BYTES` sets the per-task byte limit."""
+    monkeypatch.setenv("GE_API_DATASET_MAX_TASK_BYTES", str(16 * 1024**3))
+
+    assert ApiSettings().dataset_max_task_bytes == 16 * 1024**3
+
+
+async def test_full_admission_refusal_carries_the_finding_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal's type is the finding code and its message is the detail."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    report = AdmissionReport(
+        decision="blocked",
+        receipt_path="enterpriseops/admission.json",
+        receipt_digest=definition.admission_digest,
+        findings=(
+            AdmissionFinding(
+                code="output_inventory:limit_exceeded",
+                detail="task ale/big exceeds max_task_bytes (9 bytes > 8)",
+                evidence_path="enterpriseops/task-index.json",
+            ),
+        ),
+        report_bytes=b"{}\n",
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        lambda *args, **kwargs: report,
+    )
+    context = SimpleNamespace(
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=False),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._full_admission_report(context)  # type: ignore[arg-type]
+
+    assert caught.value.type == "output_inventory:limit_exceeded"
+    assert caught.value.message == "task ale/big exceeds max_task_bytes (9 bytes > 8)"
+
+
+async def test_mark_failed_persists_the_error_detail() -> None:
+    """mark_failed writes the detail beside the code for the settings page."""
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    updates: list[dict[str, object]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Keep the values mark_failed writes."""
+        updates.append(values)
+
+    activities._update = record_update  # type: ignore[method-assign]
+
+    await activities.mark_failed(
+        DatasetFailureInput(
+            run_id="run", definition_id="definition", error_code="c", error_detail="d"
+        )
+    )
+
+    assert updates[0]["error_code"] == "c"
+    assert updates[0]["error_detail"] == "d"
+
+
+async def test_catalog_sync_loads_the_catalog_under_the_settings_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Catalog sync admits under the activity's own per-task byte limit."""
+    seen: list[tuple[Path, ImportLimits]] = []
+
+    def load(root: Path, limits: ImportLimits) -> SimpleNamespace:
+        """Record the root and limits instead of reading a catalog."""
+        seen.append((root, limits))
+        return SimpleNamespace(catalog_digest="sha256:" + "0" * 64)
+
+    @asynccontextmanager
+    async def fake_session_scope(settings):
+        """Yield a stand-in session."""
+        del settings
+        yield SimpleNamespace()
+
+    async def replace_snapshot(session, snapshot):
+        """Report one active entry without touching a database."""
+        del session, snapshot
+        return SimpleNamespace(active=1, blocked=0)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.load_catalog_snapshot", load
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", fake_session_scope
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.replace_catalog_snapshot", replace_snapshot
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path, dataset_max_task_bytes=16 * 1024**3
+        )
+    )
+
+    await activities.catalog_sync()
+
+    assert seen[0][0] == tmp_path
+    assert seen[0][1].max_task_bytes == 16 * 1024**3
 
 
 async def test_mark_cancelled_completes_projection_without_deleting_evidence(
@@ -1416,9 +1581,12 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(
+            dataset_catalog_root=catalog_root, dataset_max_task_bytes=16 * 1024**3
+        )  # type: ignore[arg-type]
     )
     limits: list[ImportLimits] = []
+    curate_limits: list[ImportLimits] = []
 
     async def load_context(request: DatasetWorkflowInput):
         return context
@@ -1428,7 +1596,8 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
             setattr(context.run, name, value)
 
     def curate(source_root, out_root, **kwargs):
-        del source_root, kwargs
+        del source_root
+        curate_limits.append(kwargs["limits"])
         return _curated_fixture(Path(out_root))
 
     class Session:
@@ -1484,6 +1653,9 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
 
     # MetroLLM's and DACode's curated manifests run about 2 KiB per task.
     assert limits[0].max_manifest_bytes >= 35_855 * 2 * 1024
+    # The hidden per-task byte setting reaches curation and the importer alike.
+    assert curate_limits[0].max_task_bytes == 16 * 1024**3
+    assert limits[0].max_task_bytes == 16 * 1024**3
 
 
 def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
@@ -1732,7 +1904,8 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_max_task_bytes=16 * 1024**3,
         )
     )
     updates: list[dict[str, object]] = []
@@ -1746,8 +1919,11 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
 
+    resumed_limits: list[ImportLimits] = []
+
     def recurate(source_root, out_root, **kwargs):
-        del source_root, kwargs
+        del source_root
+        resumed_limits.append(kwargs["limits"])
         candidate = _curated_fixture(Path(out_root))
         candidate.manifest_digest = _digest(raw)
         Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
@@ -1759,6 +1935,8 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
         _workflow_input(run_id="run", definition_id="definition")
     )
 
+    # The resume path re-curates under the same hidden per-task byte limit.
+    assert resumed_limits[0].max_task_bytes == 16 * 1024**3
     digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
     assert result.manifest_digest == digest
     assert updates == [
@@ -1987,7 +2165,13 @@ async def test_publish_and_replay_revalidate_retained_admission_before_import(
         )
 
     assert caught.value.type == expected_code
-    assert caught.value.message == expected_code
+    # A fresh full admission names the finding; a retained report gives its code.
+    named = (
+        _FIRST_FINDING_DETAIL[expected_code]
+        if report_variant == "mutated-evidence"
+        else expected_code
+    )
+    assert caught.value.message == named
     assert caught.value.non_retryable is True
 
 

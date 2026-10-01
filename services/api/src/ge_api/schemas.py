@@ -1549,6 +1549,7 @@ class DatasetPipelineRunRead(ORMModel):
     upload_seconds: float | None
     replay_verified: bool | None
     error_code: str | None
+    error_detail: str | None = None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None

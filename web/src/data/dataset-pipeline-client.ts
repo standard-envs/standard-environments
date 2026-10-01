@@ -62,6 +62,7 @@ const runWireSchema = z.object({
   upload_seconds: z.number().nonnegative().nullable(),
   replay_verified: z.boolean().nullable(),
   error_code: z.string().nullable(),
+  error_detail: z.string().nullable().optional(),
   created_at: z.string().datetime({ offset: true }),
   started_at: z.string().datetime({ offset: true }).nullable(),
   finished_at: z.string().datetime({ offset: true }).nullable(),
@@ -144,6 +145,7 @@ export interface DatasetPipelineRun {
   readonly uploadSeconds: number | null;
   readonly replayVerified: boolean | null;
   readonly errorCode: string | null;
+  readonly errorDetail: string | null;
   readonly createdAt: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
@@ -242,6 +244,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): DatasetPipelineRun {
     uploadSeconds: wire.upload_seconds,
     replayVerified: wire.replay_verified,
     errorCode: wire.error_code,
+    errorDetail: wire.error_detail ?? null,
     createdAt: wire.created_at,
     startedAt: wire.started_at,
     finishedAt: wire.finished_at,

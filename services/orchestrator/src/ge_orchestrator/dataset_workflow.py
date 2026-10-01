@@ -53,6 +53,7 @@ class DatasetFailureInput:
     run_id: str
     definition_id: str
     error_code: str
+    error_detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -219,12 +220,19 @@ class DatasetPublishWorkflow:
                 if isinstance(cause, ApplicationError) and cause.type
                 else "pipeline_activity_failed"
             )
+            # A message that only repeats the code carries no detail to keep.
+            detail = (
+                cause.message
+                if isinstance(cause, ApplicationError) and cause.message != error_code
+                else None
+            )
             await _activity(
                 "dataset_mark_failed",
                 DatasetFailureInput(
                     run_id=request.run_id,
                     definition_id=request.definition_id,
                     error_code=error_code,
+                    error_detail=detail,
                 ),
                 type(None),
             )
