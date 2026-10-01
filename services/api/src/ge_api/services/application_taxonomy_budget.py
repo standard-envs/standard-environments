@@ -171,8 +171,8 @@ class ApplicationTaxonomyBudget:
             self.finish(request, self.read_response(request))
         if reconciliation is not None:
             request_id, cost, evidence = reconciliation
-            receipt = self.reconciliation_receipts.get(request_id)
-            if request_id in self.completed and receipt == (cost, evidence):
+            completed_receipt = self.reconciliation_receipts.get(request_id)
+            if request_id in self.completed and completed_receipt == (cost, evidence):
                 reconciliation = None
             else:
                 raise ControlledTaxonomyAccountingBlocked(
