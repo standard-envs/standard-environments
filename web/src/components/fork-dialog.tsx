@@ -24,6 +24,7 @@ import {
   useTaxonomyRegistry,
 } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
+import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 
 export type ForkCandidate = Pick<
   CorpusTask,
@@ -97,11 +98,15 @@ export function ForkDialog({
     };
   }, []);
 
+  // Declared before the focus effect, so it records the opener, not the dialog.
+  useRestoreFocus();
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
 
   const total = candidates.length;
+  // Resolution drops a task a publication holds twice, so the heading follows it.
+  const shown = status.kind === "resolving" || status.kind === "resolve-failed" ? count : total;
   const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null) ?? [];
   const ready =
     status.kind === "choosing" &&
@@ -175,6 +180,7 @@ export function ForkDialog({
       aria-modal="true"
       className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
       onKeyDown={(event) => {
+        trapTab(event, dialogRef.current);
         if (event.key === "Escape") {
           event.stopPropagation();
           onClose();
@@ -188,7 +194,7 @@ export function ForkDialog({
       >
         <div className="mb-3 flex items-center gap-3">
           <h2 className="text-[15px] font-semibold">
-            Fork {count} {count === 1 ? "task" : "tasks"}
+            Fork {shown} {shown === 1 ? "task" : "tasks"}
           </h2>
           <div className="flex-1" />
           <Button variant="ghost" onClick={onClose}>

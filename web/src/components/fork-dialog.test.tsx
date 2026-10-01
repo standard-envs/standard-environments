@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, StrictMode } from "react";
+import { type ReactNode, StrictMode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
@@ -259,6 +259,67 @@ it("forks under StrictMode's double effect run", async () => {
   // A real fetch rejects at once on an aborted signal; the mock does not, so check it.
   const sent = fetchMock.mock.calls.find(([url]) => url === apiUrl("/forks"));
   expect((sent?.[1] as RequestInit | undefined)?.signal?.aborted).toBe(false);
+});
+
+// Code review, PR 576: aria-modal claimed a modal, but Tab left it for the page
+// behind, and closing left focus on a removed element.
+it("keeps Tab inside the dialog and returns focus to its opener", async () => {
+  server();
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** An opener button and, while open, the dialog it opens. */
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <QueryClientProvider client={client}>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open fork
+        </button>
+        {open ? (
+          <ForkDialog
+            devUserId="dev-contributor"
+            count={1}
+            resolveTasks={async () => [candidate(7)]}
+            onClose={() => setOpen(false)}
+          />
+        ) : null}
+      </QueryClientProvider>
+    );
+  }
+  render(<Harness />);
+
+  const opener = screen.getByRole("button", { name: "Open fork" });
+  await user.click(opener);
+  const submit = await screen.findByRole("button", { name: "Fork 1 task" });
+  submit.focus();
+  await user.tab();
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  screen.getByRole("button", { name: "Close" }).focus();
+  await user.tab({ shift: true });
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(opener).toHaveFocus();
+});
+
+// Code review, PR 576: a publication holding a task twice resolves to fewer tasks
+// than were selected; the heading kept the selection count.
+it("titles the dialog with the resolved task count", async () => {
+  server();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ForkDialog
+        devUserId="dev-contributor"
+        count={3}
+        resolveTasks={async () => [candidate(1), candidate(2)]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "Fork 2 tasks" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Fork 2 tasks" })).toBeInTheDocument();
 });
 
 it("creates a prefilled benchmark on the first chunk and fills it in order", async () => {
