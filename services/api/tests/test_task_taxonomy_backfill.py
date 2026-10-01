@@ -606,8 +606,11 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
     assert resumed.selected == 0
 
 
+@pytest.mark.parametrize(
+    "resolved_model", ("typesafe/jev-1.13", "typesafe/jev-1.13-20260917")
+)
 async def test_budget_replay_during_apply_reports_zero_fresh_usage(
-    session, users, bundle_storage, tmp_path
+    session, users, bundle_storage, tmp_path, resolved_model
 ) -> None:
     """A sampled response replayed during apply adds no fresh model usage."""
     task = await _publish_controlled_task(
@@ -622,7 +625,11 @@ async def test_budget_replay_during_apply_reports_zero_fresh_usage(
         limit=Decimal("1"),
         identity={"model": "jev"},
     )
-    provider = _Classifier(_controlled_response())
+    response = _controlled_response()
+    assert response.usage is not None
+    provider = _Classifier(
+        replace(response, usage=replace(response.usage, model=resolved_model))
+    )
     primary = BudgetedTaxonomyClassifier(provider, budget, route="jev", paid=True)
 
     sampled = await backfill_controlled_taxonomy(
@@ -654,6 +661,14 @@ async def test_budget_replay_during_apply_reports_zero_fresh_usage(
     assert applied.tasks[0].request_ids == ()
     assert provider.calls == 1
     assert task.domain == "Business & Operations"
+    assert sampled.tasks[0].resolved_model == resolved_model
+    assert applied.tasks[0].resolved_model == resolved_model
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id
+        )
+    )
+    assert run.resolved_model == resolved_model
 
 
 async def test_cached_primary_with_fresh_fallback_counts_only_fallback_usage(
