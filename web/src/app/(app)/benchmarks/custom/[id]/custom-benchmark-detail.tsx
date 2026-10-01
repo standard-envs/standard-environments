@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
@@ -86,6 +86,9 @@ function CustomBenchmarkDetailView({
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
+  // An order save or a launch pending in the table holds the header's actions too.
+  const [tablePending, setTablePending] = useState(false);
+  const held = busy || tablePending;
   const [actionError, setActionError] = useState<string>();
 
   /** Refetches every custom benchmark query for this user. */
@@ -150,13 +153,13 @@ function CustomBenchmarkDetailView({
         actions={
           editable && data && !editing ? (
             <>
-              <Button size="sm" disabled={busy} onClick={() => setEditing(fieldsOf(data))}>
+              <Button size="sm" disabled={held} onClick={() => setEditing(fieldsOf(data))}>
                 Edit
               </Button>
               {confirmArchive ? (
                 <>
                   <span className="font-mono text-[11px] text-muted">Archive it?</span>
-                  <Button size="sm" variant="danger" disabled={busy} onClick={() => void archive()}>
+                  <Button size="sm" variant="danger" disabled={held} onClick={() => void archive()}>
                     Archive
                   </Button>
                   <Button
@@ -169,7 +172,7 @@ function CustomBenchmarkDetailView({
                   </Button>
                 </>
               ) : (
-                <Button size="sm" variant="ghost" onClick={() => setConfirmArchive(true)}>
+                <Button size="sm" variant="ghost" disabled={held} onClick={() => setConfirmArchive(true)}>
                   Archive…
                 </Button>
               )}
@@ -294,6 +297,7 @@ function CustomBenchmarkDetailView({
                     editable={editable}
                     devUserId={identity.userId}
                     onSaved={refresh}
+                    onPendingChange={setTablePending}
                   />
                 </>
               )}
@@ -336,12 +340,15 @@ function MemberTable({
   editable,
   devUserId,
   onSaved,
+  onPendingChange,
 }: {
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
   editable: boolean;
   devUserId: string;
   onSaved: () => Promise<void>;
+  /** Told while an order save or a launch is pending, so the page holds its header. */
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const saved = members.map((member) => member.task.id);
   const byId = new Map(members.map((member) => [member.task.id, member]));
@@ -354,6 +361,11 @@ function MemberTable({
   const [saveError, setSaveError] = useState<string>();
   const [launcherShown, setLauncherShown] = useState(false);
   const [launching, setLaunching] = useState(false);
+  useEffect(() => {
+    onPendingChange?.(saving || launching);
+  }, [saving, launching, onPendingChange]);
+  // A table that goes away leaves nothing pending behind it.
+  useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
   // Rows render a page at a time; order, selection and moves stay over the whole list.
   const [page, setPage] = useState(0);
   const pageStart = Math.min(page, Math.max(0, Math.ceil(order.length / MEMBER_PAGE_SIZE) - 1)) * MEMBER_PAGE_SIZE;
@@ -418,6 +430,10 @@ function MemberTable({
   }
 
   if (members.length === 0) {
+    // Forks cannot reach a benchmark this reader cannot edit (archived, or read-only).
+    if (!editable) {
+      return <p className="p-4 font-mono text-[11.5px] text-faint">No tasks.</p>;
+    }
     return (
       <p className="p-4 font-mono text-[11.5px] text-faint">
         No tasks yet. Fork tasks from a{" "}

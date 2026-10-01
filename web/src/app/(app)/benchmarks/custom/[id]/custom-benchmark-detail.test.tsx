@@ -458,6 +458,44 @@ it("renders the members a page at a time, with the whole order kept", async () =
   expect(rowNames()[99]).toBe("task-101-fork");
 });
 
+// Code review, PR 577: an order save and a launch were pending only inside the
+// table, so the header still offered Edit and Archive to race them.
+it("holds Edit and Archive while an order save is in flight", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+
+  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+});
+
+it("holds Archive while a launch is in flight", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+
+  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+});
+
+// Code review, PR 577: an archived empty benchmark was told to fork into it, which
+// the fork dialog and the API both refuse.
+it("offers no fork hint on an archived empty benchmark", async () => {
+  serve([], true);
+
+  renderDetail();
+
+  expect(await screen.findByText("No tasks.")).toBeInTheDocument();
+  expect(screen.queryByText(/Fork tasks from/)).toBeNull();
+});
+
 it("holds a subset to the 500-task limit the API enforces", async () => {
   const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
   serve(members);
