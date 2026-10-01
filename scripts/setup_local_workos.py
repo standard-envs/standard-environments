@@ -1,4 +1,4 @@
-"""Configure WorkOS authentication in one local checkout without displaying secrets."""
+"""Configure owner-operated WorkOS auth in one checkout without displaying secrets."""
 
 from __future__ import annotations
 
@@ -226,6 +226,8 @@ def configure(args: argparse.Namespace) -> None:
         raise SetupError(
             "Existing WorkOS issuer differs; keep the hosted identity namespace"
         )
+    # Shared staging keys are owner-only.
+    # File permissions do not limit WorkOS authority.
     if args.key_file:
         key_path = args.key_file
         mode = key_path.lstat().st_mode
