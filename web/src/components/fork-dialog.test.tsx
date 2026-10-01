@@ -175,6 +175,7 @@ function forkBodies(fetchMock: ReturnType<typeof server>) {
 function renderDialog(candidates: readonly ForkCandidate[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
+  /** Provides this test's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );

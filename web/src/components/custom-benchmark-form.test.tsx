@@ -74,6 +74,7 @@ it("keeps the comma while tags are typed", async () => {
     vi.fn(async () => new Response(JSON.stringify({ version: "v1", axes: [] }))),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provides this test's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -197,6 +198,7 @@ it("keeps cached taxonomy controls when a registry refetch fails, with a Retry",
   vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(customBenchmarkKeys.taxonomy(), REGISTRY);
+  /** Provides this test's query client to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
