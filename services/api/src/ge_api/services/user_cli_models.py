@@ -1,0 +1,253 @@
+"""Read and write `user_cli_models`: readers enqueue listings, the main VM's
+sweep claims and records them, and credential changes drop stale entries."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables.user_cli_models import UserCliModels
+
+__all__ = [
+    "LISTING_TIMED_OUT",
+    "ListingClaim",
+    "claim_listings",
+    "drop_credential_listings",
+    "read_listing",
+    "record_listing",
+    "request_listing",
+]
+
+#: The reason recorded when every claim of a request expired without a result.
+LISTING_TIMED_OUT = "listing_timed_out"
+
+
+@dataclass(frozen=True, slots=True)
+class ListingClaim:
+    """One leased request the sweep must list and then record."""
+
+    user_id: str
+    harness: str
+    credential_id: UUID
+    version: str
+    attempts: int
+
+
+async def _now(session: AsyncSession) -> datetime:
+    """The database clock, so leases agree across the VM and every laptop."""
+    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert now is not None
+    return now
+
+
+def _entry(
+    *,
+    models: Sequence[dict[str, Any]],
+    reason: str | None,
+    reported_version: str | None,
+    listed_at: datetime,
+) -> dict[str, Any]:
+    """One sign-in's listing at one version, as stored in `versions`."""
+    return {
+        "models": list(models),
+        "listed_at": listed_at.isoformat(),
+        "reason": reason,
+        "reported_version": reported_version,
+    }
+
+
+def _serves(request: dict[str, Any], credential_id: UUID, version: str) -> bool:
+    """True when `request` asks for this sign-in at this version."""
+    return request["credential_id"] == str(credential_id) and (
+        request["version"] == version
+    )
+
+
+async def _locked_row(
+    session: AsyncSession, *, user_id: str, harness: str, create: bool
+) -> UserCliModels | None:
+    """The row under `FOR UPDATE`, re-read past the identity map; with `create`,
+    an empty row is inserted first so concurrent first writers share it."""
+    if create:
+        await session.execute(
+            insert(UserCliModels)
+            .values(user_id=user_id, harness=harness)
+            .on_conflict_do_nothing(index_elements=["user_id", "harness"])
+        )
+    return await session.scalar(
+        sa.select(UserCliModels)
+        .where(UserCliModels.user_id == user_id, UserCliModels.harness == harness)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def read_listing(
+    session: AsyncSession, *, user_id: str, harness: str
+) -> UserCliModels | None:
+    """The user's row for `harness`, or None; a plain read with no lock."""
+    return await session.scalar(
+        sa.select(UserCliModels)
+        .where(UserCliModels.user_id == user_id, UserCliModels.harness == harness)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def request_listing(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    harness: str,
+    credential_id: UUID,
+    version: str,
+) -> bool:
+    """Queue a listing of `version` for this sign-in; False when it is already
+    queued. Takes the row `FOR UPDATE`, creating it if absent."""
+    row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
+    assert row is not None
+    if any(_serves(r, credential_id, version) for r in row.requested):
+        return False
+    now = await _now(session)
+    row.requested = [
+        *row.requested,
+        {
+            "credential_id": str(credential_id),
+            "version": version,
+            "requested_at": now.isoformat(),
+            "claimed_until": None,
+            "attempts": 0,
+        },
+    ]
+    row.updated_at = now
+    await session.flush()
+    return True
+
+
+async def record_listing(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    harness: str,
+    credential_id: UUID,
+    version: str,
+    models: Sequence[dict[str, Any]],
+    reason: str | None,
+    reported_version: str | None,
+) -> None:
+    """Replace this sign-in's list at `version` and drop the request it served.
+    Takes the row `FOR UPDATE`; callers checking the credential lock it first."""
+    row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
+    assert row is not None
+    now = await _now(session)
+    entry = _entry(
+        models=models, reason=reason, reported_version=reported_version, listed_at=now
+    )
+    at_version = {**row.versions.get(version, {}), str(credential_id): entry}
+    row.versions = {**row.versions, version: at_version}
+    row.requested = [r for r in row.requested if not _serves(r, credential_id, version)]
+    row.updated_at = now
+    await session.flush()
+
+
+async def claim_listings(
+    session: AsyncSession,
+    *,
+    lease: timedelta,
+    limit: int,
+    max_attempts: int = 2,
+) -> list[ListingClaim]:
+    """Lease up to `limit` waiting requests, oldest rows first. Rows another sweep
+    holds are skipped (`FOR UPDATE SKIP LOCKED`); a request whose `max_attempts`
+    leases all expired is recorded failed with `LISTING_TIMED_OUT`."""
+    rows = list(
+        await session.scalars(
+            sa.select(UserCliModels)
+            .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
+            .order_by(UserCliModels.updated_at)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+    )
+    now = await _now(session)
+    claims: list[ListingClaim] = []
+    for row in rows:
+        kept: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for request in row.requested:
+            leased = request["claimed_until"]
+            if len(claims) >= limit or (
+                leased is not None and datetime.fromisoformat(leased) > now
+            ):
+                kept.append(request)
+            elif request["attempts"] >= max_attempts:
+                failed.append(request)
+            else:
+                attempts = request["attempts"] + 1
+                kept.append(
+                    {
+                        **request,
+                        "claimed_until": (now + lease).isoformat(),
+                        "attempts": attempts,
+                    }
+                )
+                claims.append(
+                    ListingClaim(
+                        user_id=row.user_id,
+                        harness=row.harness,
+                        credential_id=UUID(request["credential_id"]),
+                        version=request["version"],
+                        attempts=attempts,
+                    )
+                )
+        versions = dict(row.versions)
+        for request in failed:
+            at_version = dict(versions.get(request["version"], {}))
+            at_version[request["credential_id"]] = _entry(
+                models=(),
+                reason=LISTING_TIMED_OUT,
+                reported_version=None,
+                listed_at=now,
+            )
+            versions[request["version"]] = at_version
+        if kept != row.requested or failed:
+            row.requested = kept
+            row.versions = versions
+            row.updated_at = now
+    await session.flush()
+    return claims
+
+
+async def drop_credential_listings(
+    session: AsyncSession, *, user_id: str, credential_id: UUID
+) -> None:
+    """Remove a sign-in's lists and requests from every one of the user's rows.
+    Locks those rows `FOR UPDATE` in primary-key order."""
+    key = str(credential_id)
+    rows = await session.scalars(
+        sa.select(UserCliModels)
+        .where(UserCliModels.user_id == user_id)
+        .order_by(UserCliModels.harness)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for row in rows:
+        versions = {
+            version: {k: v for k, v in sign_ins.items() if k != key}
+            for version, sign_ins in row.versions.items()
+        }
+        versions = {
+            version: entries for version, entries in versions.items() if entries
+        }
+        requested = [r for r in row.requested if r["credential_id"] != key]
+        if versions != row.versions or requested != row.requested:
+            row.versions = versions
+            row.requested = requested
+            row.updated_at = await _now(session)
+    await session.flush()

@@ -1,0 +1,292 @@
+"""`user_cli_models`: one owned row per user per CLI, holding each listed version's
+models per sign-in and the listings still requested (plan U4, KTD1/KTD2)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import User, UserCliModels
+from ge_api.services.user_cli_models import (
+    claim_listings,
+    drop_credential_listings,
+    read_listing,
+    record_listing,
+    request_listing,
+)
+from ge_core.models.user import Role
+
+A = UUID("51d63db1-0000-4000-8000-00000000000a")
+B = UUID("692658b7-0000-4000-8000-00000000000b")
+#: The shape `codex debug models` yields after parsing (fixture
+#: `codex-0.159.3-debug-models-account.json`), trimmed to two rows.
+MODELS = [
+    {"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"},
+    {"id": "gpt-6.1-codex", "label": "gpt-6.1-codex"},
+]
+
+
+async def _user(session: AsyncSession, user_id: str = "lister") -> str:
+    session.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+    await session.flush()
+    return user_id
+
+
+async def _record(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    credential_id: UUID = A,
+    version: str = "0.159.3",
+    models: list[dict] | None = None,
+    reason: str | None = None,
+) -> None:
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="codex",
+        credential_id=credential_id,
+        version=version,
+        models=MODELS if models is None else models,
+        reason=reason,
+        reported_version=version,
+    )
+
+
+async def test_two_versions_for_one_sign_in_both_stay_on_the_row(session) -> None:
+    user_id = await _user(session)
+    await _record(session, user_id=user_id, version="0.159.3")
+    await _record(session, user_id=user_id, version="0.157.1", models=MODELS[:1])
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row is not None
+    assert set(row.versions) == {"0.159.3", "0.157.1"}
+    assert row.versions["0.157.1"][str(A)]["models"] == MODELS[:1]
+    assert row.versions["0.159.3"][str(A)]["reported_version"] == "0.159.3"
+    assert row.versions["0.159.3"][str(A)]["listed_at"]
+
+
+async def test_a_new_listing_replaces_that_sign_ins_models_in_place(session) -> None:
+    user_id = await _user(session)
+    await _record(session, user_id=user_id)
+    await _record(session, user_id=user_id, models=MODELS[1:])
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.versions["0.159.3"][str(A)]["models"] == MODELS[1:]
+    count = await session.scalar(sa.select(sa.func.count()).select_from(UserCliModels))
+    assert count == 1
+
+
+async def test_concurrent_writers_for_different_versions_both_land(
+    isolated_engine,
+) -> None:
+    """Each writer locks the row and merges, so neither overwrites the other."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        await _record(setup, user_id=user_id, version="0.150.0")
+
+    first = sessions()
+    await first.begin()
+    await _record(first, user_id=user_id, version="0.159.3")
+
+    async def second_writer() -> None:
+        async with sessions() as session, session.begin():
+            await _record(session, user_id=user_id, version="0.157.1")
+
+    blocked = asyncio.create_task(second_writer())
+    await asyncio.sleep(0.3)
+    assert not blocked.done(), "the second writer must wait for the row lock"
+    await first.commit()
+    await first.close()
+    await asyncio.wait_for(blocked, timeout=10)
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id=user_id, harness="codex")
+    assert set(row.versions) == {"0.150.0", "0.159.3", "0.157.1"}
+
+
+async def test_requesting_the_same_pair_twice_stores_one_request(session) -> None:
+    user_id = await _user(session)
+    added = await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+    again = await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert (added, again) == (True, False)
+    assert [(r["credential_id"], r["version"]) for r in row.requested] == [
+        (str(A), "0.159.3")
+    ]
+    assert row.requested[0]["attempts"] == 0
+    assert row.requested[0]["claimed_until"] is None
+
+
+async def test_concurrent_first_requests_make_one_row(isolated_engine) -> None:
+    """Two readers enqueueing for a user with no row yet must not collide."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+
+    async def enqueue(credential_id: UUID) -> None:
+        async with sessions() as session, session.begin():
+            await request_listing(
+                session,
+                user_id=user_id,
+                harness="codex",
+                credential_id=credential_id,
+                version="0.159.3",
+            )
+
+    await asyncio.gather(enqueue(A), enqueue(B))
+
+    async with sessions() as session:
+        rows = list(await session.scalars(sa.select(UserCliModels)))
+    assert len(rows) == 1
+    assert {r["credential_id"] for r in rows[0].requested} == {str(A), str(B)}
+
+
+async def test_recording_a_result_drops_only_its_own_request(session) -> None:
+    user_id = await _user(session)
+    for credential_id, version in ((A, "0.159.3"), (A, "0.157.1"), (B, "0.159.3")):
+        await request_listing(
+            session,
+            user_id=user_id,
+            harness="codex",
+            credential_id=credential_id,
+            version=version,
+        )
+
+    await _record(session, user_id=user_id, credential_id=A, version="0.159.3")
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert {(r["credential_id"], r["version"]) for r in row.requested} == {
+        (str(A), "0.157.1"),
+        (str(B), "0.159.3"),
+    }
+
+
+async def test_a_failed_listing_is_recorded_with_its_reason(session) -> None:
+    user_id = await _user(session)
+    await _record(session, user_id=user_id, models=[], reason="credential_unusable")
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    entry = row.versions["0.159.3"][str(A)]
+    assert entry["models"] == []
+    assert entry["reason"] == "credential_unusable"
+
+
+async def test_a_claim_leases_each_request_once(session) -> None:
+    user_id = await _user(session)
+    for version in ("0.159.3", "0.157.1"):
+        await request_listing(
+            session, user_id=user_id, harness="codex", credential_id=A, version=version
+        )
+
+    claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    rest = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
+    none_left = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
+
+    assert len(claimed) == 1 and len(rest) == 1
+    assert {claimed[0].version, rest[0].version} == {"0.159.3", "0.157.1"}
+    assert claimed[0].user_id == user_id and claimed[0].credential_id == A
+    assert none_left == []
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert all(r["claimed_until"] and r["attempts"] == 1 for r in row.requested)
+
+
+async def test_an_expired_lease_is_retried_then_recorded_failed(session) -> None:
+    user_id = await _user(session)
+    await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+    expired = timedelta(seconds=-1)
+
+    first = await claim_listings(session, lease=expired, limit=5)
+    second = await claim_listings(session, lease=expired, limit=5)
+    third = await claim_listings(session, lease=expired, limit=5)
+
+    assert [len(first), len(second), third] == [1, 1, []]
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.requested == []
+    entry = row.versions["0.159.3"][str(A)]
+    assert entry["models"] == []
+    assert entry["reason"] == "listing_timed_out"
+
+
+async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        await request_listing(
+            setup, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+        )
+
+    holder = sessions()
+    await holder.begin()
+    await holder.execute(
+        sa.select(UserCliModels)
+        .where(UserCliModels.user_id == user_id)
+        .with_for_update()
+    )
+    async with sessions() as session, session.begin():
+        skipped = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
+    await holder.rollback()
+    await holder.close()
+
+    assert skipped == []
+
+
+async def test_dropping_a_credential_keeps_the_other_sign_ins(session) -> None:
+    user_id = await _user(session)
+    await _record(session, user_id=user_id, credential_id=A, version="0.159.3")
+    await _record(session, user_id=user_id, credential_id=A, version="0.157.1")
+    await _record(session, user_id=user_id, credential_id=B, version="0.159.3")
+    await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.150.0"
+    )
+
+    await drop_credential_listings(session, user_id=user_id, credential_id=A)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.versions == {"0.159.3": {str(B): row.versions["0.159.3"][str(B)]}}
+    assert row.requested == []
+
+
+async def test_deleting_the_user_removes_the_row(isolated_engine) -> None:
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        await _record(setup, user_id=user_id)
+
+    async with sessions() as session, session.begin():
+        await session.execute(sa.delete(User).where(User.user_id == user_id))
+
+    async with sessions() as session:
+        assert await read_listing(session, user_id=user_id, harness="codex") is None
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("versions", "[]"), ("requested", "{}"), ("harness", "")],
+)
+async def test_the_row_refuses_a_malformed_document(
+    session, column: str, value: str
+) -> None:
+    user_id = await _user(session)
+    await _record(session, user_id=user_id)
+    if column == "harness":
+        statement = sa.text("UPDATE user_cli_models SET harness = :v")
+    else:
+        statement = sa.text(f"UPDATE user_cli_models SET {column} = CAST(:v AS jsonb)")
+
+    with pytest.raises(sa.exc.IntegrityError):
+        async with session.begin_nested():
+            await session.execute(statement, {"v": value})
