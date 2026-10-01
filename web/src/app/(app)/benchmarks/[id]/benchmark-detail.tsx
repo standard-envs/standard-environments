@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
+import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
 import { StateChip } from "@/components/state-chip";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
@@ -11,8 +12,10 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
+  fetchPublicationTaskPage,
   knownLicense,
   qualifiedTaskName,
+  type CorpusTask,
   type DatasetSummary,
 } from "@/data/dataset-client";
 import {
@@ -47,6 +50,28 @@ type View = "tasks" | "runs";
 
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
+/* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
+const FORK_RESOLVE_PAGE_SIZE = 500;
+
+/** Every distinct task of one publication, in table order, for a whole-benchmark fork.
+ * Membership is keyed by ordinal, so a task held twice is forked once, at its first place. */
+async function allBenchmarkTasks(
+  datasetId: string,
+  signal: AbortSignal,
+): Promise<readonly CorpusTask[]> {
+  const tasks = new Map<string, CorpusTask>();
+  let read = 0;
+  for (;;) {
+    const page = await fetchPublicationTaskPage(
+      datasetId,
+      { limit: FORK_RESOLVE_PAGE_SIZE, offset: read },
+      signal,
+    );
+    read += page.items.length;
+    for (const task of page.items) if (!tasks.has(task.id)) tasks.set(task.id, task);
+    if (page.items.length === 0 || read >= page.total) return [...tasks.values()];
+  }
+}
 
 /** One benchmark with server-filtered tasks and taxonomy, plus retained runs.
  * Initial query state arrives through the server component. */
@@ -88,9 +113,15 @@ function BenchmarkDetailForDataset({
   initialView?: View;
   initialGroupId?: string;
 }) {
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
   const router = useRouter();
   const [view, setView] = useState<View>(initialView);
+  const [forking, setForking] = useState<{
+    count: number;
+    resolve: (signal: AbortSignal) => Promise<readonly ForkCandidate[]>;
+  } | null>(null);
+  /* Rows seen on any page, so a subset picked across pages resolves to names. */
+  const seenTasks = useRef(new Map<string, CorpusTask>());
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialDomain);
 
@@ -154,6 +185,9 @@ function BenchmarkDetailForDataset({
   });
 
   const page = tasks.data;
+  useEffect(() => {
+    for (const task of page?.items ?? []) seenTasks.current.set(task.id, task);
+  }, [page]);
 
   const runCounts = membership.data?.runCounts ?? EMPTY_RUN_COUNTS;
   const shown = page ? page.items.length : 0;
@@ -301,6 +335,29 @@ function BenchmarkDetailForDataset({
       userId: identity.userId,
       selectedTaskIds: new Set(),
       wholeBenchmarkSelected: true,
+    });
+  }
+
+  /** Opens the fork dialog on the selection, resolving the whole benchmark's ids only when needed. */
+  // Reviewed (2026-09-30): a whole benchmark forks with no total cap by the
+  // principal's choice (catalog benchmarks reach 12k tasks); the server bounds
+  // each request at 50 ids, and the dialog sends them 25 at a time.
+  function forkSelection() {
+    const ids = [...selectedTaskIds];
+    setForking({
+      count: selectedTaskCount,
+      resolve: wholeBenchmarkSelected
+        ? (signal: AbortSignal) => allBenchmarkTasks(datasetId, signal)
+        : async () =>
+            ids.map(
+              (id) =>
+                seenTasks.current.get(id) ?? {
+                  id,
+                  org: "",
+                  name: id,
+                  title: id,
+                },
+            ),
     });
   }
 
@@ -482,6 +539,13 @@ function BenchmarkDetailForDataset({
               {selectedOffPageCount} selected task
               {selectedOffPageCount === 1 ? "" : "s"} outside this page.
             </span>
+          ) : null}
+          {/* Reviewed: Fork is gated by write capability alone, on purpose. CLAUDE.md
+              no longer asks for new controls to ship hidden (PR 582 dropped the clause). */}
+          {selectedTaskCount > 0 && capabilities.canWrite ? (
+            <Button size="sm" onClick={forkSelection}>
+              Fork selected ({selectedTaskCount})
+            </Button>
           ) : null}
           {selectedTaskCount > 0 ? (
             <Button size="sm" variant="ghost" onClick={clearSelection}>
@@ -696,6 +760,18 @@ function BenchmarkDetailForDataset({
                           Run
                         </Button>
                       </Link>
+                      {capabilities.canWrite ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Fork ${task.org}/${task.name}`}
+                          onClick={() =>
+                            setForking({ count: 1, resolve: async () => [task] })
+                          }
+                        >
+                          Fork
+                        </Button>
+                      ) : null}
                     </span>
                   </td>
                 </tr>
@@ -778,6 +854,14 @@ function BenchmarkDetailForDataset({
           the corpus by provenance rather than by dataset id.
         </UnavailablePanel>
       )}
+      {forking ? (
+        <ForkDialog
+          devUserId={identity.userId}
+          count={forking.count}
+          resolveTasks={forking.resolve}
+          onClose={() => setForking(null)}
+        />
+      ) : null}
     </div>
   );
 }

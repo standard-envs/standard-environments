@@ -464,3 +464,6 @@ filters or their facets. Their taxonomy is user-entered keys validated against
 terms (`TaxonomyRegistryRead` in `schemas.py`), so a new term or cap on the
 domain, capability or environment axis needs no client change. A new axis does:
 the API stores only those three key lists, and the form maps only those axes.
+
+The web task wire now reads the `domains` and `capabilities` assignments, and
+`CorpusTask` exposes the primary keys that prefill a new benchmark.

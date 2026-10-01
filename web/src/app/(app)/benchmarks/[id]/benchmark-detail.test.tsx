@@ -54,6 +54,35 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
   };
 });
 
+/* The dialog has its own suite; here it only shows what the page handed it. */
+vi.mock("@/components/fork-dialog", async () => {
+  const { useState } = await import("react");
+  return {
+    ForkDialog: (props: {
+      count: number;
+      resolveTasks: (signal: AbortSignal) => Promise<readonly { id: string }[]>;
+    }) => {
+      const [ids, setIds] = useState<readonly string[] | null>(null);
+      return (
+        <section role="dialog" aria-label="Fork tasks">
+          <span>fork count {props.count}</span>
+          <button
+            type="button"
+            onClick={() =>
+              void props
+                .resolveTasks(new AbortController().signal)
+                .then((tasks) => setIds(tasks.map((t) => t.id)))
+            }
+          >
+            Resolve
+          </button>
+          {ids ? <pre data-testid="fork-ids">{JSON.stringify(ids)}</pre> : null}
+        </section>
+      );
+    },
+  };
+});
+
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 
@@ -689,6 +718,110 @@ describe("BenchmarkDetail", () => {
     });
     expect(header).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeDisabled();
+  });
+
+  it("forks one row from its own Fork button", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 3, 3),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Fork apex-agents/apex-2" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Fork tasks" });
+    expect(dialog).toHaveTextContent("fork count 1");
+    await user.click(within(dialog).getByRole("button", { name: "Resolve" }));
+    expect(await screen.findByTestId("fork-ids")).toHaveTextContent(
+      JSON.stringify([task(2).id]),
+    );
+  });
+
+  it("forks a whole benchmark by paging every task id in", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (query: CorpusQuery = {}) => {
+        // /tasks is newest first, the reverse of the publication's corpus order.
+        const page = manyTasksPage(0, query.limit === 500 ? 600 : 50, 600, query.limit);
+        return query.limit === 500
+          ? { ...page, items: [...page.items].reverse().slice(query.offset ?? 0, (query.offset ?? 0) + 500), offset: query.offset ?? 0 }
+          : page;
+      },
+    );
+    const load = vi
+      .spyOn(datasetApi, "fetchPublicationTaskPage")
+      .mockImplementation(async (_datasetId, window) =>
+        manyTasksPage(window.offset, Math.min(500, 600 - window.offset), 600, 500),
+      );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await waitFor(() => selectionButton("Select entire benchmark (600 tasks)")),
+    );
+    await user.click(selectionButton("Fork selected (600)"));
+    await user.click(screen.getByRole("button", { name: "Resolve" }));
+
+    const ids = JSON.parse((await screen.findByTestId("fork-ids")).textContent ?? "[]");
+    // Code review, PR 576: forks follow the publication's corpus order, not /tasks'.
+    expect(ids).toHaveLength(600);
+    expect(ids[0]).toBe(task(1).id);
+    expect(ids[599]).toBe(task(600).id);
+    expect(load).toHaveBeenCalledWith(APEX_AGENTS_ID, { limit: 500, offset: 0 }, expect.any(AbortSignal));
+    expect(load).toHaveBeenCalledWith(APEX_AGENTS_ID, { limit: 500, offset: 500 }, expect.any(AbortSignal));
+  });
+
+  // Code review, PR 576: membership is keyed by ordinal, so a task can appear twice;
+  // a repeat must fork once and must not shift the paging offset.
+  it("forks a task a publication holds twice only once", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 50, 600));
+    const load = vi
+      .spyOn(datasetApi, "fetchPublicationTaskPage")
+      .mockImplementation(async (_datasetId, window) => {
+        const page = manyTasksPage(window.offset, Math.min(500, 600 - window.offset), 600, 500);
+        return window.offset === 500 ? { ...page, items: [task(1), ...page.items.slice(1)] } : page;
+      });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await waitFor(() => selectionButton("Select entire benchmark (600 tasks)")),
+    );
+    await user.click(selectionButton("Fork selected (600)"));
+    await user.click(screen.getByRole("button", { name: "Resolve" }));
+
+    const ids = JSON.parse((await screen.findByTestId("fork-ids")).textContent ?? "[]");
+    expect(ids).toHaveLength(599);
+    expect(new Set(ids).size).toBe(599);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no Fork to a read-only identity", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 3, 3),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+
+    expect(screen.queryByRole("button", { name: /^Fork/ })).not.toBeInTheDocument();
   });
 
   it("lets Clear selection turn off whole-benchmark mode and re-enable the page controls", async () => {

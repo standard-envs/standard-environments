@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { ROLES } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
+import { trapTab } from "@/lib/modal-focus";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
@@ -114,22 +115,7 @@ export function CommandPalette() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="command-palette-title"
-        onKeyDown={(event) => {
-          if (event.key !== "Tab") return;
-          const focusable = Array.from(
-            dialogRef.current?.querySelectorAll<HTMLElement>("input, button") ?? [],
-          );
-          const first = focusable[0];
-          const last = focusable.at(-1);
-          if (!first || !last) return;
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
-        }}
+        onKeyDown={(event) => trapTab(event, dialogRef.current)}
         className="surface-card w-[min(560px,92vw)] overflow-hidden shadow-2xl"
       >
         <h2 id="command-palette-title" className="sr-only">

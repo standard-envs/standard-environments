@@ -831,6 +831,9 @@ export interface CorpusTask {
   readonly appSlugs: readonly string[];
   readonly createdAt: string;
   readonly provenance: TaskProvenance;
+  /** Registry keys of the primary domain and capability, when classified. */
+  readonly primaryDomainKey?: string | null;
+  readonly primaryCapabilityKey?: string | null;
 }
 
 export interface CorpusTaskPage {
@@ -850,7 +853,8 @@ export interface CorpusQuery {
   readonly offset?: number;
 }
 
-function corpusTaskFromWire(
+/** Maps a task read to a corpus row, including its primary domain and capability keys. */
+export function corpusTaskFromWire(
   wire: z.infer<typeof taskReadWireSchema>,
 ): CorpusTask {
   return {
@@ -868,6 +872,9 @@ function corpusTaskFromWire(
     appSlugs: wire.app_slugs,
     createdAt: wire.created_at,
     provenance: wire.provenance,
+    primaryDomainKey: wire.domains.find((term) => term.primary)?.key ?? null,
+    primaryCapabilityKey:
+      wire.capabilities.find((term) => term.primary)?.key ?? null,
   };
 }
 
@@ -907,6 +914,37 @@ export async function fetchCorpusTaskPage(
   }
   return {
     items: wire.items.map(corpusTaskFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
+const publicationTaskPageWireSchema = z.object({
+  items: z.array(z.object({ ordinal: z.number().int(), task: taskReadWireSchema })),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+/** One page of a publication's tasks in its corpus order (membership ordinal). */
+export async function fetchPublicationTaskPage(
+  datasetId: string,
+  window: { readonly limit: number; readonly offset: number },
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
+  const params = new URLSearchParams({
+    limit: String(window.limit),
+    offset: String(window.offset),
+  });
+  const wire = publicationTaskPageWireSchema.parse(
+    await datasetJson(
+      `/datasets/${encodeURIComponent(datasetId)}/tasks?${params.toString()}`,
+      signal,
+    ),
+  );
+  return {
+    items: wire.items.map((item) => corpusTaskFromWire(item.task)),
     total: wire.total,
     limit: wire.limit,
     offset: wire.offset,
