@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - hosting
-timestamp: "2026-09-30T21:17:48Z"
+timestamp: "2026-10-01T20:14:39Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
@@ -22,10 +22,10 @@ sources:
   - "infra/control-plane/dev/main_vm.tf"
   - "infra/main-vm/compose.yaml"
 verified:
-  by: "parity-lane-c"
-  at: "2026-09-30T21:17:48Z"
-  details: "Attestation only (parity lane C, 2026-09-30): deps.py get_model_catalogs now passes cli_home_root to build_model_catalog_service; re-read the identity and invite gates this ADR cites in deps.py, unchanged. Earlier: Decision 4 and the vault consequence are amended by the main-VM plan: the VM is the e2-standard-2 main VM on hosted Temporal behind a Cloudflare tunnel, with the KMS vault; the rest of the decision stands."
-  method: "Attestation only (parity lane C, 2026-09-30): deps.py get_model_catalogs now passes cli_home_root to build_model_catalog_service; re-read the identity and invite gates this ADR cites in deps.py, unchanged. Earlier: Benchmarks default (2026-09-30): read the entry routes, app shell and return-path tests against the amended user flow; 60 focused frontend tests passed, including preservation of explicit task/run links. Earlier: Sign-in required (2026-09-30): status line and decision 3 amended; read against (app)/layout.tsx, app/page.tsx, api/ge/[...path]/route.ts, auth-config.ts and api-transport.ts after isPublicPath, isVisitorApiPath and forwardVisitorRequest were removed; deps.py OptionalUser unchanged. Earlier: CLI subscription models (2026-09-30): mapped through a touched file; searched the body for refresh windows, catalog_refresh, enumeration_credential and the OAuth-borrows-the-key rule and read each hit against the change (one refresh constant, borrowed_catalog); nothing this note documents changed. Earlier: Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  by: "codex/local-workos-setup"
+  at: "2026-10-01T20:14:39Z"
+  details: "Local WorkOS platform-spend correction (2026-10-01): read the owner and dev-role funding claims against Principal.is_owner, platform_spend.py and its callers; local OIDC requires the owner, while local dev-header fixtures retain the exemption. Seven policy/HTTP regressions failed before the fix; the full policy/jobs API suites passed 229 tests after it. Earlier: Attestation only (parity lane C, 2026-09-30): deps.py get_model_catalogs now passes cli_home_root to build_model_catalog_service; re-read the identity and invite gates this ADR cites in deps.py, unchanged. Earlier: Decision 4 and the vault consequence are amended by the main-VM plan: the VM is the e2-standard-2 main VM on hosted Temporal behind a Cloudflare tunnel, with the KMS vault; the rest of the decision stands."
+  method: "Local WorkOS platform-spend correction (2026-10-01): read the owner and dev-role funding claims against Principal.is_owner, platform_spend.py and its callers; local OIDC requires the owner, while local dev-header fixtures retain the exemption. Seven policy/HTTP regressions failed before the fix; the full policy/jobs API suites passed 229 tests after it. Earlier: Attestation only (parity lane C, 2026-09-30): deps.py get_model_catalogs now passes cli_home_root to build_model_catalog_service; re-read the identity and invite gates this ADR cites in deps.py, unchanged. Earlier: Benchmarks default (2026-09-30): read the entry routes, app shell and return-path tests against the amended user flow; 60 focused frontend tests passed, including preservation of explicit task/run links. Earlier: Sign-in required (2026-09-30): status line and decision 3 amended; read against (app)/layout.tsx, app/page.tsx, api/ge/[...path]/route.ts, auth-config.ts and api-transport.ts after isPublicPath, isVisitorApiPath and forwardVisitorRequest were removed; deps.py OptionalUser unchanged. Earlier: CLI subscription models (2026-09-30): mapped through a touched file; searched the body for refresh windows, catalog_refresh, enumeration_credential and the OAuth-borrows-the-key rule and read each hit against the change (one refresh constant, borrowed_catalog); nothing this note documents changed. Earlier: Main VM layer 3 (2026-09-28): decision 4 marked superseded by ADR-0011, and the vault consequence now names the KMS vault, read against vault.tf. Earlier: Main VM layer 2 (2026-09-28): read decision 4 and the consequences against main_vm.tf, network_app.tf, infra/main-vm/compose.yaml and startup.sh, and vault.tf; the friends VM of PR 506 is now ge-dev-main. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
   - "okf/runbooks/workos-auth-foundation.md"
@@ -62,9 +62,10 @@ an operator-level friend must not be able to spend them.
    so and continues to `/auth/start`, the PKCE handoff. GE still owns every role.
 2. **A `dev` role has the owner's admin reach but cannot spend the owner's platform keys.**
    `Principal.is_admin` is true for `admin` and `dev`; `Principal.is_owner` is
-   true for `admin` only. Outside the laptop stack (`GE_ENVIRONMENT_NAME` other
-   than `local`), launching or retrying a platform-funded run, inviting people and
-   changing roles need `is_owner` (`services/platform_spend.py`, `deps.Owner`).
+   true for `admin` only. Launching or retrying a platform-funded run needs
+   `is_owner`, except for local `dev_header` fixtures; local OIDC has no exemption
+   (`services/platform_spend.py`). Invitations and role changes always need
+   `is_owner` (`deps.Owner`).
    People in Settings sends, resends and revokes WorkOS invitations and moves
    accounts only between `contributor` and `dev`.
 3. **Visitors browse benchmarks without an account.** A request with no
@@ -106,9 +107,10 @@ in the KMS vault instead of the file vault on a snapshotted disk.
 
 - A dev sees and may cancel any user's runs, the owner's included; that is the
   admin reach this decision grants (principal, 2026-09-27). Spend stays apart:
-  outside `local` a dev never retries another user's run group, starts a dataset
-  pipeline, or launches on the platform keys, and every dev keeps their own
-  provider credentials in Settings, which no one else can see or use.
+  outside `local` a dev never retries another user's run group. A dev never
+  starts a dataset pipeline or launches on platform keys unless using local
+  `dev_header` fixtures. Every dev keeps their own provider credentials in
+  Settings, which no one else can see or use.
 
 - Friends' provider keys live in the KMS vault (ADR-0011), not a file vault on a disk.
 - While the VM is up the laptop runs no worker or orchestrator against the shared
@@ -121,7 +123,7 @@ in the KMS vault instead of the file vault on a snapshotted disk.
   model spend always comes from the dev's own keys.
 - The fingerprint salt stays at its default because the shared database's
   stored fingerprints were made with it.
-- Dataset pipelines start for the owner only outside `local`: classification
+- Dataset pipelines start for the owner, except in local `dev_header` fixtures: classification
   spends the owner's taxonomy key.
 - The VM has no docker worker, so gates and image builds are refused there and
   stay on the laptop stack.
