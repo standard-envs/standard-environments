@@ -4658,3 +4658,137 @@ def test_benchmark_import_acceptance_migration_round_trip(
                 {"user_id": user_id},
             )
         engine.dispose()
+
+
+def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
+    migrated_database: str,
+) -> None:
+    """Code review, PR 575: with no run group over one, the downgrade dropped the
+    tables and every user's benchmarks with them; it refuses while any exist."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"custom-benchmark-migration-{uuid4()}"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                    "domain_keys, capability_keys, taxonomy_version) VALUES "
+                    "(:id, :user, 'kept', '{software_computing}', "
+                    "'{coding_software_maintenance}', 'v1')"
+                ),
+                {"id": uuid4(), "user": user_id},
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="custom benchmarks exist"):
+            command.downgrade(config, "20a1b2c3d4e5")
+        with engine.begin() as connection:
+            kept = connection.scalar(
+                sa.text("SELECT count(*) FROM custom_benchmarks WHERE owner_id=:user"),
+                {"user": user_id},
+            )
+        assert kept == 1
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM custom_benchmarks WHERE owner_id=:user"),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
+def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
+    migrated_database: str,
+) -> None:
+    """The downgrade refuses while any run group names a custom benchmark."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"custom-benchmark-migration-{uuid4()}"
+    benchmark_id = uuid4()
+    digest = "sha256:" + "e" * 64
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                    "domain_keys, capability_keys, taxonomy_version) VALUES "
+                    "(:id, :user, 'mine', '{software_computing}', "
+                    "'{coding_software_maintenance}', 'v1')"
+                ),
+                {"id": benchmark_id, "user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_groups (custom_benchmark_id, "
+                    "dataset_manifest_digest, submitted_by, idempotency_key, "
+                    "request_digest, task_set_digest, n_attempts, "
+                    "selected_task_count, target_count, retry_max_retries, "
+                    "retry_spend_ceiling_usd, planned_trial_count, environment) "
+                    "VALUES (:id, :d, :user, 'k', :d, :d, 1, 1, 1, 0, 0, 1, 'docker')"
+                ),
+                {"id": benchmark_id, "d": digest, "user": user_id},
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="custom benchmarks exist"):
+            command.downgrade(config, "20a1b2c3d4e5")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM run_groups WHERE submitted_by=:user"),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM custom_benchmarks WHERE owner_id=:user"),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
+def test_one_task_source_is_added_without_a_blocking_scan(
+    migrated_database: str,
+) -> None:
+    """Code review, PR 575: `run_groups` already holds rows, so the one-source
+    check is added NOT VALID, committed, then validated."""
+    import io
+
+    name = "ck_run_groups_one_task_source"
+    buffer = io.StringIO()
+    config = _alembic_config(migrated_database)
+    config.output_buffer = buffer
+    command.upgrade(config, "30b1c2d3e4f5:1d9e2f3a4b5c", sql=True)
+    lines = buffer.getvalue().splitlines()
+    added = next(i for i, line in enumerate(lines) if f"CONSTRAINT {name} " in line)
+    assert "NOT VALID" in lines[added]
+    validated_at = next(
+        i for i, line in enumerate(lines) if f"VALIDATE CONSTRAINT {name}" in line
+    )
+    assert any(line.strip() == "COMMIT;" for line in lines[added:validated_at])
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    with engine.connect() as connection:
+        validated = connection.scalar(
+            sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :name"),
+            {"name": name},
+        )
+    engine.dispose()
+    assert validated is True

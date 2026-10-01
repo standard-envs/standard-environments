@@ -31,8 +31,11 @@ import {
 } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
+  sourceHref,
+  sourceKey,
   submitComparison,
   submitRunGroup,
+  type BenchmarkSource,
   type RunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
@@ -96,13 +99,13 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
 }
 
 export function BenchmarkRunLauncher({
-  datasetId,
+  source,
   devUserId,
   taskSelection,
   selectedTaskCount,
   totalTaskCount,
 }: {
-  datasetId: string;
+  source: BenchmarkSource;
   devUserId: string;
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
@@ -110,8 +113,8 @@ export function BenchmarkRunLauncher({
 }) {
   return (
     <BenchmarkRunLauncherIntent
-      key={JSON.stringify([datasetId, devUserId])}
-      datasetId={datasetId}
+      key={JSON.stringify([sourceKey(source), devUserId])}
+      source={source}
       devUserId={devUserId}
       taskSelection={taskSelection}
       selectedTaskCount={selectedTaskCount}
@@ -121,13 +124,13 @@ export function BenchmarkRunLauncher({
 }
 
 function BenchmarkRunLauncherIntent({
-  datasetId,
+  source,
   devUserId,
   taskSelection,
   selectedTaskCount: controlledSelectedCount,
   totalTaskCount: controlledTotalCount,
 }: {
-  datasetId: string;
+  source: BenchmarkSource;
   devUserId: string;
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
@@ -136,14 +139,15 @@ function BenchmarkRunLauncherIntent({
   const queryClient = useQueryClient();
   const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);
+  // Only a publication can list its own tasks here; a custom page always passes a selection.
   const tasks = useCorpusTasks(
     devUserId,
     {
-      datasetId,
+      datasetId: source.id,
       limit: TASK_PAGE_SIZE,
       offset: taskOffset,
     },
-    !controlled,
+    !controlled && source.kind === "dataset",
   );
   const judge = useJudgeSetup(devUserId);
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
@@ -461,7 +465,7 @@ function BenchmarkRunLauncherIntent({
     );
     const fingerprint = JSON.stringify({ selection, requests });
     // One slot per exact request, so another launch or tab never touches this one.
-    const pendingSlot = `ge.pending-launch:${devUserId}:${datasetId}:${fingerprintHash(fingerprint)}`;
+    const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
     // A launch whose response was lost, even across a reload, replays under its key.
     const decideKey = () => {
       const pending = readPendingLaunch(pendingSlot);
@@ -488,7 +492,7 @@ function BenchmarkRunLauncherIntent({
         requests.length > 1
           ? (
               await submitComparison({
-                datasetId,
+                source,
                 selection,
                 idempotencyKey: key,
                 runs: requests,
@@ -496,7 +500,7 @@ function BenchmarkRunLauncherIntent({
             ).groups
           : [
               await submitRunGroup({
-                datasetId,
+                source,
                 selection,
                 idempotencyKey: key,
                 run: requests[0]!,
@@ -522,7 +526,7 @@ function BenchmarkRunLauncherIntent({
       if (created.length > 0) {
         void Promise.all([
           queryClient.invalidateQueries({
-            queryKey: ["run-groups", devUserId, datasetId],
+            queryKey: ["run-groups", devUserId, sourceKey(source)],
           }),
           queryClient.invalidateQueries({ queryKey: ["runs"] }),
         ])
@@ -908,12 +912,12 @@ function BenchmarkRunLauncherIntent({
         <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
           <span>{launchNotice ?? `Run group ${launched} launched.`}</span>
           <Link
-            href={`/benchmarks/${datasetId}?view=runs&group=${launched}`}
+            href={`${sourceHref(source)}?view=runs&group=${launched}`}
             className="underline"
           >
             Open run group
           </Link>
-          <Link href={`/benchmarks/${datasetId}?view=runs`} className="underline">
+          <Link href={`${sourceHref(source)}?view=runs`} className="underline">
             View runs
           </Link>
         </div>

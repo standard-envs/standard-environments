@@ -1,0 +1,125 @@
+"""The owner's save of an edited private task: its next version, as a draft.
+No gate or review, since review is for publication and a private task has none."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import DraftRevision, Task, TaskDraft
+from ge_api.services.authoring import (
+    AuthoringConflict,
+    AuthoringNotFound,
+    _require_editable_revision,
+)
+
+# Reviewed (2026-09-30): the save records the same gate row an ingest does, so it
+# calls that writer rather than a copy; services here share underscored helpers
+# across modules (ingest and cli_run_artifacts import results._read_trial_results).
+from ge_api.services.bundles import _write_gate, lock_task_identity
+from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.forks import inherit_image_bindings
+from ge_api.services.review import IllegalTransition, mint_task_from_revision
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+
+async def save_private_version(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    *,
+    expected_revision_id: UUID,
+) -> Task:
+    """Mints the draft's revision as the next private version.
+    The owner's benchmarks holding the old version move to it."""
+    owned = sa.select(TaskDraft).where(
+        TaskDraft.draft_id == draft_id,
+        TaskDraft.contributor_id == principal.user_id,
+    )
+    draft = await session.scalar(owned)
+    if draft is None:
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    base_task_id = draft.base_task_id
+    if base_task_id is None:
+        raise AuthoringConflict("a new task is published through review")
+    # Lock order (approval follows it): identity, task, draft, benchmarks by id. The
+    # task lock is NO KEY UPDATE, so a launch's job-row key check never waits on it.
+    await lock_task_identity(session, draft.org, draft.name)
+    base = await session.scalar(
+        sa.select(Task)
+        .where(Task.task_id == base_task_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    draft = await session.scalar(
+        owned.with_for_update().execution_options(populate_existing=True)
+    )
+    if draft is None:
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    if draft.base_task_id != base_task_id:
+        raise AuthoringConflict(
+            "draft moved on since it was read; reload before saving"
+        )
+    if draft.current_revision_id != expected_revision_id:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before saving",
+            current_revision_id=draft.current_revision_id,
+        )
+    # A revision under review belongs to that review; its approval mints it.
+    await _require_editable_revision(session, draft.current_revision_id)
+    if (
+        base is None
+        or base.contributor_id != principal.user_id
+        or base.visibility is not TaskVisibility.PRIVATE
+    ):
+        raise AuthoringConflict("only your own private task saves without review")
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    if revision is None:
+        raise AuthoringNotFound(f"no current revision for draft {draft_id}")
+    if await session.scalar(
+        sa.select(Task.task_id).where(
+            Task.source_draft_revision_id == revision.revision_id
+        )
+    ):
+        raise AuthoringConflict("this revision is already saved")
+    if await session.scalar(
+        sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
+    ):
+        raise AuthoringConflict(
+            "nothing changed since a saved version; edit the draft before saving"
+        )
+    try:
+        task, metadata = await mint_task_from_revision(
+            session,
+            storage,
+            draft,
+            revision,
+            base_task=base,
+            fork_parent=None,
+            # Edited bytes are unreviewed, so AWS Batch and source builds stay closed.
+            state=ReviewState.DRAFT,
+            refused_from=ReviewState.DRAFT,
+        )
+    except IllegalTransition as exc:
+        raise AuthoringConflict("the draft no longer matches its task") from exc
+    await _write_gate(session, task, metadata)
+    # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
+    # on the newest image of that name, on purpose; the principal: a task should
+    # change when its image changes.
+    await inherit_image_bindings(
+        session,
+        base.task_id,
+        task.task_id,
+        references=task.runtime_image_references or [],
+    )
+    await repoint_members(session, principal.user_id, base, task)
+    # The draft follows its newest version, so a further save mints the one after.
+    draft.base_task_id = task.task_id
+    await session.flush()
+    return task

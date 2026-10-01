@@ -40,9 +40,11 @@ from ge_api.routers import (
     authoring,
     bundles,
     catalog,
+    custom_benchmarks,
     dataset_pipelines,
     datasets,
     diagnostics,
+    forks,
     health,
     identity,
     jobs,
@@ -399,6 +401,10 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # mutations return those same principal-bearing rows.
         or path == "/dataset-pipelines"
         or path.startswith("/dataset-pipelines/")
+        # Owner-only benchmarks and private forks, reads and writes alike.
+        or path == "/custom-benchmarks"
+        or path.startswith("/custom-benchmarks/")
+        or path == "/forks"
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
@@ -501,6 +507,8 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(bundles.router)
     app.include_router(tasks.router)
     app.include_router(datasets.router)
+    app.include_router(custom_benchmarks.router)
+    app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)

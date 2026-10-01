@@ -33,6 +33,10 @@ class RunGroup(Base):
             "max_concurrency IS NULL OR max_concurrency >= 1",
             name="max_concurrency_positive",
         ),
+        sa.CheckConstraint(
+            "(dataset_id IS NULL) <> (custom_benchmark_id IS NULL)",
+            name="one_task_source",
+        ),
         sa.CheckConstraint("selected_task_count >= 1", name="tasks_positive"),
         sa.CheckConstraint(
             "total_task_count IS NULL OR total_task_count >= selected_task_count",
@@ -69,10 +73,15 @@ class RunGroup(Base):
     group_id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
     )
-    dataset_id: Mapped[UUID] = mapped_column(
+    #: Exactly one task source: a canonical publication or a custom benchmark.
+    dataset_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),
-        nullable=False,
+        index=True,
+    )
+    custom_benchmark_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="RESTRICT"),
         index=True,
     )
     dataset_manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)

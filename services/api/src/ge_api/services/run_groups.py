@@ -61,6 +61,13 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     RunGroupTargetRead,
 )
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+    load_owned,
+    member_rows_query,
+    require_live,
+)
 from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
@@ -129,7 +136,8 @@ class SelectedTask:
 class PreparedRunGroup:
     group_id: UUID
     tasks: tuple[SelectedTask, ...]
-    publication: CanonicalDatasetPublication | None
+    #: The frozen identity of the task source; None only for a replay.
+    source_digest: str | None
     request_digest: str
     replayed: bool
     total_task_count: int
@@ -214,6 +222,9 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     """Caller intent in the PR 384 digest shape: the effort alias and the generic
     effort option hash alike, and absent keys stay absent for older groups."""
     intent = body.model_dump(mode="json")
+    for source in ("dataset_id", "custom_benchmark_id"):
+        if intent.get(source) is None:
+            intent.pop(source, None)  # the unused source keeps older digests
     run = intent["run"]
     sandbox = run.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("disk_gb") is None:
@@ -286,8 +297,8 @@ def _group_comparison_fingerprint(
     task_images: Sequence[CanonicalValue],
     dataset_images: Sequence[CanonicalValue],
 ) -> ComparisonFingerprint:
-    if prepared.publication is None:
-        raise RunGroupRefused("comparison fingerprint requires a frozen publication")
+    if prepared.source_digest is None:
+        raise RunGroupRefused("comparison fingerprint requires a frozen task source")
     targets = [
         {"ordinal": ordinal, "harness": harness, "model": model}
         for ordinal, (harness, model) in enumerate(snapshot.targets)
@@ -307,7 +318,7 @@ def _group_comparison_fingerprint(
     return build_comparison_fingerprint(
         ComparisonInputs(
             benchmark=BenchmarkIdentity(
-                dataset_digest=prepared.publication.manifest_digest,
+                dataset_digest=prepared.source_digest,
                 task_set_digest=task_set_digest,
             ),
             model=ModelIdentity(
@@ -437,11 +448,74 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     )
 
 
+def custom_benchmark_digest(
+    benchmark_id: UUID, members: Sequence[tuple[int, Task]]
+) -> str:
+    """A custom benchmark's frozen identity: its id and exact ordered membership."""
+    return canonical_run_group_digest(
+        [
+            "ge.custom-benchmark/v1",
+            str(benchmark_id),
+            [[ordinal, str(task.task_id), task.digest] for ordinal, task in members],
+        ]
+    )
+
+
+async def _select_custom_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    selected_ids: set[UUID] | None,
+) -> tuple[str, tuple[SelectedTask, ...], int]:
+    """The live benchmark's whole-membership digest, the selected members, and the
+    member count; a selection naming a non-member is refused."""
+    try:
+        # Held to commit: every membership writer locks this row FOR UPDATE, so
+        # comparison siblings prepared in one transaction all see one membership.
+        benchmark = await load_owned(session, principal, benchmark_id, for_share=True)
+        require_live(benchmark)
+    except CustomBenchmarkNotFound as exc:
+        raise RunGroupNotFound(str(exc)) from exc
+    except CustomBenchmarkConflict as exc:
+        raise RunGroupRefused(str(exc)) from exc
+    # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
+    # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
+    # and the principal chose no size cap on a custom benchmark.
+    members = tuple(
+        SelectedTask(membership.ordinal, task)
+        for membership, task in await session.execute(
+            member_rows_query(benchmark_id, principal)
+        )
+    )
+    rows = tuple(
+        row
+        for row in members
+        if selected_ids is None or row.task.task_id in selected_ids
+    )
+    expected = len(selected_ids) if selected_ids is not None else len(members)
+    if not rows or len(rows) != expected:
+        raise RunGroupRefused("the exact task selection is not runnable")
+    digest = custom_benchmark_digest(
+        benchmark_id, [(row.ordinal, row.task) for row in members]
+    )
+    return digest, rows, len(members)
+
+
 async def select_tasks(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
-) -> tuple[CanonicalDatasetPublication, tuple[SelectedTask, ...], int]:
+) -> tuple[str, tuple[SelectedTask, ...], int]:
+    """The frozen source digest, the selected tasks in order, and the source total."""
+    selected_ids = (
+        set(body.selection.task_ids)
+        if isinstance(body.selection, RunGroupSubsetSelection)
+        else None
+    )
+    if body.custom_benchmark_id is not None:
+        return await _select_custom_tasks(
+            session, principal, body.custom_benchmark_id, selected_ids
+        )
     found = await session.execute(
         sa.select(CanonicalDatasetPublication, Dataset)
         .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
@@ -451,11 +525,6 @@ async def select_tasks(
     if publication_row is None:
         raise RunGroupNotFound(f"no dataset {body.dataset_id}")
     publication, dataset = publication_row
-    selected_ids = (
-        set(body.selection.task_ids)
-        if isinstance(body.selection, RunGroupSubsetSelection)
-        else None
-    )
     query = (
         sa.select(CanonicalDatasetTask.ordinal, Task)
         .join(
@@ -479,7 +548,7 @@ async def select_tasks(
     expected = len(selected_ids) if selected_ids is not None else dataset.task_count
     if not rows or len(rows) != expected:
         raise RunGroupRefused("the exact task selection is not runnable")
-    return publication, rows, dataset.task_count
+    return publication.manifest_digest, rows, dataset.task_count
 
 
 async def prepare_run_group(
@@ -515,9 +584,11 @@ async def prepare_run_group(
             existing.group_id, (), None, existing.request_digest, True, 0
         )
 
-    publication, tasks, total_task_count = await select_tasks(session, principal, body)
+    source_digest, tasks, total_task_count = await select_tasks(
+        session, principal, body
+    )
     return PreparedRunGroup(
-        uuid4(), tasks, publication, digest, False, total_task_count
+        uuid4(), tasks, source_digest, digest, False, total_task_count
     )
 
 
@@ -532,7 +603,7 @@ async def finalize_run_group(
     comparison_id: UUID | None = None,
 ) -> RunGroup:
     """Persist one group only after every child agrees on resolved identity."""
-    if prepared.replayed or prepared.publication is None:
+    if prepared.replayed or prepared.source_digest is None:
         raise RunGroupRefused("an existing run group cannot be finalized again")
     if not jobs:
         raise RunGroupRefused("run-group fan-out created no child jobs")
@@ -610,7 +681,7 @@ async def finalize_run_group(
         ]
 
     task_set_digest = canonical_run_group_digest(
-        [prepared.publication.manifest_digest]
+        [prepared.source_digest]
         + [
             [row.ordinal, str(row.task.task_id), row.task.digest]
             for row in prepared.tasks
@@ -647,8 +718,10 @@ async def finalize_run_group(
         sa.select(TaskEnvironmentImage.image_id).where(
             TaskEnvironmentImage.task_id.in_(selected_task_ids)
         ),
+        # Unlinked dataset images belong to a publication; a custom benchmark has none.
         sa.select(EnvironmentImage.image_id).where(
             EnvironmentImage.imported_from_dataset_id == body.dataset_id,
+            sa.literal(body.dataset_id is not None),
             ~linked_to_any_task,
         ),
     )
@@ -687,7 +760,8 @@ async def finalize_run_group(
     group = RunGroup(
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
-        dataset_manifest_digest=prepared.publication.manifest_digest,
+        custom_benchmark_id=body.custom_benchmark_id,
+        dataset_manifest_digest=prepared.source_digest,
         submitted_by=principal.user_id,
         idempotency_key=body.idempotency_key,
         request_digest=prepared.request_digest,
@@ -1227,11 +1301,16 @@ async def list_run_groups(
     session: AsyncSession,
     principal: Principal,
     *,
-    dataset_id: UUID,
+    dataset_id: UUID | None,
+    custom_benchmark_id: UUID | None = None,
     limit: int,
     offset: int,
 ) -> tuple[list[RunGroupRead], int]:
-    filters = [RunGroup.dataset_id == dataset_id]
+    filters = [
+        RunGroup.dataset_id == dataset_id
+        if dataset_id is not None
+        else RunGroup.custom_benchmark_id == custom_benchmark_id
+    ]
     if not principal.is_admin:
         filters.append(RunGroup.submitted_by == principal.user_id)
     total = await session.scalar(
@@ -1664,6 +1743,7 @@ async def _run_group_reads(
         RunGroupRead(
             group_id=group.group_id,
             dataset_id=group.dataset_id,
+            custom_benchmark_id=group.custom_benchmark_id,
             dataset_manifest_digest=group.dataset_manifest_digest,
             task_set_digest=group.task_set_digest,
             comparison_fingerprint=(

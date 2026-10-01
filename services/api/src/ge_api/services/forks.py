@@ -33,12 +33,21 @@ from __future__ import annotations
 import logging
 import re
 import tomllib
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    EnvironmentImage,
+    Task,
+    TaskDraft,
+    TaskEnvironmentImage,
+)
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
@@ -47,7 +56,21 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     parse_bundle,
 )
-from ge_core.bundle import derive_bundle, parse_view
+from ge_api.services.custom_benchmarks import (
+    BenchmarkFields,
+    append_forks,
+    create_custom_benchmark,
+    load_owned,
+    require_live,
+)
+from ge_api.services.visibility import visible_to
+from ge_core.bundle import (
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    derive_bundle,
+    parse_view,
+)
+from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -69,6 +92,7 @@ _NAME = re.compile(r'^(\s*name\s*=\s*)(["\']).*?\2(\s*(?:#.*)?)$')
 #: re-split the identity in `parse_bundle`. None of those are things a caller
 #: needs, so the charset says no rather than the writer escaping after the fact.
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_UNSAFE_RUN = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class ForkRefused(RuntimeError):
@@ -168,6 +192,32 @@ def fork_identity(
     return resolved_org, name
 
 
+async def inherit_image_bindings(
+    session: AsyncSession,
+    source_task_id: UUID,
+    target_task_id: UUID,
+    *,
+    references: Sequence[str] | None = None,
+) -> None:
+    """Bind the target to the source's images; the image rows themselves are shared.
+    Bindings are per task version, so a copy without them resolves no images."""
+    query = sa.select(
+        sa.literal(target_task_id, sa.Uuid),
+        TaskEnvironmentImage.image_id,
+        TaskEnvironmentImage.role,
+    ).where(TaskEnvironmentImage.task_id == source_task_id)
+    if references is not None:
+        query = query.join(
+            EnvironmentImage,
+            EnvironmentImage.image_id == TaskEnvironmentImage.image_id,
+        ).where(EnvironmentImage.reference.in_(list(references)))
+    await session.execute(
+        sa.insert(TaskEnvironmentImage).from_select(
+            ["task_id", "image_id", "role"], query
+        )
+    )
+
+
 async def fork_task(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -244,6 +294,8 @@ async def fork_task(
             "this fork's"
         )
 
+    await inherit_image_bindings(session, parent.task_id, result.task.task_id)
+
     # Read the row back before handing it out. `Task.visibility` has a
     # Python-side default (`default_visibility_for_new_tasks`, today
     # `benchmark`) and the privatising trigger runs BEFORE INSERT inside the
@@ -262,3 +314,139 @@ async def fork_task(
         result.digest,
     )
     return result
+
+
+class ForkSourceMissing(LookupError):
+    """A requested parent is absent or not visible to the caller."""
+
+
+@dataclass(frozen=True, slots=True)
+class ForkBatch:
+    """The forks one request made, and the benchmark they joined, if any."""
+
+    forks: list[Task]
+    benchmark: CustomBenchmark | None
+
+
+def _fork_stem(parent_name: str) -> str:
+    """The parent's name in the fork identifier charset; other runs become a dash."""
+    return _UNSAFE_RUN.sub("-", parent_name).strip("._-") or "task"
+
+
+# Reviewed (2026-09-30): naming is one query per parent however many names are held;
+# the principal chose no per-owner fork quota, as a whole 12k-task benchmark may be
+# forked, and a request already carries at most 50 ids.
+async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> str:
+    """`<stem>-fork`, then `-fork-2` and up with no ceiling, past every identity held.
+    One query reads every name under the stem, however many there are."""
+    stem = _fork_stem(parent_name)
+
+    def candidate(n: int) -> str:
+        """The nth name; a long stem is cut so the whole name fits in 128."""
+        suffix = "-fork" if n == 1 else f"-fork-{n}"
+        return stem[: 128 - len(suffix)] + suffix
+
+    # Every candidate starts with the stem cut for the longest suffix in use.
+    prefix = stem[: 128 - len("-fork-") - 12]
+    taken = set(
+        await session.scalars(
+            sa.union(
+                sa.select(Task.name).where(
+                    Task.org == org, Task.name.startswith(prefix, autoescape=True)
+                ),
+                sa.select(TaskDraft.name).where(
+                    TaskDraft.org == org,
+                    TaskDraft.name.startswith(prefix, autoescape=True),
+                    TaskDraft.base_task_id.is_(None),
+                ),
+            )
+        )
+    )
+    n = 1
+    while candidate(n) in taken:
+        n += 1
+    return candidate(n)
+
+
+async def fork_for_user(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    benchmark_id: UUID | None = None,
+    new_benchmark: BenchmarkFields | None = None,
+) -> ForkBatch:
+    """Fork visible tasks under the caller's org, optionally into a benchmark.
+    Each fork keeps its parent's review state and lanes; one call is one savepoint."""
+    # Share-locked in id order before visibility is read: a revocation locks the
+    # task FOR UPDATE, so it lands wholly before this check or waits for the fork.
+    parents = {
+        task.task_id: task
+        for task in await session.scalars(
+            sa.select(Task)
+            .where(Task.task_id.in_(task_ids))
+            .order_by(Task.task_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    visible = set(
+        await session.scalars(
+            sa.select(Task.task_id).where(
+                Task.task_id.in_(list(parents)), visible_to(principal)
+            )
+        )
+    )
+    missing = [str(task_id) for task_id in task_ids if task_id not in visible]
+    if missing:
+        raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
+
+    # A savepoint, so a refused parent undoes this call's benchmark and forks.
+    async with session.begin_nested():
+        benchmark: CustomBenchmark | None = None
+        if benchmark_id is not None:
+            benchmark = await load_owned(
+                session, principal, benchmark_id, for_update=True
+            )
+            require_live(benchmark)
+        elif new_benchmark is not None:
+            benchmark = await create_custom_benchmark(session, principal, new_benchmark)
+
+        # Forked in the new names' order (stem, then id), so any two batches take the
+        # identity locks those names need in one order, whichever parents they name.
+        made: dict[UUID, Task] = {}
+        for task_id in sorted(
+            task_ids, key=lambda task_id: (_fork_stem(parents[task_id].name), task_id)
+        ):
+            parent = parents[task_id]
+            # Reviewed (2026-09-30): the org is the user id, a uuid4 string from
+            # identity.py (dev ids are slugs), so it always fits the identifier
+            # charset; My tasks uses the same default org for a new draft.
+            name = await _free_fork_name(session, principal.user_id, parent.name)
+            try:
+                fork = (
+                    await fork_task(
+                        session,
+                        storage,
+                        principal,
+                        parent,
+                        name=name,
+                        org=principal.user_id,
+                    )
+                ).task
+            except (CorruptBundleObject, LegacyTarballBundle) as exc:
+                raise ForkRefused(f"cannot fork task {parent.task_id}: {exc}") from exc
+            # Only `accepted` carries over, since it opens AWS Batch and source
+            # builds; a mid-review state has no submission or gate row behind it.
+            fork.state = (
+                ReviewState.ACCEPTED
+                if parent.state is ReviewState.ACCEPTED
+                else ReviewState.DRAFT
+            )
+            made[task_id] = fork
+        forks = [made[task_id] for task_id in task_ids]
+        await session.flush()
+        if benchmark is not None:
+            await append_forks(session, benchmark, forks)
+    return ForkBatch(forks=forks, benchmark=benchmark)

@@ -807,6 +807,7 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     request = _request(dataset_id, tasks, key="pre-effort-digest")
     body = RunGroupSubmitRequest.model_validate(request)
     pre_pr_intent = body.model_dump(mode="json")
+    pre_pr_intent.pop("custom_benchmark_id")  # absent before custom benchmarks
     pre_pr_intent["run"]["sandbox"].pop("disk_gb")  # 415: absent pre-415
     del pre_pr_intent["run"]["model_effort"]
     # Layer 2 of the launch-options stack added `agent_options`; same rule.
@@ -846,6 +847,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     request = _request(dataset_id, tasks, key="legacy-default-retry-digest")
     body = RunGroupSubmitRequest.model_validate(request)
     legacy_intent = body.model_dump(mode="json")
+    legacy_intent.pop("custom_benchmark_id")  # absent before custom benchmarks
     legacy_intent["run"].pop("automatic_retry")
     legacy_intent["run"].pop("parallelism")
     legacy_intent["run"].pop("max_concurrency")  # 429: absent pre-429

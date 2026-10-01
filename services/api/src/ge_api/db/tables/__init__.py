@@ -50,6 +50,7 @@ from ge_api.db.tables.cli_job_imports import (
     CliJobImport,
 )
 from ge_api.db.tables.credentials import UserCredential
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
@@ -186,6 +187,8 @@ __all__ = [
     "CanonicalDatasetPrivateComponent",
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
+    "CustomBenchmark",
+    "CustomBenchmarkTask",
     "CliJobImport",
     "CatalogApp",
     "CatalogAppCredential",

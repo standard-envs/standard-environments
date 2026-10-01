@@ -327,6 +327,14 @@ class ForkAuthoringDraftCreate(BaseModel):
     org: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class PrivateVersionCreate(BaseModel):
+    """Save the exact revision the owner saw as their private task's next version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision_id: UUID
+
+
 class AuthoringErrorRead(BaseModel):
     code: AuthoringErrorCode
     detail: str

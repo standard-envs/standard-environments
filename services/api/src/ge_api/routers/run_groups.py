@@ -45,6 +45,7 @@ from ge_api.schemas import (
     RunGroupRead,
     RunGroupResultRecoveryRead,
     RunGroupSubmitRequest,
+    require_one_task_source,
 )
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -130,15 +131,21 @@ async def list_run_groups_route(
     principal: CurrentUser,
     session: DbSession,
     settings: ApiConfig,
-    dataset_id: Annotated[UUID, Query()],
+    dataset_id: Annotated[UUID | None, Query()] = None,
+    custom_benchmark_id: Annotated[UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[RunGroupRead]:
+    try:
+        require_one_task_source(dataset_id, custom_benchmark_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     limit = min(limit, settings.max_page_size)
     groups, total = await list_run_groups(
         session,
         principal,
         dataset_id=dataset_id,
+        custom_benchmark_id=custom_benchmark_id,
         limit=limit,
         offset=offset,
     )
@@ -536,6 +543,7 @@ def _comparison_siblings(
         siblings.append(
             RunGroupSubmitRequest(
                 dataset_id=body.dataset_id,
+                custom_benchmark_id=body.custom_benchmark_id,
                 selection=body.selection,
                 idempotency_key=f"{body.idempotency_key}:{index}",
                 run=run.model_copy(update=split),

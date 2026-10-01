@@ -1,0 +1,390 @@
+"""Saving an edited private fork mints its next version with no gate and no review."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import CustomBenchmarkTask, Task, TaskTaxonomyTerm
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+OWNER = "dev-contributor"
+BENCHMARK = {
+    "domain_keys": ["software_computing"],
+    "capability_keys": ["coding_software_maintenance"],
+}
+
+
+async def _fork(session, client, storage, tmp_path: Path, *, into: int = 0) -> dict:
+    """An accepted benchmark task forked by the owner, optionally into benchmarks."""
+    parent = (
+        await ingest_bundle(
+            session,
+            storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    await session.flush()
+    response = await client.post(
+        "/forks",
+        json={
+            "task_ids": [str(parent.task_id)],
+            "new_benchmark": {"name": "first", **BENCHMARK} if into else None,
+        },
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    fork = body["forks"][0]
+    benchmarks = [body["benchmark"]["benchmark_id"]] if into else []
+    for index in range(1, into):
+        created = await client.post(
+            "/custom-benchmarks",
+            json={"name": f"extra-{index}", **BENCHMARK},
+            headers=as_user(OWNER),
+        )
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=created.json()["benchmark_id"],
+                ordinal=0,
+                task_id=fork["task_id"],
+                task_digest=fork["digest"],
+            )
+        )
+        benchmarks.append(created.json()["benchmark_id"])
+    await session.flush()
+    return {"task": fork, "benchmarks": benchmarks}
+
+
+async def _edit(client, task_id: str, content: str, user: str = OWNER) -> dict:
+    """Open the task's draft and rewrite its instruction; returns the edited draft."""
+    draft = await client.post(f"/tasks/{task_id}/drafts", headers=as_user(user))
+    assert draft.status_code == 200, draft.text
+    body = draft.json()
+    written = await client.put(
+        f"/drafts/{body['draft_id']}/files/instruction.md",
+        json={
+            "content": content,
+            "expected_revision_id": body["current"]["revision_id"],
+        },
+        headers=as_user(user),
+    )
+    assert written.status_code == 200, written.text
+    return written.json()
+
+
+async def _save(client, draft: dict, user: str = OWNER):
+    """POST the draft's current revision as its next private version."""
+    return await client.post(
+        f"/drafts/{draft['draft_id']}/versions",
+        json={"expected_revision_id": draft["current"]["revision_id"]},
+        headers=as_user(user),
+    )
+
+
+async def test_saving_mints_the_next_private_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A save mints version n+1, private, with no gate or review."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Do it better.\n")
+
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+    new = await session.get(Task, saved.json()["task_id"])
+    old = await session.get(Task, forked["task"]["task_id"])
+    assert new is not None and old is not None
+    await session.refresh(old)
+    assert new.version == old.version + 1
+    assert old.superseded_by_task_id == new.task_id
+    assert new.visibility is TaskVisibility.PRIVATE
+    assert new.forked_from_digest == old.forked_from_digest
+    # Edited bytes are unreviewed: docker and gcpbatch run them, while AWS Batch
+    # and source builds (accepted tasks only) stay closed until review.
+    assert old.state is ReviewState.ACCEPTED
+    assert new.state is ReviewState.DRAFT
+
+
+async def test_saving_moves_every_benchmark_to_the_new_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A save repoints every live benchmark holding the base to the new version."""
+    forked = await _fork(session, client, bundle_storage, tmp_path, into=2)
+    draft = await _edit(client, forked["task"]["task_id"], "Sharper.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+
+    members = (
+        await session.scalars(
+            sa.select(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.benchmark_id.in_(forked["benchmarks"])
+            )
+        )
+    ).all()
+    assert len(members) == 2
+    assert {str(member.task_id) for member in members} == {saved.json()["task_id"]}
+    assert {member.task_digest for member in members} == {saved.json()["digest"]}
+    assert {member.ordinal for member in members} == {0}
+
+
+async def test_a_save_leaves_archived_benchmarks_and_stamps_live_ones(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Archived benchmarks keep the old version; live ones get a new updated_at."""
+    forked = await _fork(session, client, bundle_storage, tmp_path, into=2)
+    live_id, archived_id = forked["benchmarks"]
+    archived = await client.post(
+        f"/custom-benchmarks/{archived_id}/archive", headers=as_user(OWNER)
+    )
+    assert archived.status_code == 200, archived.text
+    before = (
+        await client.get(f"/custom-benchmarks/{live_id}", headers=as_user(OWNER))
+    ).json()["updated_at"]
+
+    draft = await _edit(client, forked["task"]["task_id"], "Sharper.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+
+    kept = await session.scalar(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == archived_id
+        )
+    )
+    assert str(kept) == forked["task"]["task_id"]
+    after = (
+        await client.get(f"/custom-benchmarks/{live_id}", headers=as_user(OWNER))
+    ).json()["updated_at"]
+    assert after > before
+
+
+async def test_only_an_owned_private_task_saves_without_review(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A shared or someone else's base cannot be saved privately."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    task = await session.get(Task, forked["task"]["task_id"])
+    assert task is not None
+    task.visibility = TaskVisibility.SHARED
+    await session.flush()
+    draft = await _edit(client, forked["task"]["task_id"], "Shared edit.\n")
+    refused = await _save(client, draft)
+    assert refused.status_code == 409
+    assert "private" in refused.json()["detail"]
+
+
+async def test_a_new_task_draft_still_goes_through_review(client, users) -> None:
+    """A draft with no base task is refused; new tasks go through review."""
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "brand-new", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+    refused = await _save(client, created.json())
+    assert refused.status_code == 409
+    assert "review" in refused.json()["detail"]
+
+
+async def test_the_same_draft_saves_again_as_the_next_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """After a save the draft's base moves on, so it saves again as n+2."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Second.\n")
+    first = await _save(client, draft)
+    assert first.status_code == 201, first.text
+
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        json={
+            "content": "Third.\n",
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert written.status_code == 200, written.text
+    second = await _save(client, written.json())
+    assert second.status_code == 201, second.text
+    assert second.json()["version"] == first.json()["version"] + 1
+
+
+async def test_an_unedited_draft_is_refused_as_unchanged(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A draft with no edit is refused as nothing changed."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    opened = await client.post(
+        f"/tasks/{forked['task']['task_id']}/drafts", headers=as_user(OWNER)
+    )
+    assert opened.status_code == 200, opened.text
+
+    unchanged = await _save(client, opened.json())
+    assert unchanged.status_code == 409
+    assert "nothing changed" in unchanged.json()["detail"]
+
+
+async def test_a_stale_revision_is_refused(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A save naming a revision that is no longer current is refused (409)."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "One.\n")
+    await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        json={
+            "content": "Two.\n",
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    stale = await _save(client, draft)
+    assert stale.status_code == 409
+
+
+async def test_nobody_else_can_save_it(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Another user cannot save someone's draft (404)."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Mine.\n")
+    stranger = await _save(client, draft, user="dev-reviewer")
+    assert stranger.status_code == 404
+
+
+async def test_a_saved_version_keeps_only_the_images_it_still_references(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Image bindings carry over only for references the new version still names."""
+    from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
+    from ge_api.services.sandbox import registry_image_bindings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    fork = await session.get(Task, forked["task"]["task_id"])
+    assert fork is not None and fork.runtime_image_references
+    kept = fork.runtime_image_references[0]
+    for reference in (kept, "acme/dropped:1"):
+        image = EnvironmentImage(
+            reference=reference,
+            repository=f"us-docker.pkg.dev/ge/central/{reference.split(':')[0]}",
+            registry_host="us-docker.pkg.dev",
+            tag="1",
+            resolved_digest="sha256:" + "e" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.IMPORTED,
+        )
+        session.add(image)
+        await session.flush()
+        session.add(TaskEnvironmentImage(task_id=fork.task_id, image_id=image.image_id))
+    await session.flush()
+
+    draft = await _edit(client, forked["task"]["task_id"], "Keep the images.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+    new_id = saved.json()["task_id"]
+
+    mapping, missing, _ = await registry_image_bindings(
+        session, [kept, "acme/dropped:1"], task_id=new_id
+    )
+    assert kept in mapping
+    assert missing == ["acme/dropped:1"]
+
+
+async def test_a_saved_version_resolves_its_declared_domain(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: the mint stored the extracted candidate object, not the
+    registry's label, so any fork declaring a domain could not be saved."""
+    term = TaskTaxonomyTerm(
+        kind="domain", normalized_key="finance", canonical_label="Finance"
+    )
+    session.add(term)
+    await session.flush()
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    opened = await client.post(
+        f"/tasks/{forked['task']['task_id']}/drafts", headers=as_user(OWNER)
+    )
+    draft = opened.json()
+    toml = await client.get(
+        f"/drafts/{draft['draft_id']}/files/task.toml", headers=as_user(OWNER)
+    )
+    assert toml.status_code == 200, toml.text
+    content = toml.json()["content"]
+    declared = f'domain = "{term.normalized_key}"\n'
+    content = (
+        content.replace("[metadata]\n", "[metadata]\n" + declared, 1)
+        if "[metadata]\n" in content
+        else content + "\n[metadata]\n" + declared
+    )
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/task.toml",
+        json={
+            "content": content,
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert written.status_code == 200, written.text
+
+    saved = await _save(client, written.json())
+    assert saved.status_code == 201, saved.text
+    new = await session.get(Task, saved.json()["task_id"])
+    assert new is not None
+    assert new.domain == term.canonical_label
+
+
+async def test_a_revision_under_review_is_sealed_from_a_private_save(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: saving a submitted revision minted its task first, so
+    the reviewer's approval of that same revision could no longer seal it."""
+    from uuid import UUID
+
+    from ge_api.db.tables import Submission
+    from ge_core.models.review import SubmissionTarget
+
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Up for review.\n")
+    session.add(
+        Submission(
+            draft_revision_id=UUID(draft["current"]["revision_id"]),
+            contributor_id=OWNER,
+            target=SubmissionTarget.REVIEW_ONLY,
+            state=ReviewState.SUBMITTED,
+        )
+    )
+    await session.flush()
+
+    sealed = await _save(client, draft)
+    assert sealed.status_code == 409, sealed.text
+    assert "sealed" in sealed.json()["detail"]
+
+
+async def test_a_saved_revision_cannot_then_be_submitted_for_review(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Code review, PR 575: after a private save the draft still points at the
+    minted revision, whose review could then never be approved."""
+    forked = await _fork(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, forked["task"]["task_id"], "Saved, then submitted.\n")
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+
+    submitted = await client.post(
+        "/review/submissions",
+        json={
+            "draft_id": draft["draft_id"],
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert submitted.status_code == 409, submitted.text
+    assert "already saved as a version" in submitted.text

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
 import { RunGroupsTable } from "./run-groups-table";
@@ -91,7 +92,7 @@ function renderTable(
     <QueryClientProvider client={queryClient}>
       <RunGroupsTable
         devUserId="dev-contributor"
-        datasetId={DATASET_ID}
+        source={datasetSource(DATASET_ID)}
         initialGroupId={initialGroupId}
       />
     </QueryClientProvider>,

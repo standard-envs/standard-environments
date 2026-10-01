@@ -6,12 +6,15 @@ import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
+  customBenchmarkSource,
+  datasetSource,
   fetchRunGroupCohort,
   fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
   retryRunGroupFailures,
+  sourceHref,
   submitComparison,
   submitRunGroup,
 } from "./run-groups-client";
@@ -230,7 +233,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  const page = await fetchRunGroups(DATASET_ID, {
+  const page = await fetchRunGroups(datasetSource(DATASET_ID), {
     limit: 25,
   });
 
@@ -304,7 +307,7 @@ it("reads a target's frozen harness version, null for an unpinned target", async
     ),
   );
 
-  const page = await fetchRunGroups(DATASET_ID, { limit: 25 });
+  const page = await fetchRunGroups(datasetSource(DATASET_ID), { limit: 25 });
 
   expect(page.items[0]?.targets).toMatchObject([
     { harness: "claude-code", harnessVersion: "2.1.280" },
@@ -363,7 +366,7 @@ it("rejects a run-group response that omits the server fingerprint field", async
     ),
   );
 
-  await expect(fetchRunGroups(DATASET_ID)).rejects.toThrow(
+  await expect(fetchRunGroups(datasetSource(DATASET_ID))).rejects.toThrow(
     "comparison_fingerprint",
   );
 });
@@ -412,7 +415,7 @@ it("submits the launch selection and rounds through the run-groups contract", as
   vi.stubGlobal("fetch", fetchMock);
 
   const group = await submitRunGroup({
-    datasetId: DATASET_ID,
+    source: datasetSource(DATASET_ID),
     selection: { mode: "subset", taskIds: [TASK_ID] },
     idempotencyKey: "stable-browser-intent",
     run: {
@@ -485,7 +488,7 @@ it("names the gcpbatch boot disk on the run sandbox (ticket 415)", async () => {
   vi.stubGlobal("fetch", fetchMock);
 
   const group = await submitRunGroup({
-    datasetId: DATASET_ID,
+    source: datasetSource(DATASET_ID),
     selection: { mode: "subset", taskIds: [TASK_ID] },
     idempotencyKey: "stable-browser-intent",
     run: {
@@ -559,7 +562,7 @@ it("sends launch options as agent_options on a run group launch (layer 3)", asyn
   vi.stubGlobal("fetch", fetchMock);
 
   await submitRunGroup({
-    datasetId: DATASET_ID,
+    source: datasetSource(DATASET_ID),
     selection: { mode: "all" },
     idempotencyKey: "effort-intent",
     run: {
@@ -638,7 +641,7 @@ async function readBack(extra: Record<string, unknown>) {
     ),
   );
   return submitRunGroup({
-    datasetId: DATASET_ID,
+    source: datasetSource(DATASET_ID),
     selection: { mode: "all" },
     idempotencyKey: "read-back",
     run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
@@ -662,7 +665,7 @@ it("sends harness version picks, and a comparison as one request (PR 499)", asyn
   );
   vi.stubGlobal("fetch", fetchMock);
   const base = {
-    datasetId: DATASET_ID,
+    source: datasetSource(DATASET_ID),
     selection: { mode: "all" } as const,
     run: { agents: ["codex"], models: ["openai/gpt-6"], nAttempts: 1, sandbox: "docker" as const },
   };
@@ -674,7 +677,7 @@ it("sends harness version picks, and a comparison as one request (PR 499)", asyn
   });
   await submitRunGroup({ ...base, idempotencyKey: "no-pick", run: { ...base.run, harnessVersions: {} } });
   const compared = await submitComparison({
-    datasetId: DATASET_ID,
+    source: datasetSource(DATASET_ID),
     selection: base.selection,
     idempotencyKey: "compare",
     runs: [base.run, { ...base.run, harnessVersions: { codex: "0.155.0" } }],
@@ -786,7 +789,7 @@ it("reports FastAPI validation details for a rejected launch", async () => {
 
   await expect(
     submitRunGroup({
-      datasetId: DATASET_ID,
+      source: datasetSource(DATASET_ID),
       selection: { mode: "subset", taskIds: [] },
       idempotencyKey: "invalid-browser-intent",
       run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
@@ -896,4 +899,35 @@ it("retries failed group slots through the operator boundary and retains respons
     replacementJobIds: [replacementJobId],
     skippedReasons: { spend_ceiling_exceeded: 1 },
   });
+});
+
+it("names a custom benchmark as the only task source", async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const source = customBenchmarkSource(benchmarkId);
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValue(
+      new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await fetchRunGroups(source);
+  await submitRunGroup({
+    source,
+    selection: { mode: "all" },
+    idempotencyKey: "custom-intent",
+    run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
+  }).catch(() => undefined);
+
+  expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+    `/run-groups?custom_benchmark_id=${benchmarkId}&limit=50&offset=0`,
+  );
+  const body = JSON.parse((fetchMock.mock.calls[1]?.[1] as RequestInit).body as string);
+  expect(body.custom_benchmark_id).toBe(benchmarkId);
+  expect(body).not.toHaveProperty("dataset_id");
+  expect(sourceHref(source)).toBe(`/benchmarks/custom/${benchmarkId}`);
+  expect(sourceHref(datasetSource(DATASET_ID))).toBe(`/benchmarks/${DATASET_ID}`);
 });

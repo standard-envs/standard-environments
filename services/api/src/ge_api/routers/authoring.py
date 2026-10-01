@@ -39,6 +39,7 @@ from ge_api.authoring_schemas import (
     DraftWorkspaceRead,
     ForkAuthoringDraftCreate,
     NewAuthoringDraftCreate,
+    PrivateVersionCreate,
     TaskCriteriaRead,
     TaskForkLineageRead,
     TaskWorkspaceRead,
@@ -63,7 +64,7 @@ from ge_api.deps import (
     LiveRelays,
     Storage,
 )
-from ge_api.schemas import JobEnvSelectors
+from ge_api.schemas import JobEnvSelectors, TaskRead
 from ge_api.services.app_selection import (
     APP_SELECTION_BASE_MARKER,
     AppSelectionBase,
@@ -118,7 +119,9 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.image_compose import ComposeResult, record_composition
+from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_reads import task_read as serialize_task
+from ge_api.services.task_reads import task_reads
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.catalog import (
@@ -1221,3 +1224,30 @@ async def get_draft_revision_gate(
             settings.gate_estimated_usd + settings.gate_quality_estimated_usd
         ),
     )
+
+
+@router.post(
+    "/drafts/{draft_id}/versions",
+    response_model=TaskRead,
+    status_code=status.HTTP_201_CREATED,
+    responses=_NEW_DRAFT_ERRORS,
+    summary="Save an edited private task as its next version, without review",
+)
+async def save_private_task_version(
+    body: PrivateVersionCreate,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+) -> TaskRead:
+    """The next private version of the caller's fork, from its draft; no review."""
+    task = await save_private_version(
+        session,
+        storage,
+        principal,
+        draft_id,
+        expected_revision_id=body.expected_revision_id,
+    )
+    await session.commit()
+    (read,) = await task_reads(session, [task])
+    return read

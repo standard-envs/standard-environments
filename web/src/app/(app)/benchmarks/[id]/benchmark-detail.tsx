@@ -21,6 +21,7 @@ import {
   useCorpusTasks,
   useDataset,
 } from "@/data/hooks";
+import { datasetSource } from "@/data/run-groups-client";
 import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
 import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
@@ -127,6 +128,7 @@ function BenchmarkDetailForDataset({
     setOffset(0);
   }
 
+  const source = datasetSource(datasetId);
   const dataset = useDataset(datasetId, identity.userId);
   const domains = useBenchmarkTaxonomyFacets(datasetId, "domain", identity.userId);
   const categories = useBenchmarkTaxonomyFacets(
@@ -385,7 +387,7 @@ function BenchmarkDetailForDataset({
       </div>
 
       {view === "runs" ? (
-        <BenchmarkRuns datasetId={datasetId} initialGroupId={initialGroupId} />
+        <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
       ) : (
       <>
       {/* Report incomplete membership instead of presenting unknown counts as empty. */}
@@ -502,7 +504,7 @@ function BenchmarkDetailForDataset({
       {launcherOpenedFor === launcherKey && datasetId !== DERIVED_CORPUS_ID ? (
         <div hidden={selectedTaskCount === 0}>
           <BenchmarkRunLauncher
-            datasetId={datasetId}
+            source={source}
             devUserId={identity.userId}
             taskSelection={taskSelection}
             selectedTaskCount={selectedTaskCount}

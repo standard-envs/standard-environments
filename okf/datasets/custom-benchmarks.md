@@ -1,0 +1,141 @@
+---
+type: dataset
+title: "Custom Benchmarks and One-Step Forks"
+description: "Private, user-owned benchmarks built from forked tasks: the fork path, image inheritance, private saves, membership, and runs over them."
+resource: "services/api/src/ge_api/services/custom_benchmarks.py"
+tags:
+  - dataset
+  - custom-benchmark
+  - fork
+  - privacy
+timestamp: "2026-09-30T20:00:00Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/forks.py"
+  - "services/api/src/ge_api/services/private_versions.py"
+  - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
+  - "services/api/migrations/versions/20260930_custom_benchmarks.py"
+verified:
+  by: "claude/custom-benchmarks"
+  at: "2026-10-01T13:30:00Z"
+  details: "PR 575 eleventh review round (2026-10-01): a fork batch takes identity locks in name order (test_a_fork_batch_takes_identity_locks_in_name_order); the downgrade refuses while custom benchmarks exist (test_custom_benchmark_downgrade_refuses_while_benchmarks_exist). Earlier: PR 575 tenth review round (2026-10-01): a fork approval locks its parent before the identity, as resuming the fork draft does (test_a_fork_approval_takes_its_parent_before_the_identity); nested test helpers have docstrings. Earlier: PR 575 ninth review round (2026-09-30): the reorder binds its ids as one array (test_a_reorder_binds_its_ids_as_one_array); fork names have no ceiling (test_fork_names_run_past_a_thousand); every new test function has a docstring. Earlier: PR 575 eighth review round (2026-09-30): one lock order stated and followed: the save takes its task FOR NO KEY UPDATE (test_a_private_save_does_not_wait_on_a_launch_s_task_key_check), approval takes identity before its base task (test_approval_takes_the_identity_lock_before_the_base_task), the repoint locks benchmarks by id (test_a_repoint_locks_shared_benchmarks_in_id_order). Earlier: PR 575 seventh review round (2026-09-30): a saved revision is refused for review (test_a_saved_revision_cannot_then_be_submitted_for_review); taxonomy key lists are bounded (test_taxonomy_keys_are_bounded_before_the_registry_reads_them). Earlier: PR 575 sixth review round (2026-09-30): a reorder renumbers in place with no task lock (test_a_reorder_takes_no_lock_on_its_member_tasks); order lists are bounded (test_a_reorder_names_at_most_100_000_tasks); the migration entry points have docstrings. Earlier: PR 575 fifth review round (2026-09-30): parents fork in id order (test_two_batches_of_the_same_parents_in_either_order_never_deadlock); tags are capped at 128 characters (test_each_tag_is_at_most_128_characters). Earlier: PR 575 fourth review round (2026-09-30): the mint resolves taxonomy (test_a_saved_version_resolves_its_declared_domain); a revision under review is sealed (test_a_revision_under_review_is_sealed_from_a_private_save); the save takes the identity lock first (test_a_private_save_takes_the_identity_lock_before_the_task_lock). Earlier: PR 575 second review round (2026-09-30): fork parents are share-locked before visibility is read (test_a_fork_waits_for_a_share_revocation_and_then_sees_it); fork names are slugged (test_a_parent_name_outside_the_fork_charset_forks_under_a_slug) and found in one query (test_the_next_free_fork_name_costs_one_query); a private save locks task then draft (test_a_private_save_takes_the_task_lock_before_the_draft_lock). Earlier: PR 575 review round (2026-09-30): a fork is accepted only from an accepted parent, else draft (test_a_fork_of_a_parent_mid_review_starts_as_draft); the draft follows its saved version (test_the_same_draft_saves_again_as_the_next_version); a save repoints live benchmarks only and stamps updated_at (test_a_save_leaves_archived_benchmarks_and_stamps_live_ones); the list is a Page (test_my_benchmarks_list_is_a_page); custom benchmark and fork responses are private, no-store; ck_run_groups_one_task_source is added NOT VALID then validated (test_one_task_source_is_added_without_a_blocking_scan); member selection share-locks the benchmark (test_membership_cannot_change_under_a_comparison_being_prepared). Earlier: Custom benchmarks layer 1 review fixes (2026-09-30): an unedited draft is refused as 'nothing changed' instead of a mismatch (test_an_unedited_draft_is_refused_as_unchanged); a private save mints a draft (AWS Batch and source builds stay closed to unreviewed bytes); an unforkable parent refuses the request by id inside a savepoint; test_a_saved_version_keeps_only_the_images_it_still_references and test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written. Earlier: New note (2026-09-30), stack layer 1 (API). Read against custom_benchmarks.py (registry-owned taxonomy caps, owner-only reads, archive refusal, reorder never adds and refuses a changed member set), forks.py (fork_for_user, inherit_image_bindings, _free_fork_name, parent state inherited), private_versions.py (owned private base only, no gate or review, members repointed), run_groups.py (custom_benchmark_digest, unset source key popped from the request digest) and the migration."
+  method: "Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_custom_benchmark_locks.py, test_run_groups_custom_source.py and test_migrations.py."
+  status: pass
+stale_after: "2027-09-30"
+related:
+  - "okf/architectures/run-submission.md"
+  - "okf/datasets/dataset-taxonomy-publication.md"
+  - "okf/architectures/ui-lab-consoles.md"
+covers:
+  - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/forks.py"
+  - "services/api/src/ge_api/services/private_versions.py"
+  - "services/api/src/ge_api/routers/custom_benchmarks.py"
+  - "services/api/src/ge_api/routers/forks.py"
+  - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
+  - "services/api/migrations/versions/20260930_custom_benchmarks.py"
+---
+
+# Custom Benchmarks and One-Step Forks
+
+A custom benchmark is a user's own ordered list of forked tasks, with a name,
+a description, taxonomy and up to 20 tags of at most 128 characters each. Each taxonomy
+key list holds at most 32 keys of at most 128 characters, bounds above every
+registry cap, so oversized input is refused before the registry reads it. It is private: only its owner (and an admin)
+reads it, and it never enters `/datasets`, the catalog filters or their facets.
+It has no converter, licence or upstream source, because every member is a fork
+of a task that already went through import.
+
+## Forking
+
+`POST /forks` takes up to 50 visible task ids and, optionally, a target: an
+existing live benchmark the caller owns (`benchmark_id`) or the fields to create
+one (`new_benchmark`). One request is one transaction. For each parent,
+`fork_for_user` runs the one-step `fork_task` under the caller's own org
+(`org = user_id`), naming it `<parent>-fork`, then `-fork-2` and so on while a
+task or an open new-task draft holds the name, with no ceiling; one query reads
+every name under the stem. The stem is the parent's name with each run of characters outside
+`[A-Za-z0-9._-]` turned into one dash, since ingest accepts any name after the
+slash. Parents are share-locked in id order before visibility is read, so a share
+revocation (which locks the task `FOR UPDATE`) lands wholly before the check or
+waits for the fork. Parents are forked in the order of their new names (stem,
+then id), so any two batches take the identity locks those names need in one
+order, whichever parents they name;
+the response and the benchmark keep the request's order. The fork is `private`, keeps the
+parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
+records `forked_from_digest`, and is `accepted` when its parent is, so the AWS
+Batch and approved-source checks in `sandbox.py` treat it like its parent. Any
+other parent state starts the fork as `draft`: a mid-review state has no
+submission or gate row behind it on the fork.
+`inherit_image_bindings` copies the parent's `TaskEnvironmentImage` rows, so the
+fork resolves the same registry images without a rebuild. A missing or invisible
+parent refuses the whole request with 404 and nothing is written; an archived or
+foreign benchmark is refused before any fork. A parent whose stored bundle cannot
+be forked (a legacy tarball or a corrupt object) refuses the request with 409
+naming that task, and the savepoint undoes the request's other forks.
+
+## Membership
+
+`custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
+pair by foreign key, in `ordinal` order. The service admits a task only when its
+contributor is the benchmark's owner and `forked_from_digest` is set, so forking
+is the only way in. `PUT /custom-benchmarks/{id}/tasks` takes the full list in
+its new order with `expected_task_ids`, the members the client read; a member
+left out is removed, an id that is not a member is refused, so reordering never
+adds, and a member set that changed since the read is refused with 409 so a stale
+tab cannot drop a fork added elsewhere. Each list holds at most 100,000 ids. The
+reorder deletes dropped members and renumbers the rest with one `UPDATE` over
+`unnest(ids) WITH ORDINALITY`, the ids bound as one array (one bind each would
+pass Postgres's 32,767 limit), never re-inserting a row, so it takes no lock on a member task; the `(benchmark_id,
+ordinal)` key is `DEFERRABLE INITIALLY IMMEDIATE` so one statement can permute
+it. Taxonomy keys are validated against
+`TAXONOMY_REGISTRY` (domain and capability need a primary, the registry's caps
+apply) and stored with its version. `visibility: public` is refused with 422
+until publishing exists. Names are unique per owner among live benchmarks;
+archiving frees the name and refuses further edits, forks and launches (409).
+`GET /custom-benchmarks` is a `Page` (`limit`, `offset`) of the caller's live
+benchmarks, most recently changed first. Every response under
+`/custom-benchmarks` and `/forks` is `private, no-store`.
+
+## Private saves
+
+Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
+`POST /drafts/{id}/versions` saves it as the task's next version with no gate,
+no submission and no review, because nothing private is published. It is refused
+for a new-task draft, a stale revision, an unedited draft ("nothing changed"),
+and a base the caller does not own or that is not private. The new version lands
+as `draft`: docker and gcpbatch run it with no review, while AWS Batch and
+source-image builds, which run accepted tasks only, stay closed to edited bytes
+until they are reviewed. One lock order governs every writer here: the
+task-identity lock, then the task, then the draft, then benchmark rows in id
+order. Ingest, authoring's edits, the save and approval all take it (approval
+takes the identity lock before its base task, and a fork draft's parent before
+the identity, as resuming that fork draft does), and the save's repoint locks the
+owner's benchmarks sorted by id whatever the query plan. The save locks the task
+`FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
+key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
+approval mints it. The reverse holds too: a revision already saved as a version is
+refused for review (409), since its approval could not mint it again. The mint resolves the bundle's declared domain and category
+through the taxonomy registry, as ingest does, so the version stores labels. It inherits the base's image bindings for the references
+it still uses. The draft's base moves to the new version, so the same draft saves
+again as the one after. Each of the owner's live benchmarks holding the old
+version moves to the new one and gets a fresh `updated_at`; an archived one keeps
+the version it held.
+
+## Runs
+
+A run group names exactly one task source: `dataset_id` or `custom_benchmark_id`
+(`ck_run_groups_one_task_source`, added `NOT VALID` then validated after a
+commit so the scan of existing rows blocks no writes, and a validator on the
+request). The migration's downgrade refuses while any custom benchmark, or any
+run group over one, exists, so a rollback never drops user data. Over a custom
+benchmark, "all" means every member in order and a subset must be members. The
+group's manifest digest is `custom_benchmark_digest` over the whole
+`[ordinal, task_id, digest]` membership, so the comparison fingerprint moves when
+a member's version does. The request digest pops an unset source key, so a
+dataset request hashes exactly as it did before this source existed. Only the
+owner launches, and not over an archived benchmark. Selecting the members
+share-locks the benchmark row until the submission commits; every membership
+writer locks it `FOR UPDATE`, so comparison siblings see one membership.
+

@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -825,15 +825,31 @@ class RunGroupLaunchRequest(BaseModel):
         return self
 
 
+def require_one_task_source(
+    dataset_id: UUID | None, custom_benchmark_id: UUID | None
+) -> None:
+    """A run group launches over a publication or a custom benchmark, never both."""
+    if (dataset_id is None) == (custom_benchmark_id is None):
+        raise ValueError("name exactly one of dataset_id or custom_benchmark_id")
+
+
 class RunGroupSubmitRequest(BaseModel):
     """Create one immutable benchmark selection and its child jobs."""
 
     model_config = ConfigDict(extra="forbid")
 
-    dataset_id: UUID
+    #: Exactly one task source: a canonical publication or a custom benchmark.
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     idempotency_key: str = Field(min_length=1, max_length=200)
     run: RunGroupLaunchRequest
+
+    @model_validator(mode="after")
+    def _one_task_source(self) -> Self:
+        """Refuses a request naming both sources or neither."""
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        return self
 
     @field_validator("idempotency_key")
     @classmethod
@@ -848,12 +864,20 @@ class RunGroupComparisonSubmitRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    dataset_id: UUID
+    #: Exactly one task source: a canonical publication or a custom benchmark.
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     #: Sibling i is stored under `<idempotency_key>:<i>`, so this leaves room.
     idempotency_key: str = Field(min_length=1, max_length=190)
     #: Every version fans out inside one held transaction, so the count stays small.
     runs: list[RunGroupLaunchRequest] = Field(min_length=2, max_length=4)
+
+    @model_validator(mode="after")
+    def _one_task_source(self) -> Self:
+        """Refuses a request naming both sources or neither."""
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        return self
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1024,7 +1048,9 @@ class RunGroupRead(BaseModel):
     #: and `progress.running_count`.
     max_concurrency: int | None = None
     group_id: UUID
-    dataset_id: UUID
+    #: Exactly one of these names the task source the group launched over.
+    dataset_id: UUID | None
+    custom_benchmark_id: UUID | None = None
     dataset_manifest_digest: str
     task_set_digest: str
     comparison_fingerprint: RunGroupComparisonFingerprintRead | None
@@ -1500,6 +1526,116 @@ class DatasetTaskRead(BaseModel):
     verifier_environment_mode: str
     run_count: int
     task: TaskRead
+
+
+TaxonomyKey = Annotated[str, StringConstraints(max_length=128)]
+
+
+class CustomBenchmarkWrite(BaseModel):
+    """A custom benchmark's identity; taxonomy keys come from the registry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    #: Ordered keys, first is primary; checked against the registry's caps. The
+    #: schema bounds sit above any registry cap, so only oversized input stops here.
+    domain_keys: list[TaxonomyKey] = Field(min_length=1, max_length=32)
+    capability_keys: list[TaxonomyKey] = Field(min_length=1, max_length=32)
+    environment_keys: list[TaxonomyKey] = Field(default_factory=list, max_length=32)
+    #: Twenty tags of at most 128 characters each.
+    tags: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
+        default_factory=list, max_length=20
+    )
+    visibility: Literal["private", "public"] = "private"
+
+
+class CustomBenchmarkRead(BaseModel):
+    """A custom benchmark as its owner reads it, with its member count."""
+
+    benchmark_id: UUID
+    owner_id: str
+    name: str
+    description: str
+    visibility: str
+    domain_keys: list[str]
+    capability_keys: list[str]
+    environment_keys: list[str]
+    taxonomy_version: str
+    tags: list[str]
+    task_count: int
+    archived_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CustomBenchmarkOrder(BaseModel):
+    """The full member list in its new order; omitted members are removed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Bounded far above any real benchmark (the largest import is about 12,000).
+    task_ids: list[UUID] = Field(max_length=100_000)
+    #: The members the client read; a member added since then refuses the save.
+    expected_task_ids: list[UUID] = Field(max_length=100_000)
+
+
+class CustomBenchmarkTaskRead(BaseModel):
+    """One member at its ordinal, with the caller's graded run count on it."""
+
+    ordinal: int
+    run_count: int
+    task: TaskRead
+
+
+class TaxonomyTermRead(BaseModel):
+    """One registry term a benchmark field may name."""
+
+    key: str
+    label: str
+    definition: str
+
+
+class TaxonomyAxisRead(BaseModel):
+    """One taxonomy axis: its terms, selection cap and whether a primary is required."""
+
+    axis: str
+    max_selections: int
+    requires_primary: bool
+    terms: list[TaxonomyTermRead]
+
+
+class TaxonomyRegistryRead(BaseModel):
+    """The versioned taxonomy registry a custom benchmark is checked against."""
+
+    version: str
+    axes: list[TaxonomyAxisRead]
+
+
+class ForkRequest(BaseModel):
+    """Fork visible tasks under the caller's org, optionally into one benchmark."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_ids: list[UUID] = Field(min_length=1, max_length=50)
+    benchmark_id: UUID | None = None
+    new_benchmark: CustomBenchmarkWrite | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> ForkRequest:
+        """Refuses a repeated task id, or both an existing and a new benchmark."""
+        if len(set(self.task_ids)) != len(self.task_ids):
+            raise ValueError("a task may appear only once")
+        if self.benchmark_id is not None and self.new_benchmark is not None:
+            raise ValueError("name an existing benchmark or a new one, not both")
+        return self
+
+
+class ForkResult(BaseModel):
+    """The forks made, and the benchmark they joined when one was named."""
+
+    forks: list[TaskRead]
+    benchmark: CustomBenchmarkRead | None
 
 
 class DatasetPipelineDefinitionRead(ORMModel):

@@ -706,6 +706,15 @@ async def test_admin_sees_everything(session, users, client) -> None:
 TASK_READ_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/tasks"): "visible_to in list_tasks, on both the page and the count",
     ("GET", "/tasks/{task_id}"): "visible_to in get_task",
+    ("POST", "/forks"): "visible_to on the parents; returns only the caller's forks",
+    (
+        "POST",
+        "/drafts/{draft_id}/versions",
+    ): "owner's own draft over their own private task; returns that new version",
+    (
+        "GET",
+        "/custom-benchmarks/{benchmark_id}/tasks",
+    ): "owner-only load_owned, then visible_to in member_rows_query",
     (
         "GET",
         "/tasks/{task_id}/workspace",

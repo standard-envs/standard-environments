@@ -10,8 +10,12 @@ import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
+  groupBelongsTo,
   recoverRunGroupResults,
   retryRunGroupFailures,
+  sourceHref,
+  sourceKey,
+  type BenchmarkSource,
   type RunGroup,
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
@@ -50,16 +54,16 @@ import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
   devUserId,
-  datasetId,
+  source,
   initialGroupId,
 }: {
   devUserId: string;
-  datasetId: string;
+  source: BenchmarkSource;
   initialGroupId?: string;
 }) {
   const [offset, setOffset] = useState(0);
   const page = { limit: 50, offset } as const;
-  const groups = useRunGroups(devUserId, datasetId, page);
+  const groups = useRunGroups(devUserId, source, page);
   const pageItems = groups.data?.items ?? [];
   const pinnedGroupId =
     initialGroupId &&
@@ -67,7 +71,8 @@ export function RunGroupsTable({
       ? initialGroupId
       : undefined;
   const pinnedGroup = useRunGroup(devUserId, pinnedGroupId);
-  const pinnedGroupMatchesDataset = pinnedGroup.data?.datasetId === datasetId;
+  const pinnedGroupMatchesDataset =
+    pinnedGroup.data !== undefined && groupBelongsTo(pinnedGroup.data, source);
   const visibleItems =
     pinnedGroup.data &&
     pinnedGroupMatchesDataset &&
@@ -135,7 +140,7 @@ export function RunGroupsTable({
                 key={group.groupId}
                 group={group}
                 devUserId={devUserId}
-                datasetId={datasetId}
+                source={source}
                 initiallyExpanded={group.groupId === initialGroupId}
               />
             ))}
@@ -174,12 +179,12 @@ export function RunGroupsTable({
 function GroupRow({
   group,
   devUserId,
-  datasetId,
+  source,
   initiallyExpanded,
 }: {
   group: RunGroup;
   devUserId: string;
-  datasetId: string;
+  source: BenchmarkSource;
   initiallyExpanded: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -219,7 +224,7 @@ function GroupRow({
           exact: true,
         }),
         queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, datasetId],
+          queryKey: ["run-groups", devUserId, sourceKey(source)],
         }),
       ]);
     },
@@ -252,7 +257,7 @@ function GroupRow({
           exact: true,
         }),
         queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, datasetId],
+          queryKey: ["run-groups", devUserId, sourceKey(source)],
         }),
         queryClient.invalidateQueries({
           queryKey: ["run-group-lineage", devUserId, group.groupId],
@@ -274,7 +279,7 @@ function GroupRow({
           exact: true,
         }),
         queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, datasetId],
+          queryKey: ["run-groups", devUserId, sourceKey(source)],
         }),
         queryClient.invalidateQueries({
           queryKey: ["run-group-retry-state", devUserId, group.groupId],
@@ -326,7 +331,7 @@ function GroupRow({
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
           <div className="mt-1">
             <Link
-              href={`/benchmarks/${datasetId}?view=runs&group=${group.groupId}`}
+              href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
               aria-label={`run group ${group.groupId}`}
               className="hover:underline"
             >

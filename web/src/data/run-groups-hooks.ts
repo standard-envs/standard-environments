@@ -7,6 +7,8 @@ import {
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
+  sourceKey,
+  type BenchmarkSource,
   type RunGroupLane,
 } from "./run-groups-client";
 import { isActiveRunStatus, type RunStatus } from "./runs-client";
@@ -64,12 +66,12 @@ export function runGroupRetryStatePollingInterval(
 
 export function useRunGroups(
   devUserId: string,
-  datasetId: string,
+  source: BenchmarkSource,
   page: { readonly limit: number; readonly offset: number },
 ) {
   return useQuery({
-    queryKey: ["run-groups", devUserId, datasetId, page.limit, page.offset],
-    queryFn: ({ signal }) => fetchRunGroups(datasetId, page, signal),
+    queryKey: ["run-groups", devUserId, sourceKey(source), page.limit, page.offset],
+    queryFn: ({ signal }) => fetchRunGroups(source, page, signal),
     refetchInterval: (query) =>
       runGroupsPollingInterval(query.state.data?.items),
   });
