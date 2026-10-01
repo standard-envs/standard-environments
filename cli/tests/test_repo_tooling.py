@@ -252,6 +252,7 @@ def _review_receipt(
     prose_after: str | None = None,
     reported_by: str | None = None,
     result_prefix: str = "",
+    result_suffix: str = "",
 ) -> str:
     """The event array `claude -p --output-format json` writes with verbose on,
     ending in the result event whose `result` is the ce-code-review JSON."""
@@ -289,7 +290,7 @@ def _review_receipt(
                 "is_error": subtype != "success",
                 "modelUsage": {model: {"inputTokens": 1}},
                 "result": (
-                    result_prefix + json.dumps(report)
+                    result_prefix + json.dumps(report) + result_suffix
                     if prose_after is None
                     else prose_after
                 ),
@@ -1519,6 +1520,21 @@ def test_review_receipt_refuses_a_status_object_inside_a_malformed_wrapper(
     head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
     assert head is None and "not JSON" in refused
+
+
+def test_review_receipt_skips_objects_inside_a_trailing_array(tmp_path: Path) -> None:
+    """An object inside an array after the report is an element, never the report."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(
+            HEAD,
+            BASE,
+            result_prefix="Review:\n",
+            result_suffix='\n[{"status": "failed"}]',
+        )
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
 def test_review_receipt_reads_the_sha_of_an_annotated_base(tmp_path: Path) -> None:

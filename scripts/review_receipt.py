@@ -93,8 +93,8 @@ def _json(text: str) -> object:
 
 
 def _bare_objects(text: str) -> list[dict]:
-    """Each outermost brace span in prose that parses as an object, in order; an
-    object nested in a span that does not parse is never read on its own."""
+    """Each outermost brace or bracket span in prose that parses as an object, in
+    order; an object in an array or in a span that does not parse never counts."""
     objects: list[dict] = []
     depth, start, in_string, escaped = 0, 0, False, False
     for index, char in enumerate(text):
@@ -104,9 +104,9 @@ def _bare_objects(text: str) -> list[dict]:
             )
         elif char == '"' and depth:
             in_string = True
-        elif char == "{":
+        elif char in "{[":
             depth, start = depth + 1, index if depth == 0 else start
-        elif char == "}" and depth:
+        elif char in "}]" and depth:
             depth -= 1
             if depth == 0:
                 try:
