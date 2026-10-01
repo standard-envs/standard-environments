@@ -49,8 +49,8 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
-  by: "claude/benchmark-imports-accepted"
-  at: "2026-09-29T00:55:13Z"
+  by: "task-byte-limit-setting"
+  at: "2026-10-01T00:01:44Z"
 verified:
   by: "task-byte-limit-setting"
   at: "2026-10-01T00:01:25Z"
