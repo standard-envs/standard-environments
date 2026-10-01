@@ -69,6 +69,7 @@ from ge_core.task_taxonomy import (
     TaxonomyAssignment,
     TaxonomyAxis,
     TaxonomyEvidence,
+    best_guess_classification,
     resolve_classification,
 )
 from ge_core.taxonomy_evidence import (
@@ -149,10 +150,19 @@ class _ResolvedDecision:
 
 
 def _usage(response) -> tuple[ClassifierUsage, ...]:
-    return () if response.usage is None else (response.usage,)
+    """Return usage produced by this call, excluding replayed responses."""
+    return () if response.replayed or response.usage is None else (response.usage,)
+
+
+def _model_calls(*responses) -> int:
+    """Count provider responses that were newly produced for this decision."""
+    return sum(not response.replayed for response in responses)
 
 
 def _resolved_model(response, default: str) -> str:
+    """Keep the subscription route that actually answered the request."""
+    if response.resolved_model is not None:
+        return response.resolved_model
     if response.usage is not None and response.usage.model is not None:
         return response.usage.model
     return default
@@ -174,8 +184,12 @@ def _task_report(
     reused: bool,
     status: str | None = None,
 ) -> ControlledBackfillTaskReport:
+    """Report the task decision with only newly incurred model usage."""
     resolution = decision.resolution
     fallback_reason = decision.fallback_reason
+    report_reused = reused or (
+        not resolution.requires_fallback and decision.model_calls == 0
+    )
     return ControlledBackfillTaskReport(
         task_id=str(candidate.task.task_id),
         evidence_digest=candidate.evidence_digest,
@@ -190,13 +204,13 @@ def _task_report(
             if resolution.requires_fallback and resolution.fallback_reason is not None
             else (None if fallback_reason is None else fallback_reason.value)
         ),
-        reused=reused,
-        model_calls=0 if reused else decision.model_calls,
-        input_tokens=0 if reused else decision.input_tokens,
-        output_tokens=0 if reused else decision.output_tokens,
-        cost_usd=Decimal(0) if reused else decision.cost_usd,
-        cost_complete=True if reused else decision.cost_complete,
-        request_ids=() if reused else decision.request_ids,
+        reused=report_reused,
+        model_calls=0 if report_reused else decision.model_calls,
+        input_tokens=0 if report_reused else decision.input_tokens,
+        output_tokens=0 if report_reused else decision.output_tokens,
+        cost_usd=Decimal(0) if report_reused else decision.cost_usd,
+        cost_complete=True if report_reused else decision.cost_complete,
+        request_ids=() if report_reused else decision.request_ids,
         assignments=tuple(
             ControlledBackfillAssignmentReport(
                 assignment.axis.value,
@@ -725,7 +739,6 @@ async def backfill_controlled_taxonomy(
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
         raise
     # Serialize budgeted decisions because exact cost is known only after completion.
-    # The dedicated key's hard limit caps the cost of the one request in flight.
     classifier_concurrency = 1 if max_cost_usd is not None else concurrency
     semaphore = asyncio.Semaphore(classifier_concurrency)
     pending: dict[
@@ -786,7 +799,7 @@ async def backfill_controlled_taxonomy(
                 None,
                 _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
                 _usage(primary_response),
-                1,
+                _model_calls(primary_response),
                 not _missing_completed_cost(primary_response),
             )
         if primary_response.error is None and _missing_completed_cost(primary_response):
@@ -797,7 +810,7 @@ async def backfill_controlled_taxonomy(
                 None,
                 _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
                 _usage(primary_response),
-                1,
+                _model_calls(primary_response),
                 False,
             )
         first = resolve_classification(primary_response)
@@ -807,7 +820,7 @@ async def backfill_controlled_taxonomy(
                 None,
                 _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
                 _usage(primary_response),
-                1,
+                _model_calls(primary_response),
             )
         if _missing_completed_cost(primary_response):
             return _ResolvedDecision(
@@ -817,7 +830,7 @@ async def backfill_controlled_taxonomy(
                 first.fallback_reason,
                 _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
                 _usage(primary_response),
-                1,
+                _model_calls(primary_response),
                 False,
             )
         # A transport failure here is an unresolved row, re-selected by the retry mode.
@@ -831,7 +844,7 @@ async def backfill_controlled_taxonomy(
                 first.fallback_reason,
                 _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
                 _usage(primary_response) + _usage(fallback_response),
-                2,
+                _model_calls(primary_response, fallback_response),
                 not _missing_completed_cost(primary_response),
             )
             raise ControlledBackfillRetryableError(
@@ -856,7 +869,7 @@ async def backfill_controlled_taxonomy(
                 first.fallback_reason,
                 _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
                 _usage(primary_response) + _usage(fallback_response),
-                2,
+                _model_calls(primary_response, fallback_response),
                 not (
                     _missing_completed_cost(primary_response)
                     or _missing_completed_cost(fallback_response)
@@ -870,16 +883,36 @@ async def backfill_controlled_taxonomy(
                 first.fallback_reason,
                 _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
                 _usage(primary_response) + _usage(fallback_response),
-                2,
+                _model_calls(primary_response, fallback_response),
                 False,
             )
         second = resolve_classification(fallback_response)
+        if second.requires_fallback:
+            if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
+                raise ControlledBackfillRetryableError(
+                    "taxonomy subscription fallback is unavailable"
+                )
+            guess = best_guess_classification((primary_response, fallback_response))
+            if guess is not None:
+                index, assignments = guess
+                response = (primary_response, fallback_response)[index]
+                return _ResolvedDecision(
+                    ClassificationResolution(assignments=assignments),
+                    FallbackReason.LOW_CONFIDENCE_BEST_GUESS,
+                    _resolved_model(
+                        response,
+                        (OPENROUTER_JEV_MODEL, OPENROUTER_FALLBACK_MODEL)[index],
+                    ),
+                    _usage(primary_response) + _usage(fallback_response),
+                    _model_calls(primary_response, fallback_response),
+                    True,
+                )
         return _ResolvedDecision(
             second,
             first.fallback_reason,
             _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
             _usage(primary_response) + _usage(fallback_response),
-            2,
+            _model_calls(primary_response, fallback_response),
             not _missing_completed_cost(primary_response),
         )
 

@@ -4,6 +4,7 @@ import json
 import stat
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -11,6 +12,9 @@ import pytest
 
 import ge_api.services.controlled_taxonomy_rollout as rollout_module
 from ge_api import cli
+from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillInvalidSelection,
+)
 from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyAccountingBlocked,
     ControlledTaxonomyJournal,
@@ -18,6 +22,24 @@ from ge_api.services.controlled_taxonomy_rollout import (
     OpenRouterKeyMetadata,
     fetch_openrouter_key_metadata,
 )
+
+
+@pytest.mark.parametrize(
+    "failure,expected",
+    [
+        (ControlledTaxonomyAccountingBlocked("unknown charge"), 7),
+        (ControlledBackfillInvalidSelection("invalid stage arguments"), 2),
+    ],
+)
+async def test_cli_maps_application_rollout_failures(monkeypatch, failure, expected):
+    """Application accounting subclasses and invalid arguments keep distinct exits."""
+
+    async def operation(args):
+        """Raise the application runner's refusal through the real CLI wrapper."""
+        raise failure
+
+    monkeypatch.setattr(cli, "_run_controlled_taxonomy_backfill_operation", operation)
+    assert await cli._run_controlled_taxonomy_backfill(SimpleNamespace()) == expected
 
 
 async def test_current_key_metadata_preserves_exact_budget_values() -> None:

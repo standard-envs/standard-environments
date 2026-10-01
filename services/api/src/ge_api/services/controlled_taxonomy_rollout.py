@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import errno
 import json
 import math
@@ -13,6 +14,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal
+from enum import IntEnum
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -23,6 +25,11 @@ from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillAssignmentReport,
     ControlledBackfillTaskReport,
 )
+from ge_api.settings import ApiSettings
+from ge_core.adapters.openrouter_taxonomy import OpenRouterStructuredTaxonomyClassifier
+from ge_core.adapters.subscription_taxonomy import SubscriptionTaxonomyClassifier
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import parse_subscription_routes
 
 _TERMINAL_RECORD_TYPES = frozenset(
     {"batch_completed", "batch_reconciled", "batch_retryable"}
@@ -30,6 +37,19 @@ _TERMINAL_RECORD_TYPES = frozenset(
 _MUTABLE_IDENTITY_FIELDS = frozenset(
     {"max_cost_usd", "provider_limit", "provider_limit_reset"}
 )
+
+
+class TaxonomyExit(IntEnum):
+    """Shared operator outcomes for both taxonomy budget modes."""
+
+    COMPLETE = 0
+    INVALID = 2
+    INCOMPLETE = 3
+    UNRESOLVED = 4
+    BUDGET_EXHAUSTED = 5
+    LOCKED = 6
+    ACCOUNTING_BLOCKED = 7
+    RETRYABLE = 75
 
 
 class ControlledTaxonomyRolloutRefused(ValueError):
@@ -1007,3 +1027,37 @@ __all__ = [
     "OpenRouterKeyMetadata",
     "fetch_openrouter_key_metadata",
 ]
+
+
+def taxonomy_scope(args: argparse.Namespace) -> str:
+    """Keep sampling and apply scope identical across budget modes."""
+    if args.current_only:
+        return "current"
+    if args.historical_only:
+        return "historical"
+    if not args.apply and not args.task_id:
+        return "current"
+    return "all"
+
+
+def taxonomy_mode(args: argparse.Namespace) -> str:
+    """Name the immutable stage mode in its identity."""
+    if args.task_id:
+        return "correction"
+    return "apply" if args.apply else "dry_run"
+
+
+def taxonomy_fallback(
+    settings: ApiSettings, client: httpx.AsyncClient, secret: str
+) -> TaxonomyClassifier:
+    """Construct the configured fallback without a paid route in subscription mode."""
+    # Backfill reuse is by digest across routes on purpose: a paid row stays valid.
+    if settings.taxonomy_fallback_transport == "subscription":
+        return SubscriptionTaxonomyClassifier(
+            routes=parse_subscription_routes(
+                settings.taxonomy_subscription_fallback_routes
+            ),
+            max_concurrency=settings.taxonomy_subscription_max_concurrency,
+            timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
+        )
+    return OpenRouterStructuredTaxonomyClassifier(client, api_key=secret)
