@@ -445,6 +445,17 @@ describe("BenchmarksPage", () => {
       await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
     };
 
+    it("shows completion as the round's primary action beside its progress", async () => {
+      const user = userEvent.setup();
+      await showRound(user);
+
+      const action = await screen.findByRole("button", { name: "Complete this round (4 tasks)" });
+      const progress = screen.getByText("236/240 tasks complete · 4 remaining");
+
+      expect(progress.nextElementSibling).toContainElement(action);
+      expect(action).toHaveClass("bg-accent", "text-accent-fg");
+    });
+
     it("confirms the round's exact configuration, then posts the server-built request", async () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:abc", run: { harness_versions: { codex: "0.159.2" } } };
