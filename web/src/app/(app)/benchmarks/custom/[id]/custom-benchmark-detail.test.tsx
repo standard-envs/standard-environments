@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -494,6 +494,43 @@ it("offers no fork hint on an archived empty benchmark", async () => {
 
   expect(await screen.findByText("No tasks.")).toBeInTheDocument();
   expect(screen.queryByText(/Fork tasks from/)).toBeNull();
+});
+
+// Code review, PR 577: a members refetch landing mid-save cleared the save's pending
+// state, releasing the header and Save order while the PUT was still out.
+it("keeps an order save pending across a members refetch", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+  serve([member(1), member(2), member(3)]);
+  await act(() => client.invalidateQueries());
+  await waitFor(() => expect(screen.getByText(/members changed since you began/)).toBeInTheDocument());
+
+  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Sav(e|ing) order|Saving/ })).toBeDisabled();
+});
+
+// Code review, PR 577: archiving awaited a refresh that re-read every member page
+// (up to 100,000 tasks) before the redirect.
+it("archives without reading the members again", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockResolvedValue(
+    customBenchmark({ archivedAt: "2026-10-01T12:00:00Z" }),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  const reads = vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length;
+  await user.click(screen.getByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+
+  await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tasks"));
+  expect(vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls).toHaveLength(reads);
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {

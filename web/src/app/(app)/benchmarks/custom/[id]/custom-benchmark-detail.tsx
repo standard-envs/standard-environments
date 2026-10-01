@@ -98,13 +98,24 @@ function CustomBenchmarkDetailView({
     });
   }
 
+  /** Refetches the benchmark and the list only; members, which can run to 100,000, stay. */
+  async function refreshFields() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.list(identity.userId), exact: true }),
+      queryClient.invalidateQueries({
+        queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId),
+        exact: true,
+      }),
+    ]);
+  }
+
   /** Saves edited fields, then refetches and closes the editor; a refusal shows inline. */
   async function saveFields(fields: CustomBenchmarkFields) {
     setBusy(true);
     setActionError(undefined);
     try {
       await updateCustomBenchmark(benchmarkId, fields);
-      await refresh();
+      await refreshFields();
       setEditing(null);
     } catch (error) {
       setActionError(errorText(error, "Save failed"));
@@ -122,7 +133,7 @@ function CustomBenchmarkDetailView({
     setActionError(undefined);
     try {
       await archiveCustomBenchmark(benchmarkId);
-      await refresh();
+      await refreshFields();
       if (mounted.current) router.push("/tasks");
     } catch (error) {
       setActionError(errorText(error, "Archive failed"));
@@ -381,7 +392,6 @@ function MemberTable({
       setBase(saved);
     }
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
-    setSaving(false);
   }
   const membersMoved = dirty && base.join() !== savedKey;
 
