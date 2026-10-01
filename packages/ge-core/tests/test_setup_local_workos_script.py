@@ -382,3 +382,71 @@ def test_audience_must_be_unset_without_modifying_config(
     with pytest.raises(setup.SetupError, match=name):
         setup.configure(args(check=check))
     assert [path.read_bytes() for path in paths] == before
+
+
+def test_cookie_lifetime_is_explicit_and_preserves_shorter_valid_value(setup):
+    """Fresh auth uses eight hours and an existing shorter lifetime stays intact."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / "web/.env.local"
+    _, web = setup.read_env(path)
+    assert web["WORKOS_COOKIE_MAX_AGE"] == "28800"
+    path.write_text(setup.render(path.read_text(), {"WORKOS_COOKIE_MAX_AGE": "3600"}))
+    setup.configure(args())
+    assert setup.read_env(path)[1]["WORKOS_COOKIE_MAX_AGE"] == "3600"
+    setup.configure(args(check=True))
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "28801", "eight-hours", ""])
+@pytest.mark.parametrize("check", [False, True])
+def test_invalid_cookie_lifetime_refuses_without_writing(setup, value, check):
+    """Both commands reject lifetime values outside the reviewed local bound."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / "web/.env.local"
+    path.write_text(setup.render(path.read_text(), {"WORKOS_COOKIE_MAX_AGE": value}))
+    paths = [setup.REPO_ROOT / ".env", path]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="WORKOS_COOKIE_MAX_AGE"):
+        setup.configure(args(check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_check_refuses_missing_cookie_lifetime(setup):
+    """Verification never treats an AuthKit dependency default as reviewed."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / "web/.env.local"
+    path.write_text(
+        "\n".join(
+            line
+            for line in path.read_text().splitlines()
+            if not line.startswith("WORKOS_COOKIE_MAX_AGE=")
+        )
+        + "\n"
+    )
+    with pytest.raises(setup.SetupError, match="WORKOS_COOKIE_MAX_AGE"):
+        setup.configure(args(check=True))
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_cookie_lifetime_export_override_is_refused(setup, monkeypatch, check):
+    """An exported duration cannot override the reviewed env-file duration."""
+    setup.configure(args())
+    monkeypatch.setenv("WORKOS_COOKIE_MAX_AGE", "86400")
+    with pytest.raises(setup.SetupError, match="WORKOS_COOKIE_MAX_AGE"):
+        setup.configure(args(check=check))
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_shared_api_and_web_origin_refuses_without_writing(setup, check):
+    """Two documented local servers cannot bind one canonical origin."""
+    setup.configure(args())
+    paths = [setup.REPO_ROOT / ".env", setup.REPO_ROOT / "web/.env.local"]
+    if check:
+        paths[1].write_text(
+            setup.render(
+                paths[1].read_text(), {"GE_API_INTERNAL_URL": "http://LOCALHOST:3000/"}
+            )
+        )
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="distinct"):
+        setup.configure(args(check=check, api_origin="http://LOCALHOST:3000/"))
+    assert [p.read_bytes() for p in paths] == before

@@ -1,4 +1,4 @@
-"""Configure WorkOS authentication in one local checkout without displaying secrets."""
+"""Configure owner-operated WorkOS auth in one checkout without displaying secrets."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from dotenv.parser import parse_stream
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+LOCAL_COOKIE_MAX_AGE = 28800
 
 
 def workos_issuer(client_id: str) -> str:
@@ -178,8 +179,14 @@ def validate_pair(root: dict[str, str], web: dict[str, str]) -> None:
         raise SetupError("Supply an owner-provided WorkOS staging API key")
     if len(web.get("WORKOS_COOKIE_PASSWORD", "")) < 32:
         raise SetupError("WORKOS_COOKIE_PASSWORD must contain at least 32 characters")
+    cookie_age = web.get("WORKOS_COOKIE_MAX_AGE", "")
+    if not re.fullmatch(r"[0-9]{1,5}", cookie_age) or not (
+        1 <= int(cookie_age) <= LOCAL_COOKIE_MAX_AGE
+    ):
+        raise SetupError("WORKOS_COOKIE_MAX_AGE must be 1..28800 seconds")
     web_origin = origin(web.get("GE_WEB_ORIGIN", ""))
-    origin(web.get("GE_API_INTERNAL_URL", ""))
+    if origin(web.get("GE_API_INTERNAL_URL", "")) == web_origin:
+        raise SetupError("API and web must use distinct local origins")
     if web.get("NEXT_PUBLIC_WORKOS_REDIRECT_URI") != web_origin + "/auth/callback":
         raise SetupError("Callback must match GE_WEB_ORIGIN plus /auth/callback")
     for values in (root, web):
@@ -219,6 +226,8 @@ def configure(args: argparse.Namespace) -> None:
         raise SetupError(
             "Existing WorkOS issuer differs; keep the hosted identity namespace"
         )
+    # Shared staging keys are owner-only.
+    # File permissions do not limit WorkOS authority.
     if args.key_file:
         key_path = args.key_file
         mode = key_path.lstat().st_mode
@@ -247,6 +256,9 @@ def configure(args: argparse.Namespace) -> None:
         "GE_IDENTITY__BACKEND": "oidc",
         "WORKOS_CLIENT_ID": args.client_id,
         "WORKOS_API_KEY": api_key,
+        "WORKOS_COOKIE_MAX_AGE": web.get(
+            "WORKOS_COOKIE_MAX_AGE", str(LOCAL_COOKIE_MAX_AGE)
+        ),
         "WORKOS_COOKIE_PASSWORD": web.get("WORKOS_COOKIE_PASSWORD")
         or secrets.token_urlsafe(48),
         "GE_WEB_ORIGIN": web_origin,

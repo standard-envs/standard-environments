@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T17:50:51Z"
+timestamp: "2026-10-01T18:33:10Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T17:50:51Z"
-  method: "37 setup tests under the root hermetic pytest configuration, ruff, mypy and dependency-policy checks passed. Live owner sign-in and sign-out passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T18:33:10Z"
+  method: "65 setup tests under the root hermetic pytest configuration, ruff, mypy and dependency-policy checks passed. Live owner sign-in and sign-out passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "scripts/setup_local_workos.py"
@@ -27,19 +27,30 @@ related:
 
 # Runbook: Local WorkOS Setup
 
-Run `mise run dev:workos` to configure WorkOS authentication in one local
-checkout. It writes auth settings to the root `.env` and `web/.env.local`,
+An owner can run `mise run dev:workos` to configure shared-staging WorkOS
+authentication in one local checkout. It writes auth settings to the root `.env` and `web/.env.local`,
 with permissions `0600`. Existing infrastructure settings stay in place.
 The helper accepts only local environments and HTTP loopback origins.
 
 ## Before setup
 
-Ask the owner for repository access, a WorkOS invitation, the existing staging
-application's client ID, and its server API key through an approved private
-channel. Use the same WorkOS application as `dev.general-environments.ai` so
-hosted and local login identify the same GE account against the shared database.
-The API key is application configuration; developers' model API keys and OAuth
-tokens belong in **Settings → Credentials** after sign-in.
+The shared staging server API key is owner-only. It can manage WorkOS
+invitations directly; GE's Owner-only invitation routes, loopback URLs and
+`0600` file permissions do not restrict a key holder's WorkOS authority.
+Do not distribute that key as contributor onboarding material.
+
+Contributors ask for repository access and their own WorkOS invitation, then
+use the hosted app until the owner provides an auth setup with independently
+verified invitation restrictions or an isolated WorkOS environment. This helper
+does not provision that setup or verify a key's authorization scope. An isolated
+environment also needs its own approved GE identity mappings; do not switch
+an existing shared-staging checkout's client or issuer to obtain access.
+
+For the owner's local checkout, use the same WorkOS application as
+`dev.general-environments.ai` so hosted and local login identify the same GE
+account against the shared database. Obtain the owner's existing staging client
+ID and server key privately. Developers' model API keys and OAuth tokens belong
+in **Settings → Credentials** after sign-in.
 
 Create a regular root `.env` with the owner-supplied database, Cloud SQL, GCS,
 KMS vault and local Temporal settings. Configure approved GCP ADC/IAM access
@@ -83,7 +94,8 @@ existing web API key is reused if no other source is supplied.
 
 Setup switches this checkout from `dev_header` to `oidc`. It generates a cookie
 password if none exists and preserves an existing valid password on repeat
-runs. It never copies provider credentials. It changes only the checkout
+runs. It sets `WORKOS_COOKIE_MAX_AGE=28800` (eight hours) when absent, preserves
+a valid shorter duration, and refuses values outside 1..28800 seconds. It never copies provider credentials. It changes only the checkout
 where it is invoked.
 Both env files are staged before replacement; if the second write fails, the
 first is restored. Temporary files have private permissions and ignored names.
@@ -98,10 +110,12 @@ file or the shell, including empty assignments; remove the assignment and
 unset the exported variable before retrying.
 
 The check verifies local auth settings, matching client IDs and issuer,
-the staging key's shape, cookie password length, callback origin, exported-variable consistency,
+the staging key's shape, cookie password length and lifetime, callback origin,
+distinct API/web origins, exported-variable consistency,
 and file permissions. It does not contact WorkOS, prove that a key belongs to
-the client, or check registered dashboard URLs. The owner must supply a key
-from the same staging environment as the client ID.
+the client, or check registered dashboard URLs. The owner must use a key
+from the same staging environment as the client ID and keep its administrative
+authority owner-only.
 
 Restart the API and Next.js after configuration; the web embeds auth mode in
 its client bundle at startup/build time. For the default ports, use
@@ -135,7 +149,8 @@ adopt `dev-admin` credentials; existing approved identity mappings are honored. 
 The synthetic helper tests cover private writes, preserved infrastructure,
 repeat setup, check-mode refusals, custom ports, env parsing, key redaction,
 client/issuer mismatches, stale or empty file/shell audiences, exported
-overrides, symlink refusal, and rollback
+overrides, cookie lifetime bounds, distinct server origins, symlink refusal,
+and rollback
 after a partial write.
 On 2026-10-01 the owner signed in through the staging Google login at
 `http://localhost:3028`, reached `/benchmarks`, and opened Settings. The account
