@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
@@ -230,6 +230,34 @@ it("lets a stalled fork be closed, and stops its request", async () => {
   expect(onClose).toHaveBeenCalled();
   cleanup();
   expect(forkSignal?.aborted).toBe(true);
+});
+
+// Found walking the UI (PR 576): StrictMode's mount, cleanup, mount aborted a
+// controller made once per dialog, so every fork was cancelled before it was sent.
+it("forks under StrictMode's double effect run", async () => {
+  const fetchMock = server();
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <ForkDialog
+          devUserId="dev-contributor"
+          count={1}
+          resolveTasks={async () => [candidate(7)]}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
+  expect(forkBodies(fetchMock)).toEqual([{ task_ids: [taskId(7)] }]);
+  // A real fetch rejects at once on an aborted signal; the mock does not, so check it.
+  const sent = fetchMock.mock.calls.find(([url]) => url === apiUrl("/forks"));
+  expect((sent?.[1] as RequestInit | undefined)?.signal?.aborted).toBe(false);
 });
 
 it("creates a prefilled benchmark on the first chunk and fills it in order", async () => {

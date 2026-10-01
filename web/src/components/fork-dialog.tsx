@@ -67,11 +67,9 @@ export function ForkDialog({
   const resolveRef = useRef(resolveTasks);
   const dialogRef = useRef<HTMLElement>(null);
   // Closing mid-fork aborts the request; forks that already landed show in My tasks.
-  const forkController = useRef(new AbortController());
-  useEffect(() => {
-    const controller = forkController.current;
-    return () => controller.abort();
-  }, []);
+  // Each run makes its own, since StrictMode's mount, cleanup, mount aborts one made early.
+  const forkController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => forkController.current?.abort(), []);
 
   useEffect(() => {
     let live = true;
@@ -121,6 +119,8 @@ export function ForkDialog({
 
   /** Forks the ids in chunks, resuming from `prior`, and refreshes benchmarks and tasks after. */
   async function run(ids: readonly string[], prior?: ForkProgress) {
+    const controller = new AbortController();
+    forkController.current = controller;
     setStatus({ kind: "forking", progress: prior ?? { forks: [], benchmark: null } });
     // Reviewed (2026-09-30): the caller cannot change mid-run in production; the
     // WorkOS session fixes it, and the switchable dev identity is loopback-only.
@@ -130,11 +130,11 @@ export function ForkDialog({
         target(),
         (next) => setStatus({ kind: "forking", progress: next }),
         prior,
-        forkController.current.signal,
+        controller.signal,
       );
       setStatus({ kind: "done", progress });
     } catch (error) {
-      if (forkController.current.signal.aborted) return;
+      if (controller.signal.aborted) return;
       if (!(error instanceof ForkChunkError)) throw error;
       // A definite refusal before anything landed goes back to the form, so the
       // user can fix the benchmark target instead of retrying it unchanged.
