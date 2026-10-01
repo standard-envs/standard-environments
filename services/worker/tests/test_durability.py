@@ -4897,6 +4897,8 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     second = await launch_next(service, session)
     assert first is not None and second is not None
     first_id, second_id = first.job_id, second.job_id
+    # The transaction clock gives both submissions the same timestamp.
+    first.submitted_at = second.submitted_at - timedelta(seconds=1)
     await session.flush()
 
     polled: list[UUID] = []
