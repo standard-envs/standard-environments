@@ -11,7 +11,6 @@ interface RouteStubProps {
   /** The route's own href. Its access predicate is read from `NAV`. */
   href: string;
   title: string;
-  spec: string;
   summary: string;
   children?: ReactNode;
 }
@@ -25,7 +24,7 @@ interface RouteStubProps {
  * a predicate passed from a server component to a client one is not
  * serializable.)
  */
-export function RouteStub({ href, title, spec, summary, children }: RouteStubProps) {
+export function RouteStub({ href, title, summary, children }: RouteStubProps) {
   const { identity, capabilities } = useIdentity();
   const item = NAV.find((entry) => entry.href === href);
   const permitted = item ? item.visible(identity, capabilities) : true;
@@ -49,7 +48,6 @@ export function RouteStub({ href, title, spec, summary, children }: RouteStubPro
         eyebrow="product surface"
         title={title}
         description={summary}
-        spec={spec}
         actions={<Chip tone="warn">not built</Chip>}
       />
       <div className="mx-auto max-w-4xl p-5">

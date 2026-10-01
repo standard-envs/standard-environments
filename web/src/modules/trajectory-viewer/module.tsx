@@ -508,7 +508,7 @@ function Step({
             {step.redacted ? (
               <Chip
                 tone="err"
-                title="This step's stored trajectory contains credential-shaped text. It is masked in this view only — the artifact on disk is unchanged, and scrubbing it at ingest is upstream work (SPEC §8.4j)."
+                title="This step's stored trajectory contains credential-shaped text. It is masked in this view only — the artifact on disk is unchanged, and scrubbing it at ingest is upstream work."
               >
                 credential in artifact
               </Chip>

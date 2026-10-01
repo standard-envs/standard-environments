@@ -9,7 +9,6 @@ export default function RegistryPage() {
     <RouteStub
       href="/registry"
       title="Component registry"
-      spec="SPEC §8.4 · §6.3"
       summary="One publishing flow for catalog apps, reward functions, custom harnesses, and UI modules. UI modules register through the same manifest shape the first-party modules use, which is what makes a third-party module marketplace a listing problem rather than an architecture problem. The UI-module section below is real: it is rendered from the live registry, and no module implementation is loaded to produce it."
     >
       <div className="mt-5">

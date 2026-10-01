@@ -79,6 +79,8 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
+The benchmark index is titled “Benchmark Library” and omits the internal SPEC badge.
+
 ## Controlled benchmark taxonomy
 
 Version `v1` separates subject matter, evaluated capability, and interaction

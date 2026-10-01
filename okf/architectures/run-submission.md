@@ -101,6 +101,8 @@ than 24 hours ago and no more than five minutes in the future.
 
 ## Retry and presentation
 
+The runs table shows concurrency as “N of M tasks running · at most C trials at once”, without a subscription-setting parenthetical.
+
 Logical attempt slots and physical executions are separate. Retrying a permitted
 failed slice preserves its predecessor and records replacement lineage; current
 execution is an authority marker, not a successful-outcome marker. Retry count

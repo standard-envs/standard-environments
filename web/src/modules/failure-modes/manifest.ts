@@ -17,7 +17,7 @@ export const failureModesManifest = defineModule({
   id: "failure-modes",
   name: "Failure modes",
   description:
-    "Attributes failure to the task, the agent, or the harness using cross-model agreement, and marks which findings are derived from artifacts versus owed by the analyzer (SPEC §8.4d, D18).",
+    "Attributes failure to the task, the agent, or the harness using cross-model agreement, and marks which findings are derived from artifacts versus owed by the analyzer.",
   version: "1.0.0",
   configSchema: failureModesConfigSchema,
   // Deliberately NOT `verifier`: this instrument's whole premise is that one

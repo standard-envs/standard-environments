@@ -289,7 +289,7 @@ export function analyzeFailures(
       bucket: oraclePasses ? "undetermined" : "task",
       title: `${unanimous.length} criteri${unanimous.length === 1 ? "on" : "a"} failed by every agent`,
       evidence: oraclePasses
-        ? `${allAgents} failed ${theSame}: ${named}. The oracle passes, so a solution path exists — this is genuinely hard, or the scaffold rather than the task is the bottleneck. SPEC §8.4e: flag for human review, never auto-reject.`
+        ? `${allAgents} failed ${theSame}: ${named}. The oracle passes, so a solution path exists — this is genuinely hard, or the scaffold rather than the task is the bottleneck. Flag for human review, never auto-reject.`
         : `${allAgents} failed ${theSame}: ${named}, with no oracle evidence that the criteria are satisfiable at all.`,
       basis: "derived",
     });

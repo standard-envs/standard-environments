@@ -1675,8 +1675,6 @@ it("states the concurrency cap in task units next to the trial cap (Codex, PR 43
   renderTable();
 
   expect(
-    await screen.findByText(
-      "1 of 3 tasks running · at most 2 trials at once (your subscription setting)",
-    ),
+    await screen.findByText("1 of 3 tasks running · at most 2 trials at once"),
   ).toBeInTheDocument();
 });
