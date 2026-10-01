@@ -4,13 +4,16 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T19:58:34Z"
+timestamp: "2026-10-01T20:14:39Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T19:58:34Z"
-  method: "186 setup tests under the root hermetic pytest configuration and five real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie/source loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T20:14:39Z"
+  method: "Local OIDC platform spend: seven policy/HTTP regressions failed before the fix; the full policy/jobs API suites passed 229 tests after it, including owner and personal-credential paths. 186 setup tests under the root hermetic pytest configuration and five real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie/source loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
+  - resource: "services/api/src/ge_api/services/platform_spend.py"
+  - resource: "services/api/tests/test_platform_spend.py"
+  - resource: "services/api/tests/test_jobs_api.py"
   - resource: "scripts/setup_local_workos.py"
   - resource: "mise.toml"
   - resource: "pyproject.toml"
@@ -47,6 +50,9 @@ existing staging application's public client ID. Use the same application as
 `dev.general-environments.ai` so hosted and local login identify the same GE
 account against the shared database. Developers' model API keys and OAuth
 tokens belong in **Settings → Credentials** after sign-in.
+Local OIDC users need the owner role to spend platform model keys. Developers
+launch with their own provider credentials; only local `dev_header` fixtures
+retain the laptop spend exemption.
 
 The shared staging server API key is owner-only. It can manage WorkOS
 invitations directly; GE's Owner-only invitation routes, loopback URLs and
