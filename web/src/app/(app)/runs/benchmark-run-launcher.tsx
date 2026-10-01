@@ -291,7 +291,7 @@ function BenchmarkRunLauncherIntent({
     (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
       ? "Enter a positive whole number for simultaneous executions."
       : null;
-  // 429: the cap appears when an ordered target or the judge rides a subscription.
+  // 429: a subscription target or judge pre-fills the cap; every route shows it.
   const subscriptionTargets = targets.filter(
     (target) => target.credentialSource === "byo_oauth",
   );
