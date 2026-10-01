@@ -172,7 +172,7 @@ def validate_pair(
     root: dict[str, str], web: dict[str, str], *, owner_api_key: bool = False
 ) -> None:
     """Validate the local auth contract without making a WorkOS request."""
-    validate_auth_names(root, web, os.environ)
+    validate_setting_names(root, web, os.environ)
     if any(
         name.upper() == "GE_IDENTITY"
         for values in (root, web, os.environ)
@@ -238,20 +238,18 @@ def validate_pair(
                 raise SetupError(f"Unset the exported {key} override before setup")
 
 
-def validate_auth_names(*sources: Mapping[str, str]) -> None:
-    """Require canonical auth names before Python or Next resolves their aliases."""
+def validate_setting_names(*sources: Mapping[str, str]) -> None:
+    """Require canonical managed names before Python or Next resolves aliases."""
     for values in sources:
         for name in values:
             canonical = name.upper()
             if name != canonical and (
                 canonical == "GE_ENVIRONMENT_NAME"
                 or canonical.startswith(
-                    ("GE_IDENTITY__", "WORKOS_", "NEXT_PUBLIC_WORKOS_")
+                    ("GE_API_", "GE_IDENTITY__", "WORKOS_", "NEXT_PUBLIC_WORKOS_")
                 )
             ):
-                raise SetupError(
-                    "Unset case-variant auth settings; use uppercase names"
-                )
+                raise SetupError("Unset case-variant settings; use uppercase names")
 
 
 def configure(args: argparse.Namespace) -> None:
@@ -265,7 +263,7 @@ def configure(args: argparse.Namespace) -> None:
             )
     root_source, root = read_env(root_path, required=True, case_insensitive=True)
     web_source, web = read_env(web_path, required=args.check)
-    validate_auth_names(root, web, os.environ)
+    validate_setting_names(root, web, os.environ)
     for values in (root, web):
         if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
             raise SetupError("Only GE_ENVIRONMENT_NAME=local is supported")

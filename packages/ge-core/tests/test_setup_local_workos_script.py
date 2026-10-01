@@ -604,10 +604,13 @@ def test_supported_cookie_password_is_preserved_as_literal_bytes(setup, value):
         "workos_client_id",
         "next_public_Workos_redirect_uri",
         "ge_environment_name",
+        "ge_api_database_url",
+        "GE_Api_DATABASE_URL",
+        "Ge_API_CLOUD_SQL_INSTANCE",
     ],
 )
 @pytest.mark.parametrize("check", [False, True])
-def test_managed_auth_names_are_canonical_in_every_source(
+def test_managed_setting_names_are_canonical_in_every_source(
     setup, monkeypatch, source, name, check
 ):
     """Case-variant managed names cannot create different Python and Next views."""
@@ -838,3 +841,35 @@ def test_check_refuses_api_hostname_alias(setup):
     )
     with pytest.raises(setup.SetupError, match="IPv4"):
         setup.configure(args(check=True))
+
+
+@pytest.mark.parametrize("name", ["ge_api_database_url", "GE_Api_DATABASE_URL"])
+@pytest.mark.parametrize("value", ["", "postgresql+asyncpg://other@/other"])
+@pytest.mark.parametrize("check", [False, True])
+def test_database_alias_export_is_refused_before_runtime_override(
+    setup, monkeypatch, name, value, check
+):
+    """ApiSettings accepts a case-variant export ahead of the root database URL."""
+    from ge_api.settings import ApiSettings
+
+    setup.configure(args())
+    paths = [setup.REPO_ROOT / ".env", setup.REPO_ROOT / "web/.env.local"]
+    original = {path: (path.read_bytes(), path.stat().st_mode) for path in paths}
+    monkeypatch.setenv(name, value)
+    runtime = ApiSettings(_env_file=paths[0])  # type: ignore[call-arg]
+    assert runtime.database_url == value
+    with pytest.raises(setup.SetupError, match="case-variant"):
+        setup.configure(args(check=check))
+    assert original == {
+        path: (path.read_bytes(), path.stat().st_mode) for path in paths
+    }
+
+
+def test_foundation_records_bounded_real_provider_acceptance():
+    """Owner acceptance is recorded without certifying another invited developer."""
+    body = (SCRIPT.parents[1] / "okf/runbooks/workos-auth-foundation.md").read_text()
+    scope = body.split("## Scope and current evidence", 1)[1].split("##", 1)[0]
+    assert "have not yet been supplied/verified" not in scope
+    assert "staging/local worktree" in scope
+    assert "Each collaborator" in scope
+    assert "their own invited identity and provider credentials" in scope
