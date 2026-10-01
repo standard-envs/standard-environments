@@ -71,7 +71,7 @@ entire Beast environment: it includes operator secrets and host-specific paths.
 | `GE_API_DATABASE_URL` | Owner-provided developer IAM URL, `postgresql+asyncpg://<percent-encoded-developer-iam-user>@/ge`; no host or password |
 | `GE_API_CLOUD_SQL_INSTANCE` | Owner-provided `project:region:instance`; current instance is `general-envs-poc-20260824:us-east1:ge-dev-pg` |
 | `GE_API_CLOUD_SQL_IMPERSONATE` | Dedicated developer service account for database-only impersonation; empty when ADC already acts as that developer identity |
-| `GE_STORAGE__BACKEND=gcs`, `GE_STORAGE__BUCKET`, `GE_STORAGE__PROJECT`, `GE_STORAGE__SIGNING_SERVICE_ACCOUNT` | Shared artifact bucket, project and signing account supplied by the owner |
+| `GE_STORAGE__BACKEND=gcs`, `GE_STORAGE__BUCKET`, `GE_STORAGE__PROJECT`, `GE_STORAGE__SIGNING_SERVICE_ACCOUNT` | Shared artifact bucket/project and a developer signing account supplied by the owner |
 | `GE_SECRETS__BACKEND=kms`, `GE_SECRETS__KMS_KEY`, `GE_SECRETS__VAULT_BUCKET` | Shared vault resource names supplied by the owner; these are not exported encryption keys |
 | `GE_IDENTITY__BACKEND=oidc`, `GE_IDENTITY__WORKOS_CLIENT_ID`, `GE_IDENTITY__OIDC_ISSUER` | Existing staging WorkOS client; exact issuer is `https://api.workos.com/user_management/<client-id>`; leave `GE_IDENTITY__OIDC_AUDIENCE` absent from both env files and the shell |
 | `GE_TEMPORAL__ENDPOINT=localhost:7233`, `GE_TEMPORAL__NAMESPACE=default` | Local Temporal, started with `mise run temporal`; no hosted certificates |
@@ -116,8 +116,11 @@ The backend needs Cloud SQL connector/IAM-login and runtime database privileges,
 artifact object access, `iam.serviceAccounts.signBlob` on the configured signing account,
 and KMS encrypt/decrypt plus vault object access. The owner provisions these
 permissions; request them rather than creating service-account key files.
-Do not grant Secret Manager access or impersonation of the signing account when
-only blob signing is needed. Batch, build and registry grants are separate requests.
+The signing account must be the developer identity or a separate account limited
+to artifact reads. `signBlob` can also produce credentials for its target account;
+never grant it on the hosted runtime, migrator or deployment identities. See
+[Google's service-account permissions](https://docs.cloud.google.com/iam/docs/service-account-permissions).
+Secret Manager, Batch, build and registry grants are separate requests.
 A personal file vault cannot resolve credential references in the shared database.
 Keep the shared fingerprint salt consistent too: the current deployment leaves
 `GE_SECRETS__FINGERPRINT_SALT` unset and uses its default; do not invent a per-user
