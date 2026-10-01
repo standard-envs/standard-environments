@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,16 +8,17 @@ import { EmptyRun } from "@/components/run-setup";
 import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 
 import { RunDataPending, Workbench } from "./workbench";
 
-const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
+const navigation = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: navigation.replace }),
+  useRouter: () => ({ push: navigation.push, replace: navigation.replace }),
 }));
 
 const LANES = [
@@ -28,6 +29,7 @@ const LANES = [
 
 beforeEach(() => {
   navigation.replace.mockClear();
+  navigation.push.mockClear();
   vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
   // Registry rows as the API returns them (RunGroupLaneReadinessRead).
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
@@ -189,6 +191,172 @@ describe("workbench run actions", () => {
     expect(runActions).toHaveLength(2);
     expect(runActions[0]).toBeDisabled();
     expect(runActions[1]).toBeDisabled();
+  });
+});
+
+describe("editing a private fork", () => {
+  /** The caller's own private fork, as the task preview reads it. */
+  function forkTask(overrides: Partial<Task> = {}): Task {
+    return {
+      id: "5d0c1e2f-0000-4000-8000-0000000f0f0f",
+      org: "dev-contributor",
+      name: "apex-0001-fork",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Forked task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "accepted",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-09-30T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+      visibility: "private",
+      canEdit: true,
+      ...overrides,
+    };
+  }
+
+  /** Renders the task workbench over this task, returning its query client. */
+  function renderTask(task: Task) {
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Workbench taskId={task.id} />
+      </QueryClientProvider>,
+    );
+    return client;
+  }
+
+  it("opens the owner's draft of their private task", async () => {
+    const open = vi
+      .spyOn(authoringApi, "openTaskDraft")
+      .mockResolvedValue("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd");
+    renderTask(forkTask());
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    expect(open).toHaveBeenCalledWith(
+      "5d0c1e2f-0000-4000-8000-0000000f0f0f",
+      expect.any(AbortSignal),
+    );
+    expect(navigation.push).toHaveBeenCalledWith(
+      "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+    );
+  });
+
+  // Code review, PR 577: a slow Edit that finished after the reader left still
+  // pulled them onto the draft.
+  it("drops a pending Edit's navigation once the page unmounts", async () => {
+    let finish: (draftId: string) => void = () => undefined;
+    const open = vi.spyOn(authoringApi, "openTaskDraft").mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderTask(forkTask());
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    cleanup();
+    finish("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(navigation.push).not.toHaveBeenCalled();
+    expect(open.mock.calls[0]?.[1]?.aborted).toBe(true);
+  });
+
+  // Code review, PR 577: a saved private version is a draft with a passing gate,
+  // so Submit offered human review of a task that "saves without review".
+  it("offers Edit in place of Submit on the owner's current private version", async () => {
+    renderTask(
+      forkTask({
+        state: "draft",
+        gate: [{ id: "oracle", label: "oracle 1.0", status: "pass", kind: "check" }],
+        gatePassed: true,
+        authorRunStatus: "completed",
+      }),
+    );
+
+    await screen.findAllByText(/apex-0001-fork/);
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+  });
+
+  // Code review, PR 577: a superseded private version is no longer editable, and
+  // that brought Submit back, though private work is saved, not reviewed.
+  it("offers no Submit on the owner's superseded private version either", async () => {
+    renderTask(
+      forkTask({
+        state: "draft",
+        canEdit: false,
+        gate: [{ id: "oracle", label: "oracle 1.0", status: "pass", kind: "check" }],
+        gatePassed: true,
+        authorRunStatus: "completed",
+      }),
+    );
+
+    await screen.findAllByText(/apex-0001-fork/);
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
+
+  // Code review, PR 577: resuming a draft whose workspace was cached reopened the
+  // older revision, and the next write was refused as stale.
+  it("marks the resumed draft's cached workspace stale before opening it", async () => {
+    const draftId = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
+    vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(draftId);
+    const client = renderTask(forkTask());
+    client.setQueryData(queryKeys.draftAuthoring(draftId, "dev-contributor"), { cached: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/tasks/drafts/${draftId}`));
+    expect(
+      client.getQueryState(queryKeys.draftAuthoring(draftId, "dev-contributor"))?.isInvalidated,
+    ).toBe(true);
+  });
+
+  // Code review, PR 577: My tasks' cached draft list missed the draft Edit made.
+  it("marks the cached draft list stale once Edit opens a draft", async () => {
+    vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(
+      "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+    );
+    const client = renderTask(forkTask());
+    client.setQueryData(queryKeys.draftList("dev-contributor"), []);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith(
+        "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+      ),
+    );
+    expect(client.getQueryState(queryKeys.draftList("dev-contributor"))?.isInvalidated).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["a benchmark task", { visibility: "benchmark" as const }],
+    ["someone else's private task", { contributorId: "dev-reviewer" }],
+  ])("offers Submit and no Edit on %s", async (_label, overrides) => {
+    renderTask(forkTask(overrides));
+
+    expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 });
 

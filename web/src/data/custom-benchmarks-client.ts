@@ -190,11 +190,13 @@ export async function fetchCustomBenchmark(
 /** Creates an empty private benchmark; tasks join it only by being forked into it. */
 export async function createCustomBenchmark(
   fields: CustomBenchmarkFields,
+  signal?: AbortSignal,
 ): Promise<CustomBenchmark> {
   return benchmarkFromWire(
     benchmarkWireSchema.parse(
       await benchmarkJson("/custom-benchmarks", {
         method: "POST",
+        signal,
         body: JSON.stringify(fieldsBody(fields)),
       }),
     ),
