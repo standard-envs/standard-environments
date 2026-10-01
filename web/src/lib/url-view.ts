@@ -1,0 +1,33 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+/** A benchmark page's tab: its tasks, or the runs over them. */
+export type BenchmarkView = "tasks" | "runs";
+
+/** The page's tab, mirrored in `?view=`; a view arriving from the URL switches it in place.
+ * Never key a page by its view: its own URL update returns as props and would remount it. */
+export function useUrlView(initialView: BenchmarkView) {
+  const router = useRouter();
+  const [view, setView] = useState(initialView);
+  const [seenView, setSeenView] = useState(initialView);
+  if (seenView !== initialView) {
+    setSeenView(initialView);
+    setView(initialView);
+  }
+
+  /** Switches tabs and mirrors the choice in the URL; leaving Runs drops `view` and `group`. */
+  function selectView(nextView: BenchmarkView) {
+    setView(nextView);
+    const url = new URL(document.URL);
+    if (nextView === "runs") url.searchParams.set("view", "runs");
+    else {
+      url.searchParams.delete("view");
+      url.searchParams.delete("group");
+    }
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  }
+
+  return [view, selectView] as const;
+}

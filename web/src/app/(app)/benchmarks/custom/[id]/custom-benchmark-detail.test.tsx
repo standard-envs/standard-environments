@@ -14,9 +14,10 @@ import * as identityStore from "@/lib/identity-store";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 const routerPush = vi.hoisted(() => vi.fn());
+const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: routerPush, replace: vi.fn() }),
+  useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }));
 
 /* Both run surfaces have their own suites; here they only echo their props. */
@@ -119,6 +120,7 @@ function rowNames(): string[] {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  routerReplace.mockReset();
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
 });
 
@@ -457,6 +459,30 @@ it("follows a same-page link to the Runs view and a group", async () => {
   );
 
   expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
+});
+
+// Code review, PR 577: a tab's own URL update reached the page as new search
+// params, and the view-keyed page remounted, dropping the unsaved order anyway.
+it("keeps an unsaved order when the tab's URL update comes back as props", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+  const { rerender } = renderDetail();
+  routerReplace.mockImplementation((href: string) => {
+    const url = new URL(href, "http://localhost");
+    rerender(
+      <CustomBenchmarkDetail
+        benchmarkId={BENCHMARK_ID}
+        initialView={url.searchParams.get("view") === "runs" ? "runs" : "tasks"}
+        initialGroupId={url.searchParams.get("group") ?? undefined}
+      />,
+    );
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("tab", { name: "Runs" }));
+  await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
 });
 
 it("tells an empty benchmark how to fill it and offers no launch", async () => {

@@ -27,13 +27,13 @@ import {
 } from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
 
-type View = "tasks" | "runs";
 
 /** An error's message, or the fallback when it is not an Error. */
 function errorText(error: unknown, fallback: string): string {
@@ -41,7 +41,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 /** One private benchmark: its fields, its ordered forks, and runs over them.
- * Keyed by view and group, so a same-page `?view=runs&group=` link remounts it. */
+ * Keyed by benchmark only: a `?view=` change switches tabs in place (useUrlView). */
 export function CustomBenchmarkDetail({
   benchmarkId,
   initialView = "tasks",
@@ -53,7 +53,7 @@ export function CustomBenchmarkDetail({
 }) {
   return (
     <CustomBenchmarkDetailView
-      key={`${benchmarkId}:${initialView}:${initialGroupId ?? ""}`}
+      key={benchmarkId}
       benchmarkId={benchmarkId}
       initialView={initialView}
       initialGroupId={initialGroupId}
@@ -77,25 +77,13 @@ function CustomBenchmarkDetailView({
   const label = useTaxonomyLabels();
   const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
   const source = customBenchmarkSource(benchmarkId);
-  const [view, setView] = useState<View>(initialView);
+  const [view, selectView] = useUrlView(initialView);
   // The Runs view never shows members, so they are read only once Tasks opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
-
-  /** Switches tabs and mirrors the choice in the URL; leaving Runs drops `view` and `group`. */
-  function selectView(nextView: View) {
-    setView(nextView);
-    const url = new URL(document.URL);
-    if (nextView === "runs") url.searchParams.set("view", "runs");
-    else {
-      url.searchParams.delete("view");
-      url.searchParams.delete("group");
-    }
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
-  }
 
   /** Refetches every custom benchmark query for this user. */
   async function refresh() {
@@ -279,7 +267,7 @@ function CustomBenchmarkDetailView({
           </div>
 
           {view === "runs" ? (
-            <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
+            <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>

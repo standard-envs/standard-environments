@@ -1879,6 +1879,31 @@ describe("BenchmarkDetail runs tab", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
   }
 
+  // Code review, PR 577: a tab's own URL update came back as search params, and the
+  // view-keyed page remounted, losing the task selection.
+  it("keeps the selection when the tab's URL update comes back as props", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 3, 3));
+    const { rerender } = renderDetail(APEX_AGENTS_ID);
+    routerReplace.mockImplementation((href: string) => {
+      const url = new URL(href, "http://localhost");
+      rerender(
+        <BenchmarkDetail
+          datasetId={APEX_AGENTS_ID}
+          initialView={url.searchParams.get("view") === "runs" ? "runs" : "tasks"}
+        />,
+      );
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.click(screen.getByRole("tab", { name: "Runs" }));
+    await user.click(screen.getByRole("tab", { name: "Tasks" }));
+
+    expect(await screen.findByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+    routerReplace.mockReset();
+  });
+
   it("offers Runs where Results used to be", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(

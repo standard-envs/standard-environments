@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
@@ -28,6 +27,7 @@ import { datasetSource } from "@/data/run-groups-client";
 import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
 import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
+import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { CompletedRunsTable } from "../completed-runs-table";
@@ -46,7 +46,6 @@ function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
 
-type View = "tasks" | "runs";
 
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
@@ -90,7 +89,7 @@ export function BenchmarkDetail({
 }) {
   return (
     <BenchmarkDetailForDataset
-      key={`${datasetId}:${initialView}:${initialGroupId ?? ""}`}
+      key={datasetId}
       datasetId={datasetId}
       initialDomain={initialDomain}
       initialCategory={initialCategory}
@@ -114,8 +113,7 @@ function BenchmarkDetailForDataset({
   initialGroupId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
-  const router = useRouter();
-  const [view, setView] = useState<View>(initialView);
+  const [view, selectView] = useUrlView(initialView);
   const [forking, setForking] = useState<{
     count: number;
     resolve: (signal: AbortSignal) => Promise<readonly ForkCandidate[]>;
@@ -125,17 +123,6 @@ function BenchmarkDetailForDataset({
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialDomain);
 
-  function selectView(nextView: View) {
-    setView(nextView);
-    const url = new URL(document.URL);
-    if (nextView === "runs") {
-      url.searchParams.set("view", "runs");
-    } else {
-      url.searchParams.delete("view");
-      url.searchParams.delete("group");
-    }
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
-  }
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
@@ -445,7 +432,7 @@ function BenchmarkDetailForDataset({
       </div>
 
       {view === "runs" ? (
-        <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
+        <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
       ) : (
       <>
       {/* Report incomplete membership instead of presenting unknown counts as empty. */}
