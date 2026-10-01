@@ -109,6 +109,9 @@ artifact object access, signing permission on the configured signing account,
 and KMS encrypt/decrypt plus vault object access. The owner provisions these
 permissions; request them rather than creating service-account key files.
 A personal file vault cannot resolve credential references in the shared database.
+Keep the shared fingerprint salt consistent too: the current deployment leaves
+`GE_SECRETS__FINGERPRINT_SALT` unset and uses its default; do not invent a per-user
+salt when writing to the shared database.
 
 ## 4. Configure local WorkOS sign-in
 
@@ -129,7 +132,7 @@ continue through the hosted app.
 
 The owner supplies a suitable server-only WorkOS API key through a private
 channel. This key authenticates the web server to WorkOS; it is separate from
-your model-provider keys. Generate your own cookie password of at least 32
+your model-provider keys. The setup helper generates a private cookie password of at least 32
 characters. Never put either secret in a `NEXT_PUBLIC_` variable.
 
 After filling the root backend configuration, use the local setup helper:
@@ -161,12 +164,11 @@ GE_API_INTERNAL_URL=http://localhost:8001
 WORKOS_CLIENT_ID=<same-client-as-GE_IDENTITY__WORKOS_CLIENT_ID>
 WORKOS_API_KEY=<owner-supplied-server-key>
 WORKOS_COOKIE_PASSWORD=<your-generated-secret-at-least-32-characters>
-WORKOS_COOKIE_MAX_AGE=28800
 NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/auth/callback
 ```
 
-The local cookie lifetime above is eight hours; WorkOS session policy is managed
-separately by the owner. Restart the web dev server after changing auth settings;
+Cookie and WorkOS session lifetime policy is managed separately by the owner;
+the helper preserves any existing cookie lifetime override. Restart the web dev server after changing auth settings;
 a production web build must be rebuilt when the auth mode changes.
 Use `localhost` consistently for the browser, callback and sign-out URLs.
 The owner's existing dev-header setup is not the new-developer login workflow.
@@ -246,7 +248,10 @@ A seeded isolated app workflow is separate follow-up work.
 Beast has Docker, the dataset catalog and the image-build tooling. Hosted dataset
 publication uses its release checkout; a developer normally does not need SSH
 just to use GE. When your work needs Beast, ask the owner to add you to the
-Tailnet and approve an SSH account. Generate a personal key:
+Tailnet and approve an SSH account. Install Tailscale using its
+[quickstart](https://tailscale.com/docs/how-to/quickstart), accept the invitation,
+and sign the client in with the invited account to connect to the approved Tailnet.
+Generate a personal key:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/ge_beast -C 'your-email'
