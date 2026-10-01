@@ -87,6 +87,23 @@ def test_the_dev_template_sets_every_dev_switch() -> None:
     assert template_problems(dev_template(), present=DEV_SETS) == []
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        row
+        for row in DEPLOYMENT_SWITCHES
+        if row.intent is SwitchIntent.REQUIRED and row.prod_value is not None
+    ],
+    ids=lambda row: row.env,
+)
+def test_contributor_template_sets_required_scalar_switches(
+    row: DeploymentSwitch,
+) -> None:
+    """Contributor trials retain the registry's non-secret required behavior."""
+    values = template_values(DEV_TEMPLATE, "--- Developer mode", "--- Shared mode")
+    assert values.get(row.env) == row.prod_value
+
+
 def test_a_switch_off_somewhere_says_why() -> None:
     """A row that is not required everywhere must carry a reason."""
     with pytest.raises(ValueError, match="GE_API_IMAGE_BUILD_HOST is dev-only"):

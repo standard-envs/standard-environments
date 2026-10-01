@@ -53,11 +53,11 @@ def _block(mode: str) -> dict[str, str]:
         if not line.startswith("GE_") or "=" not in line:
             continue
         key, value = line.split("=", 1)
+        value = value.replace("<user>", "djb").replace("<checkout>", "onboarding")
         values[key] = (
-            FILLED.get(
-                key, value.replace("<user>", "djb").replace("<checkout>", "onboarding")
-            )
-            or FILLED[key]
+            FILLED.get(key, value)
+            if not value or re.search(r"<[^>]+>", value)
+            else value
         )
     return values
 
@@ -78,6 +78,14 @@ def test_each_local_mode_loads_and_uses_the_local_temporal(
     assert settings.is_local_environment
     assert settings.temporal.endpoint == "localhost:7233"
     assert settings.temporal.tls_cert_file is None
+    if mode == "Isolated mode":
+        values = _block(mode)
+        assert values["GE_API_DATABASE_URL"] == (
+            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_dev_djb"
+        )
+        assert "GE_API_CLOUD_SQL_INSTANCE" not in values
+        assert settings.storage.backend.value == "local"
+        assert settings.secrets.backend.value == "file"
 
 
 def test_copying_the_example_defaults_to_personal_workos_identity(

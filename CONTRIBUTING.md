@@ -76,6 +76,11 @@ entire Beast environment: it includes operator secrets and host-specific paths.
 | `GE_IDENTITY__BACKEND=oidc`, `GE_IDENTITY__WORKOS_CLIENT_ID`, `GE_IDENTITY__OIDC_ISSUER` | Existing staging WorkOS client; exact issuer is `https://api.workos.com/user_management/<client-id>`; leave `GE_IDENTITY__OIDC_AUDIENCE` absent from both env files and the shell |
 | `GE_TEMPORAL__ENDPOINT=localhost:7233`, `GE_TEMPORAL__NAMESPACE=default` | Local Temporal, started with `mise run temporal`; no hosted certificates |
 
+Retain the Developer block's non-secret required switches: harness version
+freezing, BYOK routing, GCP reserve-first placement, image liveness checks and
+worker launch capacity. They follow `deployment_switches.py`; they do not supply
+AWS/GCP Batch credentials or enable an unconfigured lane.
+
 The application opens Cloud SQL in-process. An application database proxy,
 socket URL, Terraform apply and migrator credentials are not onboarding steps.
 See the [database runbook](okf/runbooks/cloud-sql-database-cutover.md#local-restarts-after-cutover)
@@ -118,9 +123,15 @@ with application DML privileges,
 artifact object access, `iam.serviceAccounts.signBlob` on the configured signing account,
 and KMS encrypt/decrypt plus vault object access. The owner provisions these
 permissions; request them rather than creating service-account key files.
-GCS bills requests to `GE_STORAGE__PROJECT`; the ADC identity needs
-`serviceusage.services.use` there (Service Usage Consumer). See
+GCS bills requests to `GE_STORAGE__PROJECT` and vault storage to the project
+named in `GE_SECRETS__KMS_KEY`. The ADC identity needs
+`serviceusage.services.use` on each project (Service Usage Consumer). See
 [Google's quota-project guidance](https://docs.cloud.google.com/docs/quotas/set-quota-project).
+The owner chose shared infrastructure for trusted contributors this round.
+Database DML and vault decrypt grants bypass WorkOS per-user filters; grant them
+only to developers authorized to access all shared data and user credentials.
+Developers without that authorization use the hosted app until an isolated
+backend or authorizing broker is provided.
 The signing account must be the developer identity or a separate account limited
 to artifact reads. `signBlob` can also produce credentials for its target account;
 never grant it on the hosted runtime, migrator or deployment identities. See
