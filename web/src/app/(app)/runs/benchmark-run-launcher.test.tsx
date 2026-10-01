@@ -751,6 +751,34 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
+  // Code review, PR 577: a page that owns the selection could change it mid-launch,
+  // which hid the launch's outcome; the launcher now says when one is pending.
+  it("tells a controlling page while a launch is in flight", async () => {
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockReturnValue(new Promise(() => undefined));
+    const launching = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          source={datasetSource(DATASET_ID)}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(1).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={2}
+          onLaunchingChange={launching}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(launching).toHaveBeenLastCalledWith(true));
+  });
+
   it("refuses a launch with no harness card left (Codex, PR 491 r7)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

@@ -39,8 +39,12 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
       taskSelection?: { mode: "all" } | { mode: "subset"; taskIds: readonly string[] };
       selectedTaskCount?: number;
       totalTaskCount?: number;
+      onLaunchingChange?: (launching: boolean) => void;
     }) => (
       <section role="region" aria-label="Launch benchmark">
+        <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
+          Start mocked launch
+        </button>
         <span>
           {props.selectedTaskCount} of {props.totalTaskCount} tasks selected
         </span>
@@ -808,6 +812,21 @@ describe("BenchmarkDetail", () => {
     expect(ids).toHaveLength(599);
     expect(new Set(ids).size).toBe(599);
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  // Code review, PR 577: the selection stayed editable while a launch was in flight,
+  // and changing it hid the outcome of runs already created for the old selection.
+  it("holds the selection while a launch is in flight", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 3, 3));
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
   });
 
   it("offers no Fork to a read-only identity", async () => {

@@ -28,8 +28,12 @@ vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
     taskSelection: unknown;
     selectedTaskCount: number;
     totalTaskCount: number;
+    onLaunchingChange?: (launching: boolean) => void;
   }) => (
     <section aria-label="Launch benchmark">
+      <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
+        Start mocked launch
+      </button>
       <pre data-testid="launch">
         {JSON.stringify({
           source: props.source,
@@ -357,6 +361,20 @@ it("reads the members again when a saved order is refused as stale", async () =>
   expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
   await user.click(screen.getByRole("button", { name: "Discard" }));
   expect(rowNames()).toEqual(["task-1-fork", "task-2-fork", "task-3-fork"]);
+});
+
+// Code review, PR 577: the selection stayed editable while a launch was in flight,
+// and changing it hid the outcome of runs already created for the old selection.
+it("holds the selection and the order while a launch is in flight", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Move task-1-fork down" })).toBeDisabled();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {
