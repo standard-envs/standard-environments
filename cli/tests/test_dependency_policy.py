@@ -6,6 +6,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "scripts" / "check_dependency_policy.py"
+PLATFORMS = ("linux-x64", "macos-arm64")
 
 
 def _write_valid_repository(root: Path) -> None:
@@ -275,6 +276,18 @@ def test_only_tracked_manifests_are_policed(tmp_path: Path) -> None:
     assert "dependencies.axios is not exactly pinned" in tracked.stderr
 
 
+def _lock(terraform: str, *, platforms: tuple[str, ...] = PLATFORMS) -> str:
+    """A mise.lock in the shape `mise lock` writes: temporal on every platform, and
+    Terraform at `terraform` on `platforms`."""
+    lines = ['[[tools.temporal]]\nversion = "1.31.2"\n']
+    lines += [f'[tools.temporal."platforms.{name}"]\nurl = "t"\n' for name in PLATFORMS]
+    lines.append(f'[[tools.terraform]]\nversion = "{terraform}"\n')
+    lines += [
+        f'[tools.terraform."platforms.{name}"]\nurl = "u"\n' for name in platforms
+    ]
+    return "\n".join(lines)
+
+
 def _write_terraform(
     root: Path, *, mise: str | None, required: list[str | None]
 ) -> None:
@@ -284,10 +297,7 @@ def _write_terraform(
         f'[tools]\nterraform = "{mise}"\n' if mise else "[tools]\n"
     )
     if mise:
-        (root / "mise.lock").write_text(
-            f'[[tools.terraform]]\nversion = "{mise}"\n'
-            'backend = "aqua:hashicorp/terraform"\n'
-        )
+        (root / "mise.lock").write_text(_lock(mise))
     for index, version in enumerate(required):
         module = root / "infra" / f"stack{index}"
         module.mkdir(parents=True)
@@ -409,3 +419,34 @@ def test_a_mise_lock_behind_the_terraform_pin_fails(tmp_path: Path) -> None:
         "run `MISE_LOCKED=0 mise lock terraform --platform linux-x64,macos-arm64`"
         in result.stderr
     )
+
+
+def test_required_version_outside_the_terraform_block_is_not_a_declaration(
+    tmp_path: Path,
+) -> None:
+    """Terraform reads the constraint only from its own block; a local is just data."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=[None])
+    (tmp_path / "infra" / "stack0" / "main.tf").write_text(
+        'locals {\n  required_version = "= 1.16.4"\n}\n'
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'infra/stack0: root module must declare required_version = "= 1.16.4"' in (
+        result.stderr
+    )
+
+
+def test_a_mise_lock_missing_a_platform_for_terraform_fails(tmp_path: Path) -> None:
+    """`locked = true` needs a URL for the running platform; every platform the lock
+    carries for its other tools must carry Terraform too."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
+    (tmp_path / "mise.lock").write_text(_lock("1.16.4", platforms=("macos-arm64",)))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'mise.lock: terraform "1.16.4" has no linux-x64 entry' in result.stderr

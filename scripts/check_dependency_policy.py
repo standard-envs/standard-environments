@@ -20,10 +20,14 @@ EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?
 PINNED_GIT = re.compile(r"^.+\s@\sgit\+https://[^@]+@[0-9a-f]{40}(?:#.*)?$")
 EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
-REQUIRED_VERSION = re.compile(r'(?m)^\s*required_version\s*=\s*"([^"]*)"')
-HCL_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-# A heredoc is the only HCL string that spans lines, so it is the only text to mask.
-HCL_HEREDOC = re.compile(r"<<-?(\w+)\n.*?^\s*\1\s*$", re.DOTALL | re.MULTILINE)
+# Strings and heredocs are read before comments, so `//` in a URL is never a comment.
+HCL_TOKEN = re.compile(
+    r"(?P<heredoc><<-?(?P<tag>\w+)\n.*?^[ \t]*(?P=tag)[ \t]*$)"
+    r'|(?P<string>"(?:\\.|[^"\\\n])*")'
+    r"|(?P<comment>/\*.*?\*/|#[^\n]*|//[^\n]*)"
+    r"|(?P<token>[{}=]|[A-Za-z_][\w-]*|\S)",
+    re.DOTALL | re.MULTILINE,
+)
 RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
@@ -159,6 +163,32 @@ def _check_node(root: Path, errors: list[str]) -> None:
                 )
 
 
+def _terraform_required_versions(text: str) -> list[str]:
+    """`required_version` values set directly in a top-level `terraform {}` block;
+    comments, heredocs and every other block are ignored, as Terraform ignores them."""
+    tokens = [
+        match.group("string") or match.group("token")
+        for match in HCL_TOKEN.finditer(text)
+        if match.group("string") or match.group("token")
+    ]
+    versions: list[str] = []
+    depth, inside = 0, False
+    for index, token in enumerate(tokens):
+        if token == "{":
+            inside = inside or (
+                depth == 0 and tokens[index - 1 : index] == ["terraform"]
+            )
+            depth += 1
+        elif token == "}":
+            depth -= 1
+            inside = inside and depth > 0
+        elif inside and depth == 1 and token == "required_version":
+            value = tokens[index + 1 : index + 3]
+            if len(value) == 2 and value[0] == "=" and value[1].startswith('"'):
+                versions.append(value[1][1:-1])
+    return versions
+
+
 def _check_terraform(root: Path, errors: list[str]) -> None:
     """Every root module (a directory committing `.terraform.lock.hcl`) requires exactly
     mise.toml's Terraform pin, so a bump is one edit there and drift fails here."""
@@ -176,26 +206,43 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
             )
         return
     lock = root / "mise.lock"
-    locked = [
-        entry.get("version")
-        for entry in (
-            tomllib.loads(lock.read_text()).get("tools", {}).get("terraform", [])
-            if lock.is_file()
-            else []
+    tools = tomllib.loads(lock.read_text()).get("tools", {}) if lock.is_file() else {}
+    # The platforms the lock already serves for every tool; Terraform needs each one.
+    platforms = sorted(
+        {
+            key.removeprefix("platforms.")
+            for entries in tools.values()
+            for entry in entries
+            for key in entry
+            if key.startswith("platforms.")
+        }
+    )
+    relock = (
+        "run `MISE_LOCKED=0 mise lock terraform --platform "
+        f"{','.join(platforms) or 'linux-x64,macos-arm64'}`"
+    )
+    entry = next(
+        (item for item in tools.get("terraform", []) if item.get("version") == pin),
+        None,
+    )
+    if entry is None:
+        held = ", ".join(
+            str(item.get("version")) for item in tools.get("terraform", [])
         )
-    ]
-    if pin not in locked:
-        held = ", ".join(map(str, locked)) or "nothing"
         errors.append(
-            f'mise.lock: terraform is locked at "{held}", '
-            f'not mise.toml\'s "{pin}"; run '
-            "`MISE_LOCKED=0 mise lock terraform --platform linux-x64,macos-arm64`"
+            f'mise.lock: terraform is locked at "{held or "nothing"}", '
+            f'not mise.toml\'s "{pin}"; {relock}'
         )
+    else:
+        for name in platforms:
+            if f"platforms.{name}" not in entry:
+                errors.append(
+                    f'mise.lock: terraform "{pin}" has no {name} entry; {relock}'
+                )
     declared: set[Path] = set()
     # A child module keeps its own `>=` floor; only roots choose the binary.
     for path in (path for path in _files(root, "*.tf") if path.parent in roots):
-        code = HCL_HEREDOC.sub("", HCL_BLOCK_COMMENT.sub("", path.read_text()))
-        for version in REQUIRED_VERSION.findall(code):
+        for version in _terraform_required_versions(path.read_text()):
             declared.add(path.parent)
             if version != f"= {pin}":
                 errors.append(
