@@ -11,11 +11,11 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-10-01T18:44:25Z"
+timestamp: "2026-10-01T19:01:24Z"
 verified:
   by: "codex/developer-onboarding"
-  at: "2026-10-01T18:44:25Z"
-  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. Live public-client PKCE sign-in without a WorkOS administration key, Settings and local sign-out passed on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
+  at: "2026-10-01T19:01:24Z"
+  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. After the helper IPv4/environment-override fixes, repeated public-client PKCE sign-in without a WorkOS administration key, Settings metadata and local sign-out passed using the explicit http://127.0.0.1:8028 API origin on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
   status: pass
 ---
 
@@ -58,7 +58,7 @@ and leaving `WORKOS_API_KEY` empty for contributor PKCE login:
 GE_ENVIRONMENT_NAME=local
 GE_IDENTITY__BACKEND=oidc
 GE_WEB_ORIGIN=http://localhost:3010
-GE_API_INTERNAL_URL=http://localhost:8010
+GE_API_INTERNAL_URL=http://127.0.0.1:8010
 NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3010/auth/callback
 ```
 

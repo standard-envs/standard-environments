@@ -112,10 +112,15 @@ developer account. Use `gcloud auth application-default login` and set
 **only the database connector**, not GCS or KMS authentication. The owner can also
 provision your own Cloud SQL IAM user, with no impersonation.
 
-The backend needs Cloud SQL connector/IAM-login and runtime database privileges,
+The backend needs Cloud SQL Client and Cloud SQL Instance User roles
+(`roles/cloudsql.client`, `roles/cloudsql.instanceUser`), an IAM database user
+with application DML privileges,
 artifact object access, `iam.serviceAccounts.signBlob` on the configured signing account,
 and KMS encrypt/decrypt plus vault object access. The owner provisions these
 permissions; request them rather than creating service-account key files.
+GCS bills requests to `GE_STORAGE__PROJECT`; the ADC identity needs
+`serviceusage.services.use` there (Service Usage Consumer). See
+[Google's quota-project guidance](https://docs.cloud.google.com/docs/quotas/set-quota-project).
 The signing account must be the developer identity or a separate account limited
 to artifact reads. `signBlob` can also produce credentials for its target account;
 never grant it on the hosted runtime, migrator or deployment identities. See
@@ -175,7 +180,7 @@ The resulting `web/.env.local` settings are:
 GE_ENVIRONMENT_NAME=local
 GE_IDENTITY__BACKEND=oidc
 GE_WEB_ORIGIN=http://localhost:3000
-GE_API_INTERNAL_URL=http://localhost:8001
+GE_API_INTERNAL_URL=http://127.0.0.1:8001
 WORKOS_CLIENT_ID=<same-client-as-GE_IDENTITY__WORKOS_CLIENT_ID>
 WORKOS_API_KEY=
 WORKOS_COOKIE_PASSWORD=<your-generated-secret-at-least-32-characters>
