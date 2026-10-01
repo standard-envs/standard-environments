@@ -153,7 +153,7 @@ def test_partial_write_rolls_back_and_removes_temporary_secrets(setup, monkeypat
     assert path.read_text() == before
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
     assert not (setup.REPO_ROOT / "web/.env.local").exists()
-    assert not list(setup.REPO_ROOT.rglob(".workos-*"))
+    assert not list(setup.REPO_ROOT.rglob(".env.bak-workos-*"))
 
 
 def test_environment_override_is_reported_without_value(setup, monkeypatch, capsys):
@@ -241,6 +241,123 @@ def test_generated_backend_config_loads_in_application_settings(setup, monkeypat
     api = ApiSettings()
     assert shared.identity.backend.value == "oidc"
     assert shared.identity.workos_client_id == CLIENT
-    assert shared.identity.oidc_issuer == setup.ISSUER
+    assert shared.identity.oidc_issuer == setup.workos_issuer(CLIENT)
     assert CLIENT in workos_provider(shared.identity)
     assert api.required_database_url() == "postgresql+asyncpg://iam%40project.iam@/ge"
+
+
+def test_setup_uses_the_hosted_client_specific_issuer(setup):
+    """WorkOS JWT validation and identity namespaces match the hosted application."""
+    setup.configure(args())
+    _, backend = setup.read_env(setup.REPO_ROOT / ".env")
+    assert backend["GE_IDENTITY__OIDC_ISSUER"] == (
+        f"https://api.workos.com/user_management/{CLIENT}"
+    )
+
+
+def test_different_existing_issuer_is_not_overwritten(setup):
+    """Setup refuses to move identities between existing issuer namespaces."""
+    path = setup.REPO_ROOT / ".env"
+    with path.open("a") as handle:
+        handle.write("GE_IDENTITY__OIDC_ISSUER=https://api.workos.com/\n")
+    before = path.read_text()
+    with pytest.raises(setup.SetupError, match="issuer differs"):
+        setup.configure(args())
+    assert path.read_text() == before
+
+
+def test_secret_staging_files_are_ignored_and_private(setup):
+    """An interrupted setup cannot leave a git-visible staging file with a key."""
+    import subprocess
+
+    path = setup.stage(setup.REPO_ROOT / ".env", f"WORKOS_API_KEY={KEY}\n")
+    try:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        result = subprocess.run(
+            ["git", "-C", str(SCRIPT.parents[1]), "check-ignore", "--quiet", path.name],
+            check=False,
+        )
+        assert result.returncode == 0
+    finally:
+        path.unlink()
+
+
+@pytest.mark.parametrize(
+    ("supplied", "expected"),
+    [
+        ("http://LOCALHOST:3000", "http://localhost:3000"),
+        ("http://localhost:80/", "http://localhost"),
+        ("http://[::1]:3117/", "http://[::1]:3117"),
+    ],
+)
+def test_origin_matches_url_canonicalization(setup, supplied, expected):
+    """Helper origins match the URL parser used by the web auth handlers."""
+    assert setup.origin(supplied) == expected
+
+
+@pytest.mark.parametrize("suffix", ["?", "#", "?query", "#fragment"])
+def test_origin_rejects_query_or_fragment_delimiters(setup, suffix):
+    """An origin cannot append callback paths behind query or fragment markers."""
+    with pytest.raises(setup.SetupError):
+        setup.origin("http://localhost:3000" + suffix)
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "replacement", "message"),
+    [
+        (".env", "", "chmod", "permissions"),
+        ("web/.env.local", "", "delete", "Create"),
+        ("web/.env.local", CLIENT, "client_other", "client IDs must match"),
+        (
+            ".env",
+            f"https://api.workos.com/user_management/{CLIENT}",
+            "https://api.workos.com/",
+            "issuer",
+        ),
+        ("web/.env.local", "WORKOS_COOKIE_PASSWORD=", "short-cookie", "at least 32"),
+        ("web/.env.local", "/auth/callback", "/wrong-callback", "Callback"),
+        ("web/.env.local", KEY, "sk_live_synthetic", "staging API key"),
+    ],
+)
+def test_check_refuses_inconsistent_config_without_writing(
+    setup, file, old, replacement, message
+):
+    """The verification command catches broken auth settings and stays read-only."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / file
+    if replacement == "chmod":
+        path.chmod(0o644)
+    elif replacement == "delete":
+        path.unlink()
+    elif replacement == "short-cookie":
+        path.write_text(
+            setup.render(path.read_text(), {"WORKOS_COOKIE_PASSWORD": "short"})
+        )
+    else:
+        path.write_text(path.read_text().replace(old, replacement))
+    paths = [setup.REPO_ROOT / ".env", setup.REPO_ROOT / "web/.env.local"]
+    before = [
+        (p.read_bytes(), stat.S_IMODE(p.stat().st_mode)) if p.exists() else None
+        for p in paths
+    ]
+    with pytest.raises(setup.SetupError, match=message):
+        setup.configure(args(check=True))
+    after = [
+        (p.read_bytes(), stat.S_IMODE(p.stat().st_mode)) if p.exists() else None
+        for p in paths
+    ]
+    assert after == before
+
+
+def test_symlinked_web_directory_is_not_modified(setup):
+    """Setup cannot write auth secrets through a shared web-directory symlink."""
+    web = setup.REPO_ROOT / "web"
+    shared = setup.REPO_ROOT / "shared-web"
+    web.rename(shared)
+    web.symlink_to(shared, target_is_directory=True)
+    root = setup.REPO_ROOT / ".env"
+    before = root.read_text()
+    with pytest.raises(setup.SetupError, match="symlink"):
+        setup.configure(args())
+    assert root.read_text() == before
+    assert not (shared / ".env.local").exists()

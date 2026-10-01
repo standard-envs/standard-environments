@@ -17,7 +17,11 @@ from urllib.parse import urlsplit
 from dotenv.parser import parse_stream
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ISSUER = "https://api.workos.com/"
+
+
+def workos_issuer(client_id: str) -> str:
+    """Match the client-specific issuer configured on the hosted development app."""
+    return f"https://api.workos.com/user_management/{client_id}"
 
 
 class SetupError(Exception):
@@ -26,7 +30,11 @@ class SetupError(Exception):
 
 def read_env(path: Path, *, required: bool = False) -> tuple[str, dict[str, str]]:
     """Read a regular env file, rejecting malformed or duplicate assignments."""
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    if (
+        path.parent.is_symlink()
+        or path.is_symlink()
+        or (path.exists() and not path.is_file())
+    ):
         raise SetupError(f"{path.name} must be a regular file, not a symlink")
     if not path.exists():
         if required:
@@ -59,10 +67,19 @@ def origin(value: str) -> str:
         or parsed.path not in {"", "/"}
         or parsed.query
         or parsed.fragment
+        or "?" in value
+        or "#" in value
         or port == 0
     ):
         raise SetupError("Use an HTTP loopback origin without a path or credentials")
-    return value.rstrip("/")
+    hostname = "[::1]" if parsed.hostname == "::1" else parsed.hostname
+    return f"http://{hostname}" + (f":{port}" if port not in {None, 80} else "")
+
+
+def assignment(key: str, value: str) -> str:
+    """Quote one assignment using dotenv's single-quoted value grammar."""
+    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+    return f"{key}='{escaped}'\n"
 
 
 def render(source: str, updates: dict[str, str]) -> str:
@@ -73,23 +90,21 @@ def render(source: str, updates: dict[str, str]) -> str:
         if binding.key in remaining:
             key = binding.key
             assert key is not None
-            value = remaining.pop(key).replace("\\", "\\\\").replace("'", "\\'")
-            parts.append(f"{key}='{value}'\n")
+            parts.append(assignment(key, remaining.pop(key)))
         else:
             parts.append(binding.original.string)
     body = "".join(parts)
     if body and not body.endswith("\n"):
         body += "\n"
     for key, value in remaining.items():
-        escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-        body += f"{key}='{escaped}'\n"
+        body += assignment(key, value)
     return body
 
 
 def stage(path: Path, source: str) -> Path:
     """Stage private contents beside their destination for atomic replacement."""
     with tempfile.NamedTemporaryFile(
-        mode="w", dir=path.parent, prefix=".workos-", delete=False
+        mode="w", dir=path.parent, prefix=".env.bak-workos-", delete=False
     ) as handle:
         temporary = Path(handle.name)
         try:
@@ -147,8 +162,10 @@ def validate_pair(root: dict[str, str], web: dict[str, str]) -> None:
         raise SetupError("Supply the owner-provided WorkOS client ID")
     if web.get("WORKOS_CLIENT_ID") != client:
         raise SetupError("Backend and web WorkOS client IDs must match")
-    if root.get("GE_IDENTITY__OIDC_ISSUER") != ISSUER:
-        raise SetupError("WorkOS issuer must include its trailing slash")
+    if root.get("GE_IDENTITY__OIDC_ISSUER") != workos_issuer(client):
+        raise SetupError(
+            "WorkOS issuer must match the application's client-specific issuer"
+        )
     if not root.get("GE_API_DATABASE_URL"):
         raise SetupError("Configure GE_API_DATABASE_URL before WorkOS setup")
     if not re.fullmatch(r"sk_test_[A-Za-z0-9_-]+", web.get("WORKOS_API_KEY", "")):
@@ -188,6 +205,14 @@ def configure(args: argparse.Namespace) -> None:
     ):
         if values.get(key) and values[key] != args.client_id:
             raise SetupError("Existing WorkOS client differs; use the same application")
+    expected_issuer = workos_issuer(args.client_id)
+    if (
+        root.get("GE_IDENTITY__OIDC_ISSUER")
+        and root["GE_IDENTITY__OIDC_ISSUER"] != expected_issuer
+    ):
+        raise SetupError(
+            "Existing WorkOS issuer differs; keep the hosted identity namespace"
+        )
     if args.key_file:
         key_path = args.key_file
         mode = key_path.lstat().st_mode
@@ -209,7 +234,7 @@ def configure(args: argparse.Namespace) -> None:
         "GE_ENVIRONMENT_NAME": "local",
         "GE_IDENTITY__BACKEND": "oidc",
         "GE_IDENTITY__WORKOS_CLIENT_ID": args.client_id,
-        "GE_IDENTITY__OIDC_ISSUER": ISSUER,
+        "GE_IDENTITY__OIDC_ISSUER": expected_issuer,
     }
     web_updates = {
         "GE_ENVIRONMENT_NAME": "local",
@@ -230,7 +255,9 @@ def configure(args: argparse.Namespace) -> None:
         ]
     )
     print("Updated .env and web/.env.local (0600); values are hidden.")
-    print("Register /auth/callback and /auth/signed-out for the chosen web origin.")
+    print(
+        "Confirm /auth/callback and /auth/signed-out are registered for the web origin."
+    )
     print(
         "Restart the API and web; sign in and register model credentials in Settings."
     )
