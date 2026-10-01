@@ -134,13 +134,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the custom benchmark source from run groups, then both tables."""
+    """Drop the custom benchmark source from run groups, then both tables.
+    Refused while any benchmark or run over one exists: dropping them loses user data."""
     op.execute(
         """
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM run_groups WHERE custom_benchmark_id IS NOT NULL)
           THEN
             RAISE EXCEPTION 'cannot downgrade: run groups over custom benchmarks exist';
+          END IF;
+          IF EXISTS (SELECT 1 FROM custom_benchmarks) THEN
+            RAISE EXCEPTION 'cannot downgrade: custom benchmarks exist';
           END IF;
         END $$
         """

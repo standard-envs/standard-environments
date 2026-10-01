@@ -4660,6 +4660,53 @@ def test_benchmark_import_acceptance_migration_round_trip(
         engine.dispose()
 
 
+def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
+    migrated_database: str,
+) -> None:
+    """Code review, PR 575: with no run group over one, the downgrade dropped the
+    tables and every user's benchmarks with them; it refuses while any exist."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"custom-benchmark-migration-{uuid4()}"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                    "domain_keys, capability_keys, taxonomy_version) VALUES "
+                    "(:id, :user, 'kept', '{software_computing}', "
+                    "'{coding_software_maintenance}', 'v1')"
+                ),
+                {"id": uuid4(), "user": user_id},
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="custom benchmarks exist"):
+            command.downgrade(config, "20a1b2c3d4e5")
+        with engine.begin() as connection:
+            kept = connection.scalar(
+                sa.text("SELECT count(*) FROM custom_benchmarks WHERE owner_id=:user"),
+                {"user": user_id},
+            )
+        assert kept == 1
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM custom_benchmarks WHERE owner_id=:user"),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
     migrated_database: str,
 ) -> None:

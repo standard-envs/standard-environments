@@ -413,10 +413,12 @@ async def fork_for_user(
         elif new_benchmark is not None:
             benchmark = await create_custom_benchmark(session, principal, new_benchmark)
 
-        # Forked in id order, as the parents were locked, so two batches naming the
-        # same parents take the new names' identity locks in one order.
+        # Forked in the new names' order (stem, then id), so any two batches take the
+        # identity locks those names need in one order, whichever parents they name.
         made: dict[UUID, Task] = {}
-        for task_id in sorted(task_ids):
+        for task_id in sorted(
+            task_ids, key=lambda task_id: (_fork_stem(parents[task_id].name), task_id)
+        ):
             parent = parents[task_id]
             # Reviewed (2026-09-30): the org is the user id, a uuid4 string from
             # identity.py (dev ids are slugs), so it always fits the identifier

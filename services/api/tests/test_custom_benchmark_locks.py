@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     TaskDraft,
     User,
 )
+from ge_api.services import bundles as bundles_module
 from ge_api.services.authoring import (
     AuthoringConflict,
     create_or_resume_draft,
@@ -675,3 +676,50 @@ async def test_a_fork_approval_takes_its_parent_before_the_identity(
             with suppress(Exception):
                 await seal
             await approving.rollback()
+
+
+async def test_a_fork_batch_takes_identity_locks_in_name_order(
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """Code review, PR 575: a batch locked its new names in parent-id order, so two
+    batches whose names and ids sort oppositely took identities in opposite orders."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        # Ingest pairs until one has its later name first by id, the order to beat.
+        for attempt in range(20):
+            pair = []
+            for stem in ("alpha", "beta"):
+                bundle = write_bundle(
+                    tmp_path / f"{stem}-{attempt}",
+                    name=f"{OWNER.user_id}/{stem}-{attempt}",
+                )
+                ingested = await ingest_bundle(
+                    seed, bundle_storage, OWNER, bundle, layered=True
+                )
+                pair.append(ingested.task)
+            first, second = pair
+            if second.task_id < first.task_id:
+                break
+        else:
+            raise AssertionError("no pair with ids opposite their names in 20 tries")
+        await seed.commit()
+
+    taken: list[str] = []
+    real = bundles_module.lock_task_identity
+
+    async def recording(session, org: str, name: str) -> None:
+        """Note which identity is locked, then lock it."""
+        taken.append(name)
+        await real(session, org, name)
+
+    monkeypatch.setattr(bundles_module, "lock_task_identity", recording)
+    async with factory() as session:
+        await fork_for_user(
+            session, bundle_storage, OWNER, [first.task_id, second.task_id]
+        )
+        await session.rollback()
+
+    forks = [name for name in taken if name.endswith("-fork")]
+    assert forks == sorted(forks), forks
