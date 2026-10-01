@@ -61,6 +61,8 @@ chmod 600 .env
 ```
 
 Python services load the root `.env`; exported shell variables override it.
+Use the documented uppercase variable names; the helper refuses differently
+cased API and auth settings that can override the values it checks.
 Next.js runs from `web/` and loads `web/.env.local` separately. The setup helper
 refuses other development env files (`web/.env.development.local`,
 `web/.env.development` and `web/.env`); review and consolidate their values into
