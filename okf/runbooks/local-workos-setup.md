@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T17:36:58Z"
+timestamp: "2026-10-01T17:50:51Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T17:36:58Z"
-  method: "37 focused setup tests, ruff, mypy and dependency-policy checks passed. Live owner sign-in and sign-out passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T17:50:51Z"
+  method: "37 setup tests under the root hermetic pytest configuration, ruff, mypy and dependency-policy checks passed. Live owner sign-in and sign-out passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "scripts/setup_local_workos.py"
