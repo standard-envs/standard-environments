@@ -241,3 +241,44 @@ def test_a_malformed_deprecation_field_rejects_the_listing(deprecated: object) -
     }
     with pytest.raises(ValueError, match="deprecation"):
         stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+
+def test_a_release_with_a_linux_build_carries_its_listing_artifact() -> None:
+    """The main VM installs the npm platform build Harbor's installer resolves."""
+    payload = _load("codex-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+    artifact = {r.version: r.artifact for r in releases}["0.156.1"]
+    assert artifact == {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.156.1-linux-x64.tgz",
+        # The registry's base64 sha512 `integrity`, as hex.
+        "digest": "sha512:"
+        "d9e3e8d3080e72738d2acbb3a7cbc18ce98d63e21db0a6a8b9a0c321d88aabd1"
+        "ce58db95fc6236d8e7977edd80ff519aa0bef589cb4ed3fa4b02c0849d0eb07b",
+        "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
+    }
+
+
+def test_a_release_without_a_linux_build_has_no_artifact() -> None:
+    """115 of 197 stable codex releases predate the per-platform builds (2026-10-01)."""
+    payload = _load("codex-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+    assert {r.version: r.artifact for r in releases}["0.155.0"] is None
+
+
+def test_a_row_without_an_artifact_recipe_records_none() -> None:
+    """Claude Code lists over Anthropic's API, so its releases carry no artifact."""
+    payload = _load("claude-code-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["claude-code"])
+
+    assert all(release.artifact is None for release in releases)
+
+
+def test_a_linux_build_with_a_malformed_integrity_rejects_the_listing() -> None:
+    """A digest that cannot be checked must not reach the catalog."""
+    payload = _load("codex-packument.json")
+    payload["versions"]["0.156.1-linux-x64"]["dist"]["integrity"] = "sha1-abc"
+
+    with pytest.raises(ValueError, match="0.156.1"):
+        stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])

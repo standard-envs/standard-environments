@@ -13,6 +13,7 @@ from harbor.models.agent.name import AgentName
 from ge_core.harbor.harness_releases import (
     HARNESS_RELEASES,
     HarnessRelease,
+    ReleaseArtifact,
     ReleaseSource,
     VersionCheck,
     check_reported_version,
@@ -125,6 +126,51 @@ def test_the_npm_shape_refuses_anything_but_a_stable_release(value: str) -> None
 def test_a_malformed_row_is_refused(overrides: dict[str, object], reason: str) -> None:
     with pytest.raises(ValueError, match=reason):
         _row(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("artifact", "reason"),
+    [
+        ({"member": "", "npm_platform_suffix": "-linux-x64"}, "member"),
+        ({"member": "../agy", "npm_platform_suffix": "-linux-x64"}, "member"),
+        ({"member": "codex"}, "exactly one"),
+        (
+            {
+                "member": "agy",
+                "npm_platform_suffix": "-linux-x64",
+                "github_assets": {"linux_x64": "a.tar.gz"},
+            },
+            "exactly one",
+        ),
+        ({"member": "agy", "github_assets": {"linux_arm64": "a.tar.gz"}}, "linux_x64"),
+        ({"member": "agy", "github_assets": {"darwin_arm64": "a.tar.gz"}}, "linux"),
+    ],
+)
+def test_a_malformed_artifact_recipe_is_refused(
+    artifact: dict[str, object], reason: str
+) -> None:
+    with pytest.raises(ValueError, match=reason):
+        ReleaseArtifact(**artifact)  # type: ignore[arg-type]
+
+
+def test_a_digests_kwarg_needs_github_assets_to_digest() -> None:
+    npm = ReleaseArtifact(member="codex", npm_platform_suffix="-linux-x64")
+    with pytest.raises(ValueError, match="digests kwarg"):
+        _row(artifact=npm, digests_kwarg="version_digests")
+
+
+def test_the_version_picker_offers_the_newest_ten_releases() -> None:
+    """Principal, 2026-10-01: the dropdown keeps a rolling window of ten."""
+    from ge_core.config import Settings
+
+    assert Settings.model_fields["harness_version_window"].default == 10
+
+
+def test_codex_lists_from_its_npm_linux_build() -> None:
+    artifact = HARNESS_RELEASES["codex"].artifact
+    assert artifact is not None
+    assert artifact.npm_platform_suffix == "-linux-x64"
+    assert HARNESS_RELEASES["claude-code"].artifact is None
 
 
 def test_the_pin_is_read_from_the_rows_kwarg_only() -> None:

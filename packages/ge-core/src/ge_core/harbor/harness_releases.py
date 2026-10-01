@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
+from types import MappingProxyType
+from typing import Any
 
 __all__ = [
     "HARNESS_RELEASES",
+    "CatalogRelease",
     "HarnessRelease",
+    "ReleaseArtifact",
     "ReleaseSource",
     "VersionCheck",
     "check_reported_version",
@@ -26,6 +31,56 @@ _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 
 class ReleaseSource(StrEnum):
     NPM = "npm"
+    GITHUB = "github"
+
+
+#: Linux platforms a trial container may be, keyed as Harbor's installers select them.
+LINUX_PLATFORMS = frozenset(
+    ("linux_x64", "linux_x64_musl", "linux_arm64", "linux_arm64_musl")
+)
+#: The platform the main VM lists on (glibc x86_64, measured 2026-10-01).
+LISTING_PLATFORM = "linux_x64"
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseArtifact:
+    """Where a release's linux build lives at its source: an npm platform build
+    (`<version><suffix>`) or GitHub assets by platform; `member` is the binary."""
+
+    member: str
+    npm_platform_suffix: str | None = None
+    github_assets: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+    def __post_init__(self) -> None:
+        if not self.member or self.member.startswith("/") or ".." in self.member:
+            raise ValueError("an artifact member must be a path inside the archive")
+        if (self.npm_platform_suffix is None) == (not self.github_assets):
+            raise ValueError("an artifact names exactly one source recipe")
+        if self.github_assets and (
+            not set(self.github_assets) <= LINUX_PLATFORMS
+            or LISTING_PLATFORM not in self.github_assets
+        ):
+            raise ValueError(
+                f"github assets must be linux platforms including {LISTING_PLATFORM}"
+            )
+        object.__setattr__(
+            self, "github_assets", MappingProxyType(dict(self.github_assets))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogRelease:
+    """One stable release as its source lists it, ready for `harness_releases`."""
+
+    version: str
+    published_at: datetime
+    #: True when the source reports the release deprecated or retracted.
+    deprecated: bool
+    #: `{url, digest, member[, platform_digests]}` for the listing host, or None
+    #: when the release has no linux build there.
+    artifact: Mapping[str, Any] | None = None
 
 
 class VersionCheck(StrEnum):
@@ -45,6 +100,11 @@ class HarnessRelease:
     version_shape: str
     #: The trajectory carries the CLI's own version report, not an echo of the request.
     self_reports_version: bool
+    #: How the main VM installs a release to list its models; None lists without one.
+    artifact: ReleaseArtifact | None = None
+    #: Harbor kwarg carrying the release's per-platform digests, for installers
+    #: that verify a pinned download themselves.
+    digests_kwarg: str | None = None
 
     def __post_init__(self) -> None:
         if not self.version_kwarg:
@@ -53,6 +113,10 @@ class HarnessRelease:
             )
         if not self.package:
             raise ValueError("a release row needs its source package")
+        if self.digests_kwarg is not None and (
+            self.artifact is None or not self.artifact.github_assets
+        ):
+            raise ValueError("a digests kwarg needs per-platform github assets")
         if not (
             self.version_shape.startswith("^") and self.version_shape.endswith("$")
         ):
@@ -89,6 +153,11 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@openai/codex",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
+            # The build `npm install -g @openai/codex@<v>` resolves on linux x64.
+            artifact=ReleaseArtifact(
+                member="package/vendor/x86_64-unknown-linux-musl/bin/codex",
+                npm_platform_suffix="-linux-x64",
+            ),
         ),
         HarnessRelease(
             harness="gemini-cli",

@@ -4,8 +4,10 @@ npm registry and never deleted from, only withdrawn."""
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp
@@ -38,3 +40,7 @@ class HarnessReleaseRow(Base):
     #: Deprecated in the registry, or absent from a later sync's body; NULL
     #: while the release is live. A row that becomes live again is cleared.
     withdrawn_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The linux build the main VM lists from, `{url, digest, member}` plus
+    #: `platform_digests` for trial installers; NULL when the source has none.
+    #: Recorded once: a later sync offering another digest is refused.
+    artifact: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))

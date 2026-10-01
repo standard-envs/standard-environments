@@ -4,16 +4,17 @@ only filter, dropping alpha, nightly, preview and per-platform builds."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
-from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import httpx
 
-from ge_core.harbor.harness_releases import HarnessRelease
+from ge_core.harbor.harness_releases import CatalogRelease, HarnessRelease
 
 __all__ = [
-    "NpmRelease",
     "MAX_PACKUMENT_BYTES",
     "fetch_npm_packument",
     "stable_npm_releases",
@@ -24,14 +25,7 @@ __all__ = [
 MAX_PACKUMENT_BYTES = 64 * 1024 * 1024
 #: HTTPX's timeout is per read; this bounds the whole download.
 FETCH_DEADLINE_SECONDS = 120.0
-
-
-@dataclass(frozen=True, slots=True)
-class NpmRelease:
-    version: str
-    published_at: datetime
-    #: True when npm's `versions[version].deprecated` carries a non-empty message.
-    deprecated: bool
+_INTEGRITY_HEX_LENGTHS = {"sha512": 128, "sha256": 64}
 
 
 async def fetch_npm_packument(package: str, *, http: httpx.AsyncClient) -> object:
@@ -57,16 +51,48 @@ async def fetch_npm_packument(package: str, *, http: httpx.AsyncClient) -> objec
         raise ValueError(f"{package} packument is invalid") from None
 
 
-def stable_npm_releases(payload: object, *, row: HarnessRelease) -> list[NpmRelease]:
+def _platform_artifact(
+    versions: dict[str, Any], version: str, *, row: HarnessRelease
+) -> dict[str, str] | None:
+    """The linux build `<version><suffix>` as `{url, digest, member}`; None when the
+    row has no npm recipe or the release predates per-platform builds."""
+    recipe = row.artifact
+    if recipe is None or recipe.npm_platform_suffix is None:
+        return None
+    build = versions.get(f"{version}{recipe.npm_platform_suffix}")
+    if build is None:
+        return None
+    dist = build.get("dist") if isinstance(build, dict) else None
+    url = dist.get("tarball") if isinstance(dist, dict) else None
+    integrity = dist.get("integrity") if isinstance(dist, dict) else None
+    algo, _, encoded = (
+        integrity.partition("-") if isinstance(integrity, str) else ("", "", "")
+    )
+    try:
+        hexdigest = base64.b64decode(encoded, validate=True).hex()
+    except (binascii.Error, ValueError):
+        hexdigest = ""
+    if (
+        not isinstance(url, str)
+        or not url.startswith("https://")
+        or len(hexdigest) != _INTEGRITY_HEX_LENGTHS.get(algo, -1)
+    ):
+        raise ValueError(f"{row.package} {version} has an invalid linux build")
+    return {"url": url, "digest": f"{algo}:{hexdigest}", "member": recipe.member}
+
+
+def stable_npm_releases(
+    payload: object, *, row: HarnessRelease
+) -> list[CatalogRelease]:
     """*payload*'s versions admitted by *row*'s shape, each with its publish
-    time and whether npm currently reports it deprecated."""
+    time, whether npm currently reports it deprecated, and its linux build."""
     if not isinstance(payload, dict):
         raise ValueError(f"{row.package} packument is invalid")
     versions = payload.get("versions")
     time = payload.get("time")
     if not isinstance(versions, dict) or not isinstance(time, dict):
         raise ValueError(f"{row.package} packument is invalid")
-    releases: list[NpmRelease] = []
+    releases: list[CatalogRelease] = []
     for version, meta in versions.items():
         if not isinstance(version, str) or not row.admits(version):
             continue
@@ -89,10 +115,11 @@ def stable_npm_releases(payload: object, *, row: HarnessRelease) -> list[NpmRele
         if not isinstance(deprecation, str):
             raise ValueError(f"{row.package} {version} has an invalid deprecation")
         releases.append(
-            NpmRelease(
+            CatalogRelease(
                 version=version,
                 published_at=published_at,
                 deprecated=deprecation != "",
+                artifact=_platform_artifact(versions, version, row=row),
             )
         )
     return releases
