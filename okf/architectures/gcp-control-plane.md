@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-30T20:58:39Z"
+timestamp: "2026-10-01T17:25:06Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -22,9 +22,9 @@ sources:
 covers:
   - "infra/control-plane/**"
 verified:
-  by: "no-tmp-rule"
-  at: "2026-09-30T21:47:55Z"
-  method: "In-process Cloud SQL (2026-09-30): the rollout paragraph no longer lists laptop proxy supervision as open, since local services connect through the Cloud SQL Python Connector (cutover runbook section 5); re-read against db/session.py and db/cloud_sql.py. Earlier: Parity switches (2026-09-30): the Main VM paragraph now names the AWS worker key secret and the registry puller grant; read against main_vm.tf; main_vm tftest 7 runs pass (not applied). Earlier: Cutover (2026-09-29): dev.auto.tfvars enables the main VM (applied: 33 resources, then the quota grant); read against main_vm.tf and the live plan (no changes from the branch); main_vm tftest 9 passed. Earlier: Deploy every merge (2026-09-29): the migration paragraph now says the workflow runs after each main merge's Build images run (or an owner dispatch making the same decision) and names the workflow_run event, replacing the CI-completion wording stale since PR 527; re-read against migrate-database.yml and github_migrations.tf, which needed no change. Earlier: PR 525 Codex round (2026-09-28): monitoring and Cloud KMS joined required_apis (moved blocks keep the enabled APIs; the live plan shows two moves and no changes), the alert gains an optional email channel, and the operator gets objectUser on the release bucket and the deployer role on the instance; terraform test 7 runs pass. Earlier: PR 525 review, release pointer (2026-09-28): the deployer's custom role is now compute.instances.getGuestAttributes alone plus objectUser on the new release bucket, read against deployer.tf, main_vm.tf and tests/main_vm.tftest.hcl (4 runs pass); terraform plan against live state shows no changes with the VM off. Earlier: Main VM layer 2 (2026-09-28): the Hosted dev VM section is replaced by Main VM, read against main_vm.tf, network_app.tf, deployer.tf, vault.tf, modules/temporal-server (allowed_client_cidrs) and tests/main_vm.tftest.hcl; terraform test (5 runs) passes; the network, peering and vault resources are applied, the VM is not. Earlier: Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  by: "codex/developer-onboarding"
+  at: "2026-10-01T17:25:06Z"
+  method: "Contributor setup: corrected app connector, migration approval and backup activation claims against cloud_sql.py, compose.yaml, migrate-database.yml and read-only Cloud SQL/Cloud Run/GCS checks. No infrastructure apply or restore performed. Earlier: In-process Cloud SQL (2026-09-30): the rollout paragraph no longer lists laptop proxy supervision as open, since local services connect through the Cloud SQL Python Connector (cutover runbook section 5); re-read against db/session.py and db/cloud_sql.py. Earlier: Parity switches (2026-09-30): the Main VM paragraph now names the AWS worker key secret and the registry puller grant; read against main_vm.tf; main_vm tftest 7 runs pass (not applied). Earlier: Cutover (2026-09-29): dev.auto.tfvars enables the main VM (applied: 33 resources, then the quota grant); read against main_vm.tf and the live plan (no changes from the branch); main_vm tftest 9 passed. Earlier: Deploy every merge (2026-09-29): the migration paragraph now says the workflow runs after each main merge's Build images run (or an owner dispatch making the same decision) and names the workflow_run event, replacing the CI-completion wording stale since PR 527; re-read against migrate-database.yml and github_migrations.tf, which needed no change. Earlier: PR 525 Codex round (2026-09-28): monitoring and Cloud KMS joined required_apis (moved blocks keep the enabled APIs; the live plan shows two moves and no changes), the alert gains an optional email channel, and the operator gets objectUser on the release bucket and the deployer role on the instance; terraform test 7 runs pass. Earlier: PR 525 review, release pointer (2026-09-28): the deployer's custom role is now compute.instances.getGuestAttributes alone plus objectUser on the new release bucket, read against deployer.tf, main_vm.tf and tests/main_vm.tftest.hcl (4 runs pass); terraform plan against live state shows no changes with the VM off. Earlier: Main VM layer 2 (2026-09-28): the Hosted dev VM section is replaced by Main VM, read against main_vm.tf, network_app.tf, deployer.tf, vault.tf, modules/temporal-server (allowed_client_cidrs) and tests/main_vm.tftest.hcl; terraform test (5 runs) passes; the network, peering and vault resources are applied, the VM is not. Earlier: Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -67,10 +67,11 @@ consume database sessions. Before adding replicas, measure live connection
 high-water marks and keep headroom for Alembic and operator sessions. Managed
 transaction pooling is not placed in front of the dedicated `LISTEN` session.
 
-Development is zonal with daily backups and seven-day PITR (plus the
-[nightly dumps](../runbooks/nightly-database-dumps.md), which outlive the instance); the reviewed plan
-was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill remains
-pending. Production is a new regional instance with its own recovery
+Development is zonal with daily backups and seven-day PITR, confirmed from the
+instance configuration on 2026-10-01. The separate
+[nightly dumps](../runbooks/nightly-database-dumps.md) require activation: the
+Cloud Run job was absent and no dump objects matched the documented prefix.
+The first Cloud SQL restore drill remains pending. Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 
 ## Access boundary
@@ -80,8 +81,10 @@ connector, which encrypts transport and authorizes connection through IAM.
 Automatic IAM database authentication removes long-lived database passwords.
 The declared operator receives Token Creator only on the two database service
 accounts. Terraform outputs are resolved before impersonation, so neither
-database identity can read the remote state backend. Developer proxies expose
-only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener.
+database identity can read the remote state backend. Local applications use the
+in-process Python Connector; operator proxy tasks expose only a mode-700 per-user
+Unix socket. New contributors follow [Contributing](../../CONTRIBUTING.md) for
+WorkOS and approved access to the shared database, GCS and KMS vault.
 
 The migration service account owns schema changes and receives
 `cloudsqlsuperuser` on only the dedicated development instance. The runtime
@@ -93,7 +96,7 @@ state contains neither a database password nor a secret version.
 Public IPv4 remains enabled only as transport for developer-side connectors;
 there are no authorized networks and connector enforcement rejects direct
 connections. Hosted workloads should use the same connector contract over the
-VPC path when that slice lands.
+VPC path on the main VM.
 
 ## Migration boundary
 
@@ -116,8 +119,9 @@ run against LiteLLM.
 
 After the initial cutover, the migration workflow runs after every `main` merge's
 `Build images` run, migrating when a migration landed since the last applied run,
-or on an owner-only dispatch that makes the same decision; the protected
-environment supplies the human approval boundary. GitHub OIDC is restricted to the
+or on an owner-only dispatch that makes the same decision. The protected
+environment has a branch policy and no required reviewers; the owner actor and
+workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 immutable owner actor, repository, migration workflow on `main`, the dispatch or
 `workflow_run` event, and migration environment; it may
 impersonate only the migrator service account. The workflow rechecks CI, refuses stale commits, serializes migration
@@ -127,8 +131,9 @@ head with zero pending migrations before reporting success.
 ## Later control-plane slices
 
 The 2026-09-05 offline transfer verified 105 public tables and revision
-`164a1b2c3d4e`. Main's local API on `8001` now connects through the runtime IAM
-proxy; readiness and real dataset reads passed. The retained local source has
+`164a1b2c3d4e`. At that cutover, main's local API on `8001` connected through the runtime IAM
+proxy; readiness and real dataset reads passed. Local services now connect
+in-process, as described below. The retained local source has
 `CONNECTION LIMIT 0` to block ordinary old writers. This is a cutover fence,
 not evidence of exhausted Cloud SQL capacity, and does not block superusers.
 
@@ -141,10 +146,10 @@ primary key (45 non-empty tables, 0 missing), it was renamed
 removed so the application refuses without `GE_API_DATABASE_URL` (PR 444). The
 local PostgreSQL instance remains the test engine only (`ge_test*`).
 
-The database is hosted, but the application rollout remains partial: other
-worktree services and remote ingestion need coordinated connection switches,
-and since 2026-09-30 laptop services connect in-process (no proxy to supervise). Follow the
-linked cutover runbook for restart requirements, evidence, and rollback artifacts.
+The hosted application now runs on the main VM. Since 2026-09-30 laptop services
+connect in-process, with no proxy to supervise. Each checkout still needs its own
+connection configuration; follow the linked cutover runbook for restart
+requirements and rollback artifacts.
 
 Database hosting is the foundation, not the whole Ticket 173 workload. Gateway,
 worker, API, orchestrator, web identity, and laptop decommissioning land

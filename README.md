@@ -13,10 +13,10 @@ tables: a plain Harbor installation should remain. Harbor is pinned to a commit 
 the private [`harbor-patches`](https://github.com/davidbzyk/harbor-patches) fork,
 so installing needs access to it.
 
-Status: a working development platform on a dedicated GCP project, not a production
-service. Identity is a local dev header by default. WorkOS OIDC is wired, and its
-real-login and production-authorization gates are still open
-([runbook](okf/runbooks/workos-auth-foundation.md)).
+Status: a development platform with invite-only WorkOS sign-in at
+[`dev.general-environments.ai`](https://dev.general-environments.ai/auth/sign-in).
+The public `general-environments.ai` site is separate. New developers use their
+own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 
 ## What it does
 
@@ -131,7 +131,7 @@ scripts/             repo tooling, including the pre-push classifier and
 - [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
 - Node 24.14.0 (`.nvmrc`) and pnpm
 - [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI and
-  Cloud SQL Auth Proxy (`mise install`)
+  Cloud SQL Auth Proxy for operator tasks (`mise install`)
 - Docker, for the local lane
 - Terraform 1.16.0, which `make contracts` uses to test the LiteLLM module
 - A local PostgreSQL on `localhost:5432` for test databases
@@ -146,53 +146,21 @@ pnpm --dir web install --frozen-lockfile
 make install-hooks            # points core.hooksPath at this checkout's .githooks
 ```
 
-### Configure
+### Configure and run
 
-Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`,
-`__` for nesting), and an exported variable takes precedence. There is no default
-database: `GE_API_DATABASE_URL` must name the development database, the Cloud SQL
-instance `ge-dev-pg`, reached through the Cloud SQL Auth Proxy as the runtime
-service account. The [cutover runbook](okf/runbooks/cloud-sql-database-cutover.md)
-covers access. The sequence:
+Follow [Contributing](CONTRIBUTING.md#3-configure-the-backend) for the root `.env`,
+GCP authentication, local WorkOS configuration and startup checks. The application
+connects to shared Cloud SQL in-process, with GCS artifacts and the KMS vault;
+new-developer setup does not require a database proxy or Terraform apply.
 
-```bash
-# once, as the operator: resolve the instance and service-account names
-mise run control-plane:db:prepare
-source infra/control-plane/dev/.terraform/ge-cloud-sql-target.env
+Start the API with `mise run dev` and the web with `mise run web`. Trials also
+need `mise run temporal` and `mise run worker`. Dataset/image workflow work needs
+the orchestrator and owner-approved build configuration. Each service logs to
+`logs/<service>-<date>.log` as well as its terminal.
 
-# terminal 1: authenticate as the runtime service account; the proxy keeps running
-gcloud auth application-default login \
-  --impersonate-service-account="${GE_DB_RUNTIME_SERVICE_ACCOUNT}"
-mise run control-plane:db:proxy
-
-# terminal 2: print the runtime URL, then put GE_API_DATABASE_URL in the root .env
-# (or run `eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"` in each
-# service shell)
-GE_DB_ENV_MODE=runtime mise run control-plane:db:env
-mise run migrate:status           # which migrations the database has applied
-```
-
-The local PostgreSQL on port 5432 is only for `ge_test*` databases, never for
-application data.
-
-### Run the stack
-
-Each task logs to `logs/<service>-<date>.log` as well as the terminal.
-
-| Command | Starts |
-| --- | --- |
-| `mise run dev` | API on `127.0.0.1:8001` with reload |
-| `mise run web` | Web on `localhost:3000`, pointed at the API |
-| `mise run worker` | Job worker, needed to execute runs; it needs `mise run temporal` |
-| `mise run temporal` | Temporal dev server on `:7233`, UI on `:8233` |
-| `mise run orchestrator` | Temporal workers for dataset workflows |
-| `mise run litellm` | Local LiteLLM gateway on `:4000` |
-
-Locally the API trusts an `X-Dev-User` header, so any caller who can reach it can
-act as any user, including the built-in `dev-admin`. Settings refuse that mode
-unless `GE_ENVIRONMENT_NAME` is `local` (the default), but nothing checks the bind
-address: keep the API on loopback, as `mise run dev` does. To run a second stack from a git worktree beside the main one, use the
-[isolated worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md).
+The owner's dev-header mode is local-only and must stay on loopback. New
+contributors use WorkOS locally as well as on the hosted app. For a second
+checkout, follow the [worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md).
 
 ## Testing
 
@@ -274,13 +242,6 @@ Good starting points:
 
 ## Contributing
 
-The working rules are in [`CLAUDE.md`](CLAUDE.md), one sentence each. In short:
-
-- Never commit on `main`; branch per change, one purpose per PR.
-- Pin dependencies with `==`, and only resolve packages at least 14 days old.
-- Every fix has a test that fails before it and passes after it, with fixtures in
-  the shape production writes.
-- Validate each review finding against the code. Fix valid ones in the same PR;
-  answer invalid ones with evidence and a short note at the code.
-- Keep ruff, mypy, `tsc` and eslint clean on what you touch, and update the OKF
-  notes your change covers.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers access requests, environment variables,
+WorkOS login, personal model credentials, optional Beast access and setup checks.
+The coding and review rules are in [CLAUDE.md](CLAUDE.md).

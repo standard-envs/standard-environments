@@ -1,0 +1,292 @@
+# Contributing
+
+New developers use their own WorkOS accounts and model credentials with GE's
+shared Cloud SQL database, GCS artifact store and KMS credential vault. Coding
+and review rules are in [CLAUDE.md](CLAUDE.md).
+
+## 1. Request access
+
+Ask the repository owner, David, for the access your work needs:
+
+| Access | Needed for | What to request |
+| --- | --- | --- |
+| GitHub repository and private `harbor-patches` fork | Installing and changing GE | Read access to both repositories, and contribution access to GE |
+| WorkOS invitation | Using the hosted app and signing in locally | An invitation to the existing GE staging application; GE roles/capabilities are assigned separately |
+| GCP runtime access | Running a local backend against shared data | An approved authentication method for Cloud SQL, GCS and the KMS vault, plus the configuration names below |
+| GCP Batch, AWS Batch or gateway access | Running trials on those lanes | The owner-approved lane configuration and any separate grants; basic browsing does not require them |
+| Tailnet and Beast SSH access | Building images or working with Beast's dataset catalog | Tailnet invitation, approved SSH account and installation of your public key |
+
+Start by accepting the WorkOS invitation and signing in at
+[dev.general-environments.ai](https://dev.general-environments.ai/auth/sign-in).
+After first sign-in, ask the owner to grant your GE account the Dev role through
+Settings → People if your work needs developer permissions. First login otherwise
+creates a contributor account. WorkOS authentication does not assign GE roles.
+
+The public `general-environments.ai` site is separate from the app. A WorkOS
+invitation does not grant GitHub, GCP or SSH access.
+
+WorkOS authenticates browser users. GCP credentials authorize the backend process
+and can reach shared data and secrets across users. The shared setup is for
+trusted developers; a deployment name does not make that access per-user.
+
+## 2. Install the tools and dependencies
+
+Install uv, Node and pnpm at the versions in `.python-version`, `.nvmrc` and
+`web/package.json`, plus mise and gcloud. Install Docker if you will run local
+trials or build images. Local PostgreSQL and `psql` are for disposable test
+databases. Terraform and PostgreSQL 18 dump/restore clients are needed only for
+checks or operator work that uses them.
+
+Authenticate Git so it can read the private Harbor fork, then run:
+
+```bash
+mise trust
+mise install
+uv sync --all-packages
+pnpm --dir web install --frozen-lockfile
+make install-hooks
+```
+
+Run commands below from the checkout root. A worktree needs its own uncommitted
+`.env`; do not symlink an owner's environment or vault into it.
+
+## 3. Configure the backend
+
+Copy only the **Developer mode** block from [.env.local.example](.env.local.example)
+into the root `.env`, replace the placeholders with owner-supplied values, and
+restrict its permissions:
+
+```bash
+chmod 600 .env
+```
+
+Python services load the root `.env`; exported shell variables override it.
+Next.js runs from `web/` and loads `web/.env.local` separately. Do not copy the
+entire Beast environment: it includes operator secrets and host-specific paths.
+
+| Variables | Value and source |
+| --- | --- |
+| `GE_ENVIRONMENT_NAME=local` | Keeps this a local deployment, even though its database is shared |
+| `GE_DEPLOYMENT_NAME=local-<developer>-<checkout>` | Choose a unique name for every checkout running a worker; retain it across restarts |
+| `GE_API_DATABASE_URL` | Owner-provided IAM URL, `postgresql+asyncpg://<percent-encoded-iam-user>@/ge`; no host or password |
+| `GE_API_CLOUD_SQL_INSTANCE` | Owner-provided `project:region:instance`; current instance is `general-envs-poc-20260824:us-east1:ge-dev-pg` |
+| `GE_API_CLOUD_SQL_IMPERSONATE` | Runtime service account when using personal ADC plus database-only impersonation; empty when ADC already acts as the runtime account |
+| `GE_STORAGE__BACKEND=gcs`, `GE_STORAGE__BUCKET`, `GE_STORAGE__PROJECT`, `GE_STORAGE__SIGNING_SERVICE_ACCOUNT` | Shared artifact bucket, project and signing account supplied by the owner |
+| `GE_SECRETS__BACKEND=kms`, `GE_SECRETS__KMS_KEY`, `GE_SECRETS__VAULT_BUCKET` | Shared vault resource names supplied by the owner; these are not exported encryption keys |
+| `GE_IDENTITY__BACKEND=oidc`, `GE_IDENTITY__WORKOS_CLIENT_ID`, `GE_IDENTITY__OIDC_ISSUER` | Existing staging WorkOS client; issuer is `https://api.workos.com/` |
+| `GE_TEMPORAL__ENDPOINT=localhost:7233`, `GE_TEMPORAL__NAMESPACE=default` | Local Temporal, started with `mise run temporal`; no hosted certificates |
+
+The application opens Cloud SQL in-process. An application database proxy,
+socket URL, Terraform apply and migrator credentials are not onboarding steps.
+See the [database runbook](okf/runbooks/cloud-sql-database-cutover.md#local-restarts-after-cutover)
+for the connection implementation.
+
+### GCP authentication
+
+`gcloud auth login` authenticates gcloud commands; Python services use Application
+Default Credentials (ADC). The owner must grant access before either path works.
+For an owner-approved runtime-account setup, authenticate using your own Google
+account and the service account name the owner provides:
+
+```bash
+gcloud auth login
+gcloud auth application-default login \
+  --impersonate-service-account='<runtime-service-account-email>'
+```
+
+In this setup, leave `GE_API_CLOUD_SQL_IMPERSONATE` empty: ADC already impersonates
+the runtime account. ADC is machine-wide, so changing it also affects other
+local applications that use ADC.
+
+Alternatively, the owner can grant your personal ADC identity the required GCS
+and vault permissions and let the database connector impersonate its runtime
+account. In that case use `gcloud auth application-default login` and set
+`GE_API_CLOUD_SQL_IMPERSONATE` to that account. This setting affects **only the
+database connector**, not GCS or KMS authentication.
+
+The backend needs Cloud SQL connector/IAM-login and runtime database privileges,
+artifact object access, signing permission on the configured signing account,
+and KMS encrypt/decrypt plus vault object access. The owner provisions these
+permissions; request them rather than creating service-account key files.
+A personal file vault cannot resolve credential references in the shared database.
+
+## 4. Configure local WorkOS sign-in
+
+Use the same WorkOS staging client as the hosted app, so signing in as yourself
+resolves to the same GE account in the shared database. WorkOS staging permits
+HTTP localhost callbacks. Production has different redirect requirements and
+separate users; see [WorkOS environments](https://workos.com/docs/authkit/environments).
+
+The existing staging application has these local URLs registered as of
+2026-10-01, with its hosted URLs retained as defaults:
+
+- Standard setup: `http://localhost:3000/auth/callback` and `/auth/signed-out`
+- Separate validation stack: `http://localhost:3028/auth/callback` and `/auth/signed-out`
+
+For another port, ask the owner to register the exact callback and sign-out URLs.
+Keep the application's initiate-login URL at the hosted `/auth/start` so invitations
+continue through the hosted app.
+
+The owner supplies a suitable server-only WorkOS API key through a private
+channel. This key authenticates the web server to WorkOS; it is separate from
+your model-provider keys. Generate your own cookie password of at least 32
+characters. Never put either secret in a `NEXT_PUBLIC_` variable.
+
+After filling the root backend configuration, use the local setup helper:
+
+```bash
+mise run dev:workos -- --client-id <owner-supplied-staging-client-id>
+mise run dev:workos -- --check
+```
+
+It accepts the server key through a hidden prompt, private key file or protected
+environment variable, generates a cookie password and sets auth fields in both
+files with mode 0600. It preserves unrelated infrastructure settings and refuses
+symlinks or mismatched client IDs. Run it in the intended developer checkout: it
+switches that checkout from dev-header identity to WorkOS. Its check is static;
+sign-in still needs to be verified in the browser. See the
+[local WorkOS setup runbook](okf/runbooks/local-workos-setup.md).
+
+The resulting `web/.env.local` settings are:
+
+```dotenv
+GE_ENVIRONMENT_NAME=local
+GE_IDENTITY__BACKEND=oidc
+GE_WEB_ORIGIN=http://localhost:3000
+GE_API_INTERNAL_URL=http://localhost:8001
+WORKOS_CLIENT_ID=<same-client-as-GE_IDENTITY__WORKOS_CLIENT_ID>
+WORKOS_API_KEY=<owner-supplied-server-key>
+WORKOS_COOKIE_PASSWORD=<your-generated-secret-at-least-32-characters>
+WORKOS_COOKIE_MAX_AGE=28800
+NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/auth/callback
+```
+
+The local cookie lifetime above is eight hours; WorkOS session policy is managed
+separately by the owner. Restart the web dev server after changing auth settings;
+a production web build must be rebuilt when the auth mode changes.
+Use `localhost` consistently for the browser, callback and sign-out URLs.
+The owner's existing dev-header setup is not the new-developer login workflow.
+
+## 5. Start and verify the stack
+
+Run each service in its own terminal:
+
+| Command | When to run it |
+| --- | --- |
+| `mise run dev` | API on `127.0.0.1:8001`; also installs/checks the pinned catalog CLIs |
+| `mise run web` | Web on `http://localhost:3000` |
+| `mise run temporal` | Before submitting workflows; Temporal on `:7233`, UI on `:8233` |
+| `mise run worker` | To execute jobs submitted by this deployment |
+| `mise run orchestrator` | Only when developing dataset/image workflows; coordinate its dataset queue and build host with the owner |
+
+Check `curl --fail http://127.0.0.1:8001/health/ready`: `database` and
+`object_storage` must both be `ok`. Then open `http://localhost:3000`, complete
+WorkOS sign-in, and check that the account matches your hosted sign-in. Readiness
+does not prove vault access or a working login; verify Settings separately.
+
+Temporal must stay on loopback for a local stack. If a port is occupied, choose
+free ports and follow the [worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md)
+for matching web/API origins and WorkOS callbacks. Never point a local stack at
+hosted Temporal to work around a port collision.
+
+### Register your model credentials
+
+In **Settings → Credentials**, add your own API key or supported OAuth bundle,
+check its health and select it for the intended agent or judge role. Stored
+credential UUIDs are created for your account; do not copy another developer's
+IDs, token files or `.ge-data` directory. Model-provider credentials do not belong
+in the root or web environment files.
+
+For Codex subscriptions, use a separate CLI home for the platform login:
+
+```bash
+CODEX_HOME="$HOME/.codex-platform" codex login
+```
+
+Import that home's `auth.json` in Settings. Keep the laptop CLI in its usual
+home so its token refresh does not invalidate the vault copy. For Claude Code,
+use `claude setup-token` and paste the supported long-lived token into Settings.
+For other providers, follow the credential form's supported kind and format.
+OAuth bundles are secrets; never commit them or print them in setup logs.
+
+An API/web-only checkout can browse and edit authorized shared data. Trials need
+a local worker and the selected lane's configuration. Docker tasks may also need
+Artifact Registry pull access. Gateway-only harnesses need owner-provided gateway
+configuration; starting the optional LiteLLM task is not required for every developer.
+
+### Shared database boundaries
+
+`GE_DEPLOYMENT_NAME` separates job dispatch and execution queues. It does not
+separate schemas, datasets, credentials or every maintenance operation. A worker
+can refresh shared subscriptions and reconcile the shared cloud estate. Coordinate
+worker changes, imports, destructive cleanup and migrations with the owner.
+Do not apply a branch migration to Cloud SQL to make your worker start.
+
+For automated tests, create a fresh local `ge_test_<ticket>` database and set
+`GE_API_TEST_DATABASE_URL` in the test shell only:
+
+```bash
+PGPASSWORD=ge createdb -h localhost -U ge ge_test_my_ticket
+export GE_API_TEST_DATABASE_URL='postgresql+asyncpg://ge:ge@localhost:5432/ge_test_my_ticket'
+make test-api
+```
+
+The local `ge` role needs login and database-creation rights; ask for the test
+Postgres setup if those are missing. Other test commands are listed in
+[README.md](README.md#testing). `mise run dev:db` creates an empty migrated
+local database; it does not clone the shared catalog, credentials or artifacts.
+A seeded isolated app workflow is separate follow-up work.
+
+## 6. Optional Beast access
+
+Beast has Docker, the dataset catalog and the image-build tooling. Hosted dataset
+publication uses its release checkout; a developer normally does not need SSH
+just to use GE. When your work needs Beast, ask the owner to add you to the
+Tailnet and approve an SSH account. Generate a personal key:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/ge_beast -C 'your-email'
+```
+
+Send the owner **only** `~/.ssh/ge_beast.pub`. Put the owner-confirmed hostname
+and account in `~/.ssh/config`:
+
+```sshconfig
+Host beast
+    HostName <owner-provided-tailnet-hostname>
+    User <owner-approved-account>
+    IdentityFile ~/.ssh/ge_beast
+    IdentitiesOnly yes
+```
+
+After joining the Tailnet, verify with `ssh beast 'hostname; id -un'`. Tailnet
+membership and SSH authorization are separate requirements. Use your assigned
+checkout/worktree; do not edit the running release checkout or restart its services.
+
+The current owner setup uses `/home/dave/Projects/general-environments` for
+interactive development and `/home/dave/ge-release` for the dataset worker.
+The release `.env` resolves to the development checkout's file; systemd overrides
+it with `/home/dave/.config/ge/orchestrator.env` for hosted identity and Temporal.
+The catalog is `/mnt/HDD14TB/datasets/harbor-datasets`. These are owner paths,
+not defaults for a newly provisioned account.
+
+The owner supplies `GE_API_IMAGE_BUILD_HOST` and `GE_API_DATASET_CATALOG_ROOT`
+when remote builds are needed. Dataset UUIDs come from the target database;
+credential UUIDs belong to the signed-in user; platform worker secret references
+belong to the configured vault. A UUID or path copied from another setup is not
+proof that the referenced object exists or is yours.
+
+## Infrastructure and backups
+
+Infrastructure secrets stay with the operator: KMS key material, hosted Temporal
+private keys, Tailnet enrollment keys, Cloudflare tunnel tokens, CI/deployment
+keys and platform Batch credentials. Resource names needed by the local backend
+are provided in its `.env`; optional gateway and lane authority is supplied only
+for work that uses it. Do not request the owner's complete environment file.
+
+On 2026-10-01, Cloud SQL reported daily backups, seven retained backups and
+seven-day point-in-time recovery. The separate `ge-dev-db-dump` Cloud Run job
+was absent and no objects matched the documented dump prefix. Its
+[nightly dump runbook](okf/runbooks/nightly-database-dumps.md) describes operator
+activation and restore steps, not an active second backup system. Backup activation
+and a restore rehearsal remain operator work.

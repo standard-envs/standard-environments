@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - database
   - backup
-timestamp: "2026-09-30T21:17:48Z"
+timestamp: "2026-10-01T17:25:06Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/db_dumps.tf"
@@ -24,9 +24,9 @@ covers:
   - "infra/control-plane/scripts/grant_db_dump.sql"
   - "scripts/build_hosted_image.py"
 verified:
-  by: "parity-lane-c"
-  at: "2026-09-30T21:17:48Z"
-  method: "Attestation only (parity lane C, 2026-09-30): build_hosted_image.py gained _stage_clis, called only from the control-plane staging; the db-dump row and staging this runbook uses are unchanged. Earlier: #533 second review (2026-09-29): the Alembic head is read from the finished dump, not a query before it (test_the_head_is_the_one_inside_the_dump), and the stale alert is a 2-hour lookback held 24 hours so a never-seen series waits a day (tftest assert on the stale duration), both red then green; the control-plane note links this runbook. Earlier: #533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
+  by: "codex/developer-onboarding"
+  at: "2026-10-01T17:25:06Z"
+  method: "Read-only live check: Cloud SQL backup settings enabled, seven retained backups and seven-day PITR; Cloud Run ge-dev-db-dump absent; documented GCS prefix had no matching objects. Added activation status and private restore destination. No backup activation or restore performed. Earlier: Attestation only (parity lane C, 2026-09-30): build_hosted_image.py gained _stage_clis, called only from the control-plane staging; the db-dump row and staging this runbook uses are unchanged. Earlier: #533 second review (2026-09-29): the Alembic head is read from the finished dump, not a query before it (test_the_head_is_the_one_inside_the_dump), and the stale alert is a 2-hour lookback held 24 hours so a never-seen series waits a day (tftest assert on the stale duration), both red then green; the control-plane note links this runbook. Earlier: #533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
   status: pass
 stale_after: "2027-03-29"
 related:
@@ -40,7 +40,15 @@ supersedes: []
 
 # Nightly Database Dumps
 
-Every night at 05:30 UTC a Cloud Run job, `ge-dev-db-dump`, runs `pg_dump --format=custom`
+## Activation status checked 2026-10-01
+
+Cloud SQL reported backups enabled with seven retained backups and seven-day PITR.
+`gcloud run jobs describe ge-dev-db-dump --region us-east1 --project
+general-envs-poc-20260824` returned "Cannot find job"; the documented GCS dump
+prefix matched no objects. The nightly dump workflow below requires operator
+activation and has not been verified as running.
+
+Once enabled, every night at 05:30 UTC a Cloud Run job, `ge-dev-db-dump`, runs `pg_dump --format=custom`
 against `ge` on `ge-dev-pg` and writes the dump and a JSON manifest to
 `gs://general-envs-poc-20260824-db-dumps/ge/YYYY/MM/ge-<UTC stamp>-<Alembic head>.{dump,json}`;
 the head is read from the dump itself, so a migration committing mid-night cannot mislabel it.
@@ -121,8 +129,11 @@ Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
 `restore.sh` refuses any other name, and any server but this machine's:
 
 ```sh
-gcloud storage cp gs://"$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)"/ge/2026/10/<name>.dump /tmp/
-mise run db-dumps:restore /tmp/<name>.dump ge_test_restore
+mkdir -p "$HOME/Backups/ge-db-dumps"
+chmod 700 "$HOME/Backups/ge-db-dumps"
+gcloud storage cp "gs://$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)/ge/2026/10/<name>.dump" "$HOME/Backups/ge-db-dumps/"
+chmod 600 "$HOME/Backups/ge-db-dumps/<name>.dump"
+mise run db-dumps:restore "$HOME/Backups/ge-db-dumps/<name>.dump" ge_test_restore
 ```
 
 It prints the restored database's Alembic head. That head must equal the manifest's `alembic_head`. Reading an ARCHIVE object costs a small

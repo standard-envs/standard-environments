@@ -1,4 +1,4 @@
-""".env.local.example: both local modes load as Settings and pass the D6 guard."""
+"""The documented local modes load as Settings and use loopback Temporal."""
 
 from __future__ import annotations
 
@@ -6,13 +6,15 @@ import os
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 
-from ge_core.config import Settings
+from ge_core.config import IdentityBackend, Settings
 
 EXAMPLE = Path(__file__).resolve().parents[3] / ".env.local.example"
 # What an operator fills in for the blanks and <placeholders>.
 FILLED = {
-    "GE_API_DATABASE_URL": "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_dev_djb",
+    "GE_API_DATABASE_URL": "postgresql+asyncpg://runtime%40p.iam@/ge",
+    "GE_IDENTITY__WORKOS_CLIENT_ID": "client_local_test",
     "GE_SECRETS__KMS_KEY": (
         "projects/p/locations/us-east1/keyRings/ge-dev/cryptoKeys/ge-dev-vault"
     ),
@@ -45,11 +47,16 @@ def _block(mode: str) -> dict[str, str]:
         if not line.startswith("GE_") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        values[key] = FILLED.get(key, value.replace("<user>", "djb")) or FILLED[key]
+        values[key] = (
+            FILLED.get(
+                key, value.replace("<user>", "djb").replace("<checkout>", "onboarding")
+            )
+            or FILLED[key]
+        )
     return values
 
 
-@pytest.mark.parametrize("mode", ["Shared mode", "Isolated mode"])
+@pytest.mark.parametrize("mode", ["Developer mode", "Shared mode", "Isolated mode"])
 def test_each_local_mode_loads_and_uses_the_local_temporal(
     mode: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -64,3 +71,21 @@ def test_each_local_mode_loads_and_uses_the_local_temporal(
     assert settings.is_local_environment
     assert settings.temporal.endpoint == "localhost:7233"
     assert settings.temporal.tls_cert_file is None
+
+
+def test_copying_the_example_defaults_to_personal_workos_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Copying the template cannot silently select the owner's shared dev user."""
+    monkeypatch.chdir(tmp_path)
+    for name in [name for name in os.environ if name.startswith("GE_")]:
+        monkeypatch.delenv(name)
+    values = dotenv_values(EXAMPLE)
+    for key, value in values.items():
+        monkeypatch.setenv(key, FILLED.get(key, value or ""))
+    settings = Settings(data_dir=tmp_path)
+    assert settings.identity.backend is IdentityBackend.OIDC
+    assert settings.identity.workos_client_id == "client_local_test"
+    assert settings.secrets.backend.value == "kms"
+    assert settings.storage.backend.value == "gcs"
+    assert settings.temporal.endpoint == "localhost:7233"
