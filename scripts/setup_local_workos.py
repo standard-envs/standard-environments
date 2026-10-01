@@ -1,4 +1,4 @@
-"""Configure owner-operated WorkOS auth in one checkout without displaying secrets."""
+"""Configure public-client WorkOS auth in one checkout without displaying secrets."""
 
 from __future__ import annotations
 
@@ -151,7 +151,9 @@ def write_pair(files: list[tuple[Path, str, str]]) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def validate_pair(root: dict[str, str], web: dict[str, str]) -> None:
+def validate_pair(
+    root: dict[str, str], web: dict[str, str], *, owner_api_key: bool = False
+) -> None:
     """Validate the local auth contract without making a WorkOS request."""
     if any(
         "GE_IDENTITY__OIDC_AUDIENCE" in values for values in (root, web, os.environ)
@@ -175,8 +177,11 @@ def validate_pair(root: dict[str, str], web: dict[str, str]) -> None:
         )
     if not root.get("GE_API_DATABASE_URL"):
         raise SetupError("Configure GE_API_DATABASE_URL before WorkOS setup")
-    if not re.fullmatch(r"sk_test_[A-Za-z0-9_-]+", web.get("WORKOS_API_KEY", "")):
-        raise SetupError("Supply an owner-provided WorkOS staging API key")
+    if owner_api_key:
+        if not re.fullmatch(r"sk_test_[A-Za-z0-9_-]+", web.get("WORKOS_API_KEY", "")):
+            raise SetupError("Supply the owner's WorkOS staging API key")
+    elif any(values.get("WORKOS_API_KEY") for values in (root, web, os.environ)):
+        raise SetupError("Remove WORKOS_API_KEY for public client setup")
     if len(web.get("WORKOS_COOKIE_PASSWORD", "")) < 32:
         raise SetupError("WORKOS_COOKIE_PASSWORD must contain at least 32 characters")
     cookie_age = web.get("WORKOS_COOKIE_MAX_AGE", "")
@@ -203,8 +208,13 @@ def configure(args: argparse.Namespace) -> None:
     for values in (root, web):
         if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
             raise SetupError("Only GE_ENVIRONMENT_NAME=local is supported")
+    if not args.owner_api_key:
+        if args.key_file:
+            raise SetupError("Key files require explicit --owner-api-key opt-in")
+        if any(values.get("WORKOS_API_KEY") for values in (root, web, os.environ)):
+            raise SetupError("Remove WORKOS_API_KEY for public client setup")
     if args.check:
-        validate_pair(root, web)
+        validate_pair(root, web, owner_api_key=args.owner_api_key)
         for path in (root_path, web_path):
             if stat.S_IMODE(path.stat().st_mode) != 0o600:
                 raise SetupError(f"Set {path.name} permissions to 0600")
@@ -226,24 +236,28 @@ def configure(args: argparse.Namespace) -> None:
         raise SetupError(
             "Existing WorkOS issuer differs; keep the hosted identity namespace"
         )
-    # Shared staging keys are owner-only.
-    # File permissions do not limit WorkOS authority.
-    if args.key_file:
-        key_path = args.key_file
-        mode = key_path.lstat().st_mode
-        if (
-            not stat.S_ISREG(mode)
-            or stat.S_IMODE(mode) & 0o077
-            or key_path.stat().st_uid != os.getuid()
-        ):
-            raise SetupError("Key file must be a private regular file (0600)")
-        api_key = key_path.read_text().strip()
-    else:
-        api_key = os.environ.get("WORKOS_API_KEY") or web.get("WORKOS_API_KEY")
-        if not api_key:
-            if not sys.stdin.isatty():
-                raise SetupError("Use --key-file or WORKOS_API_KEY without a terminal")
-            api_key = getpass.getpass("Owner-provided WorkOS staging API key: ")
+    api_key = ""
+    if args.owner_api_key:
+        # Shared staging keys are owner-only.
+        # File permissions do not limit WorkOS authority.
+        if args.key_file:
+            key_path = args.key_file
+            mode = key_path.lstat().st_mode
+            if (
+                not stat.S_ISREG(mode)
+                or stat.S_IMODE(mode) & 0o077
+                or key_path.stat().st_uid != os.getuid()
+            ):
+                raise SetupError("Key file must be a private regular file (0600)")
+            api_key = key_path.read_text().strip()
+        else:
+            api_key = os.environ.get("WORKOS_API_KEY") or ""
+            if not api_key:
+                if not sys.stdin.isatty():
+                    raise SetupError(
+                        "Use --key-file or WORKOS_API_KEY without a terminal"
+                    )
+                api_key = getpass.getpass("Owner-provided WorkOS staging API key: ")
     web_origin, api_origin = origin(args.web_origin), origin(args.api_origin)
     root_updates = {
         "GE_ENVIRONMENT_NAME": "local",
@@ -265,7 +279,9 @@ def configure(args: argparse.Namespace) -> None:
         "GE_API_INTERNAL_URL": api_origin,
         "NEXT_PUBLIC_WORKOS_REDIRECT_URI": web_origin + "/auth/callback",
     }
-    validate_pair(root | root_updates, web | web_updates)
+    validate_pair(
+        root | root_updates, web | web_updates, owner_api_key=args.owner_api_key
+    )
     write_pair(
         [
             (root_path, render(root_source, root_updates), root_source),
@@ -286,6 +302,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-id")
     parser.add_argument("--key-file", type=Path)
+    parser.add_argument(
+        "--owner-api-key",
+        action="store_true",
+        help="Owner-only administrative server key mode; public PKCE is the default",
+    )
     parser.add_argument("--web-origin", default="http://localhost:3000")
     parser.add_argument("--api-origin", default="http://localhost:8001")
     parser.add_argument("--check", action="store_true")

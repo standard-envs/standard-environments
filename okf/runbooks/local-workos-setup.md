@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T18:33:10Z"
+timestamp: "2026-10-01T18:46:31Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T18:33:10Z"
-  method: "65 setup tests under the root hermetic pytest configuration, ruff, mypy and dependency-policy checks passed. Live owner sign-in and sign-out passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T18:46:31Z"
+  method: "74 setup tests under the root hermetic pytest configuration, 2119 web tests including real AuthKit public PKCE callback/refresh, ruff, mypy, tsc, eslint and dependency-policy checks passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "scripts/setup_local_workos.py"
@@ -17,6 +17,9 @@ sources:
   - resource: "uv.lock"
   - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
   - resource: "web/src/lib/auth-config.ts"
+  - resource: "web/src/lib/workos-public-client.test.ts"
+  - resource: "web/vitest.config.mts"
+  - resource: "https://github.com/workos/workos-node#public-client-mode-browsermobilecli"
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "https://github.com/workos/authkit-nextjs/blob/main/README.md"
@@ -27,30 +30,26 @@ related:
 
 # Runbook: Local WorkOS Setup
 
-An owner can run `mise run dev:workos` to configure shared-staging WorkOS
-authentication in one local checkout. It writes auth settings to the root `.env` and `web/.env.local`,
-with permissions `0600`. Existing infrastructure settings stay in place.
-The helper accepts only local environments and HTTP loopback origins.
+Run `mise run dev:workos` to configure public-client WorkOS authentication in
+one local checkout. It writes auth settings to the root `.env` and
+`web/.env.local`, with permissions `0600`. Existing infrastructure settings
+stay in place. The helper accepts only local environments and HTTP loopback
+origins. Public PKCE sign-in and refresh require no administrative API key.
 
 ## Before setup
+
+Ask the owner for repository access, your own WorkOS invitation, and the
+existing staging application's public client ID. Use the same application as
+`dev.general-environments.ai` so hosted and local login identify the same GE
+account against the shared database. Developers' model API keys and OAuth
+tokens belong in **Settings → Credentials** after sign-in.
 
 The shared staging server API key is owner-only. It can manage WorkOS
 invitations directly; GE's Owner-only invitation routes, loopback URLs and
 `0600` file permissions do not restrict a key holder's WorkOS authority.
-Do not distribute that key as contributor onboarding material.
-
-Contributors ask for repository access and their own WorkOS invitation, then
-use the hosted app until the owner provides an auth setup with independently
-verified invitation restrictions or an isolated WorkOS environment. This helper
-does not provision that setup or verify a key's authorization scope. An isolated
-environment also needs its own approved GE identity mappings; do not switch
-an existing shared-staging checkout's client or issuer to obtain access.
-
-For the owner's local checkout, use the same WorkOS application as
-`dev.general-environments.ai` so hosted and local login identify the same GE
-account against the shared database. Obtain the owner's existing staging client
-ID and server key privately. Developers' model API keys and OAuth tokens belong
-in **Settings → Credentials** after sign-in.
+Do not distribute that key as contributor onboarding material. Public setup
+and check refuse a nonempty `WORKOS_API_KEY` in either env file or the shell;
+remove that assignment and unset the export before retrying.
 
 Create a regular root `.env` with the owner-supplied database, Cloud SQL, GCS,
 KMS vault and local Temporal settings. Configure approved GCP ADC/IAM access
@@ -86,11 +85,15 @@ mise run dev:workos -- --client-id <owner-provided-client-id>
 mise run dev:workos -- --check
 ```
 
-The first command prompts for the staging API key without echoing it. For an
-unattended setup, use `--key-file <private-file>` with a file owned by the
-current user and permissions `0600`, or pass `WORKOS_API_KEY` through your
-private environment tooling. Do not put the key on the command line. An
-existing web API key is reused if no other source is supplied.
+The default uses AuthKit's existing sealed PKCE verifier for authorization,
+code exchange and session refresh. It writes `WORKOS_API_KEY=''` to keep the
+Node SDK in public-client mode. No server API key is requested or copied.
+
+An owner who needs administrative server-key mode can explicitly pass
+`--owner-api-key` and either supply a private `--key-file` (current user owned,
+permissions `0600`), export the key through private tooling, or use the hidden
+prompt. That mode never silently adopts a key already stored in the web file.
+Pass `--owner-api-key --check` to check it. Do not give contributors the key.
 
 Setup switches this checkout from `dev_header` to `oidc`. It generates a cookie
 password if none exists and preserves an existing valid password on repeat
@@ -110,12 +113,13 @@ file or the shell, including empty assignments; remove the assignment and
 unset the exported variable before retrying.
 
 The check verifies local auth settings, matching client IDs and issuer,
-the staging key's shape, cookie password length and lifetime, callback origin,
+the absence of administrative keys (or staging key shape in owner mode),
+cookie password length and lifetime, callback origin,
 distinct API/web origins, exported-variable consistency,
 and file permissions. It does not contact WorkOS, prove that a key belongs to
-the client, or check registered dashboard URLs. The owner must use a key
-from the same staging environment as the client ID and keep its administrative
-authority owner-only.
+the client, or check registered dashboard URLs. In owner mode, use a key from
+the same staging environment as the client ID
+and keep its administrative authority owner-only.
 
 Restart the API and Next.js after configuration; the web embeds auth mode in
 its client bundle at startup/build time. For the default ports, use
@@ -162,3 +166,14 @@ This acceptance used a dedicated worktree on API port `8028` and web port `3028`
 The main checkout's existing dev-header stack was unchanged. Each new developer
 must still verify their own invited identity and register their own provider
 credentials.
+
+On 2026-10-01, after public setup with API port 8028/web port 3028 and a cold
+Next.js restart, the owner completed a new PKCE sign-in without a WorkOS API
+key. The callback opened `/benchmarks`, Settings returned ten credential
+metadata rows for the existing shared account, database/object-storage readiness
+passed, and sign-out returned the local `/auth/signed-out` route. Both env files
+were `0600`; the web API key was empty and no backend/admin key was supplied.
+The real AuthKit transport regression exercises its sealed PKCE callback and
+refresh with the installed Node SDK, verifies neither request sends
+`client_secret` or an Authorization header, and proves invitation creation is
+rejected before any HTTP request when no API key is available.
