@@ -61,8 +61,11 @@ chmod 600 .env
 ```
 
 Python services load the root `.env`; exported shell variables override it.
-Next.js runs from `web/` and loads `web/.env.local` separately. Do not copy the
-entire Beast environment: it includes operator secrets and host-specific paths.
+Next.js runs from `web/` and loads `web/.env.local` separately. The setup helper
+refuses other development env files (`web/.env.development.local`,
+`web/.env.development` and `web/.env`); review and consolidate their values into
+`web/.env.local` before setup. Do not copy the entire Beast environment: it
+includes operator secrets and host-specific paths.
 
 | Variables | Value and source |
 | --- | --- |
@@ -80,6 +83,9 @@ Retain the Developer block's non-secret required switches: harness version
 freezing, BYOK routing, GCP reserve-first placement, image liveness checks and
 worker launch capacity. They follow `deployment_switches.py`; they do not supply
 AWS/GCP Batch credentials or enable an unconfigured lane.
+
+Use a literal `GE_API_DATABASE_URL`; the helper refuses dotenv interpolation
+such as `${DATABASE_USER}` because an unset reference can empty the URL.
 
 The application opens Cloud SQL in-process. An application database proxy,
 socket URL, Terraform apply and migrator credentials are not onboarding steps.

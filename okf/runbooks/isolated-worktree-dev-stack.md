@@ -11,11 +11,11 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-10-01T19:30:00Z"
+timestamp: "2026-10-01T20:02:15Z"
 verified:
   by: "codex/developer-onboarding"
-  at: "2026-10-01T19:30:00Z"
-  method: "Restored the contributor block's non-secret required deployment switches and verified all scalar REQUIRED rows against deployment_switches.py; mode fixtures now preserve the isolated ge_test URL. 167 focused helper/template/switch tests pass, including canonical auth-variable names and literal cookie password parsing across Python and Next.js. Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. After the helper IPv4/environment-override fixes, repeated public-client PKCE sign-in without a WorkOS administration key, Settings metadata and local sign-out passed using the explicit http://127.0.0.1:8028 API origin on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
+  at: "2026-10-01T20:02:15Z"
+  method: "Restored the contributor block's non-secret required deployment switches and verified all scalar REQUIRED rows against deployment_switches.py; mode fixtures now preserve the isolated ge_test URL. 204 focused helper/template/switch tests pass, including alternate Next dev-file refusal, literal database URLs, canonical auth-variable names and literal cookie password parsing across Python and Next.js. Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Read AuthKit session.js/cookie.js against its default wos-session cookie and added separate-profile guidance for different local cookie passwords. After the helper IPv4/environment-override fixes, repeated public-client PKCE sign-in without a WorkOS administration key, Settings metadata and local sign-out passed using the explicit http://127.0.0.1:8028 API origin on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
   status: pass
 ---
 
