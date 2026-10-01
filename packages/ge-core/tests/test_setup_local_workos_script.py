@@ -36,7 +36,6 @@ def setup(tmp_path, monkeypatch):
         "GE_SECRETS__KMS_KEY=projects/p/locations/l/keyRings/r/cryptoKeys/k\n"
         "GE_SECRETS__VAULT_BUCKET=synthetic-vault\n"
     )
-    monkeypatch.setenv("WORKOS_API_KEY", KEY)
     return module
 
 
@@ -46,6 +45,7 @@ def args(**updates):
         **{
             "client_id": CLIENT,
             "key_file": None,
+            "owner_api_key": False,
             "check": False,
             "web_origin": "http://localhost:3000",
             "api_origin": "http://localhost:8001",
@@ -66,7 +66,7 @@ def test_setup_and_check_preserve_infrastructure_and_hide_values(setup, capsys):
     assert backend["GE_IDENTITY__BACKEND"] == "oidc"
     assert backend["GE_IDENTITY__WORKOS_CLIENT_ID"] == CLIENT
     assert "WORKOS_API_KEY" not in backend
-    assert web["WORKOS_API_KEY"] == KEY
+    assert web["WORKOS_API_KEY"] == ""
     assert len(web["WORKOS_COOKIE_PASSWORD"]) >= 32
     assert (
         web["NEXT_PUBLIC_WORKOS_REDIRECT_URI"] == "http://localhost:3000/auth/callback"
@@ -170,14 +170,14 @@ def test_environment_override_is_reported_without_value(setup, monkeypatch, caps
 
 def test_key_file_requires_private_permissions(setup, monkeypatch):
     """The helper reads owner-supplied keys only from a private regular file."""
-    monkeypatch.delenv("WORKOS_API_KEY")
+    monkeypatch.delenv("WORKOS_API_KEY", raising=False)
     path = setup.REPO_ROOT / "key"
     path.write_text(KEY + "\n")
     path.chmod(0o644)
     with pytest.raises(setup.SetupError, match="private regular file"):
-        setup.configure(args(key_file=path))
+        setup.configure(args(key_file=path, owner_api_key=True))
     path.chmod(0o600)
-    setup.configure(args(key_file=path))
+    setup.configure(args(key_file=path, owner_api_key=True))
     _, web = setup.read_env(setup.REPO_ROOT / "web/.env.local")
     assert web["WORKOS_API_KEY"] == KEY
 
@@ -316,7 +316,12 @@ def test_origin_rejects_query_or_fragment_delimiters(setup, suffix):
         ),
         ("web/.env.local", "WORKOS_COOKIE_PASSWORD=", "short-cookie", "at least 32"),
         ("web/.env.local", "/auth/callback", "/wrong-callback", "Callback"),
-        ("web/.env.local", KEY, "sk_live_synthetic", "staging API key"),
+        (
+            "web/.env.local",
+            "WORKOS_API_KEY=''",
+            "WORKOS_API_KEY='sk_live_synthetic'",
+            "public client",
+        ),
     ],
 )
 def test_check_refuses_inconsistent_config_without_writing(
@@ -450,3 +455,51 @@ def test_shared_api_and_web_origin_refuses_without_writing(setup, check):
     with pytest.raises(setup.SetupError, match="distinct"):
         setup.configure(args(check=check, api_origin="http://LOCALHOST:3000/"))
     assert [p.read_bytes() for p in paths] == before
+
+
+def test_public_default_never_prompts_for_or_writes_an_admin_key(setup, monkeypatch):
+    """Contributor setup uses a public client without administrative authority."""
+
+    def refuse_prompt(*_):
+        """Catch any unexpected attempt to request an administrative credential."""
+        pytest.fail("Public client setup must not request a WorkOS API key")
+
+    monkeypatch.setattr(setup.getpass, "getpass", refuse_prompt)
+    setup.configure(args())
+    assert setup.read_env(setup.REPO_ROOT / "web/.env.local")[1]["WORKOS_API_KEY"] == ""
+    setup.configure(args(check=True))
+
+
+@pytest.mark.parametrize("source", [".env", "web/.env.local", "export"])
+@pytest.mark.parametrize("check", [False, True])
+def test_public_client_refuses_ambient_admin_keys(setup, monkeypatch, source, check):
+    """Public setup cannot silently become confidential through an existing key."""
+    setup.configure(args())
+    if source == "export":
+        monkeypatch.setenv("WORKOS_API_KEY", KEY)
+    else:
+        path = setup.REPO_ROOT / source
+        path.write_text(setup.render(path.read_text(), {"WORKOS_API_KEY": KEY}))
+    paths = [setup.REPO_ROOT / ".env", setup.REPO_ROOT / "web/.env.local"]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="public client"):
+        setup.configure(args(check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_key_file_requires_owner_opt_in(setup):
+    """Passing a key file cannot change contributor setup into administrative mode."""
+    with pytest.raises(setup.SetupError, match="owner-api-key"):
+        setup.configure(args(key_file=setup.REPO_ROOT / "private-key"))
+
+
+def test_owner_mode_does_not_reuse_existing_key_silently(setup, monkeypatch):
+    """An owner must explicitly supply the key for a new administrative setup."""
+    path = setup.REPO_ROOT / "web/.env.local"
+    path.write_text(setup.assignment("WORKOS_API_KEY", KEY))
+    monkeypatch.setattr(setup.sys.stdin, "isatty", lambda: False)
+    with pytest.raises(setup.SetupError, match="key-file"):
+        setup.configure(args(owner_api_key=True))
+    monkeypatch.setenv("WORKOS_API_KEY", KEY)
+    setup.configure(args(owner_api_key=True))
+    setup.configure(args(owner_api_key=True, check=True))

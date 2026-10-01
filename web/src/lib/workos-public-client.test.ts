@@ -1,0 +1,76 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const cookieJar = vi.hoisted(() => new Map<string, string>());
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    set: (name: string, value: string) => cookieJar.set(name, value),
+    get: (name: string) => cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined,
+    getAll: () => Array.from(cookieJar, ([name, value]) => ({ name, value })),
+    delete: (name: string | { name: string }) => cookieJar.delete(typeof name === "string" ? name : name.name),
+  }),
+  headers: async () => new Headers(),
+}));
+
+afterEach(() => {
+  cookieJar.clear();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
+
+it("uses real AuthKit PKCE callback and refresh without an administrative key", async () => {
+  vi.stubEnv("WORKOS_API_KEY", "");
+  vi.stubEnv("WORKOS_CLIENT_ID", "client_synthetic123");
+  vi.stubEnv("WORKOS_COOKIE_PASSWORD", "synthetic-cookie-secret-with-at-least-32-characters");
+  vi.stubEnv("WORKOS_COOKIE_MAX_AGE", "28800");
+  vi.stubEnv("NEXT_PUBLIC_WORKOS_REDIRECT_URI", "http://localhost:3028/auth/callback");
+  vi.stubEnv("WORKOS_CLAIM_TOKEN", "");
+  const token = [
+    Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url"),
+    Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", exp: 2000000000 })).toString("base64url"),
+    "synthetic-signature",
+  ].join(".");
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+    access_token: token,
+    refresh_token: "synthetic-refresh-token",
+    authentication_method: "OAuth",
+    user: {
+      object: "user", id: "user_synthetic", email: "developer@example.test",
+      email_verified: true, first_name: null, last_name: null,
+      profile_picture_url: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
+    },
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  const authkit = await import("@workos-inc/authkit-nextjs");
+  const url = new URL(await authkit.getSignInUrl({ redirectUri: "http://localhost:3028/auth/callback", returnTo: "/benchmarks" }));
+  expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+  expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const callback = new URL("http://localhost:3028/auth/callback");
+  callback.searchParams.set("code", "synthetic-code");
+  callback.searchParams.set("state", url.searchParams.get("state")!);
+  const request = new NextRequest(callback, {
+    headers: { Cookie: Array.from(cookieJar, ([name, value]) => `${name}=${value}`).join("; ") },
+  });
+  const response = await authkit.handleAuth({ baseURL: "http://localhost:3028" })(request);
+  expect(response.status).toBe(307);
+  expect(response.headers.get("location")).toBe("http://localhost:3028/benchmarks");
+  expect((await authkit.refreshSession()).user?.id).toBe("user_synthetic");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  const payloads = fetchMock.mock.calls.map(([, init]) => {
+    expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+    const body = JSON.parse(String(init?.body));
+    expect(body.client_id).toBe("client_synthetic123");
+    expect(body).not.toHaveProperty("client_secret");
+    return body;
+  });
+  expect(payloads[0]).toMatchObject({ grant_type: "authorization_code", code: "synthetic-code" });
+  expect(payloads[0].code_verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+  expect(payloads[1]).toMatchObject({ grant_type: "refresh_token", refresh_token: "synthetic-refresh-token" });
+  await expect(authkit.getWorkOS().userManagement.sendInvitation({ email: "invite@example.test" })).rejects.toThrow("API key required");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
