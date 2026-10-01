@@ -93,6 +93,7 @@ async def _save(client, draft: dict, user: str = OWNER):
 async def test_saving_mints_the_next_private_version(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A save mints version n+1, private, with no gate or review."""
     forked = await _fork(session, client, bundle_storage, tmp_path)
     draft = await _edit(client, forked["task"]["task_id"], "Do it better.\n")
 
@@ -115,6 +116,7 @@ async def test_saving_mints_the_next_private_version(
 async def test_saving_moves_every_benchmark_to_the_new_version(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A save repoints every live benchmark holding the base to the new version."""
     forked = await _fork(session, client, bundle_storage, tmp_path, into=2)
     draft = await _edit(client, forked["task"]["task_id"], "Sharper.\n")
     saved = await _save(client, draft)
@@ -136,6 +138,7 @@ async def test_saving_moves_every_benchmark_to_the_new_version(
 async def test_a_save_leaves_archived_benchmarks_and_stamps_live_ones(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Archived benchmarks keep the old version; live ones get a new updated_at."""
     forked = await _fork(session, client, bundle_storage, tmp_path, into=2)
     live_id, archived_id = forked["benchmarks"]
     archived = await client.post(
@@ -165,6 +168,7 @@ async def test_a_save_leaves_archived_benchmarks_and_stamps_live_ones(
 async def test_only_an_owned_private_task_saves_without_review(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A shared or someone else's base cannot be saved privately."""
     forked = await _fork(session, client, bundle_storage, tmp_path)
     task = await session.get(Task, forked["task"]["task_id"])
     assert task is not None
@@ -177,6 +181,7 @@ async def test_only_an_owned_private_task_saves_without_review(
 
 
 async def test_a_new_task_draft_still_goes_through_review(client, users) -> None:
+    """A draft with no base task is refused; new tasks go through review."""
     created = await client.post(
         "/drafts",
         json={"org": OWNER, "name": "brand-new", "description": ""},
@@ -191,6 +196,7 @@ async def test_a_new_task_draft_still_goes_through_review(client, users) -> None
 async def test_the_same_draft_saves_again_as_the_next_version(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """After a save the draft's base moves on, so it saves again as n+2."""
     forked = await _fork(session, client, bundle_storage, tmp_path)
     draft = await _edit(client, forked["task"]["task_id"], "Second.\n")
     first = await _save(client, draft)
@@ -213,6 +219,7 @@ async def test_the_same_draft_saves_again_as_the_next_version(
 async def test_an_unedited_draft_is_refused_as_unchanged(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A draft with no edit is refused as nothing changed."""
     forked = await _fork(session, client, bundle_storage, tmp_path)
     opened = await client.post(
         f"/tasks/{forked['task']['task_id']}/drafts", headers=as_user(OWNER)
@@ -227,6 +234,7 @@ async def test_an_unedited_draft_is_refused_as_unchanged(
 async def test_a_stale_revision_is_refused(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A save naming a revision that is no longer current is refused (409)."""
     forked = await _fork(session, client, bundle_storage, tmp_path)
     draft = await _edit(client, forked["task"]["task_id"], "One.\n")
     await client.put(
@@ -244,6 +252,7 @@ async def test_a_stale_revision_is_refused(
 async def test_nobody_else_can_save_it(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Another user cannot save someone's draft (404)."""
     forked = await _fork(session, client, bundle_storage, tmp_path)
     draft = await _edit(client, forked["task"]["task_id"], "Mine.\n")
     stranger = await _save(client, draft, user="dev-reviewer")
@@ -253,6 +262,7 @@ async def test_nobody_else_can_save_it(
 async def test_a_saved_version_keeps_only_the_images_it_still_references(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Image bindings carry over only for references the new version still names."""
     from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
     from ge_api.services.sandbox import registry_image_bindings
     from ge_core.models.catalog import ImageDigestSource, ImageOrigin

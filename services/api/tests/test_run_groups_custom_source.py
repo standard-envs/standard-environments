@@ -123,6 +123,7 @@ def test_a_dataset_request_keeps_its_digest() -> None:
 
 
 def test_a_request_names_exactly_one_task_source() -> None:
+    """A launch must name a dataset or a custom benchmark, not both or neither."""
     selection = {"mode": "all"}
     for sources in (
         {},
@@ -137,6 +138,7 @@ def test_a_request_names_exactly_one_task_source() -> None:
 async def test_the_owner_launches_the_whole_benchmark_in_order(
     client, session, users
 ) -> None:
+    """The owner's whole-benchmark launch runs every member in ordinal order."""
     benchmark_id, forks = await _custom_benchmark(session)
     response = await client.post(
         "/run-groups",
@@ -174,6 +176,7 @@ async def test_the_owner_launches_the_whole_benchmark_in_order(
 
 
 async def test_a_subset_must_be_members(client, session, users) -> None:
+    """A subset naming a non-member is refused."""
     benchmark_id, forks = await _custom_benchmark(session)
     subset = await client.post(
         "/run-groups",
@@ -205,6 +208,7 @@ async def test_a_subset_must_be_members(client, session, users) -> None:
 async def test_only_the_owner_and_only_a_live_benchmark_launches(
     client, session, users
 ) -> None:
+    """Another user, or an archived benchmark, cannot launch."""
     benchmark_id, _ = await _custom_benchmark(session)
     stranger = await client.post(
         "/run-groups",
@@ -223,6 +227,7 @@ async def test_only_the_owner_and_only_a_live_benchmark_launches(
 
 
 async def test_the_fingerprint_follows_the_membership(client, session, users) -> None:
+    """The comparison fingerprint changes when the membership does."""
     benchmark_id, forks = await _custom_benchmark(session)
     first = await client.post(
         "/run-groups",
@@ -272,6 +277,7 @@ async def test_the_fingerprint_follows_the_membership(client, session, users) ->
 
 
 def test_comparison_siblings_carry_the_custom_source() -> None:
+    """Comparison siblings of a custom launch keep its custom source."""
     benchmark_id = uuid4()
     body = RunGroupComparisonSubmitRequest.model_validate(
         {
@@ -290,6 +296,7 @@ def test_comparison_siblings_carry_the_custom_source() -> None:
 
 
 async def test_listing_names_exactly_one_task_source(client, users) -> None:
+    """Listing run groups needs exactly one task source filter; none or both is 422."""
     for query in ("", f"?dataset_id={uuid4()}&custom_benchmark_id={uuid4()}"):
         refused = await client.get(f"/run-groups{query}", headers=as_user(OWNER))
         assert refused.status_code == 422

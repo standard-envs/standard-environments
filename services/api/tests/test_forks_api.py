@@ -60,6 +60,7 @@ async def _task_count(session) -> int:
 async def test_a_fork_is_private_runnable_and_under_the_forkers_org(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A fork is private, under the forker's org, and runnable at once."""
     parent = await _parent(session, bundle_storage, tmp_path, "widget")
     response = await _fork(client, [parent.task_id])
     assert response.status_code == 201, response.text
@@ -82,6 +83,7 @@ async def test_a_fork_is_private_runnable_and_under_the_forkers_org(
 async def test_a_fork_of_a_parent_mid_review_starts_as_draft(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Only an accepted parent's fork is accepted; one mid-review starts as draft."""
     for state in (
         ReviewState.VALIDATED,
         ReviewState.SUBMITTED,
@@ -103,6 +105,7 @@ async def test_a_fork_of_a_parent_mid_review_starts_as_draft(
 async def test_a_fork_of_a_draft_parent_stays_draft(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A draft parent's fork stays draft."""
     parent = await _parent(
         session, bundle_storage, tmp_path, "rough", state=ReviewState.DRAFT
     )
@@ -114,6 +117,7 @@ async def test_a_fork_of_a_draft_parent_stays_draft(
 async def test_repeat_forks_take_the_next_free_name(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Forking the same parent again takes `-fork-2` and up."""
     parent = await _parent(session, bundle_storage, tmp_path, "widget")
     first = await _fork(client, [parent.task_id])
     second = await _fork(client, [parent.task_id])
@@ -124,6 +128,7 @@ async def test_repeat_forks_take_the_next_free_name(
 async def test_a_chunk_can_create_a_benchmark_and_fill_it_in_order(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """One request can create a benchmark and append its forks in request order."""
     parents = [
         await _parent(session, bundle_storage, tmp_path, name)
         for name in ("alpha", "beta", "gamma")
@@ -165,6 +170,7 @@ async def test_a_chunk_can_create_a_benchmark_and_fill_it_in_order(
 async def test_an_invisible_task_refuses_the_whole_chunk(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A task the caller cannot see refuses the request and writes nothing."""
     parent = await _parent(session, bundle_storage, tmp_path, "widget")
     before = await _task_count(session)
     response = await _fork(
@@ -181,6 +187,7 @@ async def test_an_invisible_task_refuses_the_whole_chunk(
 async def test_someone_elses_or_an_archived_benchmark_is_refused(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Forking into another user's or an archived benchmark is refused."""
     parent = await _parent(session, bundle_storage, tmp_path, "widget")
     theirs = await client.post(
         "/custom-benchmarks", json=NEW_BENCHMARK, headers=as_user(STRANGER)
@@ -206,6 +213,7 @@ async def test_someone_elses_or_an_archived_benchmark_is_refused(
 
 
 async def test_a_chunk_is_capped_at_fifty(client, users) -> None:
+    """A request names at most 50 tasks (422)."""
     response = await _fork(client, [uuid4() for _ in range(51)])
     assert response.status_code == 422
 
@@ -213,6 +221,7 @@ async def test_a_chunk_is_capped_at_fifty(client, users) -> None:
 async def test_an_unforkable_parent_is_refused_by_name_and_nothing_is_written(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A parent with no [task] name is refused by id and leaves no rows."""
     good = await _parent(session, bundle_storage, tmp_path, "widget")
     legacy = (
         await ingest_bundle(
@@ -268,6 +277,25 @@ async def test_the_next_free_fork_name_costs_one_query(
         sa.event.remove(engine, "before_cursor_execute", count)
     assert name == "widget-fork-6"
     assert len(statements) == 1
+
+
+async def test_fork_names_run_past_a_thousand(session, users) -> None:
+    """Code review, PR 575: candidates stopped at `-fork-999`, so with those held a
+    free `-fork-1000` was refused though the principal set no fork quota."""
+    session.add_all(
+        Task(
+            org="acme",
+            name=f"widget{suffix}",
+            version=1,
+            digest="sha256:" + uuid4().hex + uuid4().hex,
+            contributor_id=FORKER,
+            title="Held",
+        )
+        for suffix in ["-fork", *(f"-fork-{n}" for n in range(2, 1000))]
+    )
+    await session.flush()
+
+    assert await _free_fork_name(session, "acme", "widget") == "widget-fork-1000"
 
 
 async def test_my_forks_list_by_lineage_whatever_their_visibility(

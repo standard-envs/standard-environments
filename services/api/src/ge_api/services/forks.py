@@ -337,29 +337,35 @@ def _fork_stem(parent_name: str) -> str:
 # the principal chose no per-owner fork quota, as a whole 12k-task benchmark may be
 # forked, and a request already carries at most 50 ids.
 async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> str:
-    """`<stem>-fork`, then `-fork-2` and up, past every identity already held.
-    One query reads which candidates are taken, however many are."""
+    """`<stem>-fork`, then `-fork-2` and up with no ceiling, past every identity held.
+    One query reads every name under the stem, however many there are."""
     stem = _fork_stem(parent_name)
-    candidates = [
-        stem[: 128 - len(suffix)] + suffix
-        for suffix in ("-fork", *(f"-fork-{n}" for n in range(2, 1000)))
-    ]
+
+    def candidate(n: int) -> str:
+        """The nth name; a long stem is cut so the whole name fits in 128."""
+        suffix = "-fork" if n == 1 else f"-fork-{n}"
+        return stem[: 128 - len(suffix)] + suffix
+
+    # Every candidate starts with the stem cut for the longest suffix in use.
+    prefix = stem[: 128 - len("-fork-") - 12]
     taken = set(
         await session.scalars(
             sa.union(
-                sa.select(Task.name).where(Task.org == org, Task.name.in_(candidates)),
+                sa.select(Task.name).where(
+                    Task.org == org, Task.name.startswith(prefix, autoescape=True)
+                ),
                 sa.select(TaskDraft.name).where(
                     TaskDraft.org == org,
-                    TaskDraft.name.in_(candidates),
+                    TaskDraft.name.startswith(prefix, autoescape=True),
                     TaskDraft.base_task_id.is_(None),
                 ),
             )
         )
     )
-    free = next((name for name in candidates if name not in taken), None)
-    if free is None:
-        raise ForkRefused(f"no free fork name for {org}/{parent_name}")
-    return free
+    n = 1
+    while candidate(n) in taken:
+        n += 1
+    return candidate(n)
 
 
 async def fork_for_user(

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -248,27 +249,31 @@ async def _rewrite_members(
 ) -> None:
     """Keeps only these members, renumbered from 0 in this order, in place.
     No row is re-inserted, so no task key is re-checked or locked."""
+    # The ids go as one array parameter: one bind each would pass Postgres's 32,767.
+    ids = sa.bindparam("ids", list(task_ids), type_=postgresql.ARRAY(sa.Uuid))
     await session.execute(
-        sa.delete(CustomBenchmarkTask).where(
-            CustomBenchmarkTask.benchmark_id == benchmark_id,
-            CustomBenchmarkTask.task_id.not_in(task_ids),
-        )
+        sa.text(
+            "DELETE FROM custom_benchmark_tasks"
+            " WHERE benchmark_id = :benchmark_id AND NOT (task_id = ANY(:ids))"
+        ).bindparams(ids, benchmark_id=benchmark_id)
     )
-    if not task_ids:
-        return
     # One UPDATE: a second would re-check (and lock) every task key it touched,
     # and the deferrable key lets one statement permute the ordinals.
     await session.execute(
-        sa.update(CustomBenchmarkTask)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
-        .values(
-            ordinal=sa.case(
-                {task_id: index for index, task_id in enumerate(task_ids)},
-                value=CustomBenchmarkTask.task_id,
-            )
-        )
-        .execution_options(synchronize_session="fetch")
+        sa.text(
+            "UPDATE custom_benchmark_tasks AS member SET ordinal = wanted.place - 1"
+            " FROM unnest(:ids) WITH ORDINALITY AS wanted(task_id, place)"
+            " WHERE member.benchmark_id = :benchmark_id"
+            " AND member.task_id = wanted.task_id"
+        ).bindparams(ids, benchmark_id=benchmark_id)
     )
+    # Raw SQL skips the identity map, so member rows loaded before are stale now.
+    for stale in [
+        row
+        for row in session.identity_map.values()
+        if isinstance(row, CustomBenchmarkTask) and row.benchmark_id == benchmark_id
+    ]:
+        session.expunge(stale)
 
 
 async def set_member_order(

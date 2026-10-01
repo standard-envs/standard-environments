@@ -28,6 +28,7 @@ from ge_api.services.authoring import (
 from ge_api.services.bundles import ingest_bundle, lock_task_identity
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
+    _rewrite_members,
     append_forks,
     create_custom_benchmark,
     repoint_members,
@@ -560,3 +561,58 @@ async def test_a_repoint_locks_shared_benchmarks_in_id_order(isolated_engine) ->
             await holder.rollback()
             await repoint
             await saving.rollback()
+
+
+async def test_a_reorder_binds_its_ids_as_one_array(isolated_engine) -> None:
+    """Code review, PR 575: each id was its own bind parameter, so an order the
+    schema allows (up to 100,000 ids) passed Postgres's 32,767 and failed."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        forks = [
+            Task(
+                org=OWNER.user_id,
+                name=f"wide-fork-{index}",
+                version=1,
+                digest="sha256:" + uuid4().hex + uuid4().hex,
+                contributor_id=OWNER.user_id,
+                title=f"Fork {index}",
+                forked_from_digest="sha256:" + "d" * 64,
+            )
+            for index in range(2)
+        ]
+        seed.add_all(forks)
+        await seed.flush()
+        benchmark = await create_custom_benchmark(
+            seed,
+            OWNER,
+            BenchmarkFields(
+                name="wide",
+                description="",
+                domain_keys=("software_computing",),
+                capability_keys=("coding_software_maintenance",),
+                environment_keys=(),
+                tags=(),
+            ),
+        )
+        await append_forks(seed, benchmark, forks)
+        await seed.commit()
+
+    first, second = (fork.task_id for fork in forks)
+    async with factory() as session:
+        await _rewrite_members(
+            session,
+            benchmark.benchmark_id,
+            [second, first, *(uuid4() for _ in range(40_000))],
+        )
+        await session.commit()
+    async with factory() as check:
+        rows = (
+            await check.execute(
+                sa.select(CustomBenchmarkTask.ordinal, CustomBenchmarkTask.task_id)
+                .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+                .order_by(CustomBenchmarkTask.ordinal)
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [(0, second), (1, first)]

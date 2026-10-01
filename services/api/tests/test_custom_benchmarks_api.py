@@ -72,6 +72,7 @@ async def _benchmark_with_forks(session, client, count: int):
 
 
 async def test_create_normalizes_and_stays_private(client, users) -> None:
+    """A create trims and dedupes its fields and always lands private."""
     created = await _create(client)
     assert created["visibility"] == "private"
     assert created["domain_keys"] == ["software_computing", "business_operations"]
@@ -81,6 +82,7 @@ async def test_create_normalizes_and_stays_private(client, users) -> None:
 
 
 async def test_create_refuses_values_outside_the_registry(client, users) -> None:
+    """Taxonomy keys, primaries and caps are checked against the registry (422)."""
     unknown = await client.post(
         "/custom-benchmarks",
         json={**BODY, "domain_keys": ["astrology"]},
@@ -115,12 +117,14 @@ async def test_create_refuses_values_outside_the_registry(client, users) -> None
 
 
 async def test_duplicate_live_name_is_a_conflict(client, users) -> None:
+    """Two live benchmarks of one owner cannot share a name (409)."""
     await _create(client)
     again = await client.post("/custom-benchmarks", json=BODY, headers=as_user(OWNER))
     assert again.status_code == 409
 
 
 async def test_another_user_cannot_see_or_touch_it(client, users) -> None:
+    """Another user gets 404 on every read and write of someone's benchmark."""
     created = await _create(client)
     benchmark_id = created["benchmark_id"]
     stranger = as_user(STRANGER)
@@ -153,6 +157,7 @@ async def test_another_user_cannot_see_or_touch_it(client, users) -> None:
 async def test_members_list_in_order_and_reorder_and_remove(
     session, client, users
 ) -> None:
+    """Members read in ordinal order; a saved order reorders and drops omitted ones."""
     benchmark_id, forks = await _benchmark_with_forks(session, client, 3)
     first, second, third = (str(fork.task_id) for fork in forks)
 
@@ -186,6 +191,7 @@ async def test_members_list_in_order_and_reorder_and_remove(
 async def test_a_stale_order_cannot_drop_a_member_added_since(
     session, client, users
 ) -> None:
+    """A member set read before a new fork arrived is refused (409), never applied."""
     benchmark_id, forks = await _benchmark_with_forks(session, client, 2)
     read = [str(fork.task_id) for fork in forks]
     (added,) = await _forks(session, OWNER, 1)
@@ -212,6 +218,7 @@ async def test_a_stale_order_cannot_drop_a_member_added_since(
 
 
 async def test_reorder_cannot_add_a_task(session, client, users) -> None:
+    """An id that is not already a member is refused; only forking adds."""
     benchmark_id, forks = await _benchmark_with_forks(session, client, 1)
     (outsider,) = await _forks(session, OWNER, 1)
     refused = await client.put(
@@ -232,6 +239,7 @@ async def test_reorder_cannot_add_a_task(session, client, users) -> None:
 
 
 async def test_archive_hides_it_and_makes_it_read_only(client, users) -> None:
+    """An archived benchmark leaves the list and refuses edits and forks."""
     created = await _create(client)
     benchmark_id = created["benchmark_id"]
     archived = await client.post(
@@ -258,6 +266,7 @@ async def test_archive_hides_it_and_makes_it_read_only(client, users) -> None:
 
 
 async def test_taxonomy_route_serves_the_registry(client, users) -> None:
+    """The taxonomy route serves the registry's axes, caps and terms."""
     registry = (
         await client.get("/custom-benchmarks/taxonomy", headers=as_user(OWNER))
     ).json()
@@ -271,6 +280,7 @@ async def test_taxonomy_route_serves_the_registry(client, users) -> None:
 async def test_custom_benchmarks_never_enter_the_catalog(
     session, client, users
 ) -> None:
+    """A custom benchmark never appears in /datasets."""
     await _benchmark_with_forks(session, client, 2)
     catalog = await client.get("/datasets", headers=as_user(OWNER))
     assert catalog.status_code == 200
@@ -285,6 +295,7 @@ async def test_custom_benchmarks_never_enter_the_catalog(
 async def test_patch_persists_and_refuses_a_taken_name_or_unknown_key(
     client, users
 ) -> None:
+    """A patch saves its fields and refuses a taken name or an unknown key."""
     created = await _create(client)
     other = await _create(client, {**BODY, "name": "Other set"})
     path = f"/custom-benchmarks/{created['benchmark_id']}"
@@ -321,6 +332,7 @@ async def test_patch_persists_and_refuses_a_taken_name_or_unknown_key(
 async def test_custom_benchmark_and_fork_responses_stay_out_of_shared_caches(
     client, users
 ) -> None:
+    """Benchmark and fork responses are private, no-store."""
     created = await _create(client)
     responses = [
         await client.get("/custom-benchmarks", headers=as_user(OWNER)),
@@ -343,6 +355,7 @@ async def test_custom_benchmark_and_fork_responses_stay_out_of_shared_caches(
 
 
 async def test_my_benchmarks_list_is_a_page(client, users) -> None:
+    """The list is a Page with limit and offset."""
     for index in range(3):
         await _create(client, {**BODY, "name": f"paged {index}"})
 

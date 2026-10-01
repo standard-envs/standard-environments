@@ -4663,6 +4663,7 @@ def test_benchmark_import_acceptance_migration_round_trip(
 def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
     migrated_database: str,
 ) -> None:
+    """The downgrade refuses while any run group names a custom benchmark."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     user_id = f"custom-benchmark-migration-{uuid4()}"

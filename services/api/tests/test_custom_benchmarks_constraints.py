@@ -81,6 +81,7 @@ def _run_group(
 
 
 async def test_run_group_needs_exactly_one_task_source(session, users) -> None:
+    """The database refuses a run group naming both or neither task source."""
     owner = users["contributor"]
     async with rejects(session, match="one_task_source"):
         session.add(_run_group(owner, dataset_id=None, custom_benchmark_id=None))
@@ -89,6 +90,7 @@ async def test_run_group_needs_exactly_one_task_source(session, users) -> None:
 
 
 async def test_member_is_pinned_to_the_task_digest(session, users) -> None:
+    """A member row must name a task id and digest that match one task."""
     owner = users["contributor"]
     task = await _task(session, owner)
     benchmark = _benchmark(owner)
@@ -108,6 +110,7 @@ async def test_member_is_pinned_to_the_task_digest(session, users) -> None:
 async def test_live_names_are_unique_per_owner_but_archived_ones_are_not(
     session, users
 ) -> None:
+    """The live-name index ignores archived benchmarks."""
     owner = users["contributor"]
     session.add(_benchmark(owner, archived_at=datetime.now(UTC)))
     session.add(_benchmark(owner))
@@ -119,11 +122,13 @@ async def test_live_names_are_unique_per_owner_but_archived_ones_are_not(
 
 
 async def test_visibility_is_closed(session, users) -> None:
+    """Visibility outside the allowed values is refused by the database."""
     async with rejects(session, match="visibility_closed"):
         session.add(_benchmark(users["contributor"], visibility="shared"))
 
 
 async def test_deleting_a_benchmark_takes_its_members(session, users) -> None:
+    """Deleting a benchmark cascades to its member rows."""
     owner = users["contributor"]
     task = await _task(session, owner)
     benchmark = _benchmark(owner)
