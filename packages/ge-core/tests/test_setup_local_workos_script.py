@@ -229,16 +229,16 @@ def test_bad_env_is_refused(setup, assignment):
     assert path.read_text() == before
 
 
-def test_generated_backend_config_loads_in_application_settings(setup, monkeypatch):
+def test_generated_backend_config_loads_in_application_settings(setup):
     """The written backend env selects the application's actual OIDC settings."""
     from ge_api.settings import ApiSettings
     from ge_core.adapters.oidc_identity import workos_provider
     from ge_core.config import Settings
 
     setup.configure(args())
-    monkeypatch.chdir(setup.REPO_ROOT)
-    shared = Settings()
-    api = ApiSettings()
+    path = setup.REPO_ROOT / ".env"
+    shared = Settings(_env_file=path)  # type: ignore[call-arg]
+    api = ApiSettings(_env_file=path)  # type: ignore[call-arg]
     assert shared.identity.backend.value == "oidc"
     assert shared.identity.workos_client_id == CLIENT
     assert shared.identity.oidc_issuer == setup.workos_issuer(CLIENT)
