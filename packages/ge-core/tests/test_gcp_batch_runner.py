@@ -5461,6 +5461,37 @@ async def test_a_reservation_delete_timeout_leaves_the_release_for_a_later_poll(
     assert typed.agent.reservation == agent_hold
 
 
+async def test_a_failed_batch_phase_is_recorded_under_its_own_stage(
+    tmp_path: Path,
+) -> None:
+    """2026-09-30: grader VMs that exited 2 were recorded as agent failures, so
+    retry reran nine finished agents instead of regrading their retained output."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).phase is BatchPhase.GRADER
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), FAILED)
+    current = await h.runner.status(handle)
+
+    assert current.status is RunStatus.FAILED
+    assert current.error is not None and "batch grader job failed" in current.error
+    assert (current.failure_stage, current.failure_reason) == (
+        "grader",
+        "batch_job_failed",
+    )
+
+    h2 = Harness(tmp_path / "agent")
+    spec2 = h2.spec()
+    handle2 = await h2.launch(spec2)
+    h2.batch.set_state(h2.job_name(spec2.job_id, BatchPhase.AGENT), FAILED)
+    agent = await h2.runner.status(handle2)
+    assert (agent.failure_stage, agent.failure_reason) == ("agent", "batch_job_failed")
+
+
 async def test_an_image_that_starts_another_providers_runner_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
