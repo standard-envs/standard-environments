@@ -24,7 +24,7 @@ def setup(tmp_path, monkeypatch):
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
     for name in list(os.environ):
-        if name.startswith(("GE_", "WORKOS_", "NEXT_PUBLIC_")):
+        if name.upper().startswith(("GE_", "WORKOS_", "NEXT_PUBLIC_")):
             monkeypatch.delenv(name)
     (tmp_path / "web").mkdir()
     (tmp_path / ".env").write_text(
@@ -485,6 +485,100 @@ def test_public_client_refuses_ambient_admin_keys(setup, monkeypatch, source, ch
     with pytest.raises(setup.SetupError, match="public client"):
         setup.configure(args(check=check))
     assert [p.read_bytes() for p in paths] == before
+
+
+@pytest.mark.parametrize("source", [".env", "web/.env.local", "export"])
+@pytest.mark.parametrize("name", ["workos_api_key", "Workos_API_Key"])
+@pytest.mark.parametrize("check", [False, True])
+def test_public_client_refuses_case_variant_admin_keys(
+    setup, monkeypatch, source, name, check
+):
+    """Python's case-insensitive administrative alias cannot bypass public setup."""
+    from ge_api.settings import ApiSettings
+
+    setup.configure(args())
+    if source == "export":
+        monkeypatch.setenv(name, KEY)
+    else:
+        path = setup.REPO_ROOT / source
+        path.write_text(setup.render(path.read_text(), {name: KEY}))
+    root = setup.REPO_ROOT / ".env"
+    if source in {".env", "export"}:
+        settings = ApiSettings(_env_file=root)  # type: ignore[call-arg]
+        assert settings.workos_api_key is not None
+        assert settings.workos_api_key.get_secret_value() == KEY
+    paths = [root, setup.REPO_ROOT / "web/.env.local"]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="case-variant|uppercase"):
+        setup.configure(args(check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "${AN_UNSET_VARIABLE_WITH_A_LONG_NAME}",
+        "$AN_UNSET_VARIABLE_WITH_A_LONG_NAME",
+        r"\$AN_UNSET_VARIABLE_WITH_A_LONG_NAME",
+        "a" * 32 + "'",
+        "a" * 32 + "\\",
+        "a" * 32 + "\n",
+        "a" * 32 + '"',
+    ],
+)
+def test_cookie_secret_interpolation_is_refused_before_writing(setup, value, check):
+    """A literal-length check cannot approve bytes Next's dotenv loader expands."""
+    setup.configure(args())
+    path = setup.REPO_ROOT / "web/.env.local"
+    path.write_text(setup.render(path.read_text(), {"WORKOS_COOKIE_PASSWORD": value}))
+    assert len(setup.read_env(path)[1]["WORKOS_COOKIE_PASSWORD"]) >= 32
+    paths = [setup.REPO_ROOT / ".env", path]
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(setup.SetupError, match="literal"):
+        setup.configure(args(check=check))
+    assert [p.read_bytes() for p in paths] == before
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "synthetic_URL-safe-cookie-secret-with-32-characters",
+        "synthetic/base64+cookie/password/with+32+characters=",
+    ],
+)
+def test_supported_cookie_password_is_preserved_as_literal_bytes(setup, value):
+    """Base64 and URL-safe passwords retain the same bytes when setup repeats."""
+    path = setup.REPO_ROOT / "web/.env.local"
+    path.write_text(setup.assignment("WORKOS_COOKIE_PASSWORD", value))
+    setup.configure(args())
+    assert setup.read_env(path)[1]["WORKOS_COOKIE_PASSWORD"] == value
+    setup.configure(args(check=True))
+
+
+@pytest.mark.parametrize("source", ["web/.env.local", "export"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Workos_COOKIE_PASSWORD",
+        "workos_client_id",
+        "next_public_Workos_redirect_uri",
+        "ge_environment_name",
+    ],
+)
+@pytest.mark.parametrize("check", [False, True])
+def test_managed_auth_names_are_canonical_in_every_source(
+    setup, monkeypatch, source, name, check
+):
+    """Case-variant managed names cannot create different Python and Next views."""
+    setup.configure(args())
+    if source == "export":
+        monkeypatch.setenv(name, "synthetic-value")
+    else:
+        path = setup.REPO_ROOT / source
+        path.write_text(setup.render(path.read_text(), {name: "synthetic-value"}))
+    with pytest.raises(setup.SetupError, match="case-variant"):
+        setup.configure(args(check=check))
 
 
 def test_key_file_requires_owner_opt_in(setup):

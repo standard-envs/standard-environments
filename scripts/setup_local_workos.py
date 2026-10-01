@@ -11,6 +11,7 @@ import secrets
 import stat
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -166,17 +167,13 @@ def validate_pair(
     root: dict[str, str], web: dict[str, str], *, owner_api_key: bool = False
 ) -> None:
     """Validate the local auth contract without making a WorkOS request."""
+    validate_auth_names(root, web, os.environ)
     if any(
         name.upper() == "GE_IDENTITY"
         for values in (root, web, os.environ)
         for name in values
     ):
         raise SetupError("Unset aggregate GE_IDENTITY and use uppercase leaf settings")
-    if any(
-        name.upper().startswith("GE_IDENTITY__") and name != name.upper()
-        for name in os.environ
-    ):
-        raise SetupError("Unset case-variant identity exports before setup")
     if any(
         "GE_IDENTITY__OIDC_AUDIENCE" in values for values in (root, web, os.environ)
     ):
@@ -206,6 +203,8 @@ def validate_pair(
         raise SetupError("Remove WORKOS_API_KEY for public client setup")
     if len(web.get("WORKOS_COOKIE_PASSWORD", "")) < 32:
         raise SetupError("WORKOS_COOKIE_PASSWORD must contain at least 32 characters")
+    if not re.fullmatch(r"[A-Za-z0-9_+/=-]+", web["WORKOS_COOKIE_PASSWORD"]):
+        raise SetupError("Use a literal base64 or URL-safe WORKOS_COOKIE_PASSWORD")
     cookie_age = web.get("WORKOS_COOKIE_MAX_AGE", "")
     if not re.fullmatch(r"[0-9]{1,5}", cookie_age) or not (
         1 <= int(cookie_age) <= LOCAL_COOKIE_MAX_AGE
@@ -225,11 +224,28 @@ def validate_pair(
                 raise SetupError(f"Unset the exported {key} override before setup")
 
 
+def validate_auth_names(*sources: Mapping[str, str]) -> None:
+    """Require canonical auth names before Python or Next resolves their aliases."""
+    for values in sources:
+        for name in values:
+            canonical = name.upper()
+            if name != canonical and (
+                canonical == "GE_ENVIRONMENT_NAME"
+                or canonical.startswith(
+                    ("GE_IDENTITY__", "WORKOS_", "NEXT_PUBLIC_WORKOS_")
+                )
+            ):
+                raise SetupError(
+                    "Unset case-variant auth settings; use uppercase names"
+                )
+
+
 def configure(args: argparse.Namespace) -> None:
     """Check existing configuration or install the local WorkOS auth settings."""
     root_path, web_path = REPO_ROOT / ".env", REPO_ROOT / "web/.env.local"
     root_source, root = read_env(root_path, required=True, case_insensitive=True)
     web_source, web = read_env(web_path, required=args.check)
+    validate_auth_names(root, web, os.environ)
     for values in (root, web):
         if values.get("GE_ENVIRONMENT_NAME", "local") != "local":
             raise SetupError("Only GE_ENVIRONMENT_NAME=local is supported")

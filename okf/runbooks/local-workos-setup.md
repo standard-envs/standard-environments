@@ -4,11 +4,11 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-01T18:57:57Z"
+timestamp: "2026-10-01T19:22:03Z"
 verified:
   by: "codex/local-workos-setup"
-  at: "2026-10-01T18:57:57Z"
-  method: "105 setup tests under the root hermetic pytest configuration, 2119 web tests including real AuthKit public PKCE callback/refresh, ruff, mypy, tsc, eslint and dependency-policy checks passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
+  at: "2026-10-01T19:22:03Z"
+  method: "149 setup tests under the root hermetic pytest configuration and four real-runtime web tests passed, including AuthKit public PKCE callback/refresh and Next dotenv cookie loading; ruff, mypy, tsc, eslint and live setup check passed. Live public PKCE sign-in and sign-out with no administrative key passed at localhost:3028, with shared owner identity and credential metadata; database and object-storage readiness passed. Staging localhost:3000/3028 callback and sign-out registrations confirmed on 2026-10-01, preserving hosted defaults."
   status: pass
 sources:
   - resource: "scripts/setup_local_workos.py"
@@ -54,6 +54,8 @@ invitations directly; GE's Owner-only invitation routes, loopback URLs and
 Do not distribute that key as contributor onboarding material. Public setup
 and check refuse a nonempty `WORKOS_API_KEY` in either env file or the shell;
 remove that assignment and unset the export before retrying.
+Case-variant auth names are refused in every source, including administrative
+key aliases that Python's case-insensitive settings would otherwise accept.
 
 Create a regular root `.env` with the owner-supplied database, Cloud SQL, GCS,
 KMS vault and local Temporal settings. Configure approved GCP ADC/IAM access
@@ -104,7 +106,12 @@ Pass `--owner-api-key --check` to check it. Do not give contributors the key.
 
 Setup switches this checkout from `dev_header` to `oidc`. It generates a cookie
 password if none exists and preserves an existing valid password on repeat
-runs. It sets `WORKOS_COOKIE_MAX_AGE=28800` (eight hours) when absent, preserves
+runs. Passwords must have at least 32 characters using letters, digits,
+`_`, `-`, `+`, `/` or `=`. This supports base64 and URL-safe generated secrets
+as literal bytes in both Python and Next dotenv loaders. Interpolation,
+quotes, backslashes and whitespace are refused; replace an unsupported
+existing password through private local tooling before retrying.
+It sets `WORKOS_COOKIE_MAX_AGE=28800` (eight hours) when absent, preserves
 a valid shorter duration, and refuses values outside 1..28800 seconds. It never copies provider credentials. It changes only the checkout
 where it is invoked.
 Both env files are staged before replacement; if the second write fails, the
@@ -121,7 +128,7 @@ unset the exported variable before retrying.
 
 The check verifies local auth settings, matching client IDs and issuer,
 the absence of administrative keys (or staging key shape in owner mode),
-cookie password length and lifetime, callback origin,
+literal cookie password grammar, length and lifetime, callback origin,
 distinct IPv4 server ports, exported-variable consistency,
 and file permissions. It does not contact WorkOS, prove that a key belongs to
 the client, or check registered dashboard URLs. In owner mode, use a key from
@@ -160,7 +167,8 @@ adopt `dev-admin` credentials; existing approved identity mappings are honored. 
 The synthetic helper tests cover private writes, preserved infrastructure,
 repeat setup, check-mode refusals, custom ports, env parsing, key redaction,
 client/issuer mismatches, stale or empty file/shell audiences, exported
-overrides, cookie lifetime bounds, distinct IPv4 server ports and settings casing/aggregate boundaries, symlink refusal,
+overrides, cookie interpolation/grammar, cookie lifetime bounds, distinct IPv4
+server ports and settings casing/aggregate boundaries, symlink refusal,
 and rollback
 after a partial write.
 On 2026-10-01 the owner signed in through the staging Google login at
@@ -184,3 +192,9 @@ The real AuthKit transport regression exercises its sealed PKCE callback and
 refresh with the installed Node SDK, verifies neither request sends
 `client_secret` or an Authorization header, and proves invitation creation is
 rejected before any HTTP request when no API key is available.
+The Next dotenv regression confirms that a quoted interpolation placeholder
+expands to an empty password and that supported base64/URL-safe passwords
+retain their exact bytes. Setup refuses that placeholder before either env
+file changes. Python settings regressions confirm case-variant root and shell
+administrative aliases reach `ApiSettings`, then require setup/check to refuse
+them.
