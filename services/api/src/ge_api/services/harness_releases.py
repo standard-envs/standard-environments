@@ -1,11 +1,12 @@
-"""Sync each harness's stable npm releases into `harness_releases` and read them
-back for the version picker; nothing here is on the launch path."""
+"""Sync each harness's stable releases (npm or GitHub) into `harness_releases` and
+read them back for the version picker; nothing here is on the launch path."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import httpx
 import sqlalchemy as sa
@@ -13,8 +14,19 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_core.adapters.github_releases import (
+    fetch_github_releases,
+    stable_github_releases,
+)
 from ge_core.adapters.npm_releases import fetch_npm_packument, stable_npm_releases
-from ge_core.harbor.harness_releases import HARNESS_RELEASES, harness_release
+from ge_core.harbor.harness_releases import (
+    HARNESS_RELEASES,
+    CatalogRelease,
+    HarnessRelease,
+    ReleaseSource,
+    harness_release,
+    release_digests_value,
+)
 
 __all__ = [
     "HarnessVersionRefused",
@@ -26,6 +38,7 @@ __all__ = [
     "newest_release",
     "is_cataloged",
     "last_synced_at",
+    "release_digests",
 ]
 
 
@@ -46,6 +59,34 @@ class HarnessSyncReport:
         return tuple(o.harness for o in self.outcomes if o.error is not None)
 
 
+#: How each release source is fetched and parsed; the next source is a row here.
+_SOURCES: Mapping[
+    ReleaseSource,
+    tuple[
+        Callable[..., Awaitable[object]],
+        Callable[..., list[CatalogRelease]],
+    ],
+] = {
+    ReleaseSource.NPM: (fetch_npm_packument, stable_npm_releases),
+    ReleaseSource.GITHUB: (fetch_github_releases, stable_github_releases),
+}
+
+
+def _digests(artifact: Mapping[str, Any]) -> dict[str, str]:
+    """Every digest an artifact records, keyed by what it covers."""
+    return {"listing": artifact["digest"], **artifact.get("platform_digests", {})}
+
+
+def _swapped(
+    recorded: Mapping[str, Any] | None, offered: Mapping[str, Any] | None
+) -> bool:
+    """True when the source now offers a different digest for a recorded build."""
+    if recorded is None or offered is None:
+        return False
+    old, new = _digests(recorded), _digests(offered)
+    return any(old[key] != new[key] for key in old.keys() & new.keys())
+
+
 async def _database_now(session: AsyncSession) -> datetime:
     """The database clock, which orders syncs across hosts whose clocks disagree."""
     return (await session.execute(sa.select(sa.func.clock_timestamp()))).scalar_one()
@@ -54,16 +95,15 @@ async def _database_now(session: AsyncSession) -> datetime:
 async def _sync_one(
     session: AsyncSession,
     *,
-    harness: str,
-    package: str,
-    source: str,
+    row: HarnessRelease,
     http: httpx.AsyncClient,
 ) -> HarnessSyncOutcome:
-    row = HARNESS_RELEASES[harness]
+    harness, package, source = row.harness, row.package, row.source.value
+    fetch, parse = _SOURCES[row.source]
     fetched_at = await _database_now(session)
     try:
-        payload = await fetch_npm_packument(package, http=http)
-        releases = stable_npm_releases(payload, row=row)
+        payload = await fetch(package, http=http)
+        releases = parse(payload, row=row)
     except (ValueError, httpx.HTTPError) as exc:
         return HarnessSyncOutcome(harness=harness, synced=None, error=str(exc))
     if not releases:
@@ -89,6 +129,22 @@ async def _sync_one(
     # A tie cannot be ordered, so it is stale too.
     if newest_fetch is not None and newest_fetch >= fetched_at:
         return HarnessSyncOutcome(harness=harness, synced=0)
+    listed = await session.execute(
+        sa.select(HarnessReleaseRow.version, HarnessReleaseRow.artifact).where(
+            HarnessReleaseRow.harness == harness
+        )
+    )
+    recorded = {version: artifact for version, artifact in listed.all()}
+    swapped = sorted(
+        r.version for r in releases if _swapped(recorded.get(r.version), r.artifact)
+    )
+    if swapped:
+        # A recorded build's digest never changes; a different one is a swap.
+        return HarnessSyncOutcome(
+            harness=harness,
+            synced=None,
+            error=f"{package} offers a different digest for {', '.join(swapped)}",
+        )
     now = await _database_now(session)
     seen_versions = {release.version for release in releases}
     for release in releases:
@@ -101,6 +157,7 @@ async def _sync_one(
             first_seen_at=now,
             last_seen_at=fetched_at,
             withdrawn_at=withdrawn_at,
+            artifact=release.artifact,
         )
         stmt = stmt.on_conflict_do_update(
             index_elements=[HarnessReleaseRow.harness, HarnessReleaseRow.version],
@@ -108,6 +165,10 @@ async def _sync_one(
                 "published_at": stmt.excluded.published_at,
                 "source": stmt.excluded.source,
                 "last_seen_at": fetched_at,
+                # Recorded once; a row synced before artifacts existed is filled.
+                "artifact": sa.func.coalesce(
+                    HarnessReleaseRow.artifact, stmt.excluded.artifact
+                ),
                 # A still-deprecated release keeps the time it was first withdrawn.
                 "withdrawn_at": (
                     sa.func.coalesce(HarnessReleaseRow.withdrawn_at, now)
@@ -142,13 +203,7 @@ async def sync_harness_releases(
     try:
         for row in HARNESS_RELEASES.values():
             async with sessions() as session, session.begin():
-                outcome = await _sync_one(
-                    session,
-                    harness=row.harness,
-                    package=row.package,
-                    source=row.source.value,
-                    http=client,
-                )
+                outcome = await _sync_one(session, row=row, http=client)
             outcomes.append(outcome)
         return HarnessSyncReport(outcomes=tuple(outcomes))
     finally:
@@ -238,6 +293,31 @@ async def freeze_harness_versions(
             )
         frozen[harness] = pick
     return frozen
+
+
+async def release_digests(
+    session: AsyncSession, harness_versions: Mapping[str, str]
+) -> dict[str, str]:
+    """Each pinned harness's digests-kwarg value, from the artifact its release
+    recorded; a release recorded without them cannot be installed, so it refuses."""
+    values: dict[str, str] = {}
+    for harness, version in harness_versions.items():
+        row = harness_release(harness)
+        if row is None or row.digests_kwarg is None:
+            continue
+        artifact = await session.scalar(
+            sa.select(HarnessReleaseRow.artifact).where(
+                HarnessReleaseRow.harness == harness,
+                HarnessReleaseRow.version == version,
+            )
+        )
+        value = release_digests_value(row, (artifact or {}).get("platform_digests", {}))
+        if value is None:
+            raise HarnessVersionRefused(
+                f"{harness} {version} has no recorded release digests to install it by"
+            )
+        values[harness] = value
+    return values
 
 
 async def freeze_launch_versions(

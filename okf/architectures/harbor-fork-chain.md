@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-09-30T23:55:00Z"
+timestamp: "2026-10-02T03:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -20,9 +20,9 @@ sources:
   - "images/control-plane/Dockerfile"
 verified:
   by: "harbor-codex-continuation-pin"
-  at: "2026-09-30T23:55:00Z"
-  method: "Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after."
-  details: "Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  at: "2026-10-02T03:00:00Z"
+  method: "Pin b881e89d (2026-10-02): the Changing the pin steps now name ge-criteria's rewardkit line; read against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (uv lock --check passes); pin.py, the wheel staging and proof identity this note describes are unchanged."
+  details: "Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after. Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
   status: pass
 stale_after: "2027-03-30"
 related:
@@ -99,7 +99,10 @@ callers compare that with the pin:
 
 To change the pin:
 
-1. Edit the two pin lines in `packages/ge-core/pyproject.toml` and run `uv lock`.
+1. Edit the two pin lines in `packages/ge-core/pyproject.toml` and the
+   `harbor-rewardkit` line in `packages/ge-criteria/pyproject.toml`, then run
+   `uv lock`; `uv lock --check` must pass. (The 2026-10-02 move to `b881e89d`
+   changed only those three lines and the five lock entries.)
 2. Rebuild the control-plane and batch-runner images. Staging records the new
    commit and hashes itself.
 3. Nothing else: retained proofs stay admitted, and discovery re-derives each

@@ -1,11 +1,13 @@
-"""Category B: GE's catalog of each harness CLI's releases, synced from the
-npm registry and never deleted from, only withdrawn."""
+"""Category B: GE's catalog of each harness CLI's releases, synced from npm or
+GitHub releases and never deleted from, only withdrawn."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp
@@ -38,3 +40,6 @@ class HarnessReleaseRow(Base):
     #: Deprecated in the registry, or absent from a later sync's body; NULL
     #: while the release is live. A row that becomes live again is cleared.
     withdrawn_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The linux build, `{url, digest, member}` plus `platform_digests` for trial
+    #: installers; NULL when none. Recorded once: a later different digest is refused.
+    artifact: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))

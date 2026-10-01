@@ -86,6 +86,7 @@ from ge_api.services.gate import (
     digest_from_bundle_path,
     materialise_bundle,
 )
+from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
@@ -2390,6 +2391,7 @@ def task_job_config(
     gateway_channel: GatewayChannel | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
     harness_versions: Mapping[str, str] | None = None,
+    release_digests: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2451,6 +2453,9 @@ def task_job_config(
         if version is not None and release is not None:
             # Harbor's installer reads the pinned CLI release from its own kwarg.
             entry.setdefault("kwargs", {})[release.version_kwarg] = version
+            digests = (release_digests or {}).get(entry["name"])
+            if release.digests_kwarg is not None and digests is not None:
+                entry["kwargs"][release.digests_kwarg] = digests
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
@@ -2959,6 +2964,10 @@ async def submit_task_job(
                 if h in picked_harnesses
             },
         }
+    try:
+        digests = await release_digests(session, harness_versions or {})
+    except HarnessVersionRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
     config = task_job_config(
         bundle_root,
         task,
@@ -2969,6 +2978,7 @@ async def submit_task_job(
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         agent_kwargs=agent_kwargs,
         harness_versions=harness_versions,
+        release_digests=digests,
     )
     if active is not None:
         incompatible = _incompatible_active_fields(

@@ -521,7 +521,8 @@ def _safe_options(
         if release is not None and release.version_kwarg in candidate_kwargs:
             # A pin is identity only when Harbor echoed it as agent_info.version.
             pinned = pinned_version(harness, candidate_kwargs)
-            candidate_kwargs.pop(release.version_kwarg)
+            for name in release.pin_kwargs:
+                candidate_kwargs.pop(name, None)
             if pinned is None or pinned != harness_version:
                 return None
         admitted = {option.name for option in user_facing_launch_options(harness)}

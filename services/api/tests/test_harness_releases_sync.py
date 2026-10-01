@@ -37,6 +37,13 @@ FIXTURES = (
 CLAUDE_CODE_URL = "https://registry.npmjs.org/@anthropic-ai/claude-code"
 CODEX_URL = "https://registry.npmjs.org/@openai/codex"
 GEMINI_URL = "https://registry.npmjs.org/@google/gemini-cli"
+AGY_RELEASES = (
+    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases"
+)
+#: The releases body GitHub returned on 2026-10-01 (57 releases, one page).
+AGY_BODY = json.loads(
+    (FIXTURES.parent / "cli_listing" / "agy-github-releases.json").read_text()
+)
 
 
 def _fixture(name: str) -> dict:
@@ -60,10 +67,20 @@ def _router(
     codex: dict | int = 200,
     gemini: dict | int = 200,
     claude_code: dict | int = 200,
+    agy: list | int | None = None,
 ) -> httpx.MockTransport:
     payloads = {CODEX_URL: codex, GEMINI_URL: gemini, CLAUDE_CODE_URL: claude_code}
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url.copy_with(query=None)) == AGY_RELEASES:
+            # One page holds every release; the adapter stops at a short page.
+            first = request.url.params.get("page") == "1"
+            body = (AGY_BODY if agy is None else agy) if first else []
+            return (
+                httpx.Response(body)
+                if isinstance(body, int)
+                else httpx.Response(200, json=body)
+            )
         value = payloads[str(request.url)]
         if isinstance(value, int):
             return httpx.Response(value)
@@ -89,7 +106,13 @@ async def test_sync_upserts_stable_releases_for_every_harness(isolated_engine):
 
     assert report.failed == ()
     synced = {o.harness: o.synced for o in report.outcomes}
-    assert synced == {"claude-code": 3, "codex": 4, "gemini-cli": 1}
+    # agy: every one of the 57 recorded GitHub releases is stable with linux digests.
+    assert synced == {
+        "claude-code": 3,
+        "codex": 4,
+        "gemini-cli": 1,
+        "antigravity-cli": 57,
+    }
 
     async with sessions() as session:
         codex_versions = set(
@@ -629,3 +652,121 @@ async def test_an_unparseable_or_empty_packument_fails_that_harness_only(
     assert report.failed == ("codex",)
     outcomes = {o.harness: o for o in report.outcomes}
     assert outcomes["gemini-cli"].synced == 1
+
+
+async def _sync_all(sessions, *, codex: dict | int | None = None) -> HarnessSyncReport:
+    """One sync over the npm fixtures, with `codex` overridable."""
+    async with httpx.AsyncClient(
+        transport=_router(
+            codex=_codex_payload() if codex is None else codex,
+            gemini=_fixture("gemini-cli-packument.json"),
+            claude_code=_fixture("claude-code-packument.json"),
+        )
+    ) as http:
+        return await sync_harness_releases(sessions, http=http)
+
+
+async def test_a_release_with_a_linux_build_is_stored_with_its_artifact(
+    isolated_engine,
+):
+    sessions = _sessions(isolated_engine)
+    await _sync_all(sessions)
+
+    async with sessions() as session:
+        listed = await session.get(HarnessReleaseRow, ("codex", "0.156.1"))
+        older = await session.get(HarnessReleaseRow, ("codex", "0.155.0"))
+        claude = await session.get(HarnessReleaseRow, ("claude-code", "2.1.10"))
+    assert listed.artifact["url"].endswith("/codex-0.156.1-linux-x64.tgz")
+    assert listed.artifact["digest"].startswith("sha512:d9e3e8d3")
+    assert (
+        listed.artifact["member"]
+        == "package/vendor/x86_64-unknown-linux-musl/bin/codex"
+    )
+    assert older.artifact is None
+    assert claude.artifact is None
+
+
+async def test_a_release_cataloged_before_artifacts_gets_one_on_the_next_sync(
+    isolated_engine,
+):
+    sessions = _sessions(isolated_engine)
+    await _sync_all(sessions)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(HarnessReleaseRow)
+            .where(HarnessReleaseRow.harness == "codex")
+            .values(artifact=None)
+        )
+
+    await _sync_all(sessions)
+
+    async with sessions() as session:
+        listed = await session.get(HarnessReleaseRow, ("codex", "0.156.1"))
+    assert listed.artifact is not None
+
+
+async def test_a_changed_digest_for_a_recorded_release_is_refused(isolated_engine):
+    sessions = _sessions(isolated_engine)
+    await _sync_all(sessions)
+    swapped = _codex_payload()
+    swapped["versions"]["0.156.1-linux-x64"]["dist"]["integrity"] = (
+        "sha512-" + "A" * 86 + "=="
+    )
+
+    report = await _sync_all(sessions, codex=swapped)
+
+    assert report.failed == ("codex",)
+    error = {o.harness: o.error for o in report.outcomes}["codex"]
+    assert "0.156.1" in error and "digest" in error
+    async with sessions() as session:
+        listed = await session.get(HarnessReleaseRow, ("codex", "0.156.1"))
+    assert listed.artifact["digest"].startswith("sha512:d9e3e8d3")
+
+
+async def test_a_github_sourced_row_syncs_its_releases_and_digests(
+    isolated_engine, monkeypatch
+):
+    from ge_api.services import harness_releases as service
+    from ge_core.harbor.harness_releases import (
+        HarnessRelease,
+        ReleaseArtifact,
+        ReleaseSource,
+    )
+
+    agy = HarnessRelease(
+        harness="antigravity-cli",
+        version_kwarg="version",
+        source=ReleaseSource.GITHUB,
+        package="google-antigravity/antigravity-cli",
+        version_shape=r"^\d+\.\d+\.\d+$",
+        self_reports_version=False,
+        artifact=ReleaseArtifact(
+            member="antigravity",
+            github_assets={
+                "linux_x64": "agy_cli_linux_x64.tar.gz",
+                "linux_x64_musl": "agy_cli_linux_x64_musl.tar.gz",
+            },
+        ),
+        digests_kwarg="version_digests",
+    )
+    monkeypatch.setattr(service, "HARNESS_RELEASES", {"antigravity-cli": agy})
+    body = json.loads(
+        (FIXTURES.parent / "cli_listing" / "agy-github-releases.json").read_text()
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/google-antigravity/antigravity-cli/releases"
+        return httpx.Response(200, json=body)
+
+    sessions = _sessions(isolated_engine)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        report = await sync_harness_releases(sessions, http=http)
+
+    assert report.failed == ()
+    async with sessions() as session:
+        newest = await newest_release(session, "antigravity-cli")
+        rows = await newest_releases(session, "antigravity-cli", limit=100)
+    assert newest.version == "1.2.14"
+    assert newest.source == "github"
+    assert set(newest.artifact["platform_digests"]) == {"linux_x64", "linux_x64_musl"}
+    assert len(rows) == 57

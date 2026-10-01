@@ -226,7 +226,8 @@ async def _replayed_launch(
     kwargs = dict(entries[0].get("kwargs") or {})
     release = harness_release(harness)
     if release is not None:
-        kwargs.pop(release.version_kwarg, None)
+        for name in release.pin_kwargs:
+            kwargs.pop(name, None)
     credentials = dict(snapshot.credentials)
     route = job.model_route
     targets = (

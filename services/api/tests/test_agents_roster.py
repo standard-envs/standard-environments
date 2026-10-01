@@ -4223,7 +4223,25 @@ async def test_a_harness_without_a_release_row_offers_no_versions(
 
     items = await _roster_items(client, users["contributor"])
 
-    assert items["antigravity-cli"]["harness_versions"] is None
+    # aider's pinned installer never reads a version, so it has no release row.
+    assert items["aider"]["harness_versions"] is None
+
+
+async def test_agy_offers_its_cataloged_github_releases_newest_first(
+    client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Harbor's agy installer pins a release since harbor-patches #17, so a round
+    recorded at 1.1.28 can be completed at 1.1.28."""
+    _enable_harness_versions(api_app, window=20)
+    await _catalog_releases(
+        session, "antigravity-cli", [("1.2.14", 1, False), ("1.1.28", 22, False)]
+    )
+
+    items = await _roster_items(client, users["contributor"])
+
+    versions = items["antigravity-cli"]["harness_versions"]
+    assert versions["versions"] == ["1.2.14", "1.1.28"]
+    assert versions["newest_version"] == "1.2.14"
 
 
 async def test_a_release_row_with_no_catalog_rows_has_an_empty_list(
