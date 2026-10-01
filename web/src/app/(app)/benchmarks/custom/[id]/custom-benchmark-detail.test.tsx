@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,8 +8,8 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import type { CustomBenchmarkMember } from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import type { CorpusTask } from "@/data/dataset-client";
-import type { BenchmarkSource } from "@/data/run-groups-client";
-import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
+import * as runGroupsApi from "@/data/run-groups-client";
+import type { BenchmarkSource, RunGroup, RunGroupPage } from "@/data/run-groups-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
@@ -103,12 +103,28 @@ function serve(members: readonly CustomBenchmarkMember[], archived = false) {
       archivedAt: archived ? "2026-09-30T13:00:00Z" : null,
     }),
   );
+  if (!vi.isMockFunction(runGroupsApi.fetchRunGroups)) {
+    vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([]));
+  }
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
     items: members,
     total: members.length,
     limit: 500,
     offset: 0,
   });
+}
+
+/** A run group over this benchmark with `active` tasks still queued, as the list returns it. */
+function runGroupWith(active: number): RunGroup {
+  return {
+    groupId: "11111111-0000-4000-8000-0000000000aa",
+    progress: { queuedCount: active, runningCount: 0 },
+  } as unknown as RunGroup;
+}
+
+/** One page of run groups. */
+function groupPage(items: readonly RunGroup[]): RunGroupPage {
+  return { items, total: items.length, limit: 50, offset: 0 };
 }
 
 /** The fork names in the member table, top to bottom. */
@@ -549,27 +565,49 @@ it("holds Archive while the order has unsaved edits", async () => {
   expect(screen.getByRole("button", { name: "Archive…" })).toBeEnabled();
 });
 
-// Code review, PR 577: run counts were read once, so runs finishing while Tasks was
-// open never showed; members are polled there, as the catalog page polls its own.
-it("polls the members while Tasks is open, and not on Runs", async () => {
+// Code review, PR 577: run counts were read once, and then a 30 s poll reread every
+// member page; members are now reread only when one of the benchmark's groups settles.
+it("rereads the members when a run group settles, and not on a timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     serve([member(1)]);
+    const groups = vi
+      .spyOn(runGroupsApi, "fetchRunGroups")
+      .mockResolvedValue(groupPage([runGroupWith(1)]));
     renderDetail();
     await screen.findByRole("table", { name: "Benchmark tasks" });
+    await waitFor(() => expect(groups).toHaveBeenCalled());
     const reads = () => vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length;
     const before = reads();
 
-    await act(() => vi.advanceTimersByTimeAsync(GRADED_RESULTS_POLL_INTERVAL_MS + 100));
-    await waitFor(() => expect(reads()).toBeGreaterThan(before));
-
-    fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
-    const onRuns = reads();
-    await act(() => vi.advanceTimersByTimeAsync(GRADED_RESULTS_POLL_INTERVAL_MS * 2));
-    expect(reads()).toBe(onRuns);
+    groups.mockResolvedValue(groupPage([runGroupWith(0)]));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(reads()).toBe(before + 1);
   } finally {
     vi.useRealTimers();
   }
+});
+
+// Code review, PR 577: a membership change landing mid-launch rewrote the order and
+// selection under the launch, so its outcome was dropped and its lock released.
+it("holds a membership change until a pending launch settles", async () => {
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
+  await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
+  serve([]);
+  await act(() => client.invalidateQueries());
+  await waitFor(() =>
+    expect(vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length).toBeGreaterThan(1),
+  );
+
+  expect(screen.getByRole("table", { name: "Benchmark tasks" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {

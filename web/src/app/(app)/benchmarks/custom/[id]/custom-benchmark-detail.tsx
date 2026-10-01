@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
@@ -26,7 +26,7 @@ import {
   useCustomBenchmarkMembers,
 } from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
-import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
+import { useRunGroups } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
@@ -83,13 +83,28 @@ function CustomBenchmarkDetailView({
   const source = customBenchmarkSource(benchmarkId);
   const [view, selectView] = useUrlView(initialView);
   // The Runs view never shows members, so they are read only once Tasks opens.
-  // Polled on Tasks, as the catalog page polls its own, so finished runs reach the counts.
-  const members = useCustomBenchmarkMembers(
-    identity.userId,
-    benchmarkId,
-    view === "tasks",
-    view === "tasks" ? GRADED_RESULTS_POLL_INTERVAL_MS : false,
+  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks");
+  // Run counts move only when a run group over this benchmark settles, so members are
+  // reread then, never on a timer: a full reread walks every member page.
+  const groups = useRunGroups(identity.userId, source, { limit: 50, offset: 0 });
+  const activeGroupIds = useMemo(
+    () =>
+      (groups.data?.items ?? [])
+        .filter((group) => group.progress.queuedCount > 0 || group.progress.runningCount > 0)
+        .map((group) => group.groupId),
+    [groups.data],
   );
+  const lastActive = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const settled = lastActive.current.some((id) => !activeGroupIds.includes(id));
+    lastActive.current = activeGroupIds;
+    if (settled) {
+      void queryClient.invalidateQueries({
+        queryKey: customBenchmarkKeys.members(identity.userId, benchmarkId),
+        exact: true,
+      });
+    }
+  }, [activeGroupIds, benchmarkId, identity.userId, queryClient]);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -408,7 +423,8 @@ function MemberTable({
   // unless they hold members and none is left. An order emptied on purpose is kept.
   const savedKey = saved.join();
   const [seenKey, setSeenKey] = useState(savedKey);
-  if (seenKey !== savedKey) {
+  // A launch captured this order and selection, so new members wait until it settles.
+  if (seenKey !== savedKey && !launching) {
     setSeenKey(savedKey);
     if (!dirty || (order.length > 0 && !order.some((id) => byId.has(id)))) {
       setOrder(saved);
@@ -462,7 +478,7 @@ function MemberTable({
     }
   }
 
-  if (members.length === 0) {
+  if (members.length === 0 && !launching) {
     // Forks cannot reach a benchmark this reader cannot edit (archived, or read-only).
     if (!editable) {
       return <p className="p-4 font-mono text-[11.5px] text-faint">No tasks.</p>;
