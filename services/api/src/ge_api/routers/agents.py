@@ -25,7 +25,10 @@ from ge_api.schemas import (
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
-from ge_api.services.model_catalogs import single_provider_catalog
+from ge_api.services.model_catalogs import (
+    ListingVersionRefused,
+    single_provider_catalog,
+)
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
@@ -67,12 +70,18 @@ async def list_agents(
     compact_models: Annotated[bool, Query()] = False,
     agent: Annotated[str | None, Query(max_length=200)] = None,
     defer_models: Annotated[bool, Query()] = False,
+    version: Annotated[str | None, Query(max_length=100)] = None,
 ) -> AgentRosterPage:
     """`defer_models` lists every verdict with no model lists (the picker's first
-    read); `agent` resolves one agent in full once it is picked."""
+    read); `agent` resolves one agent in full once it is picked, its lists read
+    at the picked CLI `version`."""
     limit = min(limit, settings.max_page_size)
     if agent is not None and agent not in {d.name for d in native_agent_definitions()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no native agent {agent!r}")
+    if version is not None and agent is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
+        )
     # A stale public endpoint is re-probed here, not by the user clicking refresh.
     await reprobe_stale_endpoints(
         session,
@@ -112,25 +121,33 @@ async def list_agents(
                     continue
                 raise result
             platform_gateway_models.extend(result)
-    roster = await list_agent_roster(
-        session,
-        user_id=principal.user_id,
-        catalogs=catalogs,
-        model_catalogs=settings.credential_model_catalogs,
-        harness_registry=registry,
-        platform_gateway_available=services.gateway_route_lifecycle is not None,
-        platform_gateway_models=tuple(platform_gateway_models),
-        self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
-        cheaperinference_byok_enabled=(services.settings.cheaperinference_byok_enabled),
-        harness_version_window=(
-            services.settings.harness_version_window
-            if services.settings.harness_versions_enabled
-            else None
-        ),
-        platform_funded_routes=may_spend_platform(principal, services.settings),
-        only=agent,
-        include_models=not defer_models,
-    )
+    try:
+        roster = await list_agent_roster(
+            session,
+            user_id=principal.user_id,
+            catalogs=catalogs,
+            model_catalogs=settings.credential_model_catalogs,
+            harness_registry=registry,
+            platform_gateway_available=services.gateway_route_lifecycle is not None,
+            platform_gateway_models=tuple(platform_gateway_models),
+            self_hosted_catalog=await endpoint_catalog(
+                session, user_id=principal.user_id
+            ),
+            cheaperinference_byok_enabled=(
+                services.settings.cheaperinference_byok_enabled
+            ),
+            harness_version_window=(
+                services.settings.harness_version_window
+                if services.settings.harness_versions_enabled
+                else None
+            ),
+            platform_funded_routes=may_spend_platform(principal, services.settings),
+            only=agent,
+            include_models=not defer_models,
+            harness_version=version,
+        )
+    except ListingVersionRefused as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     # Opt-in (ticket 236): a client that does not send the flag keeps every
     # list inline, so an older web build never reads an empty `models`.
     items = roster[offset : offset + limit]

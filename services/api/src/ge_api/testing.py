@@ -29,7 +29,7 @@ import re
 import shutil
 import time
 from argparse import Namespace
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -840,3 +840,69 @@ def _reset_settings_cache() -> Iterator[None]:
     yield
     get_api_settings.cache_clear()
     get_settings.cache_clear()
+
+
+async def seed_cli_listing(
+    session: AsyncSession,
+    credential: Any,
+    *,
+    harness: str,
+    version: str,
+    slugs: Sequence[str | tuple[str, Sequence[str]] | tuple[str, Sequence[str], str]],
+) -> None:
+    """Record a sign-in's list as the sweep does and catalog its release; `credential`
+    is the row or its id, an entry a slug or `(slug, efforts[, default_effort])`."""
+    from datetime import UTC, datetime
+    from uuid import UUID
+
+    from ge_api.db.tables import HarnessReleaseRow, UserCredential
+    from ge_api.services.user_cli_models import record_listing
+    from ge_core.cli_listing import listing_row, model_to_json
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogModel
+
+    if isinstance(credential, (str, UUID)):
+        credential = await session.get(UserCredential, UUID(str(credential)))
+    row = listing_row(harness)
+    assert row is not None, f"{harness} has no listing row"
+    provider = MODEL_PROVIDERS[row.provider_id]
+    if (
+        row.per_version
+        and await session.get(HarnessReleaseRow, (harness, version)) is None
+    ):
+        now = datetime.now(UTC)
+        session.add(
+            HarnessReleaseRow(
+                harness=harness,
+                version=version,
+                published_at=now,
+                source="npm",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+        await session.flush()
+    entries = [
+        (entry, (), None) if isinstance(entry, str) else (*entry, None)[:3]
+        for entry in slugs
+    ]
+    models = [
+        CatalogModel(
+            provider_model_id=slug,
+            harbor_model_name=provider.harbor_model_name(slug),
+            display_name=slug,
+            efforts=tuple(efforts),
+            default_effort=default,
+        )
+        for slug, efforts, default in entries
+    ]
+    await record_listing(
+        session,
+        user_id=credential.user_id,
+        harness=harness,
+        credential_id=credential.credential_id,
+        version=version,
+        models=[model_to_json(model) for model in models],
+        reason=None,
+        reported_version=None if version == "*" else version,
+    )

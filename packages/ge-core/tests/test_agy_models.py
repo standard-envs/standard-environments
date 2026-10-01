@@ -91,7 +91,7 @@ def test_the_provider_row_is_wired_to_the_measured_rule_not_a_list() -> None:
     row = MODEL_PROVIDERS["agy"]
     assert row.credential_provider is CredentialProvider.ANTIGRAVITY
     assert row.credential_kinds == (CredentialKind.OAUTH_SUBSCRIPTION,)
-    assert row.catalog_source is CatalogSource.LIVE_ENUMERATED
+    assert row.catalog_source is CatalogSource.USER_LISTED
     assert row.frozen_models == ()
     assert row.admits is is_agy_model_id
     assert row.effort_for_slug is agy_model_efforts

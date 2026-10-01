@@ -25,6 +25,7 @@ __all__ = [
     "read_listing",
     "record_listing",
     "request_listing",
+    "request_relisting",
 ]
 
 #: The reason recorded when every claim of a request expired without a result.
@@ -270,3 +271,30 @@ async def drop_credential_listings(
             row.requested = requested
             row.updated_at = await database_now(session)
     await session.flush()
+
+
+async def request_relisting(
+    session: AsyncSession, *, user_id: str, credential_id: UUID
+) -> list[tuple[str, str]]:
+    """Queue a fresh listing of every version this sign-in has a list for, across
+    the user's CLIs; returns the `(harness, version)` pairs queued."""
+    key = str(credential_id)
+    listed = [
+        (row.harness, version)
+        for row in await session.scalars(
+            sa.select(UserCliModels)
+            .where(UserCliModels.user_id == user_id)
+            .order_by(UserCliModels.harness)
+        )
+        for version, sign_ins in sorted(row.versions.items())
+        if key in sign_ins
+    ]
+    for harness, version in listed:
+        await request_listing(
+            session,
+            user_id=user_id,
+            harness=harness,
+            credential_id=credential_id,
+            version=version,
+        )
+    return listed

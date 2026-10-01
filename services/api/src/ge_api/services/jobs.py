@@ -89,11 +89,13 @@ from ge_api.services.endpoints import (
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
+    ListingVersionRefused,
     borrowed_catalog,
     credential_ref,
     enumeration_credential,
     rejected_elsewhere,
     selected_account_catalog,
+    user_listed_catalog,
 )
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
 from ge_api.services.regrade import (
@@ -141,6 +143,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import judge_provider_for_selector
 from ge_core.models.model_providers import (
+    CatalogSource,
     ModelProvider,
     ModelSurface,
     gateway_only_credential_providers,
@@ -167,6 +170,7 @@ from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
+    CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
@@ -1092,6 +1096,7 @@ async def retry_agent_job(
             catalogs=model_catalogs,
             service=catalogs,
             agents=agents,
+            harness_versions=_frozen_harness_versions(source.harbor_job_config),
         )
     else:
         selected_credentials = {}
@@ -1977,9 +1982,11 @@ async def _validate_models_for_selected_credential(
     catalogs: Sequence[CredentialModelCatalog],
     service: ModelCatalogService | None = None,
     agents: Sequence[str] = (),
+    harness_versions: Mapping[str, str] | None = None,
 ) -> dict[str, ModelCatalog]:
     """Fail closed when an explicit model cannot follow its bound credential
-    (live provider catalog, else the credential-path list); returns served catalogs."""
+    (live provider catalog, else the credential-path list); returns served catalogs.
+    A stored per-sign-in list is read at the agent's picked or frozen version."""
     if not models:
         return {}
     credential = selected.get(CredentialRole.AGENT)
@@ -2020,7 +2027,14 @@ async def _validate_models_for_selected_credential(
         unavailable: list[str] = []
         for row in rows:
             assert service is not None
-            if row.id not in served_cache:
+            if row.catalog_source is CatalogSource.USER_LISTED:
+                served_cache[row.id] = await _listed_for_admission(
+                    session,
+                    row,
+                    credential,
+                    version=(harness_versions or {}).get(agent),
+                )
+            elif row.id not in served_cache:
                 # One rule with the roster: `enumeration_credential` (192).
                 chosen = enumeration_credential(row, held, selected=credential)
                 ref = credential_ref(chosen) if chosen is not None else None
@@ -2058,6 +2072,30 @@ async def _validate_models_for_selected_credential(
                 + detail
             )
     return served_cache
+
+
+async def _listed_for_admission(
+    session: AsyncSession,
+    row: ModelProvider,
+    credential: UserCredential,
+    *,
+    version: str | None,
+) -> ModelCatalog:
+    """The launching sign-in's stored list at `version`; a missing or failed list
+    is refused naming the CLI, version and sign-in (a missing one is requested)."""
+    try:
+        catalog = await user_listed_catalog(session, row, credential, version=version)
+    except ListingVersionRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    if catalog.freshness is CatalogFreshness.FRESH:
+        return catalog
+    what = f"{catalog.endpoint} models for sign-in {credential.label!r}"
+    if catalog.reason is CatalogUnavailableReason.LISTING:
+        raise JobSubmissionRefused(
+            f"{what} are being listed on the main VM; retry shortly"
+        )
+    reason = catalog.reason.value if catalog.reason is not None else "unavailable"
+    raise JobSubmissionRefused(f"{what} are unavailable ({reason})")
 
 
 def launch_option_kwargs(
@@ -2805,6 +2843,7 @@ async def submit_task_job(
             catalogs=model_catalogs,
             service=catalogs,
             agents=effective_agents,
+            harness_versions=harness_versions,
         )
     agent_kwargs: dict[str, str | int | bool] = {}
     if model_effort is not None or agent_options:

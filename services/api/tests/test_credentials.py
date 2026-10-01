@@ -4663,10 +4663,11 @@ async def test_refresh_now_clears_the_platform_cache_entry(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
     """191 round-2 finding 1(d): refresh-now must drop the ONE platform-wide
-    entry, not just a per-credential one -- proven against the real cache."""
+    entry, not just a per-credential one -- proven against the real cache. The
+    OpenAI row keeps a platform-keyed cache; the CLI rows read stored lists."""
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+    from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
     from ge_core.models.credential import CredentialProvider
 
     calls = 0
@@ -4674,13 +4675,11 @@ async def test_refresh_now_clears_the_platform_cache_entry(
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(
-            200, content=json.dumps({"data": [], "has_more": False}).encode()
-        )
+        return httpx.Response(200, content=json.dumps({"data": []}).encode())
 
-    def platform_claude(provider, secret_store, *, refresh_seconds, platform_key):
+    def platform_openai(provider, secret_store, *, refresh_seconds, platform_key):
         del secret_store
-        return AnthropicModelsCatalog(
+        return OpenAIModelsCatalog(
             provider,
             _FakeSecretStore(),
             refresh_seconds=refresh_seconds,
@@ -4691,22 +4690,22 @@ async def test_refresh_now_clears_the_platform_cache_entry(
     service = build_model_catalog_service(
         object(),
         secret_store=_FakeSecretStore(),
-        http_adapters={"claude-code": platform_claude},
-        catalog_keys={CredentialProvider.ANTHROPIC: "sk-ant-operator"},
+        http_adapters={"openai": platform_openai},
+        catalog_keys={CredentialProvider.OPENAI: "sk-proj-operator"},
     )
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
-        await service.catalog("claude-code")
+        await service.catalog("openai")
         assert calls == 1
 
         response = await client.post(
             "/settings/credentials/catalogs/refresh",
-            params={"provider": "claude-code"},
+            params={"provider": "openai"},
             headers=as_user(users["admin"]),
         )
         assert response.status_code == 200, response.text
 
-        await service.catalog("claude-code")
+        await service.catalog("openai")
         assert calls == 2
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)

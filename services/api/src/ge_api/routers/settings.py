@@ -40,7 +40,9 @@ from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, ModelCatalo
 from ge_api.schemas import (
     AgentCatalogModelRead,
     CatalogRefreshRead,
+    CliListingRead,
     CredentialModelsRead,
+    CredentialModelsRefreshRead,
     CredentialOptionRead,
     SpendLimitRead,
     UserCredentialCreate,
@@ -67,6 +69,7 @@ from ge_api.services.credentials import (
     validate_credential_material,
 )
 from ge_api.services.model_catalogs import credential_models_catalog
+from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -482,6 +485,42 @@ async def get_credential_models(
         observed_at=catalog.observed_at,
         fresh_until=catalog.fresh_until,
         stale_until=catalog.stale_until,
+    )
+
+
+@router.post(
+    "/credentials/{credential_id}/models/refresh",
+    response_model=CredentialModelsRefreshRead,
+    summary="Re-list one of your own sign-ins' models at every listed CLI version",
+)
+async def refresh_credential_models(
+    principal: CurrentUser,
+    session: DbSession,
+    credential_id: UUID,
+) -> CredentialModelsRefreshRead:
+    """Ask the main VM to list this sign-in again; reads show `listing` until done."""
+    try:
+        credential = await read_credential(
+            session, credential_id=credential_id, user_id=principal.user_id
+        )
+    except CredentialNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "a credential belongs to the user who registered it; admin "
+                "does not imply access to it"
+            ),
+        ) from exc
+    queued = await request_relisting(
+        session, user_id=principal.user_id, credential_id=credential.credential_id
+    )
+    return CredentialModelsRefreshRead(
+        requested=[
+            CliListingRead(harness=harness, version=version)
+            for harness, version in queued
+        ]
     )
 
 

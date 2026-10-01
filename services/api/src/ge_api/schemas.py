@@ -2556,6 +2556,19 @@ class CredentialModelsRead(BaseModel):
     stale_until: datetime | None = None
 
 
+class CliListingRead(BaseModel):
+    """One CLI version a sign-in's list is being refreshed at."""
+
+    harness: str
+    version: str
+
+
+class CredentialModelsRefreshRead(BaseModel):
+    """The listings a refresh queued for one sign-in on the main VM."""
+
+    requested: list[CliListingRead]
+
+
 class HarnessRoutingRead(BaseModel):
     """Retained pinned-Harbor route facts, never frontend inference."""
 

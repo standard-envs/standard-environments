@@ -946,6 +946,8 @@ def build_model_catalog_service(
         sweep_homes(cli_home_root)
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():
+        if provider.catalog_source is CatalogSource.USER_LISTED:
+            continue  # read from `user_cli_models`, never listed in this process
         http_adapter = http_adapters.get(provider.id)
         if http_adapter is not None and secret_store is not None:
             sources[provider.id] = http_adapter(

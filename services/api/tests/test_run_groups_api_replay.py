@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from run_groups_api_support import (
     USER,
     _benchmark,
+    _listed_codex,
     _digest,
     _model_route,
     _ready_local_docker,  # noqa: F401 - autouse
@@ -2414,7 +2415,7 @@ async def test_reasoning_effort_separates_run_group_fingerprints(
 ) -> None:
     """Devin (PR 384): a different reasoning effort is a different execution
     policy, so two otherwise identical groups must not share a comparison cohort."""
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are seeded rows
     dataset_id, tasks = await _benchmark(session, count=1)
     credential = await client.post(
         "/settings/credentials",
@@ -2427,6 +2428,11 @@ async def test_reasoning_effort_separates_run_group_fingerprints(
         headers=as_user(USER),
     )
     assert credential.status_code == 201, credential.text
+    await _listed_codex(
+        session,
+        credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
 
     def request(key: str, effort: str) -> dict:
         return {
@@ -2469,7 +2475,7 @@ async def test_run_group_target_read_projects_effort_provider_and_credential_sou
     never re-derived from the credential registry. Before the worker has
     launched the job the column is still null, which the read model must
     report honestly rather than guessing a tier."""
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are seeded rows
     dataset_id, tasks = await _benchmark(session, count=1)
     credential = await client.post(
         "/settings/credentials",
@@ -2482,6 +2488,11 @@ async def test_run_group_target_read_projects_effort_provider_and_credential_sou
         headers=as_user(USER),
     )
     assert credential.status_code == 201, credential.text
+    await _listed_codex(
+        session,
+        credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
 
     created = await client.post(
         "/run-groups",
@@ -2531,7 +2542,7 @@ async def test_run_group_target_read_projects_judge_selectors(
     """430: the group's judge triple (`REWARDKIT_JUDGE`/`REWARDKIT_MODEL`/
     `AGY_MODEL_EFFORT`) is read back from the same representative child job's
     `JobEnv` rows `grading_source_judge` reads one trial at a time."""
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high"])])
+    del fake_catalogs  # codex lists are seeded rows
     dataset_id, tasks = await _benchmark(session, count=1)
     agent_credential = await client.post(
         "/settings/credentials",
@@ -2544,6 +2555,11 @@ async def test_run_group_target_read_projects_judge_selectors(
         headers=as_user(USER),
     )
     assert agent_credential.status_code == 201, agent_credential.text
+    await _listed_codex(
+        session,
+        agent_credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high"])],
+    )
     judge_credential = await client.post(
         "/settings/credentials",
         json={
@@ -2586,7 +2602,7 @@ async def test_agent_options_separate_fingerprints_and_alias_the_effort(
 ) -> None:
     """Launch options (layer 2): a differing option is a different cohort, while
     `model_effort` and `agent_options` naming the same kwarg share one."""
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are seeded rows
     dataset_id, tasks = await _benchmark(session, count=1)
     credential = await client.post(
         "/settings/credentials",
@@ -2599,6 +2615,11 @@ async def test_agent_options_separate_fingerprints_and_alias_the_effort(
         headers=as_user(USER),
     )
     assert credential.status_code == 201, credential.text
+    await _listed_codex(
+        session,
+        credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
 
     def request(key: str, run: dict) -> dict:
         return {
@@ -2655,7 +2676,7 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
 ) -> None:
     """Devin (PR 387): `model_effort` and `agent_options[<effort kwarg>]` are one
     intent, so a replay in the other syntax returns the same group, not 409."""
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are seeded rows
     dataset_id, tasks = await _benchmark(session, count=1)
     credential = await client.post(
         "/settings/credentials",
@@ -2668,6 +2689,11 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
         headers=as_user(USER),
     )
     assert credential.status_code == 201, credential.text
+    await _listed_codex(
+        session,
+        credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
 
     def request(run: dict) -> dict:
         return {

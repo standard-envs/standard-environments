@@ -311,13 +311,26 @@ def _oauth_credential(*, label: str, revoked: bool = False, default: bool = Fals
     )
 
 
+async def _listed_codex(
+    session, credential_id: str, *, version: str = "0.156.1", slugs: list
+) -> None:
+    """The codex models the main VM listed for this sign-in at `version`."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.testing import seed_cli_listing
+
+    credential = await session.get(UserCredential, UUID(credential_id))
+    await seed_cli_listing(
+        session, credential, harness="codex", version=version, slugs=slugs
+    )
+
+
 async def _versioned_codex_launch(
     client, session, fake_catalogs, *, enabled: bool, count: int = 2
 ):
     """A codex API-key launch over `count` tasks, releases cataloged, switch set."""
     from ge_api.db.tables.harness_releases import HarnessReleaseRow
 
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are the sign-in's stored rows, seeded below
     dataset_id, tasks = await _benchmark(session, count=count)
     credential = await client.post(
         "/settings/credentials",
@@ -343,6 +356,13 @@ async def _versioned_codex_launch(
             )
         )
     await session.flush()
+    for version in ("0.156.1", "0.155.0", "0.154.0"):
+        await _listed_codex(
+            session,
+            credential.json()["credential_id"],
+            version=version,
+            slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+        )
     services = client._transport.app.state.services  # type: ignore[attr-defined]
     client._transport.app.state.services = replace(  # type: ignore[attr-defined]
         services,
