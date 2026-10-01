@@ -1,13 +1,24 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import {
+  CustomBenchmarkForm,
+  EMPTY_BENCHMARK_FIELDS,
+} from "@/components/custom-benchmark-form";
 import { StateChip } from "@/components/state-chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { Identity } from "@/contracts";
 import { createNewDraft } from "@/data/authoring-client";
+import {
+  createCustomBenchmark,
+  type CustomBenchmarkFields,
+} from "@/data/custom-benchmarks-client";
+import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -60,12 +71,48 @@ function IdentityTasksPage({
   const [createName, setCreateName] = useState("");
   const [createError, setCreateError] = useState<string>();
   const createController = useRef<AbortController | undefined>(undefined);
+  const benchmarkController = useRef<AbortController | undefined>(undefined);
+  const queryClient = useQueryClient();
+  const benchmarks = useCustomBenchmarks(identity.userId);
+  const [benchmarkOpen, setBenchmarkOpen] = useState(false);
+  const [benchmarkFields, setBenchmarkFields] =
+    useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
+  const [benchmarkBusy, setBenchmarkBusy] = useState(false);
+  const [benchmarkError, setBenchmarkError] = useState<string>();
+  // One create at a time: each navigates when it lands, so two would race.
+  const creatingAny = isCreating || benchmarkBusy;
 
-  useEffect(() => () => createController.current?.abort(), []);
+  /** Creates a custom benchmark and opens it; a refusal shows under the form. */
+  async function submitBenchmark(fields: CustomBenchmarkFields) {
+    if (creatingAny) return;
+    const controller = new AbortController();
+    benchmarkController.current?.abort();
+    benchmarkController.current = controller;
+    setBenchmarkBusy(true);
+    setBenchmarkError(undefined);
+    try {
+      const created = await createCustomBenchmark(fields, controller.signal);
+      void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
+      if (!controller.signal.aborted) router.push(`/benchmarks/custom/${created.benchmarkId}`);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setBenchmarkError(error instanceof Error ? error.message : "Create request failed");
+      setBenchmarkBusy(false);
+    }
+  }
+
+  // Leaving the page aborts a pending create, so neither one navigates the reader back.
+  useEffect(
+    () => () => {
+      createController.current?.abort();
+      benchmarkController.current?.abort();
+    },
+    [],
+  );
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isCreating || !createName) return;
+    if (creatingAny || !createName) return;
     const controller = new AbortController();
     createController.current?.abort();
     createController.current = controller;
@@ -106,12 +153,26 @@ function IdentityTasksPage({
               <button
                 type="button"
                 className="button-primary"
+                disabled={creatingAny}
                 onClick={() => {
                   setCreateOpen((open) => !open);
                   setCreateError(undefined);
                 }}
               >
                 <span aria-hidden="true">+</span> New task
+              </button>
+            ) : null}
+            {capabilities.canWrite ? (
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={creatingAny}
+                onClick={() => {
+                  setBenchmarkOpen((open) => !open);
+                  setBenchmarkError(undefined);
+                }}
+              >
+                Create custom benchmark
               </button>
             ) : null}
           </>
@@ -154,7 +215,7 @@ function IdentityTasksPage({
             </p>
           ) : null}
           <div className="flex gap-2">
-            <button type="submit" className="button-primary" disabled={isCreating}>
+            <button type="submit" className="button-primary" disabled={creatingAny}>
               {isCreating ? "Creating…" : "Create draft"}
             </button>
             <button
@@ -166,6 +227,56 @@ function IdentityTasksPage({
             </button>
           </div>
         </form>
+      ) : null}
+
+      {benchmarkOpen && capabilities.canWrite ? (
+        <section
+          aria-label="New custom benchmark"
+          className="surface-card mb-4 grid max-w-xl gap-3 p-4"
+        >
+          <p className="font-mono text-[11px] text-muted">
+            A private benchmark you fill by forking tasks from any benchmark.
+          </p>
+          <CustomBenchmarkForm
+            value={benchmarkFields}
+            onChange={setBenchmarkFields}
+            onSubmit={(fields) => void submitBenchmark(fields)}
+            onCancel={() => setBenchmarkOpen(false)}
+            submitLabel={benchmarkBusy ? "Creating…" : "Create benchmark"}
+            busy={creatingAny}
+            error={benchmarkError}
+          />
+        </section>
+      ) : null}
+
+      {benchmarks.isError ? (
+        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+          Could not load your benchmarks.{" "}
+          <button type="button" className="underline" onClick={() => void benchmarks.refetch()}>
+            Retry
+          </button>
+        </p>
+      ) : null}
+      {benchmarks.data ? (
+        <section aria-label="My benchmarks" className="surface-card mb-4 overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+            <span className="section-label">My benchmarks</span>
+            <span className="font-mono text-[10.5px] text-faint">
+              {benchmarks.data.length}
+            </span>
+          </div>
+          {benchmarks.data.length > 0 ? (
+            <CustomBenchmarkCards benchmarks={benchmarks.data} />
+          ) : (
+            <p className="px-4 py-3 font-mono text-[11px] text-faint">
+              No custom benchmarks yet. Fork tasks from a{" "}
+              <Link href="/benchmarks" className="underline">
+                benchmark
+              </Link>{" "}
+              into a new one, or create one here.
+            </p>
+          )}
+        </section>
       ) : null}
 
       {drafts.data && drafts.data.length > 0 ? (

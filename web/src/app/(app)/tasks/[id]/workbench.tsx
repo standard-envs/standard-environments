@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StateChip } from "@/components/state-chip";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
-import { submitTaskForReview } from "@/data/authoring-client";
+import { openTaskDraft, submitTaskForReview } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -153,6 +153,11 @@ export function Workbench({
   const [configuring, setConfiguring] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [openingDraft, setOpeningDraft] = useState(false);
+  // Leaving the page aborts a pending Edit, so it never navigates the reader back.
+  const draftController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => draftController.current?.abort(), []);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
   const startRun = useCallback(() => {
@@ -191,6 +196,13 @@ export function Workbench({
     task?.authorRunStatus === "completed" ||
     task?.authorRunStatus === "not_applicable";
   const taskIsSubmittable = task?.state === "draft";
+  /* The owner's private task (a fork) is saved without review, so no version of it
+     offers Submit; only the current one (`canEdit`) offers Edit in its place. */
+  const ownsPrivately =
+    capabilities.canWrite &&
+    task?.visibility === "private" &&
+    task.contributorId === identity.userId;
+  const editsPrivately = ownsPrivately && task?.canEdit === true;
 
   /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
      free rung. It is offered while any rung has never run (principal,
@@ -299,45 +311,78 @@ export function Workbench({
             {run.isCancelling ? "Cancelling…" : "Cancel"}
           </Button>
         ) : null}
-        <Button
-          variant="primary"
-          disabled={
-            !taskIsSubmittable ||
-            !gatePassed ||
-            !authorRunComplete ||
-            !capabilities.canWrite ||
-            submitting
-          }
-          title={
-            !capabilities.canWrite
-              ? "Read-only identity"
-              : !taskIsSubmittable
-                ? "This task has already been submitted"
-              : !authorRunComplete
-                ? "Run this exact authored task before submitting"
-                : gatePassed
-                ? "Ready to submit"
-                : "Validity gate must pass first"
-          }
-          onClick={() => {
-            setSubmitting(true);
-            setSubmissionError(null);
-            void submitTaskForReview(task.id)
-              .then(() =>
-                queryClient.invalidateQueries({
-                  queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
-                }),
-              )
-              .catch((cause: unknown) => {
-                setSubmissionError(
-                  cause instanceof Error ? cause.message : "Submission failed",
-                );
-              })
-              .finally(() => setSubmitting(false));
-          }}
-        >
-          {submitting ? "Submitting…" : "Submit"}
-        </Button>
+        {editsPrivately ? (
+          <Button
+            disabled={openingDraft}
+            onClick={() => {
+              const controller = new AbortController();
+              draftController.current?.abort();
+              draftController.current = controller;
+              setOpeningDraft(true);
+              setDraftError(null);
+              void openTaskDraft(task.id, controller.signal)
+                .then((draftId) => {
+                  // My tasks lists drafts; the one just opened may be new, and a
+                  // resumed one may have moved on since its workspace was cached.
+                  void queryClient.invalidateQueries({
+                    queryKey: queryKeys.draftList(identity.userId),
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: queryKeys.draftAuthoring(draftId, identity.userId),
+                  });
+                  if (!controller.signal.aborted) router.push(`/tasks/drafts/${draftId}`);
+                })
+                .catch((cause: unknown) => {
+                  if (controller.signal.aborted) return;
+                  setDraftError(cause instanceof Error ? cause.message : "Request failed");
+                  setOpeningDraft(false);
+                });
+            }}
+          >
+            {openingDraft ? "Opening…" : "Edit"}
+          </Button>
+        ) : null}
+        {ownsPrivately ? null : (
+          <Button
+            variant="primary"
+            disabled={
+              !taskIsSubmittable ||
+              !gatePassed ||
+              !authorRunComplete ||
+              !capabilities.canWrite ||
+              submitting
+            }
+            title={
+              !capabilities.canWrite
+                ? "Read-only identity"
+                : !taskIsSubmittable
+                  ? "This task has already been submitted"
+                : !authorRunComplete
+                  ? "Run this exact authored task before submitting"
+                  : gatePassed
+                  ? "Ready to submit"
+                  : "Validity gate must pass first"
+            }
+            onClick={() => {
+              setSubmitting(true);
+              setSubmissionError(null);
+              void submitTaskForReview(task.id)
+                .then(() =>
+                  queryClient.invalidateQueries({
+                    queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+                  }),
+                )
+                .catch((cause: unknown) => {
+                  setSubmissionError(
+                    cause instanceof Error ? cause.message : "Submission failed",
+                  );
+                })
+                .finally(() => setSubmitting(false));
+            }}
+          >
+            {submitting ? "Submitting…" : "Submit"}
+          </Button>
+        )}
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
@@ -483,6 +528,11 @@ export function Workbench({
         onRunGate={runGate}
         runError={run.error?.message ?? null}
       />
+      {draftError ? (
+        <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
+          Could not open a draft: {draftError}
+        </p>
+      ) : null}
       {submissionError ? (
         <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
           Submission failed: {submissionError}

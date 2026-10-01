@@ -1,9 +1,9 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
@@ -12,13 +12,15 @@ import { Chip } from "@/components/ui/chip";
 import type { AuthorRunStatus } from "@/contracts";
 import {
   AuthoringRequestError,
+  fetchDraftBase,
   loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
   replaceDraftAppSelection,
+  savePrivateVersion,
   submitDraftForReview,
   writeDraftInstruction,
 } from "@/data/authoring-client";
-import { queryKeys } from "@/data/hooks";
+import { draftMutationKeys, queryKeys } from "@/data/hooks";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
@@ -28,6 +30,7 @@ import { JobLogs } from "@/components/job-logs";
 
 import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
+import { useMountedRef } from "@/lib/use-mounted";
 
 const draftInstructionLayout: LayoutConfig = {
   id: "draft.instruction",
@@ -53,6 +56,10 @@ export function DraftWorkbench({
   draftId: string;
   initialJobId?: string;
 }) {
+  // Staged Harbor edits and app choices are local until compiled or applied; Save version waits.
+  const [harborStaged, setHarborStaged] = useState(false);
+  const [appsStaged, setAppsStaged] = useState(false);
+  const staged = harborStaged || appsStaged;
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
@@ -64,12 +71,15 @@ export function DraftWorkbench({
       loadDraftAuthoringWorkspace(draftId, signal),
     retry: false,
   });
+  // An edit landing mid-save would be a revision the saved version never held.
+  const saving = useIsMutating({ mutationKey: draftMutationKeys.saveVersion(draftId) }) > 0;
   const catalog = useQuery({
     queryKey: queryKeys.appSelectionCatalog(identity.userId),
     queryFn: ({ signal }) => loadAppSelectionCatalog(signal),
     retry: false,
   });
   const selectApps = useMutation({
+    mutationKey: draftMutationKeys.write(draftId),
     mutationFn: async ({
       baseImageId,
       appIds,
@@ -94,6 +104,7 @@ export function DraftWorkbench({
     onSuccess: (updated) => queryClient.setQueryData(queryKey, updated),
   });
   const writeInstruction = useMutation({
+    mutationKey: draftMutationKeys.write(draftId),
     mutationFn: async (instruction: string) => {
       if (!workspace.data) throw new Error("Draft workspace is not loaded");
       const controller = new AbortController();
@@ -169,44 +180,48 @@ export function DraftWorkbench({
               : `Draft save failed: ${writeInstruction.error.message}`}
           </p>
         ) : null}
-        <ModuleHost
-          layout={draftInstructionLayout}
-          slot="author"
-          resources={{
-            authoringDocument: draft.document,
-            criteria: draft.criteria,
-          }}
-          actions={{
-            "authoringDocument.setInstruction": async (instruction) => {
-              await writeInstruction.mutateAsync(instruction);
-            },
-          }}
-          capabilities={capabilities}
-        />
-        <HarborAuthoringEditor
-          workspace={draft}
-          principalId={identity.userId}
-        />
-        {catalog.data ? (
-          <AppSelector
-            key={`${draft.revisionId}:${draft.baseImageId ?? ""}:${draft.apps.map((app) => app.id).join(",")}`}
-            catalog={catalog.data}
-            selectedSlugs={draft.apps.map((app) => app.id)}
-            initialBaseImageId={draft.baseImageId}
-            pending={selectApps.isPending}
-            onApply={async (baseImageId, appIds, wireStateDumps) => {
-              await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
+        <fieldset disabled={saving} className="contents">
+          <ModuleHost
+            layout={draftInstructionLayout}
+            slot="author"
+            resources={{
+              authoringDocument: draft.document,
+              criteria: draft.criteria,
             }}
+            actions={{
+              "authoringDocument.setInstruction": async (instruction) => {
+                await writeInstruction.mutateAsync(instruction);
+              },
+            }}
+            capabilities={capabilities}
           />
-        ) : catalog.isPending ? (
-          <p className="border-t border-border p-3 font-mono text-[11px] text-faint">
-            Loading app catalog…
-          </p>
-        ) : (
-          <p role="alert" className="border-t border-border p-3 text-xs text-err">
-            App catalog unavailable: {catalog.error?.message ?? "unknown error"}
-          </p>
-        )}
+          <HarborAuthoringEditor
+            workspace={draft}
+            principalId={identity.userId}
+            onStagedChange={setHarborStaged}
+          />
+          {catalog.data ? (
+            <AppSelector
+              key={`${draft.revisionId}:${draft.baseImageId ?? ""}:${draft.apps.map((app) => app.id).join(",")}`}
+              catalog={catalog.data}
+              selectedSlugs={draft.apps.map((app) => app.id)}
+              initialBaseImageId={draft.baseImageId}
+              pending={selectApps.isPending}
+              onStagedChange={setAppsStaged}
+              onApply={async (baseImageId, appIds, wireStateDumps) => {
+                await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
+              }}
+            />
+          ) : catalog.isPending ? (
+            <p className="border-t border-border p-3 font-mono text-[11px] text-faint">
+              Loading app catalog…
+            </p>
+          ) : (
+            <p role="alert" className="border-t border-border p-3 text-xs text-err">
+              App catalog unavailable: {catalog.error?.message ?? "unknown error"}
+            </p>
+          )}
+        </fieldset>
         {selectApps.error ? (
           <p role="alert" className="m-3 rounded border border-err p-2 text-xs text-err">
             {selectApps.error instanceof AuthoringRequestError &&
@@ -216,7 +231,7 @@ export function DraftWorkbench({
               : `App selection failed: ${selectApps.error.message}`}
           </p>
         ) : null}
-        <DraftRunControls workspace={draft} initialJobId={initialJobId} />
+        <DraftRunControls workspace={draft} initialJobId={initialJobId} staged={staged} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
@@ -240,8 +255,11 @@ function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
 function DraftRunControls({
   workspace,
   initialJobId,
+  staged = false,
 }: {
   initialJobId?: string;
+  /** Harbor edits staged in the editor and not yet compiled; Save version waits. */
+  staged?: boolean;
   workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
 }) {
   const { identity, capabilities } = useIdentity();
@@ -296,6 +314,37 @@ function DraftRunControls({
         queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
       }),
   });
+  /* A draft of the caller's own private task saves its next version with no
+     review; everything else is published through Submit. */
+  const base = useQuery({
+    queryKey: ["draft-base", workspace.baseTaskId ?? "", identity.userId],
+    queryFn: ({ signal }) => fetchDraftBase(workspace.baseTaskId as string, signal),
+    enabled: workspace.baseTaskId !== null,
+  });
+  const savesPrivately =
+    base.data?.visibility === "private" && base.data.contributorId === identity.userId;
+  // Submit is offered only once the base is known not to be the caller's private task;
+  // a failed refetch keeps the base it already read.
+  const baseKnown = workspace.baseTaskId === null || base.data !== undefined;
+  // Reviewed: the hook-level onSuccess outlives the page, so it navigates only while
+  // mounted. The save is not aborted: aborting the POST would not stop the server
+  // minting the version, only lose the response and the cache invalidations below.
+  const mounted = useMountedRef();
+  // A write still landing would make the minted revision miss it; wait for it.
+  const writing = useIsMutating({ mutationKey: draftMutationKeys.write(workspace.draftId) }) > 0;
+  const save = useMutation({
+    mutationKey: draftMutationKeys.saveVersion(workspace.draftId),
+    mutationFn: () => savePrivateVersion(workspace),
+    onSuccess: (taskId) => {
+      // The version this draft replaced is superseded, so its cached Edit is stale.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.previewWorkspace(workspace.baseTaskId ?? undefined, identity.userId),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
+      if (mounted.current) router.push(`/tasks/${taskId}`);
+    },
+  });
   const active = run.job?.status === "pending" || run.job?.status === "running";
   useEffect(() => {
     const job = run.job;
@@ -337,23 +386,62 @@ function DraftRunControls({
             {run.isCancelling ? "Cancelling…" : "Cancel"}
           </Button>
         ) : null}
-        <Button
-          variant="primary"
-          disabled={!canSubmit || submit.isPending}
-          title={
-            workspace.state !== "draft"
-              ? "This revision has already been submitted"
-              : workspace.authorRunStatus !== "completed"
-              ? "Run this exact authored revision before submitting"
-              : canSubmit
-                ? "Submit this revision for review"
-                : "Validity gate must pass first"
-          }
-          onClick={() => void submit.mutateAsync().catch(() => undefined)}
-        >
-          {submit.isPending ? "Submitting…" : "Submit"}
-        </Button>
+        {!baseKnown ? (
+          <Button variant="primary" disabled>
+            Checking…
+          </Button>
+        ) : savesPrivately ? (
+          <Button
+            variant="primary"
+            disabled={
+              !capabilities.canWrite || workspace.state !== "draft" || save.isPending || writing || staged
+            }
+            title={
+              staged
+                ? "Save or discard the staged Harbor and app changes first"
+                : "Save this revision as your task's next private version; nothing private is reviewed"
+            }
+            onClick={() => {
+              // Read at click time: the blur that flushes typed text starts its write
+              // in the same gesture, before `writing` can re-render this button.
+              if (queryClient.isMutating({ mutationKey: draftMutationKeys.write(workspace.draftId) }) > 0) return;
+              void save.mutateAsync().catch(() => undefined);
+            }}
+          >
+            {save.isPending ? "Saving…" : "Save version"}
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={!canSubmit || submit.isPending}
+            title={
+              workspace.state !== "draft"
+                ? "This revision has already been submitted"
+                : workspace.authorRunStatus !== "completed"
+                ? "Run this exact authored revision before submitting"
+                : canSubmit
+                  ? "Submit this revision for review"
+                  : "Validity gate must pass first"
+            }
+            onClick={() => void submit.mutateAsync().catch(() => undefined)}
+          >
+            {submit.isPending ? "Submitting…" : "Submit"}
+          </Button>
+        )}
       </div>
+      {base.error ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          Could not load the task this draft edits: {base.error.message}{" "}
+          <button type="button" className="underline" onClick={() => void base.refetch()}>
+            Retry
+          </button>
+        </p>
+      ) : null}
+      {save.error ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          Save failed: {save.error.message}
+        </p>
+      ) : null}
       {submit.error ? (
         <p role="alert" className="mx-3 mt-2 text-xs text-err">
           Submission failed: {submit.error.message}

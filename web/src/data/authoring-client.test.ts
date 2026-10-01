@@ -139,6 +139,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
           digest: `sha256:${"a".repeat(64)}`,
           state: "draft",
           provenance: "benchmark_reference",
+          visibility: "benchmark",
           contributor_id: "dev-admin",
           title: "Nurse Practitioners",
           domain: null,
@@ -161,6 +162,43 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
 
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
+  expect(workspace.task.canEdit).toBe(false);
+});
+
+// Code review, PR 577: TaskRead always carries visibility; a read without it is a
+// broken contract to refuse, not a task to show with Edit hidden.
+it("refuses a task read that carries no visibility", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "dev-contributor",
+          name: "widget-fork",
+          version: 2,
+          digest: `sha256:${"a".repeat(64)}`,
+          state: "draft",
+          provenance: "benchmark_reference",
+          contributor_id: "dev-contributor",
+          title: "Widget fork",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-09-30T20:00:00Z",
+          validity_gate: null,
+          author_run_status: "not_applicable",
+        },
+        validity_gate: null,
+        instruction: "Do it.",
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: true,
+      }),
+    ),
+  );
+
+  await expect(loadTaskPreviewWorkspace(TASK_ID)).rejects.toThrow();
 });
 
 it("shares only the narrow authoring document contract", () => {
@@ -186,6 +224,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "apps",
     "authorRunStatus",
     "baseImageId",
+    "baseTaskId",
     "config",
     "contributorId",
     "criteria",
@@ -211,6 +250,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
   expect(JSON.stringify(workspace)).not.toMatch(/root-secret|nested-secret|title/);
   expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
   expect(workspace.baseImageId).toBe("b6358f8c-d839-40f9-8139-55d00397e304");
+  expect(workspace.baseTaskId).toBe(TASK_ID);
   expect(fetch).toHaveBeenCalledWith(
     apiUrl(`/drafts/${DRAFT_ID}/workspace`),
     {

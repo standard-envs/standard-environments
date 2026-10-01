@@ -334,9 +334,16 @@ export function ForkDialog({
   );
 }
 
-/** Links to the one fork, or to My tasks when several were made. */
+/** Links to the benchmark, the one fork, or My tasks, by what was made. */
 function ResultLink({ progress }: { progress: ForkProgress }) {
   const className = "font-mono text-[11.5px] underline";
+  if (progress.benchmark) {
+    return (
+      <Link href={`/benchmarks/custom/${progress.benchmark.benchmarkId}`} className={className}>
+        Open {progress.benchmark.name}
+      </Link>
+    );
+  }
   const [only] = progress.forks;
   if (progress.forks.length === 1 && only) {
     return (

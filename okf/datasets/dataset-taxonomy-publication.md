@@ -467,3 +467,7 @@ the API stores only those three key lists, and the form maps only those axes.
 
 The web task wire now reads the `domains` and `capabilities` assignments, and
 `CorpusTask` exposes the primary keys that prefill a new benchmark.
+
+The Benchmarks index shows the caller's own in a separate "Mine" section from
+`GET /custom-benchmarks`, never from the filtered query, and the benchmark count
+excludes them.

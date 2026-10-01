@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -76,6 +78,8 @@ beforeEach(() => {
   // Every render mounts the drafts strip's query; default it to empty so
   // task-list tests stay about the task list.
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
 });
 
 afterEach(() => {
@@ -133,6 +137,195 @@ describe("TasksPage", () => {
     );
   });
 
+
+  it("lists my benchmarks, or says how to make one", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([customBenchmark({ taskCount: 12 })]);
+
+    const first = renderPage();
+    expect(
+      await screen.findByText(/No custom benchmarks yet/),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    renderPage();
+    const section = await screen.findByRole("region", { name: "My benchmarks" });
+    expect(await screen.findByRole("link", { name: /Tuning set/ })).toHaveTextContent(
+      "12 tasks",
+    );
+    expect(section).toHaveTextContent("1");
+  });
+
+  // Code review, PR 577: a create that finished after the reader left My tasks
+  // still pulled them onto the new benchmark.
+  it("drops a pending benchmark create's navigation once the page unmounts", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    let finish: (benchmark: ReturnType<typeof customBenchmark>) => void = () => undefined;
+    const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+    cleanup();
+    finish(customBenchmark());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(create.mock.calls[0]?.[1]?.aborted).toBe(true);
+  });
+
+  // Code review, PR 577: the header toggle closed the form mid-create, which then
+  // still created the benchmark and navigated to it.
+  it("holds the header toggle while a benchmark create is in flight", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    const toggle = await screen.findByRole("button", { name: "Create custom benchmark" });
+    await user.click(toggle);
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(toggle).toBeDisabled();
+  });
+
+  // Code review, PR 577: a benchmark create could start while a new task was still
+  // being created, and whichever finished last decided where the page went.
+  it("holds each create flow while the other is in flight", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
+  });
+
+  it("creates a custom benchmark and opens it", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const create = vi
+      .spyOn(customBenchmarksApi, "createCustomBenchmark")
+      .mockResolvedValue(customBenchmark());
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    const submit = within(form).getByRole("button", { name: "Create benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    expect(submit).toBeDisabled();
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(submit);
+
+    expect(create).toHaveBeenCalledWith(
+      {
+        name: "Tuning set",
+        description: "",
+        domainKeys: ["software_computing"],
+        capabilityKeys: ["coding_software_maintenance"],
+        environmentKeys: [],
+        tags: [],
+      },
+      expect.any(AbortSignal),
+    );
+    expect(routerPush).toHaveBeenCalledWith(
+      "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+  });
+
+  // Code review, PR 577: the list stayed fresh for 30 seconds without the new one.
+  it("refetches the benchmark list after a create", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
+    const list = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks);
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText(/No custom benchmarks yet/);
+    const fetchesBefore = list.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    await waitFor(() => expect(routerPush).toHaveBeenCalled());
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(fetchesBefore));
+  });
+
+  // Code review, PR 577: a failed list read the same as having no benchmarks.
+  it("says the benchmark list failed, and retries it", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockRejectedValueOnce(new Error("Custom benchmark request failed with status 503"))
+      .mockResolvedValue([customBenchmark({ taskCount: 12 })]);
+    const user = userEvent.setup();
+
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load your benchmarks");
+    expect(screen.queryByText(/No custom benchmarks yet/)).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
+  });
 
   it("lists the caller's drafts above the task table", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));

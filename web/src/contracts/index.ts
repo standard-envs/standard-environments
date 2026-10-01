@@ -604,6 +604,15 @@ export type TaskState =
  * fix/benchmarks-hierarchy).
  */
 export type TaskProvenance = "contributed" | "benchmark_reference";
+
+/** Who may read a task version; only the owner reads a `private` one. */
+export type TaskVisibility =
+  | "private"
+  | "shared"
+  | "collaborative"
+  | "rfq_submitted"
+  | "benchmark"
+  | "listed";
 export type AuthorRunStatus =
   | "not_applicable"
   | "not_run"
@@ -714,6 +723,10 @@ export interface Task {
   /** Exact authored revision run state; original benchmark references are exempt. */
   readonly authorRunStatus?: AuthorRunStatus | null;
   readonly provenance: TaskProvenance;
+  /** Optional because fixtures and list rows predate it; the workspace read carries it. */
+  readonly visibility?: TaskVisibility;
+  /** The workspace read's `can_edit`: the current version, and the caller may edit it. */
+  readonly canEdit?: boolean;
 }
 
 export interface TaskSummary {

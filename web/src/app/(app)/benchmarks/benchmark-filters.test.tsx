@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as api from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -24,6 +25,8 @@ beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(api, "fetchDatasets").mockResolvedValue({ items: [benchmark], total: 1 });
+  // The index also lists the caller's private benchmarks; this caller has none.
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(api, "fetchDatasetFacets").mockResolvedValue({
     domains: [
       { key: "finance_accounting", label: "Finance & Accounting", value: "finance_accounting", benchmark_count: 1 },

@@ -104,12 +104,15 @@ export function BenchmarkRunLauncher({
   taskSelection,
   selectedTaskCount,
   totalTaskCount,
+  onLaunchingChange,
 }: {
   source: BenchmarkSource;
   devUserId: string;
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
+  /** Told while a launch is in flight, so a page that owns the selection holds it. */
+  onLaunchingChange?: (launching: boolean) => void;
 }) {
   return (
     <BenchmarkRunLauncherIntent
@@ -119,6 +122,7 @@ export function BenchmarkRunLauncher({
       taskSelection={taskSelection}
       selectedTaskCount={selectedTaskCount}
       totalTaskCount={totalTaskCount}
+      onLaunchingChange={onLaunchingChange}
     />
   );
 }
@@ -129,9 +133,11 @@ function BenchmarkRunLauncherIntent({
   taskSelection,
   selectedTaskCount: controlledSelectedCount,
   totalTaskCount: controlledTotalCount,
+  onLaunchingChange,
 }: {
   source: BenchmarkSource;
   devUserId: string;
+  onLaunchingChange?: (launching: boolean) => void;
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
@@ -200,6 +206,12 @@ function BenchmarkRunLauncherIntent({
   const [automaticRetries, setAutomaticRetries] = useState(1);
   const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // A launch captures the selection it was given; the owning page holds it until done.
+  useEffect(() => {
+    onLaunchingChange?.(isSubmitting);
+  }, [isSubmitting, onLaunchingChange]);
+  // An unmounted launcher can no longer report its outcome, so it releases the lock.
+  useEffect(() => () => onLaunchingChange?.(false), [onLaunchingChange]);
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
