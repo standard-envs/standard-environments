@@ -41,6 +41,38 @@ def _job(kwargs: dict[str, object]) -> SimpleNamespace:
     )
 
 
+async def test_completing_an_agy_round_replays_its_pin_without_the_digests(
+    session: AsyncSession,
+) -> None:
+    """The 1.1.28 round from 2026-10-01: digests travel with the pin, never as an
+    option, so the replayed launch asks only for `harness_versions`."""
+    from ge_api.services.round_completion import _replayed_launch
+
+    job = _job(
+        {
+            "version": "1.1.28",
+            "version_digests": "linux_x64=sha256:" + "0" * 64,
+            "max_turns": 12,
+        }
+    )
+    job.harbor_job_config["agents"][0].update(
+        name="antigravity-cli", model_name="antigravity/gemini-3.8-flash-high"
+    )
+    job.model_route = None
+    progress = SimpleNamespace(
+        configuration=SimpleNamespace(
+            harness="antigravity-cli",
+            harness_version="1.1.28",
+            model_name="gemini-3.8-flash-high",
+        )
+    )
+
+    request = await _replayed_launch(session, None, job, progress)  # type: ignore[arg-type]
+
+    assert request.harness_versions == {"antigravity-cli": "1.1.28"}
+    assert request.agent_options == {"max_turns": 12}
+
+
 def test_a_stored_pin_the_release_row_does_not_admit_is_not_read_as_frozen() -> None:
     config = {"agents": [{"name": "codex", "kwargs": {"version": "0.1.0; curl x"}}]}
 

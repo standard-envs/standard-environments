@@ -127,12 +127,16 @@ def stable_github_releases(
             raise ValueError(
                 f"{row.package} {version} has no valid publish time"
             ) from None
+        artifact = _artifact(release, version, row=row)
+        if artifact is None and row.artifact is not None:
+            # Published before its linux build was uploaded; a later sync records it.
+            continue
         releases.append(
             CatalogRelease(
                 version=version,
                 published_at=published_at,
                 deprecated=False,
-                artifact=_artifact(release, version, row=row),
+                artifact=artifact,
             )
         )
     return releases

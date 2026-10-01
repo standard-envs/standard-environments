@@ -56,6 +56,8 @@ class ReleaseArtifact:
     )
 
     def __post_init__(self) -> None:
+        """Refuse a member outside the archive, zero or two source recipes, or
+        GitHub assets that are not linux platforms including the listing host."""
         if not self.member or self.member.startswith("/") or ".." in self.member:
             raise ValueError("an artifact member must be a path inside the archive")
         if (self.npm_platform_suffix is None) == (not self.github_assets):

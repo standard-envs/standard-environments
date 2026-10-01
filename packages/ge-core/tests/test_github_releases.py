@@ -104,14 +104,17 @@ def test_a_tag_outside_the_version_shape_is_skipped() -> None:
     assert len(versions) == 56
 
 
-def test_a_release_without_its_listing_asset_has_no_artifact() -> None:
+def test_a_release_whose_linux_build_is_not_uploaded_yet_is_skipped() -> None:
+    """Review finding (2026-10-02): cataloged without digests it became the default
+    pick and every agy launch was refused; the next sync adds it once uploaded."""
     body = copy.deepcopy(_body())
     body[0]["assets"] = [
         a for a in body[0]["assets"] if a["name"] != "agy_cli_linux_x64.tar.gz"
     ]
 
-    newest = {r.version: r for r in stable_github_releases(body, row=_AGY)}["1.2.14"]
-    assert newest.artifact is None
+    versions = {r.version for r in stable_github_releases(body, row=_AGY)}
+    assert "1.2.14" not in versions
+    assert len(versions) == 56
 
 
 def test_an_asset_digest_that_is_not_sha256_rejects_the_listing() -> None:
