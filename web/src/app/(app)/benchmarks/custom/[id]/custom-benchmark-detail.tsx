@@ -188,9 +188,7 @@ function CustomBenchmarkDetailView({
 
       {!data ? (
         benchmark.error ? (
-          <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-            {benchmark.error.message}
-          </p>
+          <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
         ) : (
           <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
         )
@@ -198,12 +196,7 @@ function CustomBenchmarkDetailView({
         <>
           {/* A failed refetch keeps the cached detail, so the table and launcher stay. */}
           {benchmark.error ? (
-            <p role="alert" className="px-4 pt-3 font-mono text-[11.5px] text-err">
-              {benchmark.error.message}{" "}
-              <button type="button" className="underline" onClick={() => void benchmark.refetch()}>
-                Retry
-              </button>
-            </p>
+            <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
           ) : null}
           {archived ? (
             <p
@@ -288,9 +281,7 @@ function CustomBenchmarkDetailView({
             <BenchmarkRuns source={source} initialGroupId={initialGroupId} />
           ) : !members.data ? (
             members.error ? (
-              <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-                {members.error.message}
-              </p>
+              <LoadError error={members.error} onRetry={() => void members.refetch()} />
             ) : (
               <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
             )
@@ -298,16 +289,7 @@ function CustomBenchmarkDetailView({
             <>
               {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
               {members.error ? (
-                <p role="alert" className="px-4 pt-3 font-mono text-[11.5px] text-err">
-                  {members.error.message}{" "}
-                  <button
-                    type="button"
-                    className="underline"
-                    onClick={() => void members.refetch()}
-                  >
-                    Retry
-                  </button>
-                </p>
+                <LoadError error={members.error} onRetry={() => void members.refetch()} />
               ) : null}
               <MemberTable
                 benchmark={data}
@@ -337,6 +319,18 @@ function fieldsOf(benchmark: CustomBenchmark): CustomBenchmarkFields {
 }
 
 /** The ordered members; reorders and removals stay local until Save order. */
+/** A failed read's message with a Retry; shown with or without cached data. */
+function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <p role="alert" className="px-4 py-3 font-mono text-[11.5px] text-err">
+      {error.message}{" "}
+      <button type="button" className="underline" onClick={onRetry}>
+        Retry
+      </button>
+    </p>
+  );
+}
+
 function MemberTable({
   benchmark,
   members,

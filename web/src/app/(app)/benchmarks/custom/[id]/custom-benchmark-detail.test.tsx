@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({
 /* Both run surfaces have their own suites; here they only echo their props. */
 vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),
+  /** The launcher, reduced to the source, selection and counts it was handed. */
   BenchmarkRunLauncher: (props: {
     source: BenchmarkSource;
     taskSelection: unknown;
@@ -40,6 +41,7 @@ vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ),
 }));
 vi.mock("../../../runs/benchmark-runs", () => ({
+  /** The runs view, reduced to the source it was handed. */
   BenchmarkRuns: (props: { source: BenchmarkSource }) => (
     <p>runs for {props.source.kind} {props.source.id}</p>
   ),
@@ -283,6 +285,24 @@ it("keeps an unsaved order through a membership change, and saves against what i
     [member(2).task.id, member(1).task.id],
     [member(1).task.id, member(2).task.id],
   );
+});
+
+// Code review, PR 577: a failed first read left an error and no way back short of
+// a reload; the cached-data branches already offered Retry.
+it.each([
+  ["benchmark", "fetchCustomBenchmark"],
+  ["members", "fetchCustomBenchmarkMembers"],
+] as const)("retries a failed first %s read", async (_label, method) => {
+  serve([member(1)]);
+  const read = vi.spyOn(customBenchmarksApi, method);
+  read.mockRejectedValueOnce(new Error("Custom benchmark request failed with status 503"));
+  const user = userEvent.setup();
+
+  renderDetail();
+  expect(await screen.findByText(/status 503/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+
+  expect(await screen.findByRole("checkbox", { name: "Select Task 1" })).toBeInTheDocument();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {
