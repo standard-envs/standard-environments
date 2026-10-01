@@ -20,6 +20,7 @@ EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?
 PINNED_GIT = re.compile(r"^.+\s@\sgit\+https://[^@]+@[0-9a-f]{40}(?:#.*)?$")
 EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+REQUIRED_VERSION = re.compile(r'(?m)^\s*required_version\s*=\s*"([^"]*)"')
 RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
@@ -155,11 +156,32 @@ def _check_node(root: Path, errors: list[str]) -> None:
                 )
 
 
+def _check_terraform(root: Path, errors: list[str]) -> None:
+    """Every root module requires exactly mise.toml's Terraform pin, so a bump is one
+    edit there and a stray `required_version` fails here instead of at plan time."""
+    mise = root / "mise.toml"
+    pin = (
+        tomllib.loads(mise.read_text()).get("tools", {}).get("terraform")
+        if mise.is_file()
+        else None
+    )
+    if not isinstance(pin, str):
+        return
+    for path in _files(root, "*.tf"):
+        for version in REQUIRED_VERSION.findall(path.read_text()):
+            if version != f"= {pin}":
+                errors.append(
+                    f'{path.relative_to(root)}: required_version "{version}" must be '
+                    f'"= {pin}" (mise.toml\'s terraform pin)'
+                )
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else Path.cwd()
     errors: list[str] = []
     _check_python(root, errors)
     _check_node(root, errors)
+    _check_terraform(root, errors)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

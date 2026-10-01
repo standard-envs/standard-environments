@@ -21,9 +21,10 @@ covers:
   - "services/api/src/ge_api/db/cloud_sql.py"
   - "infra/control-plane/dev/**"
 verified:
-  by: "no-tmp-rule"
-  at: "2026-09-30T21:47:42Z"
-  method: "In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  by: "claude/terraform-pin"
+  at: "2026-10-01T21:03:14Z"
+  details: "Terraform 1.16.4 pin (2026-10-01): step 1 names the exact core pin the mise tasks use."
+  method: "Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -113,7 +114,7 @@ discard accepted Cloud SQL writes.
 
 ## 1. Prepare and review the infrastructure
 
-Start from a clean, current `main`. Initialize state, validate the module, and
+Start from a clean, current `main`. Terraform core is pinned at exactly 1.16.4 (`required_version`), installed from `mise.lock`; `make` and `mise run` use that binary, never PATH's. Initialize state, validate the module, and
 save a plan:
 
 ```sh

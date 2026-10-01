@@ -217,9 +217,15 @@ jobs:
         with:
           enable-cache: true
           version: "0.11.32"
+      # mise.toml states the Terraform pin once; the policy check holds every root to it.
+      - id: terraform-pin
+        run: >-
+          python3 -c 'import tomllib;
+          print("version=" + tomllib.load(open("mise.toml", "rb"))["tools"]["terraform"])'
+          >> "$GITHUB_OUTPUT"
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: "1.16.0"
+          terraform_version: ${{ steps.terraform-pin.outputs.version }}
       - if: needs.plan.outputs.web == 'true'
         uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:

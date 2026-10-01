@@ -639,3 +639,33 @@ def test_plan_preserves_empty_bootstrap_and_complete_central_configuration(
     )
     for role in ["runner", "egress_sidecar"]:
         assert variables.get(role + "_image") == (central if configured else None)
+
+
+def test_terraform_runs_the_mise_pinned_binary_not_path(monkeypatch, tmp_path) -> None:
+    """Both runners call Terraform through mise.lock's pin, trusting this checkout's
+    mise.toml, so a Homebrew upgrade cannot change which version plans the estate."""
+    estate = _load()
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(argv, *, env, **_kwargs):
+        seen.append((argv, env))
+        return SimpleNamespace(stdout="")
+
+    class FakePopen:
+        def __init__(self, argv, *, env, **_kwargs):
+            seen.append((argv, env))
+            self.stdout = iter(())
+            self.returncode = 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(estate.subprocess, "run", fake_run)
+    monkeypatch.setattr(estate.subprocess, "Popen", FakePopen)
+
+    estate.terraform(estate.REGION, tmp_path, "plan")
+    estate.terraform_stream(estate.REGION, tmp_path, "apply")
+
+    for argv, env in seen:
+        assert argv[:4] == ["mise", "exec", "--", "terraform"]
+        assert env["MISE_TRUSTED_CONFIG_PATHS"] == str(estate.ROOT)

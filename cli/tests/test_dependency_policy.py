@@ -273,3 +273,36 @@ def test_only_tracked_manifests_are_policed(tmp_path: Path) -> None:
     assert tracked.returncode == 1
     assert "packages/brand-new/package.json" in tracked.stderr
     assert "dependencies.axios is not exactly pinned" in tracked.stderr
+
+
+def _write_terraform(root: Path, *, mise: str, required: list[str]) -> None:
+    """A mise.toml Terraform pin and one root module per `required_version`."""
+    (root / "mise.toml").write_text(f'[tools]\nterraform = "{mise}"\n')
+    for index, version in enumerate(required):
+        module = root / "infra" / f"stack{index}"
+        module.mkdir(parents=True)
+        (module / "versions.tf").write_text(
+            f'terraform {{\n  required_version = "{version}"\n}}\n'
+        )
+
+
+def test_terraform_required_versions_match_the_mise_pin(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4", "= 1.16.4"])
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_terraform_required_version_off_the_mise_pin_fails(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4", "= 1.16.0"])
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'infra/stack1/versions.tf: required_version "= 1.16.0" must be "= 1.16.4" '
+        "(mise.toml's terraform pin)" in result.stderr
+    )
