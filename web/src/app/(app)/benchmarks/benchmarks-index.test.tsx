@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -351,6 +352,95 @@ describe("BenchmarksPage", () => {
         expect.any(AbortSignal),
         expect.objectContaining({ incompleteOffset: 0, missingOffset: 0 }),
       );
+    });
+  });
+
+  describe("Complete this round", () => {
+    const completionProgress = (): datasetApi.DatasetLeaderboardProgress => ({
+      configuration: {
+        digest: `sha256:${"c".repeat(64)}`,
+        modelProvider: "openai",
+        modelName: "gpt-6.1-sol",
+        modelQuantization: null,
+        harness: "codex",
+        harnessVersion: "0.159.2",
+        reasoningEffort: "high",
+        agentOptions: { reasoning_effort: "high" },
+        credentialSource: "byo_oauth" as const,
+        judge: {
+          backend: "claude-code",
+          model: "claude-haiku-4-5-20251001",
+          effort: "provider_default",
+          modelQuantization: null,
+          credentialSource: "byo_oauth" as const,
+          credentialProvider: "anthropic",
+        },
+      },
+      contributors: [{ name: "Ada", taskCount: 236 }],
+      roundNumber: 1,
+      coveredTaskCount: 236,
+      taskCount: 240,
+      latestCompletedAt: "2026-10-01T10:00:00Z",
+      missingTaskTotal: 4,
+      missingTaskLimit: 20,
+      missingTaskOffset: 0,
+      missingTasks: [],
+    });
+    const showRound = async (user: ReturnType<typeof userEvent.setup>) => {
+      vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+      vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({
+        total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+        incompleteRoundTotal: 1, incompleteRoundOffset: 0,
+        nearestIncompleteRound: completionProgress(),
+      });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    };
+
+    it("confirms the round's exact configuration, then posts the server-built request", async () => {
+      const user = userEvent.setup();
+      const request = { idempotency_key: "complete-round:abc", run: { harness_versions: { codex: "0.159.2" } } };
+      const preview = vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, requests: [request],
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      expect(preview).toHaveBeenCalledWith(APEX_AGENTS.id, `sha256:${"c".repeat(64)}`, 0);
+      expect(await screen.findByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
+        "Launches the 4 tasks this round is missing with its exact configuration (codex 0.159.2, high) on your own credential.",
+      );
+      expect(submit).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Launch 4 tasks" }));
+
+      expect(submit).toHaveBeenCalledWith(request);
+      expect(await screen.findByRole("status")).toHaveTextContent("Launched 4 tasks for this round.");
+      expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
+        "href",
+        `/benchmarks/${APEX_AGENTS.id}?view=runs&group=11111111-1111-4111-8111-111111111111`,
+      );
+    });
+
+    it("shows why a round cannot be completed exactly and launches nothing", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "refused",
+        reason: "completing this round needs your own openai subscription credential for the agent; add one in Settings",
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "needs your own openai subscription credential",
+      );
+      expect(submit).not.toHaveBeenCalled();
     });
   });
 

@@ -2822,6 +2822,14 @@ class DatasetLeaderboardProgressRead(BaseModel):
     missing_tasks: list[DatasetLeaderboardMissingTaskRead]
 
 
+class RoundCompletionRead(BaseModel):
+    """An incomplete round and the run-group requests that run its missing tasks
+    with its exact configuration; post each to `POST /run-groups` unchanged."""
+
+    progress: DatasetLeaderboardProgressRead
+    requests: list[RunGroupSubmitRequest] = Field(min_length=1)
+
+
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     dataset_id: UUID
     task_count: int = Field(ge=0)

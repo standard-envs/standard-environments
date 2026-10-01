@@ -13,7 +13,9 @@ import {
   type DatasetLeaderboardProgress,
   knownLicense,
   type DatasetSummary,
+  fetchRoundCompletion,
 } from "@/data/dataset-client";
+import { submitRunGroupBody } from "@/data/run-groups-client";
 import {
   useDatasetFacets,
   useDatasetLeaderboard,
@@ -335,6 +337,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       </section>
       {page.nearestIncompleteRound ? (
         <IncompleteRoundProgress
+          datasetId={datasetId}
           progress={page.nearestIncompleteRound}
           incompleteRoundTotal={page.incompleteRoundTotal}
           incompleteRoundOffset={page.incompleteRoundOffset}
@@ -354,13 +357,110 @@ function contributorsText(contributors: readonly DatasetLeaderboardContributor[]
   return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
 }
 
+type CompleteRoundState =
+  | { readonly step: "idle" | "preparing" | "launching" }
+  | { readonly step: "confirm"; readonly requests: readonly Record<string, unknown>[] }
+  | { readonly step: "launched"; readonly groupIds: readonly string[] }
+  | { readonly step: "refused" | "failed"; readonly message: string };
+
+/** Fetch the server-built launch for this round, confirm it, then post it unchanged. */
+function CompleteRoundAction({
+  datasetId,
+  progress,
+  incompleteRoundOffset,
+}: {
+  datasetId: string;
+  progress: DatasetLeaderboardProgress;
+  incompleteRoundOffset: number;
+}) {
+  const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
+  const configuration = progress.configuration;
+  const missing = progress.missingTaskTotal;
+  const tasks = `${missing} task${missing === 1 ? "" : "s"}`;
+  const prepare = async () => {
+    setState({ step: "preparing" });
+    try {
+      const completion = await fetchRoundCompletion(
+        datasetId,
+        configuration.digest,
+        incompleteRoundOffset,
+      );
+      setState(
+        completion.kind === "ready"
+          ? { step: "confirm", requests: completion.requests }
+          : { step: "refused", message: completion.reason },
+      );
+    } catch (error) {
+      setState({ step: "failed", message: errorMessage(error) });
+    }
+  };
+  const launch = async (requests: readonly Record<string, unknown>[]) => {
+    setState({ step: "launching" });
+    const groupIds: string[] = [];
+    try {
+      for (const request of requests) groupIds.push((await submitRunGroupBody(request)).groupId);
+      setState({ step: "launched", groupIds });
+    } catch (error) {
+      const launched = groupIds.length ? ` (${groupIds.length} of ${requests.length} groups launched)` : "";
+      setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
+    }
+  };
+  if (state.step === "confirm") {
+    return (
+      <div role="group" aria-label="Confirm round completion" className="mt-2 flex flex-wrap items-center gap-2">
+        <span>
+          {`Launches the ${tasks} this round is missing with its exact configuration`}
+          {` (${configuration.harness} ${configuration.harnessVersion}, ${configuration.reasoningEffort})`}
+          {" on your own credential."}
+        </span>
+        <Button size="sm" onClick={() => void launch(state.requests)}>{`Launch ${tasks}`}</Button>
+        <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
+      </div>
+    );
+  }
+  if (state.step === "launched") {
+    return (
+      <div role="status" className="mt-2 flex flex-wrap items-center gap-3 text-ok">
+        <span>{`Launched ${tasks} for this round.`}</span>
+        {state.groupIds.map((groupId) => (
+          <Link key={groupId} className="underline" href={`/benchmarks/${datasetId}?view=runs&group=${groupId}`}>
+            Open run group
+          </Link>
+        ))}
+      </div>
+    );
+  }
+  const busy = state.step === "preparing" || state.step === "launching";
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={busy} onClick={() => void prepare()}>
+        {state.step === "preparing"
+          ? "Preparing…"
+          : state.step === "launching"
+            ? "Launching…"
+            : `Complete this round (${tasks})`}
+      </Button>
+      {state.step === "refused" || state.step === "failed" ? (
+        <p role="alert" className="text-err">{state.message}</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** A thrown value's message, for an inline alert. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function IncompleteRoundProgress({
+  datasetId,
   progress,
   incompleteRoundTotal,
   incompleteRoundOffset,
   onIncompleteOffsetChange,
   onMissingOffsetChange,
 }: {
+  datasetId: string;
   progress: DatasetLeaderboardProgress;
   incompleteRoundTotal: number;
   incompleteRoundOffset: number;
@@ -385,6 +485,12 @@ function IncompleteRoundProgress({
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
       </p>
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
+      <CompleteRoundAction
+        key={`${configuration.digest}:${incompleteRoundOffset}`}
+        datasetId={datasetId}
+        progress={progress}
+        incompleteRoundOffset={incompleteRoundOffset}
+      />
       <p className="mt-1 text-faint">
         {configuration.modelProvider}/{configuration.modelName}
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}

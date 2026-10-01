@@ -30,7 +30,7 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
 )
-from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
+from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
@@ -41,6 +41,7 @@ from ge_api.schemas import (
     DatasetRead,
     DatasetTaskRead,
     Page,
+    RoundCompletionRead,
 )
 from ge_api.services.dataset_filters import (
     PublicationFilters,
@@ -56,6 +57,7 @@ from ge_api.services.dataset_reads import (
     list_publications,
     publication_exists,
 )
+from ge_api.services.round_completion import RoundCompletionRefused, round_completion
 from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -410,6 +412,57 @@ async def get_dataset_leaderboard(
         nearest_incomplete_round=leaderboard.nearest_incomplete_round,
         incomplete_round_total=leaderboard.incomplete_round_total,
         incomplete_round_offset=leaderboard.incomplete_round_offset,
+    )
+
+
+@router.get(
+    "/{dataset_id}/leaderboard/completion",
+    response_model=RoundCompletionRead,
+    summary="Run-group requests that complete one incomplete round exactly",
+)
+async def get_round_completion(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    services: CoreServices,
+    dataset_id: UUID,
+    config_digest: Annotated[str, Query(min_length=1, max_length=128)],
+    incomplete_offset: Annotated[int, Query(ge=0)] = 0,
+) -> RoundCompletionRead:
+    """The round at this panel position, replayed from a run that produced it,
+    on the caller's own credentials; 409 says why it cannot be matched exactly."""
+    principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS * 3):
+            async with principal_slot, _LEADERBOARD_PROCESS_SLOTS:
+                if not await publication_exists(session, dataset_id):
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"no dataset {dataset_id}",
+                    )
+                completion = await round_completion(
+                    session,
+                    principal,
+                    dataset_id,
+                    config_digest=config_digest,
+                    incomplete_offset=incomplete_offset,
+                    page_size=settings.max_page_size,
+                    harness_versions_enabled=services.settings.harness_versions_enabled,
+                )
+    except RoundCompletionRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="round completion query exceeded its deadline",
+            headers={"Retry-After": "1"},
+        ) from exc
+    return RoundCompletionRead(
+        progress=completion.progress, requests=completion.requests
     )
 
 

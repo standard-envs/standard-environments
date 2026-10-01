@@ -33,7 +33,9 @@ import {
   mapCriteria,
 } from "./authoring-client";
 import {
+  ApiRequestError,
   credentialSourceWireSchema,
+  requestErrorDetail,
   taskPageWireSchema,
   taskReadWireSchema,
   trialWireSchema,
@@ -682,6 +684,54 @@ export async function fetchDatasetLeaderboard(
       attemptCount: row.attempt_count,
       importedTaskCount: row.imported_task_count,
     })),
+  };
+}
+
+/** What completing one incomplete round launches, built by the server from a run
+ * that produced the round, or why it cannot be matched exactly. */
+export type RoundCompletion =
+  | {
+      readonly kind: "ready";
+      readonly missingTaskCount: number;
+      /** `POST /run-groups` bodies, posted unchanged so the launch stays exact. */
+      readonly requests: readonly Record<string, unknown>[];
+    }
+  | { readonly kind: "refused"; readonly reason: string };
+
+const roundCompletionWireSchema = z.object({
+  progress: z.object({ missing_task_total: z.number().int().positive() }),
+  requests: z.array(z.record(z.string(), z.unknown())).min(1),
+});
+
+/** The run-group requests that complete the round at this panel position. */
+export async function fetchRoundCompletion(
+  datasetId: string,
+  configDigest: string,
+  incompleteOffset: number,
+): Promise<RoundCompletion> {
+  const params = new URLSearchParams({
+    config_digest: configDigest,
+    incomplete_offset: String(incompleteOffset),
+  });
+  const response = await fetch(
+    `${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/leaderboard/completion?${params}`,
+    { method: "GET" },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.status === 409) {
+    return { kind: "refused", reason: requestErrorDetail(payload, 409, "Run group") };
+  }
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
+  }
+  const wire = roundCompletionWireSchema.parse(payload);
+  return {
+    kind: "ready",
+    missingTaskCount: wire.progress.missing_task_total,
+    requests: wire.requests,
   };
 }
 

@@ -926,6 +926,25 @@ export async function submitRunGroup(
   return fromWire(groupWireSchema.parse(payload));
 }
 
+/** Post a server-built run-group body unchanged (round completion); returns the group. */
+export async function submitRunGroupBody(
+  body: Record<string, unknown>,
+): Promise<RunGroup> {
+  const response = await fetch(`${API_BASE_URL}/run-groups`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
+  }
+  return fromWire(groupWireSchema.parse(payload));
+}
+
 export async function cancelRunGroup(
   groupId: string,
 ): Promise<RunGroup> {
