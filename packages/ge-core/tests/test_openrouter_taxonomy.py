@@ -155,6 +155,28 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     assert result.usage is None
 
 
+async def test_jev_separates_subject_from_task_behavior_and_delivery() -> None:
+    """Every primary and secondary question receives the axis's interpretation."""
+    seen: list[dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Retain the actual outgoing decision instructions."""
+        body = json.loads(request.content)
+        seen.append(body)
+        return httpx.Response(200, json={"answers": _jev_answers(body)})
+
+    async with _client(respond) as http:
+        await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence(instructions="Calculate investment returns using Python.")
+        )
+    for axis in TaxonomyAxis:
+        definition = TAXONOMY_REGISTRY.policy_for(axis).definition
+        assert definition
+        for key, question in seen[0]["questions"].items():
+            if key == f"primary_{axis.value}" or key.startswith(f"{axis.value}__"):
+                assert definition in question["instructions"]
+
+
 @pytest.mark.asyncio
 async def test_jev_response_preserves_exact_usage_metadata() -> None:
     def respond(request: httpx.Request) -> httpx.Response:

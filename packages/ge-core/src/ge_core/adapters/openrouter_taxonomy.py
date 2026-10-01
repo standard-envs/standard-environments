@@ -415,13 +415,14 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         )
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
+        """Send the registry's axis meanings with every typed decision question."""
         questions: dict[str, object] = {}
         for axis in _primary_axes(self._registry):
             questions[f"primary_{axis.value}"] = {
                 "type": "choice",
                 "instructions": (
                     f"Choose the single primary {axis.value} that best describes "
-                    "the benchmark task."
+                    f"the benchmark task. {self._registry.policy_for(axis).definition}"
                 ),
                 "criteria": {
                     term.key: term.definition for term in self._registry.terms_for(axis)
@@ -431,7 +432,8 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             questions[f"{term.axis.value}__{term.key}"] = {
                 "type": "noul",
                 "instructions": (
-                    f"Is {term.label} materially required to describe this task?"
+                    f"Is {term.label} materially required to describe this task? "
+                    f"{self._registry.policy_for(term.axis).definition}"
                 ),
                 "criteria": {
                     "true": term.definition,
