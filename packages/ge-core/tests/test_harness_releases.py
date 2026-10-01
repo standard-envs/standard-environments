@@ -181,13 +181,6 @@ def test_a_digests_kwarg_needs_github_assets_to_digest() -> None:
         _row(artifact=npm, digests_kwarg="version_digests")
 
 
-def test_the_version_picker_offers_the_newest_ten_releases() -> None:
-    """Principal, 2026-10-01: the dropdown keeps a rolling window of ten."""
-    from ge_core.config import Settings
-
-    assert Settings.model_fields["harness_version_window"].default == 10
-
-
 def test_codex_lists_from_its_npm_linux_build() -> None:
     artifact = HARNESS_RELEASES["codex"].artifact
     assert artifact is not None

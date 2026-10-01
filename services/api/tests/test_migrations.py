@@ -2645,8 +2645,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     test is the thing that makes "no jsonb in category B" a rule rather than an
     intention.
 
-    Three documented exceptions, all the same shape -- a validated document we
-    store whole and never query into:
+    Documented exceptions, all the same shape -- a validated document we
+    store whole and never query into from SQL:
 
     * `job_submissions.harbor_job_config` is a Harbor `JobConfig` passed
       through untouched.
@@ -2657,6 +2657,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       CHECK is what keeps it an array rather than a god-object.
     * `trial_analyses.report` is Harbor's validated `AnalyzeResult`, retained
       whole just like the source `TrialResult` rather than reinterpreted here.
+    * `harness_releases.artifact` is one release's linux build as its source
+      lists it (url, digest, archive member, per-platform digests), written once.
     """
     offenders = list(
         await session.execute(
@@ -2669,6 +2671,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         )
     )
     assert sorted(offenders) == [
+        ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
     ], f"unexpected jsonb in category B: {offenders}"
