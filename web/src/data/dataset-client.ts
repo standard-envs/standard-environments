@@ -177,8 +177,15 @@ export interface DatasetDetail extends DatasetSummary {
   readonly provenance: DatasetProvenance;
 }
 
+/** One person's share of a communal round, named by the API's `contributor_label`. */
+export interface DatasetLeaderboardContributor {
+  readonly name: string;
+  readonly taskCount: number;
+}
+
 export interface DatasetLeaderboardRow {
   readonly configuration: EvaluationConfiguration;
+  readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
   readonly score: number;
   readonly completedAt: string;
@@ -198,6 +205,7 @@ export interface DatasetLeaderboardMissingTask {
 
 export interface DatasetLeaderboardProgress {
   readonly configuration: DatasetLeaderboardProgressConfiguration;
+  readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
   readonly coveredTaskCount: number;
   readonly taskCount: number;
@@ -291,9 +299,15 @@ const datasetLeaderboardProgressConfigurationWireSchema =
     }),
   });
 
+const datasetLeaderboardContributorsWireSchema = z.array(z.object({
+  name: z.string().min(1),
+  task_count: z.number().int().positive(),
+})).default([]);
+
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
     configuration: evaluationConfigurationWireSchema,
+    contributors: datasetLeaderboardContributorsWireSchema,
     round_number: z.number().int().positive(),
     score: z.number(),
     completed_at: z.string().datetime({ offset: true }),
@@ -313,6 +327,7 @@ const datasetLeaderboardWireSchema = z.object({
   incomplete_round_offset: z.number().int().nonnegative().optional(),
   nearest_incomplete_round: z.object({
     configuration: datasetLeaderboardProgressConfigurationWireSchema,
+    contributors: datasetLeaderboardContributorsWireSchema,
     round_number: z.number().int().positive(),
     covered_task_count: z.number().int().positive(),
     task_count: z.number().int().positive(),
@@ -326,6 +341,12 @@ const datasetLeaderboardWireSchema = z.object({
     })),
   }).nullable().optional(),
 });
+
+function contributorsFromWire(
+  wire: z.infer<typeof datasetLeaderboardContributorsWireSchema>,
+): DatasetLeaderboardContributor[] {
+  return wire.map((share) => ({ name: share.name, taskCount: share.task_count }));
+}
 
 function leaderboardProgressConfigurationFromWire(
   wire: z.infer<typeof datasetLeaderboardProgressConfigurationWireSchema>,
@@ -633,6 +654,7 @@ export async function fetchDatasetLeaderboard(
       configuration: leaderboardProgressConfigurationFromWire(
         page.nearest_incomplete_round.configuration,
       ),
+      contributors: contributorsFromWire(page.nearest_incomplete_round.contributors),
       roundNumber: page.nearest_incomplete_round.round_number,
       coveredTaskCount: page.nearest_incomplete_round.covered_task_count,
       taskCount: page.nearest_incomplete_round.task_count,
@@ -647,6 +669,7 @@ export async function fetchDatasetLeaderboard(
     } : null,
     items: page.items.map((row) => ({
       configuration: evaluationConfigurationFromWire(row.configuration),
+      contributors: contributorsFromWire(row.contributors),
       roundNumber: row.round_number,
       score: row.score,
       completedAt: row.completed_at,

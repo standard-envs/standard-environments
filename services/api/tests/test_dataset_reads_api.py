@@ -50,7 +50,9 @@ from ge_api.db.tables import (
     TaskTaxonomyClassificationRun,
     Trial,
     TrialReward,
+    User,
 )
+from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.testing import as_user
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import CredentialSource
@@ -752,9 +754,10 @@ async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
     assert page["items"][0]["attempt_count"] == 4
 
 
-async def test_incomplete_round_progress_is_scoped_to_the_current_submitter(
+async def test_incomplete_round_progress_is_communal(
     client, session, two_publications
 ) -> None:
+    """Any viewer sees the closest round, whoever ran it, with its contributors."""
     memberships = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask)
@@ -791,10 +794,10 @@ async def test_incomplete_round_progress_is_scoped_to_the_current_submitter(
         )
     ).json()["nearest_incomplete_round"]
 
-    assert progress["covered_task_count"] == 1
-    assert progress["configuration"]["harness_version"] == "2.0.0"
+    assert progress["covered_task_count"] == 2
+    assert progress["configuration"]["harness_version"] == "1.0.0"
+    assert progress["contributors"] == [{"name": "Dev Reviewer", "task_count": 2}]
     assert {task["task_id"] for task in progress["missing_tasks"]} == {
-        str(memberships[1].task_id),
         str(memberships[2].task_id),
     }
 
@@ -1281,9 +1284,10 @@ async def test_leaderboard_progress_counts_only_eligible_scores_as_round_attempt
     ]
 
 
-async def test_leaderboard_failures_do_not_shift_another_submitters_round(
+async def test_leaderboard_failures_do_not_consume_a_round_ordinal(
     client, session, two_publications
 ) -> None:
+    """One person's failed run leaves the communal round 1 for the next scored run."""
     memberships = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask)
@@ -1328,12 +1332,62 @@ async def test_leaderboard_failures_do_not_shift_another_submitters_round(
     page = response.json()
     assert page["total"] == 1
     assert page["items"][0]["round_number"] == 1
+    assert page["items"][0]["contributors"] == [
+        {"name": "Dev Reviewer", "task_count": 3}
+    ]
     assert "submitted_by" not in page["items"][0]
 
 
-async def test_leaderboard_keeps_same_configuration_submitter_rounds_separate(
+async def test_leaderboard_pools_one_configuration_across_contributors(
     client, session, two_publications
 ) -> None:
+    """Two people covering disjoint tasks complete one round, each credited."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=READER if index < 2 else STRANGER,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"pooled-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+
+    page = (
+        await client.get(
+            f"/datasets/{two_publications['alpha']}/leaderboard",
+            headers=as_user(READER),
+        )
+    ).json()
+
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert page["items"][0]["contributors"] == [
+        {"name": "Dev Contributor", "task_count": 2},
+        {"name": "Dev Reviewer", "task_count": 1},
+    ]
+    assert page["nearest_incomplete_round"] is None
+
+
+async def test_leaderboard_numbers_a_second_full_run_as_the_next_communal_round(
+    client, session, two_publications
+) -> None:
+    """A second person's full run of a covered configuration becomes round 2."""
     memberships = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask)
@@ -1369,13 +1423,15 @@ async def test_leaderboard_keeps_same_configuration_submitter_rounds_separate(
     assert response.status_code == 200, response.text
     rows = response.json()["items"]
     assert len(rows) == 2
-    assert {row["round_number"] for row in rows} == {1}
+    assert {row["round_number"] for row in rows} == {1, 2}
+    assert sum(c["task_count"] for row in rows for c in row["contributors"]) == 6
     assert all("submitted_by" not in row for row in rows)
 
 
-async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(
+async def test_leaderboard_credits_unattributed_jobs_as_imported(
     client, session, two_publications
 ) -> None:
+    """Jobs with no submitter pool into one round credited as "Imported"."""
     memberships = list(
         await session.scalars(
             sa.select(CanonicalDatasetTask)
@@ -1408,7 +1464,46 @@ async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["items"] == []
+    rows = response.json()["items"]
+    assert len(rows) == 1
+    assert rows[0]["contributors"] == [{"name": "Imported", "task_count": 3}]
+
+
+async def test_leaderboard_credits_an_unnamed_account_as_contributor(
+    client, session, two_publications
+) -> None:
+    """An account with no display name is credited "Contributor", never its email."""
+    session.add(
+        User(
+            user_id="unnamed-contributor",
+            role=Role.CONTRIBUTOR,
+            display_name=None,
+            email="private@example.com",
+        )
+    )
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    job = await _run(
+        session,
+        tasks[0],
+        status=RunStatus.SUCCEEDED,
+        submitted_by="unnamed-contributor",
+    )
+    await _score(session, job, tasks[0], seed="unnamed", config_version="1.0.0")
+
+    response = await client.get(f"/datasets/{two_publications['alpha']}/leaderboard")
+
+    assert response.status_code == 200, response.text
+    progress = response.json()["nearest_incomplete_round"]
+    assert progress["contributors"] == [{"name": "Contributor", "task_count": 1}]
+    assert "private@example.com" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -3520,3 +3615,19 @@ async def test_benchmark_filters_keep_the_published_task_version(
             "benchmark_count": 1,
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("display_name", "attributed", "label"),
+    (
+        ("Ada", True, "Ada"),
+        ("  ", True, "Contributor"),
+        (None, True, "Contributor"),
+        ("Ada", False, "Imported"),
+    ),
+)
+def test_contributor_label_names_a_share_without_an_email(
+    display_name: str | None, attributed: bool, label: str
+) -> None:
+    """A blank or missing name reads "Contributor"; no submitter reads "Imported"."""
+    assert contributor_label(display_name, attributed=attributed) == label
