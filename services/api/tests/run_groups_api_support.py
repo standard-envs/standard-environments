@@ -317,12 +317,14 @@ async def _aws_resolver(selection, *, tasks, **kwargs):
     ]
 
 
-async def _versioned_codex_launch(client, session, fake_catalogs, *, enabled: bool):
-    """A codex API-key launch, with codex releases cataloged and the switch set."""
+async def _versioned_codex_launch(
+    client, session, fake_catalogs, *, enabled: bool, count: int = 2
+):
+    """A codex API-key launch over `count` tasks, releases cataloged, switch set."""
     from ge_api.db.tables.harness_releases import HarnessReleaseRow
 
     fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
-    dataset_id, tasks = await _benchmark(session, count=2)
+    dataset_id, tasks = await _benchmark(session, count=count)
     credential = await client.post(
         "/settings/credentials",
         json={

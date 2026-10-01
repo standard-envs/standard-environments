@@ -906,15 +906,22 @@ export async function submitComparison(
 export async function submitRunGroup(
   input: SubmitRunGroupInput,
 ): Promise<RunGroup> {
+  return submitRunGroupBody({
+    ...sourceField(input.source),
+    selection: selectionBody(input.selection),
+    idempotency_key: input.idempotencyKey,
+    run: runBody(input.run),
+  });
+}
+
+/** Post one run-group body as given; round completion sends the server's unchanged. */
+export async function submitRunGroupBody(
+  body: Record<string, unknown>,
+): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      ...sourceField(input.source),
-      selection: selectionBody(input.selection),
-      idempotency_key: input.idempotencyKey,
-      run: runBody(input.run),
-    }),
+    body: JSON.stringify(body),
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {

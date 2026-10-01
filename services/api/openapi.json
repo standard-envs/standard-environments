@@ -9937,6 +9937,28 @@
         "title": "Role",
         "type": "string"
       },
+      "RoundCompletionRead": {
+        "description": "An incomplete round and the run-group requests that run its missing tasks\nwith its exact configuration; post each to `POST /run-groups` unchanged.",
+        "properties": {
+          "progress": {
+            "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupSubmitRequest-Output"
+            },
+            "minItems": 1,
+            "title": "Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "progress",
+          "requests"
+        ],
+        "title": "RoundCompletionRead",
+        "type": "object"
+      },
       "RunGroupAllSelection": {
         "additionalProperties": false,
         "properties": {
@@ -10168,7 +10190,7 @@
         "title": "RunGroupAttemptsRead",
         "type": "object"
       },
-      "RunGroupAutomaticRetryPolicy": {
+      "RunGroupAutomaticRetryPolicy-Input": {
         "additionalProperties": false,
         "description": "Extra retry spend beyond the launch's own attempts, frozen at submit. 194:\n`None` derives launch cost x `max_retries`; an explicit `0` adds nothing.",
         "properties": {
@@ -10185,6 +10207,33 @@
                 "minimum": 0.0,
                 "type": "number"
               },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Ceiling Usd"
+          }
+        },
+        "title": "RunGroupAutomaticRetryPolicy",
+        "type": "object"
+      },
+      "RunGroupAutomaticRetryPolicy-Output": {
+        "additionalProperties": false,
+        "description": "Extra retry spend beyond the launch's own attempts, frozen at submit. 194:\n`None` derives launch cost x `max_retries`; an explicit `0` adds nothing.",
+        "properties": {
+          "max_retries": {
+            "default": 1,
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Max Retries",
+            "type": "integer"
+          },
+          "spend_ceiling_usd": {
+            "anyOf": [
               {
                 "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
                 "type": "string"
@@ -10438,7 +10487,7 @@
           },
           "runs": {
             "items": {
-              "$ref": "#/components/schemas/RunGroupLaunchRequest"
+              "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
             },
             "maxItems": 4,
             "minItems": 2,
@@ -10581,7 +10630,7 @@
         "title": "RunGroupLaneReadinessRead",
         "type": "object"
       },
-      "RunGroupLaunchRequest": {
+      "RunGroupLaunchRequest-Input": {
         "additionalProperties": false,
         "description": "One exact run intent applied to every selected task.",
         "properties": {
@@ -10611,7 +10660,188 @@
             "type": "array"
           },
           "automatic_retry": {
-            "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy"
+            "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Input"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "judge_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Credential Id"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "model_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Effort"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
+          "n_attempts": {
+            "default": 1,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "N Attempts",
+            "type": "integer"
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallelism"
+          },
+          "sandbox": {
+            "$ref": "#/components/schemas/SandboxSelection"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelTargetRequest"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          }
+        },
+        "required": [
+          "sandbox"
+        ],
+        "title": "RunGroupLaunchRequest",
+        "type": "object"
+      },
+      "RunGroupLaunchRequest-Output": {
+        "additionalProperties": false,
+        "description": "One exact run intent applied to every selected task.",
+        "properties": {
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "automatic_retry": {
+            "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Output"
           },
           "credential_id": {
             "anyOf": [
@@ -11421,7 +11651,7 @@
         "title": "RunGroupStockoutRead",
         "type": "object"
       },
-      "RunGroupSubmitRequest": {
+      "RunGroupSubmitRequest-Input": {
         "additionalProperties": false,
         "description": "Create one immutable benchmark selection and its child jobs.",
         "properties": {
@@ -11456,7 +11686,64 @@
             "type": "string"
           },
           "run": {
-            "$ref": "#/components/schemas/RunGroupLaunchRequest"
+            "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupAllSelection"
+              },
+              {
+                "$ref": "#/components/schemas/RunGroupSubsetSelection"
+              }
+            ],
+            "title": "Selection"
+          }
+        },
+        "required": [
+          "selection",
+          "idempotency_key",
+          "run"
+        ],
+        "title": "RunGroupSubmitRequest",
+        "type": "object"
+      },
+      "RunGroupSubmitRequest-Output": {
+        "additionalProperties": false,
+        "description": "Create one immutable benchmark selection and its child jobs.",
+        "properties": {
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunGroupLaunchRequest-Output"
           },
           "selection": {
             "anyOf": [
@@ -18549,6 +18836,72 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/leaderboard/completion": {
+      "get": {
+        "description": "The round at this panel position, replayed from a run that produced it,\non the caller's own credentials; 409 says why it cannot be matched exactly.",
+        "operationId": "getRoundCompletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "config_digest",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Config Digest",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "incomplete_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Incomplete Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundCompletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run-group requests that complete one incomplete round exactly",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/datasets/{dataset_id}/tasks": {
       "get": {
         "description": "Membership in `ordinal` order, joined to the task rows.\n\nThe per-membership facts -- `harbor_name`, `bundle_path`, `step_count`,\n`criterion_count`, `dimensions`, `app_identities` -- live only on\n`canonical_dataset_tasks`. They are what the converter observed about this\ntask *as a member of this dataset*, and the task row has no column for any\nof them.\n\nFiltered by `visible_to`, so `total` here and the publication's\n`task_count` may differ. That is the truthful pair: one says what was\npublished, the other says what this caller may see.\n\n404 for an unknown dataset rather than an empty page, so \"no such dataset\"\nstays distinguishable from \"a dataset none of whose tasks you can see\".",
@@ -21404,7 +21757,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RunGroupSubmitRequest"
+                "$ref": "#/components/schemas/RunGroupSubmitRequest-Input"
               }
             }
           },

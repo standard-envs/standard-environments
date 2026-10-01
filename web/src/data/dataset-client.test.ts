@@ -12,6 +12,7 @@ import {
   fetchDataset,
   fetchDatasetFacets,
   fetchDatasetLeaderboard,
+  fetchRoundCompletion,
   fetchDatasets,
   fetchTaxonomyFacets,
   fetchTaskInspection,
@@ -514,6 +515,38 @@ describe("fetchDataset", () => {
     await expect(
       fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11"),
     ).resolves.toBe(undefined);
+  });
+});
+
+describe("fetchRoundCompletion", () => {
+  it("returns the server-built requests for the round at this panel position", async () => {
+    const request = { idempotency_key: "complete-round:abc", run: { n_attempts: 1 } };
+    const fetch = vi.fn().mockResolvedValue(json({
+      progress: { missing_task_total: 4 },
+      requests: [request],
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 2)).resolves.toEqual({
+      kind: "ready",
+      missingTaskCount: 4,
+      requests: [request],
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/datasets/ds-1/leaderboard/completion?config_digest=sha256%3Aabc&incomplete_offset=2"),
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("turns a 409 into the reason the round cannot be matched", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      json({ detail: "codex 0.159.2 can no longer be launched: retired" }, 409),
+    ));
+
+    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0)).resolves.toEqual({
+      kind: "refused",
+      reason: "codex 0.159.2 can no longer be launched: retired",
+    });
   });
 });
 
