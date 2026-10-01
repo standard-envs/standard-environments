@@ -15,7 +15,7 @@ timestamp: "2026-10-01T17:25:06Z"
 verified:
   by: "codex/developer-onboarding"
   at: "2026-10-01T17:25:06Z"
-  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. No real local WorkOS login or trial claimed."
+  method: "Read against mise.toml, .env.local.example, web auth-config/next.config, Settings.job_temporal and local_temporal_is_loopback, and worker shared credential/estate maintenance. Replaced obsolete shared-local-database, symlinked-vault and dev-admin credential instructions. Live WorkOS sign-in, Settings and local sign-out passed on a separate API/web pair at 8028/3028; the example 8010/3010 pair and trial execution were not tested."
   status: pass
 ---
 
@@ -73,7 +73,9 @@ Run each command from this checkout in a separate terminal:
 
 ```bash
 mise run clis
-PATH="$PWD/.ge-data/tools/clis/bin:$PATH" WATCHFILES_FORCE_POLLING=true   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8010 --reload   --reload-dir services --reload-dir packages --reload-dir cli
+PATH="$PWD/.ge-data/tools/clis/bin:$PATH" WATCHFILES_FORCE_POLLING=true \
+  uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8010 --reload \
+  --reload-dir services --reload-dir packages --reload-dir cli
 ```
 
 ```bash
@@ -81,7 +83,8 @@ pnpm --dir web dev --port 3010
 ```
 
 ```bash
-temporal server start-dev --ip 127.0.0.1 --port 7240 --ui-port 8240   --db-filename .temporal-dev.db
+temporal server start-dev --ip 127.0.0.1 --port 7240 --ui-port 8240 \
+  --db-filename .temporal-dev.db
 ```
 
 ```bash
