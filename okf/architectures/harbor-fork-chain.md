@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-10-02T11:30:00Z"
+timestamp: "2026-10-02T17:05:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -18,11 +18,12 @@ sources:
   - "scripts/build_hosted_image.py"
   - "images/batch-runner/Dockerfile"
   - "images/control-plane/Dockerfile"
+  - "images/egress-sidecar/Dockerfile"
 verified:
-  by: "claude/pyjwt-2.14.0"
-  at: "2026-10-02T11:30:00Z"
-  method: "Attestation only (pyjwt 2.14.0, 2026-10-02): this branch changes only the pyjwt[crypto] pin in packages/ge-core/pyproject.toml (2.13.0 to 2.14.0, token-forgery CVE fixes) and its uv.lock entry; re-read The pin and Changing the pin against the diff: the harbor and harbor-rewardkit pin lines, pin.py, wheel staging and proof identity are unchanged."
-  details: "Earlier: Pin b881e89d (2026-10-02): the Changing the pin steps now name ge-criteria's rewardkit line; read against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (uv lock --check passes); pin.py, the wheel staging and proof identity this note describes are unchanged. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after. Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  by: "claude/harbor-pin-77fed929"
+  at: "2026-10-02T17:05:00Z"
+  method: "Pin move 77fed929 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock, images/egress-sidecar/Dockerfile): stage_harbor_wheels built both wheels from 77fed929 with a manifest, uv lock --check passes, and the wheel carries the new bin/dns-snoop; pin.py and proof identity are unchanged."
+  details: "Earlier: pyjwt 2.14.0 (2026-10-02) changed only that pin, no harbor lines. Earlier: Pin b881e89d (2026-10-02): the Changing the pin steps now name ge-criteria's rewardkit line; read against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (uv lock --check passes); pin.py, the wheel staging and proof identity this note describes are unchanged. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after. Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
   status: pass
 stale_after: "2027-03-30"
 related:
@@ -101,13 +102,18 @@ To change the pin:
 
 1. Edit the two pin lines in `packages/ge-core/pyproject.toml` and the
    `harbor-rewardkit` line in `packages/ge-criteria/pyproject.toml`, then run
-   `uv lock`; `uv lock --check` must pass. (The 2026-10-02 move to `b881e89d`
-   changed only those three lines and the five lock entries.)
+   `uv lock`; `uv lock --check` must pass. (The 2026-10-02 moves to `b881e89d`
+   and to `77fed929`, harbor-patches#20/#21 egress sidecar for services with
+   explicit networks, changed those three lines and the five lock entries.)
 2. Rebuild the control-plane and batch-runner images. Staging records the new
    commit and hashes itself.
-3. Nothing else: retained proofs stay admitted, and discovery re-derives each
+3. If the new Harbor adds a file to its egress sidecar context
+   (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
+   `images/egress-sidecar/Dockerfile`; `77fed929` added `bin/dns-snoop`, and
+   `test_gcp_batch_egress` asserts the context carries every file that image copies.
+4. Nothing else: retained proofs stay admitted, and discovery re-derives each
    harness's facts from the new Harbor, failing only on real provider drift.
 
-No code, Dockerfile or committed manifest changes. A new image that installs
+No other code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to
 `/opt/ge/harbor-wheels.json`.

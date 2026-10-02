@@ -13,5 +13,6 @@ def test_the_local_name_is_harbors_content_addressed_sidecar_name() -> None:
 
 def test_the_context_carries_the_files_our_image_copies() -> None:
     context = sidecar_context_path()
-    for name in ("gost.yaml", "allowlist.txt", "entrypoint.sh", "bin/network-policy"):
+    names = ("gost.yaml", "allowlist.txt", "entrypoint.sh", "bin/network-policy")
+    for name in (*names, "bin/dns-snoop"):
         assert (context / name).is_file(), name

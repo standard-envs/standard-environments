@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 # register into. It is a hard dependency: without it there is nothing to import.
 dependencies = [
     "ge-core",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@b881e89db42f6bb3f53f04b1390bff5df4459fe3#subdirectory=packages/rewardkit",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@77fed929e5e6ed0866db5943194c6735e7fcf6d1#subdirectory=packages/rewardkit",
 ]
 
 [project.scripts]
