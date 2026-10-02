@@ -79,7 +79,9 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
         touched += 1
     owners = await bind_all(service)
     for job_id in await _each(service, owners, Phase.PREPARE):
-        await service.prepare(job_id, owners[job_id])
+        while (await service.job_state(job_id, owners[job_id])).phase is Phase.PREPARE:
+            if await service.prepare(job_id, owners[job_id]) is not None:
+                break
     for job_id in await _each(service, owners, Phase.ADMIT):
         await service.mark_waiting(job_id, owners[job_id])
     admitted = await service.admit()

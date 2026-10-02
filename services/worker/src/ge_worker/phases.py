@@ -9,7 +9,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.workflows.payloads import JobState, Phase
 
 #: PENDING holds the workflow resolves before the row may wait for capacity.
-PREPARE_WAIT_REASONS = frozenset({"image_publish", "sandbox_preflight"})
+PREPARE_WAIT_REASONS = frozenset({"image_publish", "sandbox_preflight", "runner_image"})
 
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 

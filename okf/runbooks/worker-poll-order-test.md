@@ -4,11 +4,11 @@ title: "Worker rollback regression fixture"
 description: "Keep the rollback regression's first and second polls deterministic."
 resource: "services/worker/tests/test_durability.py"
 tags: [runbook, testing, worker-queue]
-timestamp: "2026-10-01T19:28:57Z"
+timestamp: "2026-10-01T23:45:05Z"
 verified:
-  by: "codex/local-workos-setup"
-  at: "2026-10-01T19:28:57Z"
-  method: "Original regression passed alone on fresh ge_test_workos_poll_order_20261001. Forced inverse timestamps reproduced its order assertion failure; intended distinct timestamps passed all 167 durability tests. Read against ge_worker.testing.bind_all and the regression fixture."
+  by: "runner-preparation-boundaries"
+  at: "2026-10-01T23:45:05Z"
+  method: "PR599 conflict reconciliation: retained main's earlier-first timestamp and flush; read against the rollback regression and this runbook. The rollback and runner-preparation downgrade tests passed (2 passed, 230 deselected). Earlier: Original regression passed alone on fresh ge_test_workos_poll_order_20261001. Forced inverse timestamps reproduced its order assertion failure; intended distinct timestamps passed all 167 durability tests. Read against ge_worker.testing.bind_all and the regression fixture."
   status: pass
 sources:
   - resource: "services/worker/tests/test_durability.py"

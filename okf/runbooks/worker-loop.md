@@ -593,3 +593,7 @@ launch-option admission. They reach Harbor only in the exact shape the
 `CONTINUATION_SUPPORT` row produces and only when the job config's `continuation`
 record lists the harness under `applied`; anything else refuses the launch as an
 unsafe route.
+
+## Durable runner preparation (stack layer 6)
+
+The worker retains the exact shared build run and original 45-minute preparation clock on the job row. New phase launches bind preparation before attempts and capacity; live accepted jobs recover without rebuilding. Late joiners may replace execution-timed-out runs within their original budget; application and activity failures remain terminal. Migration c81a9e20f601 adds the hold columns and validates the new wait reason after releasing its DDL lock. Readiness/UI activation is supplied by the next layer.
