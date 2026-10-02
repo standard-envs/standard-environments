@@ -46,18 +46,28 @@ async def test_only_matching_provider_contract_is_reused():
     """A foreign bootstrap cannot satisfy GCP preparation."""
     from ge_core.runner_images import RunnerImageRequest, verify_image
 
+    labels = {
+        runner_contract.HARBOR_COMMIT_LABEL: "a" * 40,
+        runner_contract.REQUIREMENTS_LABEL: "b" * 16,
+        runner_contract.BOOTSTRAP_LABEL: "c" * 16,
+        runner_contract.RECIPE_LABEL: "d" * 16,
+    }
+    contract = runner_contract.image_contract_digest(labels)
+    assert contract is not None
     request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+        "gcpbatch", "registry.test/ge/runner", contract, "b" * 40
     )
     config = {
-        "Labels": {},
+        "Labels": labels,
         "Entrypoint": [
             "python",
             "/opt/ge/runner_bootstrap.py",
             "foreign.runner",
         ],
     }
-    with pytest.raises(ValueError, match="contract|entrypoint"):
+    with pytest.raises(
+        ValueError, match="^runner image has the wrong provider entrypoint$"
+    ):
         verify_image(
             request, {"architecture": "amd64", "os": "linux", "config": config}
         )

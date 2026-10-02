@@ -563,6 +563,8 @@ A GPU Batch VM runs one more root script before the metadata guard: it installs 
 
 `RunnerImagePublication` v2 binds the provider, repository, contract, committed source, external key authority and immutable digest in an Ed25519 signature. Verification rejects altered or unsigned receipts. The key-generation helper refuses replacement and prints paths and the public fingerprint; private material is written with mode 0600.
 
+Image reuse also verifies the provider bootstrap after checking matching contract labels. The foreign-entrypoint regression uses matching labels and requires the provider-entrypoint error, so a contract failure cannot mask removal of that guard.
+
 
 The builder private key is a Restricted asset under TB13 and TM-17. Its compromise lets an attacker sign a shape-valid digest for every runtime trusting the corresponding public key; signatures alone do not contain that blast radius.
 
