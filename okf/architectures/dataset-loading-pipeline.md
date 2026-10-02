@@ -52,9 +52,9 @@ generated:
   by: "publish-transient-storage-retry"
   at: "2026-10-02T13:11:24Z"
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-03T00:54:08Z"
-  method: "EC2 lane layer 2 (2026-10-02): read the stage-6 diagram against factory.build_services (runners[ec2] from build_ec2_runner); config.py's other settings this note cites are unchanged. Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): job_output_reference returns a local lane's own tree only while it is complete and otherwise, and always for a remote lane, the shipped tree; the 449 scratch rule is gone with the scratch trees. Read against run_outputs.py; test_a_remote_lane_never_reads_this_hosts_tree green."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the stage-6 diagram against factory.build_services (runners[ec2] from build_ec2_runner); config.py's other settings this note cites are unchanged. Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): job_output_reference returns a local lane's own tree only while it is complete and otherwise, and always for a remote lane, the shipped tree; the 449 scratch rule is gone with the scratch trees. Read against run_outputs.py; test_a_remote_lane_never_reads_this_hosts_tree green."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -71,7 +71,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-10-03T00:54:08Z"
+timestamp: "2026-10-03T00:57:05Z"
 ---
 
 # Dataset Loading Pipeline Architecture

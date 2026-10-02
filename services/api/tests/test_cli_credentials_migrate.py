@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from kms_fakes import KEY, kms_store
+from kms_fakes import kms_store
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
@@ -215,31 +215,6 @@ async def test_the_cli_refuses_kms_without_its_key_and_bucket(
     assert "kms_key and vault_bucket" in capsys.readouterr().err
 
 
-async def test_the_cli_names_the_worker_credential_reference_to_set(
-    session, users, tmp_path: Path, monkeypatch, capsys
-) -> None:
-    """The platform worker key has no column; the operator sets its new ref."""
-    import ge_api.cli as api_cli
-
-    files = LocalFileSecretStore(tmp_path / "secrets")
-    vault = kms_store(tmp_path / "vault")
-    worker = await files.put('{"type": "service_account"}')
-    monkeypatch.setenv("GE_GCPBATCH__WORKER_CREDENTIAL_REF", worker)
-    monkeypatch.setenv("GE_SECRETS__KMS_KEY", KEY)
-    monkeypatch.setenv("GE_SECRETS__VAULT_BUCKET", "vault-bucket")
-    get_settings.cache_clear()
-    _wire_cli(monkeypatch, session, {"file": files, "kms": vault})
-    args = api_cli.build_parser().parse_args(
-        ["credentials", "migrate-store", "--from", "file", "--to", "kms"]
-    )
-
-    assert await api_cli._run_credentials_migrate_store(args) == 0
-
-    out = capsys.readouterr().out
-    assert f"GE_GCPBATCH__WORKER_CREDENTIAL_REF=kms:{worker[5:]}" in out
-    assert await vault.get("kms:" + worker[5:]) == '{"type": "service_account"}'
-
-
 async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
     session, users, tmp_path: Path
 ) -> None:
@@ -289,9 +264,10 @@ async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
     assert await vault.get("kms:" + live[5:]) == "sk-ant-api03-" + "i" * 40
 
 
-async def test_gc_keeps_the_platform_worker_key_no_column_names(
+async def test_gc_sweeps_the_retired_platform_worker_key(
     session, users, tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """OQ4: a stale `GE_GCPBATCH__WORKER_CREDENTIAL_REF` no longer keeps the key."""
     import ge_api.cli as api_cli
 
     vault = kms_store(tmp_path / "vault")
@@ -304,9 +280,9 @@ async def test_gc_keeps_the_platform_worker_key_no_column_names(
 
     assert await api_cli._run_credentials_gc(args) == 0
 
-    assert await vault.get(worker) == '{"type": "service_account"}'
-    assert orphan in capsys.readouterr().out
-    assert [ref async for ref in vault.iter_refs()] == [worker]
+    out = capsys.readouterr().out
+    assert worker in out and orphan in out
+    assert [ref async for ref in vault.iter_refs()] == []
 
 
 async def test_a_capture_over_the_kms_limit_moves_to_the_vault(

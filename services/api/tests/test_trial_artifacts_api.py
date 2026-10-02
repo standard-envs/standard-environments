@@ -1036,9 +1036,7 @@ async def test_a_docker_trial_is_served_from_the_bucket_when_the_disk_is_empty(
     settings = api_app.state.services.settings.model_copy(
         update={"storage": StorageSettings(root=tmp_path / "blobs")}
     )
-    api_app.state.lane_output_storage = lane_output_storage_for(
-        settings, api_app.state.services.secrets
-    )
+    api_app.state.lane_output_storage = lane_output_storage_for(settings)
     try:
         output = await client.get(
             f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
@@ -1312,9 +1310,7 @@ async def test_a_lane_bucket_in_another_estate_is_unavailable_not_missing(
     )
     await session.flush()
     services = api_app.state.services
-    api_app.state.lane_output_storage = lane_output_storage_for(
-        services.settings, services.secrets
-    )
+    api_app.state.lane_output_storage = lane_output_storage_for(services.settings)
     try:
         response = await client.get(
             f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
@@ -2461,9 +2457,7 @@ async def test_a_docker_run_folder_is_listed_from_its_manifest_once_shipped(
     settings = api_app.state.services.settings.model_copy(
         update={"storage": StorageSettings(root=tmp_path / "blobs")}
     )
-    api_app.state.lane_output_storage = lane_output_storage_for(
-        settings, api_app.state.services.secrets
-    )
+    api_app.state.lane_output_storage = lane_output_storage_for(settings)
     try:
         bucket = await client.get(
             f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)

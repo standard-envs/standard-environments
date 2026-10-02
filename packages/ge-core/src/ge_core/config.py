@@ -461,9 +461,9 @@ class GcpBatchSettings(BaseModel):
     #: independent of what the instance template says.
     network: str | None = None
     subnetwork: str | None = None
-    #: `SecretStore` reference of the platform worker service-account key.
-    #: Platform-owned (229 ruling): never a contributor credential row.
-    worker_credential_ref: str | None = None
+    #: The platform worker account (`ge-batch-worker@...`), impersonated from this
+    #: host's identity; no key exists (OQ4). Platform-owned: never a contributor row.
+    worker_service_account: str | None = None
     machine_type: str = "e2-standard-4"
     #: Batch `maxRunDuration` per phase: the hard floor under every cleanup path.
     max_run_seconds: int = 4 * 3600
@@ -477,7 +477,7 @@ class GcpBatchSettings(BaseModel):
         "bucket",
         "runner_service_account",
         "runner_image",
-        "worker_credential_ref",
+        "worker_service_account",
     )
 
     def machine_type_candidates(self, first: str) -> list[str]:

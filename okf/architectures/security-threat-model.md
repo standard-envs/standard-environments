@@ -57,10 +57,10 @@ generated:
   by: "controller"
   at: "2026-10-02T03:00:00Z"
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-03T00:54:08Z"
-  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; EC2 lane layer 2 (2026-10-02): TM-06 names the EC2 lane's fresh agent and verifier VMs and the plugin's proof that the agent VM terminated before rotation."
-  method: "EC2 lane layer 2 (2026-10-02): read against harbor_plugin_shim._agent_session_state / ec2_session_state (subprocess, PATH-only env), evidence._SUPPORTED_ENVIRONMENT_TYPES and local_runner's binding (no AWS material in Harbor's environment); test_harbor_ec2_attestation.py green. Earlier: Store nothing, layer 2 (SN-U2..U5, 2026-10-02): compose_networks.validate_compose_networks and _escapes_task_directory now take a TaskPath so the same Compose refusals run on a stored task's in-memory tree; re-read the phase-scoped credentials row against compose_networks.py, the refusals it describes are unchanged. Attestation only."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against harbor_plugin_shim._agent_session_state / ec2_session_state (subprocess, PATH-only env), evidence._SUPPORTED_ENVIRONMENT_TYPES and local_runner's binding (no AWS material in Harbor's environment); test_harbor_ec2_attestation.py green. Earlier: Store nothing, layer 2 (SN-U2..U5, 2026-10-02): compose_networks.validate_compose_networks and _escapes_task_directory now take a TaskPath so the same Compose refusals run on a stored task's in-memory tree; re-read the phase-scoped credentials row against compose_networks.py, the refusals it describes are unchanged. Attestation only."
   status: pass
 stale_after: "2026-12-18T00:00:00-05:00"
 related:

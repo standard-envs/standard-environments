@@ -22,7 +22,6 @@ from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digest
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -307,7 +306,7 @@ async def sweep_content_store(
 
 
 async def configured_content_stores(
-    settings: Settings, secrets: SecretStore, default_storage: ObjectStorage
+    settings: Settings, default_storage: ObjectStorage
 ) -> AsyncIterator[tuple[str, ObjectStorage]]:
     """Every store a run's tree can land in: the CAS bucket and the gcpbatch bucket."""
     yield "default", default_storage
@@ -315,10 +314,10 @@ async def configured_content_stores(
     if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
         from google.cloud import storage as gcs
 
-        from ge_core.adapters.factory import load_gcp_worker_credentials
+        from ge_core.adapters.factory import gcp_worker_credentials
         from ge_core.adapters.gcs_storage import GcsStorage
 
-        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        credentials = await gcp_worker_credentials(settings)
         client = await asyncio.to_thread(
             gcs.Client, project=estate.project, credentials=credentials
         )

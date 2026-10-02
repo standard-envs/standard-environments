@@ -3595,7 +3595,7 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     api_settings = get_api_settings()
     storage = build_object_storage(services.settings)
     original = build_private_evidence_storage(services.settings, api_settings, storage)
-    lane_outputs = lane_output_storage_for(services.settings, services.secrets, storage)
+    lane_outputs = lane_output_storage_for(services.settings, storage)
     async with session_scope() as session:
 
         async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
@@ -3694,9 +3694,7 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
     elsewhere = (
         [
             store
-            async for name, store in configured_content_stores(
-                settings, build_secret_store(settings), target
-            )
+            async for name, store in configured_content_stores(settings, target)
             if name != "default"
         ]
         if args.referenced_only
@@ -3751,13 +3749,10 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
     settings = get_settings()
-    secrets = build_secret_store(settings)
     default_storage = build_object_storage(settings)
     verb = "deleted" if args.delete else "would delete"
     async with session_scope() as session:
-        async for name, storage in configured_content_stores(
-            settings, secrets, default_storage
-        ):
+        async for name, storage in configured_content_stores(settings, default_storage):
             try:
                 report = await sweep_content_store(
                     session, storage, store=name, limit=args.limit, delete=args.delete
@@ -4427,10 +4422,6 @@ async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:
     )
     for column, count in report.rewritten.items():
         print(f"  {column}: {count}")
-    worker_ref = settings.gcpbatch.worker_credential_ref
-    if not args.dry_run and worker_ref and worker_ref.startswith(f"{args.source}:"):
-        moved = f"{args.target}:{worker_ref.split(':', 1)[1]}"
-        print(f"set GE_GCPBATCH__WORKER_CREDENTIAL_REF={moved}")
     return 0
 
 

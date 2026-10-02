@@ -4,12 +4,12 @@ title: "Runbook: Local WorkOS Setup"
 description: "Configure matching API and web WorkOS settings privately in one developer checkout."
 resource: "scripts/setup_local_workos.py"
 tags: [runbook, workos, onboarding, local-development]
-timestamp: "2026-10-03T00:54:08Z"
+timestamp: "2026-10-03T00:57:05Z"
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-03T00:54:08Z"
-  method: "EC2 lane layer 2 (2026-10-02): read the lock diff (harbor and harbor-rewardkit entries only) against this runbook's dependency mentions. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): test_jobs_api.py stopped passing bundle_root to submit and retry helpers; read this runbook for any job-submission or bundle-root claim and found none. Attestation only."
-  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; EC2 lane layer 2 (2026-10-02): uv.lock moved only the Harbor pin (b881e89d to a050fe15); nothing this note documents changed."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the lock diff (harbor and harbor-rewardkit entries only) against this runbook's dependency mentions. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): test_jobs_api.py stopped passing bundle_root to submit and retry helpers; read this runbook for any job-submission or bundle-root claim and found none. Attestation only."
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
   status: pass
 sources:
   - resource: "services/api/src/ge_api/services/platform_spend.py"

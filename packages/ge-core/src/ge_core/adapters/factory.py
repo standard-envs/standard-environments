@@ -14,14 +14,13 @@ production bundle to a container's filesystem and lose it on the next deploy.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import google.auth
 import google.cloud.storage as storage
 from google.auth.transport.requests import AuthorizedSession
-from google.oauth2 import service_account
 
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
@@ -126,18 +125,14 @@ def build_job_runner(settings: Settings) -> JobRunner:
     )
 
 
-async def load_gcp_worker_credentials(
-    settings: Settings, secrets: SecretStore
-) -> tuple[dict, service_account.Credentials]:
-    """Load the configured Batch service account without ambient credentials."""
-    ref = settings.gcpbatch.worker_credential_ref
-    if not ref:
-        raise ValueError("GCP worker credential is not configured")
-    info = json.loads(await secrets.get(ref))
-    credentials = service_account.Credentials.from_service_account_info(
-        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
-    )
-    return info, credentials
+async def gcp_worker_credentials(settings: Settings) -> Any:
+    """The Batch worker account, impersonated from this host's identity (no key)."""
+    from ge_core.gcp_batch.credentials import worker_credentials
+
+    account = settings.gcpbatch.worker_service_account
+    if not account:
+        raise ValueError("GE_GCPBATCH__WORKER_SERVICE_ACCOUNT is not configured")
+    return await asyncio.to_thread(worker_credentials, account)
 
 
 def build_gcp_batch_runner(
@@ -148,8 +143,8 @@ def build_gcp_batch_runner(
 ) -> GcpBatchRunner | None:
     """The `gcpbatch` lane, or None when the estate names are not configured.
 
-    Google clients are built lazily on first use from the platform worker
-    credential in the vault, so constructing `Services` stays credential-free.
+    Google clients are built lazily on first use as the impersonated worker
+    account, so constructing `Services` stays credential-free.
     """
     batch = settings.gcpbatch
     if batch.missing():
@@ -163,8 +158,8 @@ def build_gcp_batch_runner(
         and settings.storage.project
         else None
     )
-    ref = batch.worker_credential_ref
-    assert ref is not None
+    worker = batch.worker_service_account
+    assert worker is not None
 
     async def clients() -> GcpBatchClients:
         from ge_core.gcp_batch.client import (
@@ -176,11 +171,13 @@ def build_gcp_batch_runner(
         from ge_core.gcp_batch.placement import GoogleCapacityClient
         from ge_core.gcp_batch.registry import RegistryImageResolver
 
-        info, credentials = await load_gcp_worker_credentials(settings, secrets)
+        credentials = await gcp_worker_credentials(settings)
         batch_client = GoogleBatchClient(
-            project=project, region=region, credentials_info=info
+            project=project, region=region, credentials=credentials
         )
-        secret_client = GoogleSecretClient(project=project, credentials_info=info)
+        secret_client = GoogleSecretClient(
+            project=project, credentials=credentials, worker_email=worker
+        )
         named = GcsNamedObjectStore(
             bucket,
             project=project,
@@ -193,13 +190,13 @@ def build_gcp_batch_runner(
             credentials=credentials,
         )
         reservations = (
-            GoogleReservationClient(project=project, credentials_info=info)
+            GoogleReservationClient(project=project, credentials=credentials)
             if batch.reserve_first
             else None
         )
 
-        capacity = GoogleCapacityClient(project=project, credentials_info=info)
-        images = RegistryImageResolver(credentials_info=info)
+        capacity = GoogleCapacityClient(project=project, credentials=credentials)
+        images = RegistryImageResolver(credentials=credentials)
 
         async def close() -> None:
             results = await asyncio.gather(

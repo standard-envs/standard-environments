@@ -303,8 +303,8 @@ Set up once:
    the laptop; gcpbatch jobs keep running and the VM worker adopts them.
 2. Stop the laptop's API, worker and orchestrator, and confirm with the Temporal CLI that
    no poller remains on the laptop deployment's control queue.
-3. `ge-ingest credentials migrate-store --from file --to kms`, then point
-   `GE_GCPBATCH__WORKER_CREDENTIAL_REF` in `ge-main-control-plane-env` at the `kms:` ref.
+3. `ge-ingest credentials migrate-store --from file --to kms`. The Batch worker needs no
+   vault entry: `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` names the account it impersonates.
 4. `ge-ingest storage-sync --from-root <the laptop's local store root> --referenced-only`
    until it exits 0: nothing referenced is missing, corrupt or mismatched.
 5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's rows to the VM's
