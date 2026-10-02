@@ -50,6 +50,8 @@ trap 'exit 143' TERM
 updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
 cat >"$updates_file"
+has_updates=false
+[ -s "$updates_file" ] && has_updates=true
 # A branch's first push carries its review receipt (CLAUDE.md Git rule 6).
 zero_sha=0000000000000000000000000000000000000000
 while read -r _local_ref local_sha remote_ref remote_sha; do
@@ -67,6 +69,11 @@ if python3 "$classifier" \
   scope_known=true
 fi
 rm -f "$updates_file"
+if [ "$scope_known" = false ] && [ "$full_gate" = 0 ] && [ "$has_updates" = false ]; then
+  # No lines: nothing new to push, or git already rejected the ref (stale lease).
+  rm -f "$test_paths_file"
+  exit 0
+fi
 if [ "$scope_known" = false ] && [ "$full_gate" = 0 ]; then
   echo "pre-push: cannot establish the PR base; fetch the remote default branch or use GE_PRE_PUSH_FULL=1 git push" >&2
   exit 1
