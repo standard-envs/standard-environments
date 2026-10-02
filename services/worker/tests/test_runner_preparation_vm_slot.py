@@ -454,19 +454,18 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
     service = _service(factory, [], crash=False)
     service._services = SimpleNamespace(runner_for=lambda _: h.runner)
     original_relock = service._relock_owned
-    relocks = 0
     changed_ref = []
     observed = []
     original_create = h.batch.create_job
 
     async def change_after_checkpoint(session, row_id, owner, **kwargs):
         """Replace only the handle after commit; the workflow owner stays identical."""
-        nonlocal relocks
-        relocks += 1
-        if relocks == 2:
+        if kwargs.get("key_share") and not changed_ref:
             async with factory() as writer:
                 current = await writer.get(JobSubmission, row_id)
                 typed = GcpBatchHandle.model_validate_json(current.external_ref)
+                if typed.live().runner_preparation_slot_acquired_at is None:
+                    return await original_relock(session, row_id, owner, **kwargs)
                 assert typed.live().runner_preparation_slot_acquired_at is not None
                 if change == "clear_claim":
                     live = typed.live().model_copy(

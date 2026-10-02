@@ -1279,13 +1279,11 @@ class GcpBatchRunner:
         )
         return self._apply_quota_hold(typed, held)
 
-    def _apply_quota_hold(self, typed: GcpBatchHandle, held: bool) -> GcpBatchHandle:
-        """The quota-held transition itself, so a caller that already knows
-        `held` (fobS0's no-Batch-job wait) need not fake a stall/observer."""
+    def _clear_idle_preparation_slot(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Clear a shared slot only when this phase retains no cloud allocation."""
         record = typed.live()
         if (
-            held
-            and record.job_name is None
+            record.job_name is None
             and record.reservation is None
             and record.reservation_state in (None, "released")
             and record.runner_preparation_slot_acquired_at is not None
@@ -1293,7 +1291,15 @@ class GcpBatchRunner:
             record = record.model_copy(
                 update={"runner_preparation_slot_acquired_at": None}
             )
-            typed = _with_record(typed, record)
+            return _with_record(typed, record)
+        return typed
+
+    def _apply_quota_hold(self, typed: GcpBatchHandle, held: bool) -> GcpBatchHandle:
+        """The quota-held transition itself, so a caller that already knows
+        `held` (fobS0's no-Batch-job wait) need not fake a stall/observer."""
+        if held:
+            typed = self._clear_idle_preparation_slot(typed)
+        record = typed.live()
         if held and record.quota_held_at is None:
             logger.warning(
                 "batch %s %s held by project quota; placement budget paused",
@@ -1569,6 +1575,7 @@ class GcpBatchRunner:
             if had_reservation:
                 typed = clear_released_capacity(typed)
             await self._release_left_behind(typed)
+            typed = self._clear_idle_preparation_slot(typed)
             typed = self._apply_preparation_hold(typed, True)
             await checkpoint_runner_preparation(
                 typed.model_dump_json(),

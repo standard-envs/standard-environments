@@ -3951,6 +3951,42 @@ class JobService:
         runner.restore_preparation_slot(current.external_ref)
         return True
 
+    async def _checkpoint_runner_preparation(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        external_ref: str,
+        preparing: bool,
+    ) -> None:
+        """Persist the phase pause or resumed clock under the current owner fence."""
+        owner = job.workflow_run_id
+        previous_ref = job.external_ref
+        current = await self._relock_owned(session, job.job_id, owner)
+        if (
+            current is None
+            or current.status is not RunStatus.RUNNING
+            or current.terminal_status is not None
+            or current.cancel_requested_at is not None
+            or current.external_ref != previous_ref
+        ):
+            raise store.StaleRun(
+                f"job {job.job_id} changed before preparation checkpoint"
+            )
+        current.external_ref = external_ref
+        if preparing and current.runner_image_started_at is None:
+            current.runner_image_started_at = datetime.now(UTC)
+        await session.flush()
+        await session.commit()
+        current = await self._relock_owned(session, job.job_id, owner, key_share=True)
+        if (
+            current is None
+            or current.status is not RunStatus.RUNNING
+            or current.terminal_status is not None
+            or current.cancel_requested_at is not None
+            or current.external_ref != external_ref
+        ):
+            raise store.StaleRun(f"job {job.job_id} lost its preparation checkpoint")
+
     async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
         """Ask Harbor how a job is doing, and finish it if it has.
 
@@ -3986,8 +4022,16 @@ class JobService:
                     if not await self._reacquire_prepared_vm_slot(session, job):
                         raise RunnerPreparationPending()
 
+                async def checkpoint_phase(external_ref: str, preparing: bool) -> None:
+                    """Keep cross-host recovery ahead of local handle writes."""
+                    await self._checkpoint_runner_preparation(
+                        session, job, external_ref, preparing
+                    )
+
                 try:
-                    with runner_launch_preparation(prepare_next_phase):
+                    with runner_launch_preparation(
+                        prepare_next_phase, checkpoint=checkpoint_phase
+                    ):
                         current = await self._runner_status(job, handle)
                 except RunnerPreparationPending:
                     return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)

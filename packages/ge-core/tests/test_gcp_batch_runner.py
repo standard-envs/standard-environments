@@ -6996,7 +6996,10 @@ async def test_preparation_delete_timeout_adopts_accepted_job_first(tmp_path):
 
 
 @pytest.mark.parametrize("ready", [False, True])
-async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(tmp_path, ready):
+@pytest.mark.parametrize("already_claimed", [False, True])
+async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(
+    tmp_path, ready, already_claimed
+):
     """A worker's durable slot survives launch copies but idle waits free it."""
     from ge_core.runner_images import (
         RunnerPreparationPending,
@@ -7018,6 +7021,8 @@ async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(tmp_path,
     )
     claimed = typed.model_copy(update={typed.phase.value: live})
     held = held.model_copy(update={"external_ref": claimed.model_dump_json()})
+    if already_claimed:
+        h.runner.restore_preparation_slot(claimed.model_dump_json())
     original_create = h.batch.create_job
     observed = []
 
