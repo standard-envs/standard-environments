@@ -605,4 +605,6 @@ For suspected compromise, stop the signer and new phase admission, replace the k
 
 Owner: Build/security. Required deployment proof: private-key access boundaries, registry writer IAM, complete public-key replacement and rejection of an old-authority receipt. This note records the response procedure, not an executed rotation or deployed IAM verification.
 
-Configured runner Docker targets require the catalog SSH host setting before the signing worker connects to Temporal; absent comparison input and an explicitly shared catalog daemon both refuse startup. The unset local-daemon default remains available without that setting.
+Runner signing requires a remote SSH build host and the catalog SSH host setting before connecting to Temporal; missing or shared host settings, signer hostnames, non-SSH targets, and numeric loopback or unspecified addresses refuse startup. Numeric legacy spellings and trailing-dot local names cannot bypass that check; DNS and physical host separation still require operator verification.
+
+Both remote phases use private scratch `TMPDIR`, require the authorized checkout directory, and bind Docker to `default` at `unix:///var/run/docker.sock` on the keyless host. A saved catalog Docker context cannot redirect these commands.

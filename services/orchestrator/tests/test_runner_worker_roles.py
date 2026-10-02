@@ -238,10 +238,10 @@ async def test_runner_worker_requires_catalog_identity_for_an_explicit_daemon(
     ("runner_host", "catalog_host"),
     [("ssh://trusted-runner-host", "catalog-host")],
 )
-async def test_runner_worker_accepts_local_default_or_distinct_configured_daemon(
+async def test_runner_worker_accepts_a_distinct_configured_daemon(
     monkeypatch, tmp_path, runner_host, catalog_host
 ):
-    """Local defaults and configured distinct targets still poll."""
+    """Configured distinct remote targets still poll."""
     from ge_orchestrator import runner_main
 
     settings = signing_settings(tmp_path, monkeypatch)
@@ -266,7 +266,17 @@ async def test_runner_worker_accepts_local_default_or_distinct_configured_daemon
 
 @pytest.mark.parametrize(
     "host",
-    [None, "unix:///var/run/docker.sock", "tcp://remote:2376", "ssh://127.0.0.1"],
+    [
+        None,
+        "unix:///var/run/docker.sock",
+        "tcp://remote:2376",
+        "ssh://127.0.0.1",
+        "ssh://127.1",
+        "ssh://localhost.",
+        "ssh://[::ffff:0.0.0.0]",
+        "ssh://0",
+        "ssh://[::]",
+    ],
 )
 async def test_signing_worker_refuses_a_local_execution_boundary(
     monkeypatch, tmp_path, host
@@ -283,12 +293,47 @@ async def test_signing_worker_refuses_a_local_execution_boundary(
         "get_api_settings",
         lambda: SimpleNamespace(image_build_host="catalog-host"),
     )
-    monkeypatch.setattr(
-        runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
+    activities = MagicMock(
+        side_effect=AssertionError("source constructed before refusal")
     )
+    monkeypatch.setattr(runner_main, "RunnerImageActivities", activities)
     with pytest.raises(
         RunnerPublicationConfigurationError, match="separate remote SSH"
     ):
         await runner_main.run()
     connection.assert_not_awaited()
     worker.assert_not_called()
+
+    activities.assert_not_called()
+
+
+async def test_publisher_template_configures_distinct_hosts_for_startup(
+    monkeypatch, tmp_path
+):
+    """The publisher-layer template supplies both separation inputs before polling."""
+    from pathlib import Path
+
+    from dotenv import dotenv_values
+
+    from ge_orchestrator import runner_main
+
+    template = Path(__file__).resolve().parents[3] / "infra/runner-builder/env.example"
+    values = dotenv_values(template)
+    runner_host = values["GE_RUNNER_PUBLICATION__DOCKER_HOST"]
+    catalog_host = values["GE_API_IMAGE_BUILD_HOST"]
+    assert runner_host == "ssh://ge-runner-build@trusted-runner-build-host"
+    assert catalog_host == "ge-catalog-build@catalog-build-host"
+    settings = signing_settings(tmp_path, monkeypatch)
+    settings.runner_publication.docker_host = runner_host
+    connection, worker = install_worker(monkeypatch, runner_main, settings)
+    monkeypatch.setattr(
+        runner_main,
+        "get_api_settings",
+        lambda: SimpleNamespace(image_build_host=catalog_host),
+    )
+    monkeypatch.setattr(
+        runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
+    )
+    await runner_main.run()
+    connection.assert_awaited_once()
+    assert worker.call_args.kwargs["activities"] == ["runner"]

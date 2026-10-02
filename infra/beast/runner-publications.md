@@ -143,9 +143,11 @@ This stack layer provides the publisher. Automatic evaluation holds and launch r
 ## Signer and source execution hosts
 
 Keep the private PEM and signing worker on a host without local Docker authority.
-Set an explicit `ssh://` runner Docker target on a different host; local, loopback
-and non-SSH targets refuse signing startup. Provision the remote build account
-with its own HOME, uv, Git, Docker access and runner-only registry credentials,
+Set an explicit `ssh://` runner Docker target on a different host; local, loopback,
+unspecified and non-SSH targets refuse signing startup. Hostname targets still
+require operator-verified DNS and physically separate hosts. Provision the remote build account
+with its own HOME, uv, Git, Docker Engine at `unix:///var/run/docker.sock` and
+runner-only registry credentials,
 and a writable `/var/cache/ge-runner-builds`; install SSH trust on the signer
 host without forwarding an agent or copying SSH credentials. Do not place the
 publication private key on the remote host or in its Docker daemon.
@@ -154,7 +156,10 @@ The signer authorizes the source before transferring a Git bundle containing
 objects and the selected HEAD, never `.git/config` or host credentials. The
 remote account checks out and confirms the exact requested SHA, then runs the
 contract probe and entire build, including source-selected Harbor wheel backends.
-The remote build receives only its own HOME, PATH, uv cache and Docker config.
+Both remote phases use a private `TMPDIR` inside allocated scratch and require
+the authorized checkout directory before execution. Their clean environment fixes
+`DOCKER_CONTEXT=default` and `DOCKER_HOST=unix:///var/run/docker.sock`, preserving
+the remote account's Docker config for registry credentials while ignoring saved contexts.
 The signer verifies the pushed digest and signs locally; temporary remote source
 is removed afterward. Provision and verify key-read denial before enabling this
 role; this source template does not provision either host.

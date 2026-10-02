@@ -21,16 +21,32 @@ def remote_target(host: str | None) -> tuple[str, list[str], int | None]:
     """Require a literal remote SSH target, never the signer host's local daemon."""
     parsed = urlsplit(host or "")
     name = parsed.hostname or ""
-    local = {"localhost", socket.gethostname().casefold(), socket.getfqdn().casefold()}
+    local = {
+        "localhost",
+        socket.gethostname().rstrip(".").casefold(),
+        socket.getfqdn().rstrip(".").casefold(),
+    }
+    address = None
     try:
-        loopback = ipaddress.ip_address(name).is_loopback
+        address = ipaddress.ip_address(name.rstrip("."))
     except ValueError:
-        loopback = False
+        with suppress(OSError):
+            address = ipaddress.IPv4Address(socket.inet_aton(name.rstrip(".")))
+    if address is not None:
+        name = str(address)
+    local_address = (
+        address.ipv4_mapped or address
+        if isinstance(address, ipaddress.IPv6Address)
+        else address
+    )
+    forbidden_address = local_address is not None and (
+        local_address.is_loopback or local_address.is_unspecified
+    )
     if (
         parsed.scheme != "ssh"
         or not name
-        or name.casefold() in local
-        or loopback
+        or name.rstrip(".").casefold() in local
+        or forbidden_address
         or parsed.password
         or parsed.query
         or parsed.fragment
@@ -116,11 +132,14 @@ async def remote_build(
             'PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" '
             "UV_CACHE_DIR="
             + shlex.quote(scratch + "/uv-cache")
+            + " TMPDIR="
+            + shlex.quote(scratch + "/tmp")
             + ' DOCKER_CONFIG="$HOME/.docker" '
+            "DOCKER_CONTEXT=default DOCKER_HOST=unix:///var/run/docker.sock "
         )
         setup = (
-            "set -eu; cd " + shlex.quote(scratch) + "; "
-            "git clone --quiet source.bundle source; cd source; "
+            "set -eu; umask 077; cd " + shlex.quote(scratch) + "; "
+            "mkdir -m 700 tmp; git clone --quiet source.bundle source; cd source; "
             "git checkout --quiet --detach "
             + shlex.quote(request.source_commit)
             + '; test "$(git rev-parse HEAD)" = '
@@ -141,7 +160,7 @@ async def remote_build(
         code, out, _ = await run(
             [
                 *ssh,
-                "cd "
+                "set -eu; cd "
                 + shlex.quote(scratch + "/source")
                 + "; exec "
                 + clean_env
