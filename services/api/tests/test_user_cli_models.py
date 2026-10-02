@@ -23,15 +23,29 @@ from ge_core.models.user import Role
 
 A = UUID("51d63db1-0000-4000-8000-00000000000a")
 B = UUID("692658b7-0000-4000-8000-00000000000b")
-#: The shape `codex debug models` yields after parsing (fixture
-#: `codex-0.159.3-debug-models-account.json`), trimmed to two rows.
+_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"]
+#: The first two rows of `codex-debug-models-0.159.2.json` as the sweep stores them
+#: (`ge_core.cli_listing.model_to_json` over the codex parser's output).
 MODELS = [
-    {"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"},
-    {"id": "gpt-6.1-codex", "label": "gpt-6.1-codex"},
+    {
+        "id": "gpt-6.1-sol",
+        "harbor_model_name": "openai/gpt-6.1-sol",
+        "display_name": "GPT-6.1-Sol",
+        "efforts": _EFFORTS,
+        "default_effort": "low",
+    },
+    {
+        "id": "gpt-6-astra",
+        "harbor_model_name": "openai/gpt-6-astra",
+        "display_name": "GPT-6-Astra",
+        "efforts": _EFFORTS,
+        "default_effort": "medium",
+    },
 ]
 
 
 async def _user(session: AsyncSession, user_id: str = "lister") -> str:
+    """Insert a contributor and return its id."""
     session.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
     await session.flush()
     return user_id
@@ -46,6 +60,7 @@ async def _record(
     models: list[dict] | None = None,
     reason: str | None = None,
 ) -> None:
+    """Record a listing for `user_id` with the test defaults."""
     await record_listing(
         session,
         user_id=user_id,
@@ -59,6 +74,7 @@ async def _record(
 
 
 async def test_two_versions_for_one_sign_in_both_stay_on_the_row(session) -> None:
+    """Two versions for one sign-in both stay on the row."""
     user_id = await _user(session)
     await _record(session, user_id=user_id, version="0.159.3")
     await _record(session, user_id=user_id, version="0.157.1", models=MODELS[:1])
@@ -72,6 +88,7 @@ async def test_two_versions_for_one_sign_in_both_stay_on_the_row(session) -> Non
 
 
 async def test_a_new_listing_replaces_that_sign_ins_models_in_place(session) -> None:
+    """A new listing replaces that sign-in's models in place."""
     user_id = await _user(session)
     await _record(session, user_id=user_id)
     await _record(session, user_id=user_id, models=MODELS[1:])
@@ -96,6 +113,7 @@ async def test_concurrent_writers_for_different_versions_both_land(
     await _record(first, user_id=user_id, version="0.159.3")
 
     async def second_writer() -> None:
+        """Second writer."""
         async with sessions() as session, session.begin():
             await _record(session, user_id=user_id, version="0.157.1")
 
@@ -112,6 +130,7 @@ async def test_concurrent_writers_for_different_versions_both_land(
 
 
 async def test_requesting_the_same_pair_twice_stores_one_request(session) -> None:
+    """Requesting the same pair twice stores one request."""
     user_id = await _user(session)
     added = await request_listing(
         session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
@@ -136,6 +155,7 @@ async def test_concurrent_first_requests_make_one_row(isolated_engine) -> None:
         user_id = await _user(setup)
 
     async def enqueue(credential_id: UUID) -> None:
+        """Enqueue."""
         async with sessions() as session, session.begin():
             await request_listing(
                 session,
@@ -154,6 +174,7 @@ async def test_concurrent_first_requests_make_one_row(isolated_engine) -> None:
 
 
 async def test_recording_a_result_drops_only_its_own_request(session) -> None:
+    """Recording a result drops only its own request."""
     user_id = await _user(session)
     for credential_id, version in ((A, "0.159.3"), (A, "0.157.1"), (B, "0.159.3")):
         await request_listing(
@@ -174,6 +195,7 @@ async def test_recording_a_result_drops_only_its_own_request(session) -> None:
 
 
 async def test_a_failed_listing_is_recorded_with_its_reason(session) -> None:
+    """A failed listing is recorded with its reason."""
     user_id = await _user(session)
     await _record(session, user_id=user_id, models=[], reason="credential_unusable")
 
@@ -184,6 +206,7 @@ async def test_a_failed_listing_is_recorded_with_its_reason(session) -> None:
 
 
 async def test_a_claim_leases_each_request_once(session) -> None:
+    """A claim leases each request once."""
     user_id = await _user(session)
     for version in ("0.159.3", "0.157.1"):
         await request_listing(
@@ -203,6 +226,7 @@ async def test_a_claim_leases_each_request_once(session) -> None:
 
 
 async def test_an_expired_lease_is_retried_then_recorded_failed(session) -> None:
+    """An expired lease is retried then recorded failed."""
     user_id = await _user(session)
     await request_listing(
         session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
@@ -221,7 +245,25 @@ async def test_an_expired_lease_is_retried_then_recorded_failed(session) -> None
     assert entry["reason"] == "listing_timed_out"
 
 
+async def test_a_timed_out_refresh_keeps_the_last_good_list(session) -> None:
+    """Review finding (2026-10-02): a refresh whose leases all expired wiped a good
+    list, so the launcher showed no models instead of the last known ones."""
+    user_id = await _user(session)
+    await _record(session, user_id=user_id)
+    await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+    expired = timedelta(seconds=-1)
+    for _ in range(3):
+        await claim_listings(session, lease=expired, limit=5)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.requested == []
+    assert row.versions["0.159.3"][str(A)]["models"] == MODELS
+
+
 async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
+    """A claim skips a row another sweep holds."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with sessions() as setup, setup.begin():
         user_id = await _user(setup)
@@ -245,6 +287,7 @@ async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
 
 
 async def test_dropping_a_credential_keeps_the_other_sign_ins(session) -> None:
+    """Dropping a credential keeps the other sign-ins."""
     user_id = await _user(session)
     await _record(session, user_id=user_id, credential_id=A, version="0.159.3")
     await _record(session, user_id=user_id, credential_id=A, version="0.157.1")
@@ -261,6 +304,7 @@ async def test_dropping_a_credential_keeps_the_other_sign_ins(session) -> None:
 
 
 async def test_deleting_the_user_removes_the_row(isolated_engine) -> None:
+    """Deleting the user removes the row."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with sessions() as setup, setup.begin():
         user_id = await _user(setup)
@@ -280,6 +324,7 @@ async def test_deleting_the_user_removes_the_row(isolated_engine) -> None:
 async def test_the_row_refuses_a_malformed_document(
     session, column: str, value: str
 ) -> None:
+    """The row refuses a malformed document."""
     user_id = await _user(session)
     await _record(session, user_id=user_id)
     if column == "harness":

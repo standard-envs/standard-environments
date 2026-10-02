@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
@@ -40,13 +41,6 @@ class ListingClaim:
     attempts: int
 
 
-async def _now(session: AsyncSession) -> datetime:
-    """The database clock, so leases agree across the VM and every laptop."""
-    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
-    assert now is not None
-    return now
-
-
 def _entry(
     *,
     models: Sequence[dict[str, Any]],
@@ -61,6 +55,13 @@ def _entry(
         "reason": reason,
         "reported_version": reported_version,
     }
+
+
+def _with_entry(
+    versions: dict[str, Any], version: str, credential_id: str, entry: dict[str, Any]
+) -> dict[str, Any]:
+    """`versions` with this sign-in's entry at `version` set, the rest untouched."""
+    return {**versions, version: {**versions.get(version, {}), credential_id: entry}}
 
 
 def _serves(request: dict[str, Any], credential_id: UUID, version: str) -> bool:
@@ -114,7 +115,7 @@ async def request_listing(
     assert row is not None
     if any(_serves(r, credential_id, version) for r in row.requested):
         return False
-    now = await _now(session)
+    now = await database_now(session)
     row.requested = [
         *row.requested,
         {
@@ -145,12 +146,11 @@ async def record_listing(
     Takes the row `FOR UPDATE`; callers checking the credential lock it first."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
-    now = await _now(session)
+    now = await database_now(session)
     entry = _entry(
         models=models, reason=reason, reported_version=reported_version, listed_at=now
     )
-    at_version = {**row.versions.get(version, {}), str(credential_id): entry}
-    row.versions = {**row.versions, version: at_version}
+    row.versions = _with_entry(row.versions, version, str(credential_id), entry)
     row.requested = [r for r in row.requested if not _serves(r, credential_id, version)]
     row.updated_at = now
     await session.flush()
@@ -163,9 +163,8 @@ async def claim_listings(
     limit: int,
     max_attempts: int = 2,
 ) -> list[ListingClaim]:
-    """Lease up to `limit` waiting requests, oldest rows first. Rows another sweep
-    holds are skipped (`FOR UPDATE SKIP LOCKED`); a request whose `max_attempts`
-    leases all expired is recorded failed with `LISTING_TIMED_OUT`."""
+    """Lease up to `limit` waiting requests, oldest rows first, skipping rows another
+    sweep holds; a request whose `max_attempts` leases all expired is retired."""
     rows = list(
         await session.scalars(
             sa.select(UserCliModels)
@@ -175,7 +174,7 @@ async def claim_listings(
             .execution_options(populate_existing=True)
         )
     )
-    now = await _now(session)
+    now = await database_now(session)
     claims: list[ListingClaim] = []
     for row in rows:
         kept: list[dict[str, Any]] = []
@@ -208,14 +207,21 @@ async def claim_listings(
                 )
         versions = dict(row.versions)
         for request in failed:
-            at_version = dict(versions.get(request["version"], {}))
-            at_version[request["credential_id"]] = _entry(
+            previous = versions.get(request["version"], {}).get(
+                request["credential_id"]
+            )
+            if previous is not None and previous["models"]:
+                # A timed-out refresh keeps the last good list rather than emptying it.
+                continue
+            timed_out = _entry(
                 models=(),
                 reason=LISTING_TIMED_OUT,
                 reported_version=None,
                 listed_at=now,
             )
-            versions[request["version"]] = at_version
+            versions = _with_entry(
+                versions, request["version"], request["credential_id"], timed_out
+            )
         if kept != row.requested or failed:
             row.requested = kept
             row.versions = versions
@@ -249,5 +255,5 @@ async def drop_credential_listings(
         if versions != row.versions or requested != row.requested:
             row.versions = versions
             row.requested = requested
-            row.updated_at = await _now(session)
+            row.updated_at = await database_now(session)
     await session.flush()
