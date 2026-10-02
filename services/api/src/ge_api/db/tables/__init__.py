@@ -161,6 +161,7 @@ from ge_api.db.tables.tasks import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
@@ -285,6 +286,7 @@ __all__ = [
     "TrialReward",
     "User",
     "UserCredential",
+    "UserCliModels",
     "UserCapability",
     "ValidityGateResult",
     "ValidityGateRun",

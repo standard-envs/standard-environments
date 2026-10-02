@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_core.adapters.github_releases import (
     fetch_github_releases,
@@ -87,11 +88,6 @@ def _swapped(
     return any(old[key] != new[key] for key in old.keys() & new.keys())
 
 
-async def _database_now(session: AsyncSession) -> datetime:
-    """The database clock, which orders syncs across hosts whose clocks disagree."""
-    return (await session.execute(sa.select(sa.func.clock_timestamp()))).scalar_one()
-
-
 async def _sync_one(
     session: AsyncSession,
     *,
@@ -100,7 +96,7 @@ async def _sync_one(
 ) -> HarnessSyncOutcome:
     harness, package, source = row.harness, row.package, row.source.value
     fetch, parse = _SOURCES[row.source]
-    fetched_at = await _database_now(session)
+    fetched_at = await database_now(session)
     try:
         payload = await fetch(package, http=http)
         releases = parse(payload, row=row)
@@ -145,7 +141,7 @@ async def _sync_one(
             synced=None,
             error=f"{package} offers a different digest for {', '.join(swapped)}",
         )
-    now = await _database_now(session)
+    now = await database_now(session)
     seen_versions = {release.version for release in releases}
     for release in releases:
         withdrawn_at = now if release.deprecated else None
