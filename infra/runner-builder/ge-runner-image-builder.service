@@ -1,0 +1,26 @@
+# Install on the dedicated trusted runner-build host, never a catalog-build host.
+[Unit]
+Description=GE trusted runner image builder
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+User=ge-runner-builder
+Group=ge-runner-builder
+SupplementaryGroups=docker
+StateDirectory=ge-runner-builder
+CacheDirectory=ge-runner-builds
+WorkingDirectory=/srv/ge-runner-release
+EnvironmentFile=/etc/ge/runner-builder.env
+Environment=TMPDIR=/var/cache/ge-runner-builds UV_CACHE_DIR=/var/cache/ge-runner-builds/uv DOCKER_CONFIG=/var/lib/ge-runner-builder/docker
+ExecStart=/srv/ge-runner-release/.venv/bin/python -m ge_orchestrator.runner_main
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/cache/ge-runner-builds /var/lib/ge-runner-builder
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

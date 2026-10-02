@@ -569,6 +569,15 @@ A picked harness CLI release reaches Harbor installers that splice it into shell
 
 Every app page and bridged call needs a WorkOS session, so no API route, `/docs`, `/openapi.json` and `/health/ready` included, is reachable anonymously through the site.
 
+## Signed runner build authority (2026-10-02)
+
+The dedicated runner-image worker builds a clean authorized source snapshot, verifies its contract and pushed linux/amd64 provider bootstrap, and returns an Ed25519 signed v2 receipt. The receipt binds provider, repository, contract, source revision, digest and external verification-key fingerprint; unsigned Temporal results cannot authenticate a publication. The builder authorizes configured destinations and exact workflow identity before inspection.
+
+Catalog workers store retained receipts on the dataset queue and reject private signing configuration; runner builds use a separate queue, host, Docker daemon and registry identity. API receipt queries verify signatures against external public trust. Provider-adapter adoption and evaluation-worker phase holds are activated by later layers. See [runner builder setup](../../infra/beast/runner-publications.md).
+
+Source authorization accepts only the deployed revision or trusted-origin `main` ancestry, checked in disposable scratch before checkout or execution. The read-only builder release need not advance for future merged toolchains.
+
+
 ## Runner contract foundation (2026-10-02)
 
 The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.

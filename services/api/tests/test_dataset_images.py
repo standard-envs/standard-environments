@@ -590,6 +590,104 @@ async def test_cancelled_run_argv_kills_its_subprocess(tmp_path: Path) -> None:
     await _wait_until_dead(child_id)
 
 
+@pytest.mark.parametrize(
+    "registry", [None, REGISTRY, REGISTRY + "/nested", REGISTRY.rsplit("/", 1)[0]]
+)
+def test_signed_runner_authority_refuses_shared_dataset_registry(registry) -> None:
+    """Protected catalog publication refuses the configured runner registry scope."""
+    core = Settings(
+        gcpbatch={"runner_image": REGISTRY + "/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/runner-publication-public.pem"},
+    )
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=registry), core)
+
+
+def test_signed_runner_authority_allows_separate_dataset_registry() -> None:
+    """Dataset publishing uses an explicitly separate Artifact Registry repository."""
+    core = Settings(
+        gcpbatch={"runner_image": REGISTRY + "/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/runner-publication-public.pem"},
+    )
+    registry = "us-east1-docker.pkg.dev/p/ge-datasets"
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry
+
+
+def _runner_region(name: str, image: str, *, enabled: bool = True):
+    """Supply the estate's actual configured region shape for registry authorization."""
+    from ge_core.aws_batch.models import RegionConfig
+
+    return RegionConfig(
+        region=name,
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image=image,
+        enabled=enabled,
+    )
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [
+        "111111111111.dkr.ecr.us-east-2.amazonaws.com/runner-east",
+        "111111111111.dkr.ecr.us-west-2.amazonaws.com/runner-west/nested",
+        "111111111111.dkr.ecr.us-east-2.amazonaws.com",
+        "us-east1-docker.pkg.dev/p/aws-runners",
+    ],
+)
+def test_catalog_registry_refuses_every_enabled_aws_runner_scope(registry) -> None:
+    """Enabled AWS repositories are protected on ECR and central Artifact Registry."""
+    core = Settings(
+        gcpbatch={"runner_image": None},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+        awsbatch={
+            "enabled": True,
+            "regions": [
+                _runner_region(
+                    "us-east-2",
+                    "111111111111.dkr.ecr.us-east-2.amazonaws.com/runner-east:main",
+                ),
+                _runner_region(
+                    "us-west-2",
+                    "111111111111.dkr.ecr.us-west-2.amazonaws.com/runner-west:main",
+                ),
+                _runner_region(
+                    "us-east-1", "us-east1-docker.pkg.dev/p/aws-runners/runner:main"
+                ),
+            ],
+        },
+    )
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=registry), core)
+    dataset_registry = "111111111111.dkr.ecr.us-east-2.amazonaws.com/datasets"
+    assert (
+        batch_registry(ApiSettings(image_registry=dataset_registry), core)
+        == dataset_registry
+    )
+
+
+@pytest.mark.parametrize("estate_enabled", [False, True])
+def test_catalog_registry_ignores_disabled_aws_runner_scopes(estate_enabled) -> None:
+    """Disabled estates or regions cannot reserve catalog registry scope."""
+    registry = "111111111111.dkr.ecr.us-east-2.amazonaws.com/disabled"
+    core = Settings(
+        gcpbatch={"runner_image": None},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+        awsbatch={
+            "enabled": estate_enabled,
+            "regions": [_runner_region("us-east-2", registry + ":main", enabled=False)],
+        },
+    )
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry
+
+
 def _is_zombie(pid: int) -> bool:
     state = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
