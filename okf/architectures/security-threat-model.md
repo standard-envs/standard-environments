@@ -547,3 +547,8 @@ A picked harness CLI release reaches Harbor installers that splice it into shell
 - **Hosted VM.** Only 80 and 443 are public; SSH is IAP with OS Login; friends' keys sit in the file vault on a snapshotted data disk.
 
 Every app page and bridged call needs a WorkOS session, so no API route, `/docs`, `/openapi.json` and `/health/ready` included, is reachable anonymously through the site.
+
+
+## Runner contract foundation (2026-10-02)
+
+Runner contracts include executable Docker recipe inputs alongside the Harbor pin, requirements and bootstrap. Catalog-sync stage changes and ordinary comments do not invalidate runner images; provider entrypoints and Docker parser directives remain covered. Hosted workers read the baked contract descriptor and reject a missing or invalid contract instead of silently skipping compatibility checks.

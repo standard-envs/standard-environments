@@ -47,3 +47,51 @@ def test_hosted_contract_rejects_incomplete_metadata(
     monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: None)
     with pytest.raises(ValueError, match="hosted runner metadata.*contract"):
         runner_contract.worker_runner_contract_digest()
+
+
+@pytest.mark.parametrize(
+    "change", ["comment", "catalog", "toolchain", "provider", "directive"]
+)
+def test_recipe_tracks_only_runner_build_inputs(tmp_path, monkeypatch, change):
+    """Only executable runner inputs invalidate the recipe contract."""
+    root = runner_contract.repo_root()
+    assert root is not None
+    recipe = (root / "images/batch-runner/Dockerfile").read_text()
+    path = tmp_path / "images/batch-runner/Dockerfile"
+    path.parent.mkdir(parents=True)
+    path.write_text(recipe)
+    monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
+    runner_contract.recipe_ingredient.cache_clear()
+    try:
+        before = runner_contract.recipe_ingredient()
+        if change == "comment":
+            recipe = "# Clarify image build documentation\n" + recipe
+        elif change == "catalog":
+            recipe = recipe.replace(
+                '"-m", "ge_core.adapters.cheaperinference_sync_cli"',
+                '"-u", "-m", "ge_core.adapters.cheaperinference_sync_cli"',
+            )
+        elif change == "toolchain":
+            recipe = recipe.replace(
+                "ARG DENO_VERSION=v2.9.5", "ARG DENO_VERSION=v2.9.6"
+            )
+        elif change == "provider":
+            recipe = recipe.replace(
+                '"ge_core.gcp_batch.runner"', '"ge_core.gcp_batch.changed_runner"'
+            )
+        else:
+            recipe = "# syntax=docker/dockerfile:1.7\n" + recipe
+        path.write_text(recipe)
+        runner_contract.recipe_ingredient.cache_clear()
+        assert (runner_contract.recipe_ingredient() != before) == (
+            change not in {"comment", "catalog"}
+        )
+    finally:
+        runner_contract.recipe_ingredient.cache_clear()
+
+
+def test_recipe_contract_public_exports_are_complete():
+    """Star imports expose the same ingredients as named public imports."""
+    assert {"RECIPE_LABEL", "recipe_ingredient", "hosted_metadata"} <= set(
+        runner_contract.__all__
+    )
