@@ -449,6 +449,22 @@ async def test_an_unusable_home_root_is_provider_unavailable(tmp_path) -> None:
     assert result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
 
 
+async def test_an_oversized_listing_is_reaped_without_waiting_out_the_pipes(
+    tmp_path,
+) -> None:
+    """PR 625 review: cancelling the capped readers left a paused pipe, so `wait()`
+    sat out its 5 s timeout on every oversized listing; the pipes are drained now."""
+    import time
+
+    binary = _fake_cli(tmp_path, "agy", "yes", "1.2.14")
+
+    started = time.monotonic()
+    result = await _list(AGY, binary, tmp_path, secret="token")
+
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    assert time.monotonic() - started < 4
+
+
 async def test_malformed_codex_output_without_a_cache_is_an_invalid_response(
     tmp_path,
 ) -> None:

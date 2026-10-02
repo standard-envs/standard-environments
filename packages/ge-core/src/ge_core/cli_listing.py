@@ -331,6 +331,12 @@ async def _read_bounded(stream: asyncio.StreamReader, cap: int) -> bytes:
     return b"".join(chunks)
 
 
+async def _drain(stream: asyncio.StreamReader) -> None:
+    """Read `stream` to EOF, discarding it, so a killed CLI's pipe can close."""
+    while await stream.read(64 * 1024):
+        pass
+
+
 async def _run(
     argv: Sequence[str],
     *,
@@ -364,6 +370,17 @@ async def _run(
         for task in reads:
             task.cancel()
         await asyncio.gather(*reads, return_exceptions=True)
+        # A capped reader leaves its pipe paused; drain both so the exit is seen
+        drains = [
+            asyncio.create_task(_drain(stream)) for stream in (proc.stdout, proc.stderr)
+        ]
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*drains, return_exceptions=True), timeout=5
+            )
+        for drain in drains:
+            drain.cancel()
+        await asyncio.gather(*drains, return_exceptions=True)
         with contextlib.suppress(TimeoutError, ProcessLookupError):
             await asyncio.wait_for(proc.wait(), timeout=5)
     assert proc.returncode is not None
