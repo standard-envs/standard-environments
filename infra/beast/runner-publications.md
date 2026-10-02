@@ -68,6 +68,8 @@ Invalid destinations or workflow IDs refuse before registry inspection.
 Runner Docker selection uses `GE_RUNNER_PUBLICATION__DOCKER_HOST`, independently
 of catalog `GE_API_IMAGE_BUILD_HOST`. Unset selects the dedicated runner host's
 local daemon; inherited `DOCKER_HOST` and `DOCKER_CONTEXT` cannot redirect it.
+A configured runner Docker host also requires `GE_API_IMAGE_BUILD_HOST` to name
+the existing catalog SSH host; missing comparison input refuses at startup.
 An explicitly shared catalog/runner SSH target refuses at runner startup.
 Use a separate runner Docker config and registry identity even with SSH Docker;
 never point it at the catalog daemon. Configuration checks do not prove host or
@@ -104,9 +106,10 @@ sudo install -d -o root -g root -m 0755 /etc/ge/runner-publications
 sudo install -o root -g root -m 0444 /path/to/copied-runner-publication-public.pem /etc/ge/runner-publications/runner-publication-public.pem
 ```
 
-`infra/main-vm/compose.yaml` mounts that exact public file read-only into API and
-worker and sets the public path. Compose refuses a missing host file instead
-of creating a directory. Set the catalog service's public path in its stable
+The later main-VM deployment layer must mount that exact public file read-only
+into API and worker, set their verification path and refuse a missing host
+file before enabling receipt verification. This publisher layer does not add
+those Compose mounts. Set the catalog service's public path in its stable
 `~/.config/ge/orchestrator.env`; omit the private-key setting there. Local stacks
 set their public path in each runtime environment and use a separate runner role.
 

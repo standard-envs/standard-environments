@@ -198,3 +198,65 @@ async def test_runner_worker_refuses_an_explicit_catalog_daemon(monkeypatch, tmp
         await runner_main.run()
     connection.assert_not_awaited()
     worker.assert_not_called()
+
+
+@pytest.mark.parametrize("catalog_host", [None, ""])
+@pytest.mark.parametrize(
+    "runner_host", ["ssh://trusted-runner-host", "tcp://trusted-runner-host:2376"]
+)
+async def test_runner_worker_requires_catalog_identity_for_an_explicit_daemon(
+    monkeypatch, tmp_path, catalog_host, runner_host
+):
+    """Configured Docker cannot bypass separation without catalog input."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+    from ge_orchestrator import runner_main
+
+    settings = signing_settings(tmp_path, monkeypatch)
+    settings.runner_publication.docker_host = runner_host
+    connection, worker = install_worker(monkeypatch, runner_main, settings)
+    monkeypatch.setattr(
+        runner_main,
+        "get_api_settings",
+        lambda: SimpleNamespace(image_build_host=catalog_host),
+    )
+    activities = MagicMock(
+        side_effect=AssertionError("activities constructed before refusal")
+    )
+    monkeypatch.setattr(runner_main, "RunnerImageActivities", activities)
+    with pytest.raises(
+        RunnerPublicationConfigurationError, match="GE_API_IMAGE_BUILD_HOST"
+    ):
+        await runner_main.run()
+    connection.assert_not_awaited()
+    worker.assert_not_called()
+    activities.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("runner_host", "catalog_host"),
+    [(None, None), ("ssh://trusted-runner-host", "catalog-host")],
+)
+async def test_runner_worker_accepts_local_default_or_distinct_configured_daemon(
+    monkeypatch, tmp_path, runner_host, catalog_host
+):
+    """Local defaults and configured distinct targets still poll."""
+    from ge_orchestrator import runner_main
+
+    settings = signing_settings(tmp_path, monkeypatch)
+    settings.runner_publication.docker_host = runner_host
+    connection, worker = install_worker(monkeypatch, runner_main, settings)
+    monkeypatch.setattr(
+        runner_main,
+        "get_api_settings",
+        lambda: SimpleNamespace(image_build_host=catalog_host),
+    )
+    monkeypatch.setattr(
+        runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
+    )
+    await runner_main.run()
+    connection.assert_awaited_once()
+    assert (
+        worker.call_args.kwargs["task_queue"]
+        == settings.temporal.runner_image_task_queue
+    )
+    assert worker.call_args.kwargs["activities"] == ["runner"]
