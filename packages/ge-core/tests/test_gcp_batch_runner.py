@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -1032,7 +1033,7 @@ async def test_status_rebuilds_the_client_bundle_after_a_network_change(
 
     current = await h.runner.status(handle)
 
-    assert current.status is RunStatus.RUNNING
+    assert current.status is RunStatus.RUNNING, current.error
     assert h.built == 2
     assert h.closed == ["stale"]
 
@@ -2164,6 +2165,62 @@ async def test_a_crash_after_advance_pending_creates_exactly_the_target(
     assert typed.agent.zone == "us-east1-c" and typed.agent.attempt == 1
     assert typed.advance_pending is None
     assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("intended_exists", [True, False])
+async def test_crash_recovery_prepares_only_if_the_intended_job_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intended_exists: bool
+) -> None:
+    """An accepted Batch job is tracked even when new launch preparation fails."""
+    from ge_core.gcp_batch.handle import AdvanceTarget, PhaseRecord
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    created = _typed(await h.launch(spec))
+    record = created.agent
+    assert record.job_name is not None and record.reservation is not None
+    h.batch.set_state(record.job_name, RUNNING)
+    before_create = created.model_copy(
+        update={
+            "agent": PhaseRecord(attempt=record.attempt),
+            "advance_pending": AdvanceTarget(
+                candidate_index=record.candidate_index,
+                region=record.region,
+                zone=record.zone,
+                machine_type=record.machine_type,
+                capacity_acquired_at=record.capacity_acquired_at,
+            ),
+        }
+    )
+    h.runner._write_handle(before_create)
+    if not intended_exists:
+        del h.batch.jobs[record.job_name]
+    prepare = AsyncMock(side_effect=RuntimeError("preparation unavailable"))
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.prepare_before_launch", prepare
+    )
+    resumed = h.runner.read_handle(spec.job_id)
+    assert resumed is not None
+    probes = len(h.reservations.attempts)  # type: ignore[attr-defined]
+
+    if intended_exists:
+        handle = await h.runner.status(resumed)
+        adopted = _typed(handle)
+        assert handle.status is RunStatus.RUNNING
+        assert adopted.agent.job_name == record.job_name
+        assert adopted.agent.reservation == record.reservation
+        assert adopted.advance_pending is None
+        prepare.assert_not_awaited()
+        cancelled = await h.runner.cancel(handle)
+        assert cancelled.status is RunStatus.CANCELLED
+        assert h.batch.cancelled == [record.job_name]
+    else:
+        with pytest.raises(RuntimeError, match="preparation unavailable"):
+            await h.runner.status(resumed)
+        prepare.assert_awaited_once()
+
+    assert len(h.batch.requests) == 1
+    assert len(h.reservations.attempts) == probes  # type: ignore[attr-defined]
 
 
 async def test_a_crash_inside_the_reserve_loop_keeps_the_original_clock(
@@ -4574,14 +4631,21 @@ async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
     assert h.batch.requests == []
 
 
-async def test_an_unresolved_sidecar_tag_refuses_the_submit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("missing", [False, True])
+async def test_an_unresolved_sidecar_tag_refuses_the_submit(
+    tmp_path: Path, missing: bool
+) -> None:
     """Without the staged sidecar Harbor would build it from Docker Hub on the
     VM; a tag the registry will not resolve refuses the launch instead."""
-    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
 
     class Refusing:
+        """A sidecar lookup fails with a classified registry response."""
+
         async def digest_for(self, reference: str) -> str:
-            raise ImageResolveError(f"{reference}: registry answered 403")
+            """Raise the missing or inaccessible manifest response."""
+            fault = ImageMissingError if missing else ImageResolveError
+            raise fault(f"{reference}: registry answered 404" if missing else "403")
 
     h = Harness(
         tmp_path,
@@ -4800,13 +4864,68 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
 
     for _ in range(3):
         await h.runner.contract_reason()
-    assert len(h.images.asked) == 1
-    assert h.images.label_reads == 1
+    publication = (
+        tag.rsplit(":", 1)[0] + ":toolchain-" + contract_for(WORKER_PIN) + "-gcpbatch"
+    )
+    assert h.images.asked == [tag, publication]
+    assert h.images.label_reads == 2
 
     clock["now"] += 61.0
     await h.runner.contract_reason()
-    assert len(h.images.asked) == 2
-    assert h.images.label_reads == 2
+    assert h.images.asked == [tag, publication, tag, publication]
+    assert h.images.label_reads == 4
+
+
+async def test_contract_reason_refresh_bypasses_cached_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preparation sees a changed image before the readiness TTL expires."""
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner._monotonic", lambda: 1000.0)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(WORKER_PIN),
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "a" * 64, labels=image_labels(IMAGE_PIN))
+    h.images.fresh_digest_for = h.images.digest_for
+    stale_reason = await h.runner.contract_reason()
+    assert stale_reason is not None and "runner_image_behind_contract" in stale_reason
+    h.images.digest = "sha256:" + "b" * 64
+    h.images.labels = image_labels(WORKER_PIN)
+    reads = len(h.images.asked)
+
+    assert await h.runner.contract_reason() == stale_reason
+    assert len(h.images.asked) == reads
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert len(h.images.asked) == reads + 1
+    assert await h.runner.contract_reason() is None
+    assert len(h.images.asked) == reads + 1
+
+
+async def test_contract_reason_refresh_rejects_a_repointed_ready_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new launch sees a stale image replacing a tag cached as ready."""
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner._monotonic", lambda: 1000.0)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(WORKER_PIN),
+    )
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(
+            runner_image="us-east1-docker.pkg.dev/proj/ge/runner:main"
+        ),
+    )
+    h.images = FakeImages("sha256:" + "a" * 64, labels=image_labels(WORKER_PIN))
+    h.images.fresh_digest_for = h.images.digest_for
+    assert await h.runner.contract_reason() is None
+    h.images.digest = "sha256:" + "b" * 64
+    h.images.labels = image_labels(IMAGE_PIN)
+    assert await h.runner.contract_reason() is None
+    reason = await h.runner.contract_reason(refresh=True)
+    assert reason is not None and "runner_image_behind_contract" in reason
 
 
 async def test_contract_reason_resets_on_a_new_digest(
@@ -5541,3 +5660,569 @@ def test_the_gcpbatch_target_starts_the_module_the_launch_checks() -> None:
     target = dockerfile.read_text().split("FROM toolchain AS gcpbatch", 1)[1]
     entrypoint = target.split("ENTRYPOINT", 1)[1].splitlines()[0]
     assert f'"{GCP_RUNNER_MODULE}"' in entrypoint
+
+
+@pytest.mark.parametrize("published", [True, False])
+@pytest.mark.parametrize("trusted", [True, False])
+async def test_a_missing_configured_image_adopts_a_verified_publication(
+    tmp_path, published, trusted
+):
+    """A missing historical tag can use only the matching immutable toolchain."""
+    from unittest.mock import AsyncMock
+
+    from ge_core.gcp_batch.registry import ImageMissingError
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:old"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.runner.publication_verifier = AsyncMock(return_value=trusted)
+
+    class Publications(FakeImages):
+        """The old reference is gone; the contract tag may exist."""
+
+        async def digest_for(self, reference):
+            """Only a published toolchain or its immutable digest resolves."""
+            if reference == tag or ("toolchain-" in reference and not published):
+                raise ImageMissingError("manifest missing")
+            return await super().digest_for(reference)
+
+    h.images = Publications("sha256:" + "e" * 64)
+    if not published or not trusted:
+        with pytest.raises(GcpBatchRefused, match="runner_image_missing"):
+            await h.runner._runner_image()
+        return
+    digest = await h.runner._runner_image()
+    assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
+    assert h.runner._prepared_runner_image == digest
+    assert h.runner.runner_image_reference == tag
+
+
+async def test_gcp_new_phase_waits_before_reserving_capacity(tmp_path):
+    """A pending publication gates a new phase without requesting its VM."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+
+    async def pending():
+        """No verified publication has completed yet."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    assert held.status is RunStatus.RUNNING
+    assert _typed(held).live().job_name is None
+    assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+async def test_preparation_pause_survives_restart_without_spending_placement_budget(
+    tmp_path,
+    phase,
+):
+    """An image wait survives restart and preserves the remaining placement budget."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    if phase is BatchPhase.GRADER:
+        typed = _typed(handle)
+        typed.agent.output_digest = "sha256:" + "a" * 64
+        typed = await h.runner._advance_to_grader(typed)
+        h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+    h.now += timedelta(seconds=20)
+
+    async def pending():
+        """The image build has not completed."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).live().job_name is None
+    saved = h.runner.read_typed_handle(handle.job_id)
+    assert saved is not None
+    held_at = h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    restarted = Harness(tmp_path)
+    restarted.now = h.now
+    restarted.batch = h.batch
+    restarted.runner._handle_path(handle.job_id).unlink()
+    with runner_launch_preparation(pending):
+        handle = await restarted.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).live().job_name is None
+    saved = restarted.runner.read_typed_handle(handle.job_id)
+    assert saved is not None
+    assert saved.live().runner_preparation_held_at == held_at
+    launched = await restarted.runner.status(handle)
+    resumed = _typed(launched)
+    assert launched.status is RunStatus.RUNNING
+    assert len(restarted.batch.requests) == 1
+    assert resumed.live().runner_preparation_held_at is None
+    restarted.now += timedelta(seconds=restarted.settings.placement_total_seconds - 21)
+    assert restarted.runner._budget_expired(resumed) is False
+    restarted.now += timedelta(seconds=1)
+    assert restarted.runner._budget_expired(resumed) is True
+
+
+async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
+    """Capacity already spent before the image hold remains a terminal refusal."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    h.now += timedelta(seconds=h.settings.placement_total_seconds)
+    prepare = AsyncMock()
+    with runner_launch_preparation(prepare):
+        expired = await h.runner.status(handle)
+    assert expired.status is RunStatus.FAILED
+    assert expired.failure_reason == "capacity_unavailable"
+    prepare.assert_not_awaited()
+    assert h.batch.requests == []
+
+
+async def test_preparation_and_quota_pauses_do_not_double_credit_placement(tmp_path):
+    """Overlapping quota and preparation holds credit each elapsed second once."""
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    typed = _typed(handle)
+    started = h.now
+    typed = h.runner._apply_quota_hold(typed, True)
+    h.now += timedelta(seconds=10)
+    typed = h.runner._apply_preparation_hold(typed, True)
+    h.now += timedelta(seconds=100)
+    typed = h.runner._apply_preparation_hold(typed, False)
+    assert typed.live().quota_held_at == started + timedelta(seconds=100)
+    h.now += timedelta(seconds=10)
+    typed = h.runner._apply_quota_hold(typed, False)
+    assert typed.placement_started_at == h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds)
+    assert h.runner._budget_expired(typed) is True
+
+
+async def test_fresh_contract_probe_rechecks_configured_tag_availability(
+    tmp_path, monkeypatch
+):
+    """Deleted compatible tags must not release preparation through a cached digest."""
+    from ge_core.gcp_batch.registry import ImageMissingError, RegistryImageResolver
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(SAME_PIN),
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    resolver = RegistryImageResolver(token=AsyncMock(return_value="token"))
+    resolver._head = AsyncMock(return_value="sha256:" + "e" * 64)
+    resolver.labels_for = AsyncMock(return_value=image_labels(SAME_PIN))
+    resolver.entrypoint_for = AsyncMock(
+        return_value=[
+            "python",
+            "/opt/ge/runner_bootstrap.py",
+            "ge_core.gcp_batch.runner",
+        ]
+    )
+    h.images = resolver
+    assert await h.runner.contract_reason() is None
+    resolver._head.side_effect = ImageMissingError("manifest missing")
+    reason = await h.runner.contract_reason(refresh=True)
+    assert reason is not None and "runner_image_missing" in reason
+
+
+def _fresh_probe_harness(tmp_path, monkeypatch):
+    """Warm both registry caches and expose mutable manifest availability."""
+    import httpx
+
+    from ge_core.gcp_batch.registry import RegistryImageResolver
+
+    contract = contract_for(SAME_PIN)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract,
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_images.worker_runner_contract_digest",
+        lambda: contract,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    repository = tag.rsplit(":", 1)[0]
+    old = "sha256:" + "e" * 64
+    new = "sha256:" + "f" * 64
+    statuses = {"main": 200, old: 200, f"toolchain-{contract}-gcpbatch": 404, new: 404}
+    calls = []
+
+    def handler(request):
+        """Serve compatible metadata independently of current manifest presence."""
+        calls.append(request)
+        name = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "HEAD":
+            digest = new if name.startswith("toolchain-") or name == new else old
+            return httpx.Response(
+                statuses[name], headers={"Docker-Content-Digest": digest}
+            )
+        if "/manifests/" in request.url.path:
+            return httpx.Response(200, json={"config": {"digest": name}})
+        return httpx.Response(
+            200,
+            json={
+                "config": {
+                    "Labels": image_labels(SAME_PIN),
+                    "Entrypoint": [
+                        "python",
+                        "/opt/ge/runner_bootstrap.py",
+                        "ge_core.gcp_batch.runner",
+                    ],
+                }
+            },
+        )
+
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    resolver = RegistryImageResolver(
+        token=AsyncMock(return_value="token"),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    h.images = resolver
+    h.runner.publication_verifier = AsyncMock(return_value=True)
+    return h, resolver, calls, statuses, repository, old, new, contract
+
+
+async def test_fresh_probe_rejects_deleted_adopted_digest_with_cached_metadata(
+    tmp_path, monkeypatch
+):
+    """A deleted adopted digest must reenter preparation despite cached config."""
+    h, resolver, calls, statuses, repository, old, _, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    pinned = repository + "@" + old
+    await resolver.labels_for(pinned)
+    h.runner.adopt_runner_image(pinned)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404
+    before = len(calls)
+    assert await h.runner.contract_reason() is None
+    assert len(calls) == before
+    assert "runner_image_missing" in await h.runner.contract_reason(refresh=True)
+    assert h.runner._prepared_runner_image is None
+    assert h.runner.runner_image_info is None
+    assert calls[before].method == "HEAD"
+    assert calls[before].url.path.endswith(old)
+
+
+@pytest.mark.parametrize(
+    "replacement_status", ["missing_tag", "missing_digest", "available"]
+)
+async def test_fresh_probe_checks_cached_publication_replacement_digest(
+    tmp_path, monkeypatch, replacement_status
+):
+    """A cached contract tag can adopt only an independently available digest."""
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    await resolver.digest_for(publication_tag)
+    await resolver.labels_for(repository + "@" + new)
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404
+    statuses[new] = 200 if replacement_status == "available" else 404
+    if replacement_status == "missing_tag":
+        statuses[f"toolchain-{contract}-gcpbatch"] = 404
+    reason = await h.runner.contract_reason(refresh=True)
+    if replacement_status == "available":
+        assert reason is None
+        assert h.runner._prepared_runner_image == repository + "@" + new
+    else:
+        assert "runner_image_missing" in reason
+        assert h.runner._prepared_runner_image is None
+
+
+@pytest.mark.parametrize("status", [401, 500])
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_fresh_probe_registry_faults_are_not_image_absence(
+    tmp_path, monkeypatch, status, replacement
+):
+    """Unavailable primary or replacement lookups hold launch without rebuilding."""
+    h, _, _, statuses, repository, old, _, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404 if replacement else status
+    if replacement:
+        statuses[f"toolchain-{contract}-gcpbatch"] = status
+    reason = await h.runner.contract_reason(refresh=True)
+    assert "gcpbatch_probe_failed" in reason
+    assert "runner_image_missing" not in reason
+
+
+@pytest.mark.parametrize("metadata_method", ["labels_for", "entrypoint_for"])
+async def test_fresh_probe_does_not_hide_unreadable_metadata(
+    tmp_path, monkeypatch, metadata_method
+):
+    """A fresh availability proof does not excuse unreadable compatibility metadata."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    h, resolver, _, _, repository, old, _, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        resolver, metadata_method, AsyncMock(side_effect=ImageResolveError("401"))
+    )
+    reason = await h.runner.contract_reason(refresh=True)
+    assert "gcpbatch_probe_failed" in reason
+
+
+async def test_fresh_probe_reports_publication_trust_configuration_refusal(
+    tmp_path, monkeypatch
+):
+    """Missing publication trust is an explicit configuration refusal."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    h, _, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404
+    statuses[new] = 200
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    h.runner.publication_verifier.side_effect = RunnerPublicationConfigurationError(
+        "public key is not configured"
+    )
+    reason = await h.runner.contract_reason(refresh=True)
+    assert reason == "runner_publication_configuration: public key is not configured"
+
+
+async def test_fresh_probe_checks_replacement_after_contract_mismatch(
+    tmp_path, monkeypatch
+):
+    """A contract mismatch cannot adopt a cached but deleted replacement digest."""
+    h, resolver, calls, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    await resolver.digest_for(f"{repository}:toolchain-{contract}-gcpbatch")
+    await resolver.labels_for(repository + "@" + new)
+
+    async def labels_for(reference):
+        """The configured image is behind while the replacement matches."""
+        return image_labels(IMAGE_PIN if reference.endswith(old) else SAME_PIN)
+
+    monkeypatch.setattr(resolver, "labels_for", labels_for)
+    reason = await h.runner.contract_reason(refresh=True)
+    assert "runner_image_behind_contract" in reason
+    assert h.runner._prepared_runner_image is None
+    assert any(
+        request.method == "HEAD" and request.url.path.endswith(new) for request in calls
+    )
+    statuses[new] = 200
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert h.runner._prepared_runner_image == repository + "@" + new
+
+
+async def test_fresh_configured_tag_probe_hands_its_digest_to_the_phase_launch(
+    tmp_path, monkeypatch
+):
+    """A fresh gate and subsequent ordinary phase lookup select the same digest."""
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    resolver._head = AsyncMock(return_value=old)
+    assert await h.runner.contract_reason() is None
+    resolver._head.return_value = new
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert await h.runner._runner_image() == repository + "@" + new
+    assert resolver._head.await_count == 2
+
+
+@pytest.mark.parametrize("handoff", ["cold", "expired", "concurrent"])
+async def test_phase_launch_keeps_its_fresh_digest_during_placement(
+    tmp_path, monkeypatch, handoff
+):
+    """Placement delay or another probe cannot change the proven phase image."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    now = [0.0]
+    resolver._clock = lambda: now[0]
+    resolver._head = AsyncMock(return_value=old)
+    handle = await h.runner.submit(h.spec())
+    tag = h.settings.runner_image
+    assert tag is not None
+    resolver.forget(tag)
+    positions = h.runner._positions
+
+    async def prepare():
+        """Check the selected configured reference before the phase launches."""
+        assert await h.runner.contract_reason(refresh=True) is None
+
+    async def delayed_positions(*args, **kwargs):
+        """Repoint the tag while placement is awaiting capacity information."""
+        result = await positions(*args, **kwargs)
+        resolver._head.return_value = new
+        if handoff == "expired":
+            now[0] = 301.0
+        elif handoff == "concurrent":
+            assert (
+                await asyncio.create_task(h.runner.contract_reason(refresh=True))
+                is None
+            )
+        return result
+
+    monkeypatch.setattr(h.runner, "_positions", delayed_positions)
+    with runner_launch_preparation(prepare):
+        launched = await h.runner.status(handle)
+    assert launched.status is RunStatus.RUNNING
+    assert h.batch.requests[0].image == repository + "@" + old
+    assert h.runner._prepared_runner_image is None
+    monkeypatch.setattr(h.runner, "_positions", positions)
+    resolver.forget(tag)
+    next_handle = await h.runner.submit(h.spec())
+    with runner_launch_preparation(prepare):
+        await h.runner.status(next_handle)
+    assert h.batch.requests[1].image == repository + "@" + new
+
+
+async def test_concurrent_probe_cannot_use_another_digests_contract_result(
+    tmp_path, monkeypatch
+):
+    """An incompatible probe retains its refusal when a compatible probe finishes."""
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    resolver._head = AsyncMock(side_effect=[old, new, new, new])
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            WORKER_PIN if digest == repository + "@" + old else SAME_PIN
+        )
+    )
+    first_checked = asyncio.Event()
+    second_checked = asyncio.Event()
+    check = h.runner._check_source_commit
+
+    async def interleaved_check(reference, digest, *, refresh=False):
+        """Allow the compatible probe to overwrite shared introspection first."""
+        result = await check(reference, digest, refresh=refresh)
+        if digest == repository + "@" + old:
+            first_checked.set()
+            await second_checked.wait()
+        else:
+            second_checked.set()
+        return result
+
+    monkeypatch.setattr(h.runner, "_check_source_commit", interleaved_check)
+    first = asyncio.create_task(h.runner.contract_reason(refresh=True))
+    await first_checked.wait()
+    assert await h.runner.contract_reason(refresh=True) is None
+    reason = await first
+    assert reason is not None and "runner_image_behind_contract" in reason
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize(
+    "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
+)
+async def test_gcp_contract_gate_requires_the_exact_bootstrap(
+    tmp_path, monkeypatch, refresh, command
+):
+    """Configured GCP images use the same exact bootstrap policy as publications."""
+    from ge_core.runner_images import expected_entrypoint
+
+    h, resolver, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    expected = expected_entrypoint("gcpbatch")
+    resolver.entrypoint_for = AsyncMock(
+        return_value={
+            "missing": None,
+            "empty": [],
+            "custom": ["/custom-entrypoint"],
+            "wrapper": ["/custom-wrapper", *expected],
+            "direct": ["python", "-m", expected[-1]],
+            "extra": [*expected, "--custom-argument"],
+            "exact": expected,
+        }[command]
+    )
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if command == "exact":
+        assert reason is None
+    else:
+        assert reason is not None and reason.startswith("runner_image_wrong_provider:")
+
+
+@pytest.mark.parametrize("reference_kind", ["pin", "tag"])
+@pytest.mark.parametrize(
+    "capability", ["images", "fresh_digest_for", "entrypoint_for", "labels_for"]
+)
+@pytest.mark.parametrize("refresh", [False, True])
+async def test_gcp_contract_gate_requires_metadata_capabilities_for_fresh_probes(
+    tmp_path, monkeypatch, capability, refresh, reference_kind
+):
+    """Fresh phase gates hold when the configured resolver cannot prove metadata."""
+    from types import SimpleNamespace
+
+    from ge_core.runner_images import expected_entrypoint
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(SAME_PIN),
+    )
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    reference = pinned if reference_kind == "pin" else pinned.split("@", 1)[0] + ":main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=reference))
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=pinned),
+        fresh_digest_for=AsyncMock(return_value=pinned),
+        labels_for=AsyncMock(return_value=image_labels(SAME_PIN)),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("gcpbatch")),
+    )
+    if capability == "images":
+        h.images = None
+    else:
+        delattr(images, capability)
+        h.images = images
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if refresh:
+        assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+    else:
+        assert reason is None
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("fault", ["resolve", "value"])
+async def test_gcp_fresh_probe_cannot_tolerate_ordinary_resolution_failure(
+    tmp_path, monkeypatch, refresh, fault
+):
+    """An ordinary tag lookup failure cannot serve as fresh availability proof."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    error = (
+        ImageResolveError("registry denied")
+        if fault == "resolve"
+        else ValueError("invalid reference")
+    )
+    h.images = SimpleNamespace(digest_for=AsyncMock(side_effect=error))
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if refresh:
+        assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+        h.images.digest_for.assert_not_awaited()
+    else:
+        assert reason is None
+        h.images.digest_for.assert_awaited_once_with(tag)
