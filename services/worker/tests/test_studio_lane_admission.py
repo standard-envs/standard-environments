@@ -18,6 +18,7 @@ from ge_api.db.tables import (
 )
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import RunnerSettings, Settings
+from ge_core.lanes import VM_LANES
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.runner import RunStatus
@@ -134,6 +135,12 @@ def _job(
         max_attempts=3,
         # The shape a job's workflow leaves: owned, and PENDING waits on capacity.
         workflow_run_id=f"test-run-{job_id}",
+        runner_image_workflow_id="test-configured-image-ready"
+        if environment in VM_LANES
+        else None,
+        runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64
+        if environment in VM_LANES
+        else None,
         wait_reason="capacity" if status is RunStatus.PENDING else None,
         gateway_route=JobGatewayRoute(
             gateway_id=_GATEWAY_ID,

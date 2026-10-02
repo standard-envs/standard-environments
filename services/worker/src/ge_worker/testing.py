@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission
+from ge_core.lanes import VM_LANES
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -86,6 +87,9 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
         while (await service.job_state(job_id, owners[job_id])).phase is Phase.PREPARE:
             if await service.prepare(job_id, owners[job_id]) is not None:
                 break
+            async with service.sessionmaker() as session:
+                await _mark_prepared(session, job_id)
+                await session.commit()
     for job_id in await _each(service, owners, Phase.ADMIT):
         await service.mark_waiting(job_id, owners[job_id])
     admitted = await service.admit()
@@ -104,8 +108,32 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
     return touched
 
 
+async def _mark_prepared(session: AsyncSession, job_id: UUID | None = None) -> None:
+    """Give synthetic VM runners the completion proof their fake prepare omits."""
+    conditions = [
+        JobSubmission.environment.in_(VM_LANES),
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.wait_reason.is_(None),
+        JobSubmission.runner_image_workflow_id.is_(None),
+    ]
+    if job_id is not None:
+        conditions.append(JobSubmission.job_id == job_id)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(*conditions)
+        .values(
+            runner_image_workflow_id="test-configured-image-ready",
+            runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64,
+            runner_image_started_at=None,
+            runner_image_error=None,
+        )
+        .execution_options(synchronize_session="fetch")
+    )
+
+
 async def make_admissible(session: AsyncSession) -> None:
     """Every unheld PENDING row as its workflow leaves it: owned and waiting."""
+    await _mark_prepared(session)
     await session.execute(
         sa.update(JobSubmission)
         .where(

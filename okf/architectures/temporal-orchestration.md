@@ -92,6 +92,10 @@ just saw admitted; `job_launch` has one attempt, and any other RUNNING row
 without a handle goes through `job_recover_launch`, which adopts a handle, waits
 while the runtime may be live, fails an exhausted row, or requeues it.
 
+A pending VM row also needs a completed runner preparation marker and its verified immutable digest before any capacity, Studio or group admission. `job_state` moves legacy owned rows without that proof back to PREPARE. An already-compatible configured image records the current request identity and digest without starting a build workflow; a built image retains its exact publication run. A matching persisted digest is rechecked on a job-local adapter before adoption, so a stale configured tag or Temporal outage cannot erase it. Permanent preparation errors remain terminal until the request identity changes.
+
+Queued rows share an in-flight fresh readiness probe and retain transient registry verdicts for one second; the probe returns its task-local digest with its reasons. Each running phase checks fresh metadata without this coalescing, and rejected candidates never change the shared adapter.
+
 ## Waking and timers
 
 Rows are the outbox: an `after_commit` listener in `ge_api.db.session` signals

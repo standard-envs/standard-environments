@@ -17,6 +17,12 @@ async def _enqueue(session, environment: str) -> JobSubmission:
         kind="harbor_run",
         status=RunStatus.PENDING,
         environment=environment,
+        runner_image_workflow_id="test-configured-image-ready"
+        if environment == "gcpbatch"
+        else None,
+        runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64
+        if environment == "gcpbatch"
+        else None,
         sandbox_project_id="p" if environment == "gcpbatch" else None,
         sandbox_region="r" if environment == "gcpbatch" else None,
         harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},

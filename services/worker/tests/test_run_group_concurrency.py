@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
 )
+from ge_core.lanes import VM_LANES
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
@@ -166,6 +167,12 @@ async def _seed_capped_group(
             task_id=task.task_id,
             status=RunStatus.PENDING,
             environment=environment,
+            runner_image_workflow_id="test-configured-image-ready"
+            if environment in VM_LANES
+            else None,
+            runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64
+            if environment in VM_LANES
+            else None,
             sandbox_project_id="p" if environment == "gcpbatch" else None,
             sandbox_region="us-east1" if environment == "gcpbatch" else None,
             harbor_job_config={"n_attempts": n_attempts, "agents": [{"name": "nop"}]},

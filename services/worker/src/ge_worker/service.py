@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import inspect
 import logging
 import shutil
@@ -566,6 +567,10 @@ class JobService:
         #: 422: built lazily, one client for every held job's poll.
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         configure_runner_publications(services)
+        self._runner_probe_tasks: dict[
+            int, asyncio.Task[tuple[list[str], str | None]]
+        ] = {}
+        self._runner_probe_verdicts: dict[int, tuple[float, list[str], str | None]] = {}
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -1950,56 +1955,72 @@ class JobService:
         await session.refresh(job, attribute_names=["sandbox_images"])
         return None
 
+    async def _runner_image_reasons(
+        self, runner: Any, *, queued: bool
+    ) -> tuple[list[str], str | None]:
+        """Read fresh image metadata at a preparation or phase-launch boundary."""
+
+        async def probe() -> tuple[list[str], str | None]:
+            """Return fresh reasons and this task's immutable image capture together."""
+            token = runner._launch_runner_image.set(None)
+            try:
+                reason = await runner.contract_reason(refresh=True)
+                return ([reason] if reason else [], runner._launch_runner_image.get())
+            finally:
+                runner._launch_runner_image.reset(token)
+
+        if not queued:
+            return await probe()
+        tasks = getattr(self, "_runner_probe_tasks", None)
+        if tasks is None:
+            self._runner_probe_tasks = tasks = {}
+            self._runner_probe_verdicts = {}
+        key = id(runner)
+        now = asyncio.get_running_loop().time()
+        cached = self._runner_probe_verdicts.get(key)
+        if cached is not None and cached[0] > now:
+            return list(cached[1]), cached[2]
+        task = tasks.get(key)
+        if task is None:
+            task = tasks[key] = asyncio.create_task(probe())
+        try:
+            reasons, digest = await asyncio.shield(task)
+            if probe_failed(reasons):
+                self._runner_probe_verdicts[key] = (
+                    asyncio.get_running_loop().time() + 1.0,
+                    list(reasons),
+                    digest,
+                )
+            return reasons, digest
+        finally:
+            if task.done() and tasks.get(key) is task:
+                tasks.pop(key, None)
+
+    async def _candidate_runner_reasons(
+        self, runner: Any, digest: str
+    ) -> tuple[list[str], str | None]:
+        """Inspect a job-local image candidate without changing the shared adapter."""
+        candidate = copy.copy(runner)
+        candidate.runner_image_info = None
+        candidate.publication_verifier = None
+        candidate.adopt_runner_image(digest)
+        return await self._runner_image_reasons(candidate, queued=False)
+
     async def _prepare_runner_image(
         self, session: AsyncSession, job: JobSubmission
     ) -> float | None:
-        """One look at the shared build, bound to the run this job joined."""
+        """One bounded preparation look, recovering the exact verified image first."""
         from temporalio.client import WorkflowFailureError
         from temporalio.exceptions import TimeoutError as TemporalTimeoutError
         from temporalio.exceptions import TimeoutType
 
-        from ge_core.adapters.aws_batch_runner import AwsBatchRunner
         from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+        from ge_core.models.sandbox_images import require_registry_digest
 
         runner = self._runner_for(job)
-        if not isinstance(runner, (GcpBatchRunner, AwsBatchRunner)):
+        if not isinstance(runner, GcpBatchRunner):
             job.wait_reason = None
             return None
-        reasons = (
-            ([reason] if (reason := await runner.contract_reason(refresh=True)) else [])
-            if isinstance(runner, GcpBatchRunner)
-            else await runner.contract_reasons(refresh=True)
-        )
-        if not reasons:
-            job.runner_image_started_at = None
-            job.runner_image_error = None
-            if job.wait_reason == "runner_image":
-                job.wait_reason = None
-                job.last_error = None
-            # The caller owns this row transaction and commits the cleared state.
-            return None
-        inspection_failed = probe_failed(reasons)
-        if not inspection_failed and not repairable(reasons):
-            raise ValueError("; ".join(reasons))
-        if job.runner_image_started_at is None:
-            job.runner_image_started_at = datetime.now(UTC)
-            job.runner_image_workflow_id = None
-            job.runner_image_run_id = None
-            job.runner_image_digest = None
-            job.runner_image_error = None
-        if inspection_failed:
-            if (
-                datetime.now(UTC)
-                >= job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
-            ):
-                raise RunnerPreparationFailed(
-                    "runner image inspection exceeded 45 minutes"
-                )
-            job.wait_reason = "runner_image"
-            job.last_error = "Preparing runner image: waiting for registry"
-            await session.flush()
-            return IMAGE_PUBLISH_LOOK_SECONDS
-        job.wait_reason = "runner_image"
         request = await asyncio.to_thread(
             build_request, job.environment, runner.runner_image_reference
         )
@@ -2008,14 +2029,71 @@ class JobService:
             job.runner_image_run_id = None
             job.runner_image_digest = None
             job.runner_image_error = None
-        assert job.runner_image_started_at is not None
-        deadline = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
         if job.runner_image_error:
             raise RunnerPreparationFailed(job.runner_image_error)
+        recovered = job.runner_image_digest
+        if recovered and job.runner_image_run_id == "":
+            raise RunnerPreparationFailed("stored runner publication has no exact run")
+        if recovered:
+            try:
+                require_registry_digest(recovered, request.repository.rsplit("/", 1)[0])
+            except ValueError as exc:
+                raise RunnerPreparationFailed(
+                    "stored runner digest is invalid"
+                ) from exc
+            if repository_of(recovered) != request.repository:
+                raise RunnerPreparationFailed("stored runner digest is foreign")
+            reasons, verified = await self._candidate_runner_reasons(runner, recovered)
+        else:
+            reasons, verified = await self._runner_image_reasons(
+                runner, queued=job.status is RunStatus.PENDING
+            )
+        if not reasons:
+            if verified is None:
+                raise RunnerPreparationFailed(
+                    "runner inspection returned no immutable digest"
+                )
+            try:
+                require_registry_digest(verified, request.repository.rsplit("/", 1)[0])
+            except ValueError as exc:
+                raise RunnerPreparationFailed(
+                    "runner inspection returned an invalid digest"
+                ) from exc
+            if repository_of(verified) != request.repository or (
+                recovered and verified != recovered
+            ):
+                raise RunnerPreparationFailed(
+                    "runner inspection returned a different image"
+                )
+            if recovered:
+                runner.adopt_runner_image(recovered)
+            else:
+                job.runner_image_run_id = None
+            runner._launch_runner_image.set(verified)
+            job.runner_image_digest = verified
+            job.runner_image_started_at = None
+            if job.wait_reason == "runner_image":
+                job.wait_reason = None
+                job.last_error = None
+            await session.flush()
+            return None
+        inspection_failed = probe_failed(reasons)
+        if not inspection_failed and not repairable(reasons):
+            raise ValueError("; ".join(reasons))
+        if job.runner_image_started_at is None:
+            job.runner_image_started_at = datetime.now(UTC)
+        deadline = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
         if datetime.now(UTC) >= deadline:
             raise RunnerPreparationFailed(
-                "runner image preparation exceeded 45 minutes"
+                "runner image inspection exceeded 45 minutes"
+                if inspection_failed
+                else "runner image preparation exceeded 45 minutes"
             )
+        job.wait_reason = "runner_image"
+        if inspection_failed or recovered:
+            job.last_error = "Preparing runner image: waiting for registry"
+            await session.flush()
+            return IMAGE_PUBLISH_LOOK_SECONDS
         client = self._images_client()
         from temporalio.service import RPCError
 
@@ -2067,12 +2145,7 @@ class JobService:
             raise RunnerPreparationFailed(
                 "runner image preparation returned a foreign reference"
             )
-        runner.adopt_runner_image(digest)
-        reasons = (
-            ([reason] if (reason := await runner.contract_reason(refresh=True)) else [])
-            if isinstance(runner, GcpBatchRunner)
-            else await runner.contract_reasons(refresh=True)
-        )
+        reasons, verified = await self._candidate_runner_reasons(runner, digest)
         if reasons and all(
             reason == f"runner_image_missing: {digest}" or probe_failed([reason])
             for reason in reasons
@@ -2088,9 +2161,14 @@ class JobService:
             raise RunnerPreparationFailed(
                 "prepared runner image is incompatible: " + "; ".join(reasons)
             )
+        if verified != digest:
+            raise RunnerPreparationFailed(
+                "prepared runner inspection returned a different image"
+            )
+        runner.adopt_runner_image(digest)
+        runner._launch_runner_image.set(verified)
         job.runner_image_digest = digest
         job.runner_image_started_at = None
-        job.runner_image_error = None
         if job.wait_reason == "runner_image":
             job.wait_reason = None
         job.last_error = None
@@ -4011,9 +4089,20 @@ class JobService:
     async def job_state(self, job_id: UUID, run_id: str) -> JobState:
         """The phase a job's row is in now; a row this chain lost is DONE for it."""
         async with self._sessionmaker() as session:
-            row = await session.get(JobSubmission, job_id, populate_existing=True)
+            row = await session.get(
+                JobSubmission, job_id, populate_existing=True, with_for_update=True
+            )
             if row is not None and row.workflow_run_id != run_id:
                 row = None
+            if (
+                row is not None
+                and row.status is RunStatus.PENDING
+                and row.environment in VM_LANES
+                and row.wait_reason in store.ADMISSIBLE_WAIT_REASONS
+                and not store.runner_preparation_complete(row)
+            ):
+                row.wait_reason = "runner_image"
+                await session.commit()
             return phase_of(row, datetime.now(UTC))
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:

@@ -43,6 +43,7 @@ from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.lanes import VM_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
@@ -65,10 +66,29 @@ def claim_readiness_conditions(
         # Only a row whose workflow is waiting for capacity may be admitted.
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
+        sa.or_(
+            JobSubmission.environment.not_in(VM_LANES),
+            sa.and_(
+                JobSubmission.runner_image_workflow_id.is_not(None),
+                JobSubmission.runner_image_digest.is_not(None),
+                JobSubmission.runner_image_started_at.is_(None),
+                JobSubmission.runner_image_error.is_(None),
+            ),
+        ),
     ]
     if deployment is not None:
         conditions.append(JobSubmission.deployment == deployment)
     return conditions
+
+
+def runner_preparation_complete(job: JobSubmission) -> bool:
+    """Whether this row completed a preparation boundary without an active hold."""
+    return (
+        job.runner_image_workflow_id is not None
+        and job.runner_image_digest is not None
+        and job.runner_image_started_at is None
+        and job.runner_image_error is None
+    )
 
 
 #: `wait_reason` values of a PENDING row waiting on admission alone.
