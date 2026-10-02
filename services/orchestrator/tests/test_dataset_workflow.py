@@ -15,10 +15,11 @@ from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from ge_api.services.harbor_dataset_import import ImportDiagnostic, ImportReport
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
-from ge_orchestrator.dataset_activities import _pinned_definition
+from ge_orchestrator.dataset_activities import _pinned_definition, _publication_failure
 from ge_orchestrator.dataset_workflow import (
     ClassificationResult,
     CurationResult,
@@ -324,6 +325,44 @@ async def test_workflow_persists_activity_failure_before_failing() -> None:
         "classify",
         "publish",
         "mark_failed:publication_refused",
+    ]
+
+
+async def test_refused_publication_keeps_its_reason_as_the_run_error_detail() -> None:
+    report = ImportReport(
+        "refused",
+        "sha256:" + "a" * 64,
+        "ge.harbor-dataset-manifest/v1",
+        ("fixture/dataset", "1.0.0", "sha256", "b" * 64),
+        1,
+        0,
+        (
+            ImportDiagnostic(
+                "publication_conflict",
+                "storage",
+                "storage",
+                "dataset publication refused: publication_conflict",
+            ),
+        ),
+    )
+
+    class RefusedPublishActivities(SuccessfulActivities):
+        """Publish refuses with the error the real activity raises."""
+
+        @activity.defn(name="dataset_publish")
+        async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
+            """Refuse the publication as `_publish_once` does."""
+            self.calls.append("publish")
+            raise _publication_failure(report)
+
+    activities = RefusedPublishActivities()
+
+    with pytest.raises(WorkflowFailureError):
+        await _run_workflow(activities)
+
+    assert activities.calls[-1] == "mark_failed:publication_refused"
+    assert activities.details == [
+        "publication_conflict: dataset publication refused: publication_conflict"
     ]
 
 

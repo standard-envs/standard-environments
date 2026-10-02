@@ -875,8 +875,10 @@ class HarborDatasetImporter:
         snapshot_root: Path | None = None
         # Filled by the worker thread, so a cancel during mkdtemp still leaves a path.
         created: list[Path] = []
+        budget = asyncio.timeout(self._limits.job_timeout_seconds)
+        publishing = False
         try:
-            async with asyncio.timeout(self._limits.job_timeout_seconds):
+            async with budget:
                 root_fd = await _offload(
                     lambda: self._reader.open_root(manifest_location.root)
                 )
@@ -998,6 +1000,7 @@ class HarborDatasetImporter:
                                 record=record, snapshot=object_snapshot
                             )
                         )
+                publishing = True
                 return await self._publisher.publish(
                     ValidatedDatasetImport(
                         manifest=manifest,
@@ -1026,6 +1029,15 @@ class HarborDatasetImporter:
                 (diagnostic,),
             )
         except (OSError, UnicodeError, ValueError, tomllib.TOMLDecodeError) as exc:
+            # A storage or network OSError from inside publish is a retry, as `upload`
+            # documents; only the job budget and a full disk stay limit refusals.
+            if (
+                publishing
+                and isinstance(exc, OSError)
+                and not budget.expired()
+                and exc.errno not in (errno.ENOSPC, errno.EDQUOT)
+            ):
+                raise
             code = "manifest_schema_invalid"
             record_kind = "manifest"
             detail = f"dataset import refused: {code}"

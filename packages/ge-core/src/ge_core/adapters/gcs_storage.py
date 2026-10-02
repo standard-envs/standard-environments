@@ -19,6 +19,7 @@ from typing import IO, Any, TypeVar, cast
 
 import google.auth
 import google.cloud.storage as storage
+import requests
 from google.api_core.exceptions import (
     BadGateway,
     DeadlineExceeded,
@@ -48,6 +49,8 @@ from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_
 
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
+#: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying;
+#: a replayed upload stays `if_generation_match=0`, so a lost reply settles by metadata.
 _TRANSIENT = (
     BadGateway,
     DeadlineExceeded,
@@ -55,6 +58,10 @@ _TRANSIENT = (
     InternalServerError,
     ServiceUnavailable,
     TooManyRequests,
+    ConnectionError,
+    requests.exceptions.ConnectionError,
+    requests.exceptions.ChunkedEncodingError,
+    requests.exceptions.Timeout,
 )
 _T = TypeVar("_T")
 

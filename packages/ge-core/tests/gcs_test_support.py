@@ -151,6 +151,8 @@ class FakeBlob:
                     "immutable CAS writes require if_generation_match=0"
                 )
             bucket._store(self.name, data, content_type)
+            if bucket.lost_upload_replies:
+                raise bucket.lost_upload_replies.pop(0)
         finally:
             bucket._leave_remote()
             bucket.upload_complete.set()
@@ -302,6 +304,8 @@ class FakeBucket:
         self.download_as_bytes_calls = 0
         self.download_to_filename_calls = 0
         self.failures: dict[str, list[Exception]] = {}
+        #: Raised after an upload is stored: the provider committed, the reply was lost.
+        self.lost_upload_replies: list[Exception] = []
         self.list_page_failures: dict[str | None, list[Exception]] = {}
         self.race_before_create: dict[str, bytes] = {}
         self.precondition_error: Exception | None = None

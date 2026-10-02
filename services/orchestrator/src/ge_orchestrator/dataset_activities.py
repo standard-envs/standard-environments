@@ -56,6 +56,7 @@ from ge_api.services.harbor_dataset_curate import (
 from ge_api.services.harbor_dataset_import import (
     HarborDatasetImporter,
     ImportLimits,
+    ImportReport,
     LocalManifestReader,
     ManifestLocation,
 )
@@ -283,6 +284,14 @@ def _curation_relative_license_evidence(
         PurePosixPath(path).relative_to(dataset_root).as_posix(): digest
         for path, digest in admission_report.license_evidence
     }
+
+
+def _publication_failure(report: ImportReport) -> ApplicationError:
+    """The terminal error for an unpublished report; its message lists the
+    diagnostics and becomes the run's `error_detail`, so the app shows why."""
+    code = f"publication_{report.status}"
+    reasons = "; ".join(f"{item.code}: {item.detail}" for item in report.diagnostics)
+    return ApplicationError(reasons or code, type=code, non_retryable=True)
 
 
 def _curate_candidate(
@@ -1082,11 +1091,7 @@ class DatasetActivities:
                 "sha256:"
             ):
                 await publisher.record_terminal(report)
-            raise ApplicationError(
-                f"publication_{report.status}",
-                type=f"publication_{report.status}",
-                non_retryable=True,
-            )
+            raise _publication_failure(report)
         async with session_scope(self._settings) as session:
             attempts = await read_import_attempts(session, report.manifest_digest)
         dataset_id = attempts[-1].dataset_id if attempts else None
