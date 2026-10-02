@@ -420,3 +420,110 @@ async def test_ordinary_future_vm_handle_stays_counted_without_gcp_parsing(
             )
     finally:
         await _cleanup(factory, [job_id])
+
+
+@pytest.mark.parametrize("change", ["clear_claim", "advance_phase"])
+async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
+    engine, tmp_path, change
+):
+    """A changed same-owner handle cannot authorize the old captured GCP phase."""
+    from ge_core.gcp_batch.handle import BatchPhase, PhaseRecord
+    from ge_core.gcp_batch.testing import Harness
+    from ge_core.runner_images import runner_launch_preparation
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+        row.status = RunStatus.RUNNING
+        row.workflow_run_id = "same-owner"
+        job_id = row.job_id
+        await session.commit()
+    h = Harness(tmp_path)
+
+    async def pending():
+        """Build a real prepared manifest/secret handle with an idle agent phase."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.launch(h.spec(job_id))
+    assert h.batch.requests == []
+    async with factory() as session:
+        row = await session.get(JobSubmission, job_id)
+        row.external_ref = held.external_ref
+        await session.commit()
+    service = _service(factory, [], crash=False)
+    service._services = SimpleNamespace(runner_for=lambda _: h.runner)
+    original_relock = service._relock_owned
+    relocks = 0
+    changed_ref = []
+    observed = []
+    original_create = h.batch.create_job
+
+    async def change_after_checkpoint(session, row_id, owner, **kwargs):
+        """Replace only the handle after commit; the workflow owner stays identical."""
+        nonlocal relocks
+        relocks += 1
+        if relocks == 2:
+            async with factory() as writer:
+                current = await writer.get(JobSubmission, row_id)
+                typed = GcpBatchHandle.model_validate_json(current.external_ref)
+                assert typed.live().runner_preparation_slot_acquired_at is not None
+                if change == "clear_claim":
+                    live = typed.live().model_copy(
+                        update={"runner_preparation_slot_acquired_at": None}
+                    )
+                    typed = typed.model_copy(update={typed.phase.value: live})
+                else:
+                    typed = typed.model_copy(
+                        update={
+                            "phase": BatchPhase.GRADER,
+                            "grader": PhaseRecord(runner_preparation_held_at=h.now),
+                        }
+                    )
+                current.external_ref = typed.model_dump_json()
+                changed_ref.append(current.external_ref)
+                assert current.workflow_run_id == "same-owner"
+                await writer.commit()
+        return await original_relock(session, row_id, owner, **kwargs)
+
+    async def create(request):
+        """Record the durable capacity census at actual GCP provider creation."""
+        async with factory() as reader:
+            current = await reader.get(JobSubmission, job_id)
+            typed = GcpBatchHandle.model_validate_json(current.external_ref)
+            counted = await store.running_count(reader, environments=["gcpbatch"])
+            counted -= await store.quota_waiting_count(
+                reader, environments=["gcpbatch"], include_runner_preparation=True
+            )
+            observed.append(
+                (
+                    request.labels["ge-phase"],
+                    typed.phase.value,
+                    typed.live().runner_preparation_slot_acquired_at,
+                    counted,
+                )
+            )
+        return await original_create(request)
+
+    async def actual_status(_, handle):
+        """Exercise real _place beneath the actual worker preparation callback."""
+        return await h.runner.status(handle)
+
+    service._relock_owned = change_after_checkpoint
+    service._runner_status = actual_status
+    h.batch.create_job = create
+    try:
+        try:
+            await service.poll_once(job_id, "same-owner")
+        except store.StaleRun:
+            pass
+        else:
+            pytest.fail(f"stale GCP placement reached the provider: {observed}")
+        assert h.batch.requests == []
+        assert observed == []
+        async with factory() as reader:
+            current = await reader.get(JobSubmission, job_id)
+            assert current.external_ref == changed_ref[0]
+            assert current.workflow_run_id == "same-owner"
+    finally:
+        await _cleanup(factory, [job_id])

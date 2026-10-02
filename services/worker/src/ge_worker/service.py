@@ -3935,6 +3935,7 @@ class JobService:
                 previous_ref, datetime.now(UTC)
             )
             await session.flush()
+        checkpoint_ref = current.external_ref
         await session.commit()
         # NO KEY UPDATE fences ownership writes while allowing observer FK reads.
         current = await self._relock_owned(session, job.job_id, owner, key_share=True)
@@ -3944,6 +3945,7 @@ class JobService:
             or current.terminal_status is not None
             or current.cancel_requested_at is not None
             or current.external_ref is None
+            or current.external_ref != checkpoint_ref
         ):
             raise store.StaleRun(f"job {job.job_id} lost ownership of its VM slot")
         runner.restore_preparation_slot(current.external_ref)
