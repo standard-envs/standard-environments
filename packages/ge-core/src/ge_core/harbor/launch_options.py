@@ -49,6 +49,8 @@ class LaunchOption:
     source: Literal["cli_flag", "env_var"] = "cli_flag"
     #: Set when the provider row binds the option to a catalog field (`efforts`).
     catalog_field: str | None = None
+    #: The row runs a tiered model only with a value (agy's base takes `--effort`).
+    required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +180,7 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
                 default=None,
                 source=option.source,
                 catalog_field=field,
+                required=row.effort_required and field == "efforts",
             )
         )
     return tuple(bound)

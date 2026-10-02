@@ -27,6 +27,12 @@ export function selectPreferredCredential(
   return undefined;
 }
 
+/** The CLI judges whose selector carries an effort (`AGY_MODEL_EFFORT`,
+ *  `CODEX_MODEL_EFFORT`); every other backend runs its model's own. */
+export function judgeTakesEffort(backend: string): boolean {
+  return backend === "agy" || backend === "codex";
+}
+
 export function judgeEnvironment(
   backend: string,
   model: string,

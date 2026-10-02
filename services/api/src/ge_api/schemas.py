@@ -2618,6 +2618,8 @@ class LaunchOptionRead(BaseModel):
     source: Literal["cli_flag", "env_var"]
     #: Set when the choices come from the picked catalog model (`efforts`).
     catalog_field: str | None = None
+    #: A tiered model runs only with a value; the catalog names no default for it.
+    required: bool = False
 
 
 class HarnessVersionsRead(BaseModel):

@@ -8229,6 +8229,56 @@ async def test_an_agy_base_launches_with_its_tier_as_effort(
     assert agent["kwargs"]["reasoning_effort"] == "high"
 
 
+async def test_a_multi_model_agy_job_names_its_tiers_in_the_slugs(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """L7 review #1: options fit one model, so several bases are refused with the way
+    out; tier-suffixed slugs still carry each model's own tier."""
+    from ge_api.testing import seed_cli_listing
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    credential_id = await _agy_sign_in_listing(client, session)
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="antigravity-cli",
+        version="1.2.14",
+        slugs=[
+            ("gemini-3.8-flash", ["high", "medium", "low"]),
+            ("gemini-3.1-pro", ["high", "low"]),
+        ],
+    )
+
+    bases = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["antigravity-cli"],
+            "credential_id": credential_id,
+            "models": ["antigravity/gemini-3.8-flash", "antigravity/gemini-3.1-pro"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    suffixed = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["antigravity-cli"],
+            "credential_id": credential_id,
+            "models": [
+                "antigravity/gemini-3.8-flash-low",
+                "antigravity/gemini-3.1-pro-high",
+            ],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert bases.status_code == 409, bases.text
+    assert "one model per job" in bases.json()["detail"]
+    assert "gemini-3.8-flash-<tier>" in bases.json()["detail"]
+    assert suffixed.status_code == 202, suffixed.text
+
+
 async def test_an_earlier_runs_suffixed_agy_slug_still_admits(
     client, api_app, session, task, tmp_path
 ) -> None:

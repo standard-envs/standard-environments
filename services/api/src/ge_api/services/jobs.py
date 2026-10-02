@@ -2164,6 +2164,13 @@ def _refuse_a_tiered_model_without_effort(
             for model in served.models
             if model.efforts and model.harbor_model_name in models
         )
+        if needing and len(models) > 1:
+            # Launch options fit one model, so a matrix names each tier in its slug
+            slugs = ", ".join(f"{name}-<tier>" for name in needing)
+            raise JobSubmissionRefused(
+                f"{agent} takes a reasoning effort for one model per job; "
+                f"for several, name each tier in the slug ({slugs})"
+            )
         if needing and row.effort_agent_kwarg not in agent_kwargs:
             raise JobSubmissionRefused(
                 f"{agent} needs a reasoning effort for {', '.join(needing)}; "

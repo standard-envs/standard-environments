@@ -30,6 +30,7 @@ import {
 import {
   judgeConfigurationRefusal,
   judgeRouteRefusal,
+  judgeTakesEffort,
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
@@ -955,7 +956,7 @@ export function JudgeControls({
           ) : null}
         </label>
       ) : null}
-      {judgeModel && selectedJudgeModel?.efforts.length ? (
+      {judgeModel && judgeTakesEffort(judgeBackend) && selectedJudgeModel?.efforts.length ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge effort
           <select

@@ -75,6 +75,9 @@ AGY_EFFORT_VALUES: frozenset[str] = frozenset({"high", "medium", "low"})
 AGY_EFFORT_SUFFIX_PATTERN = r"-(high|medium|low)$"
 #: Families whose bare base takes one tier through `--effort` (probe 2026-10-02,
 #: agy 1.2.14: `--model gemini-3.8-flash --effort high`); Claude slugs take none.
+#: Reviewed (L7 residual): agy lists every gemini/gpt-oss slug with a tier
+#: (agy-1.2.14-models.tsv), so a bare one with no tiers does not occur; were a later
+#: agy to list one, its runs go without `--effort` and its judge is refused, not misrun.
 AGY_EFFORT_BASE_PATTERN = r"^(gemini|gpt-oss)-"
 
 #: One bounded lowercase slug after Google strips its ``models/`` prefix

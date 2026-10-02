@@ -4636,6 +4636,7 @@ describe("stored CLI lists (main VM)", () => {
       choices: ["high", "low", "medium"],
       source: "cli_flag" as const,
       catalogField: "efforts",
+      required: true,
     };
     const flash = { ...listed("gemini-3.8-flash"), efforts: ["high", "medium", "low"] };
     const target = { ...card, providerModelId: "gemini-3.8-flash" };

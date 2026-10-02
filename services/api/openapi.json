@@ -8646,6 +8646,11 @@
             "title": "Name",
             "type": "string"
           },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
           "source": {
             "enum": [
               "cli_flag",

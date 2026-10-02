@@ -215,16 +215,23 @@ describe("launchOptionRefusal", () => {
       ...catalogModel("gemini-3.8-flash", ["high", "medium", "low"]),
       defaultEffort: undefined,
     };
-    const agy: AgentRosterEntry = { ...codex, name: "antigravity-cli" };
+    const agyEffort: LaunchOption = { ...effort, required: true };
+    const agy: AgentRosterEntry = {
+      ...codex,
+      name: "antigravity-cli",
+      launchOptions: [agyEffort],
+    };
     const pick: RunTargetSelection = {
       ...target,
       harness: "antigravity-cli",
       providerModelId: "gemini-3.8-flash",
     };
 
-    expect(launchOptionRequired(effort, flash)).toBe(true);
-    expect(launchOptionRequired(effort, astra)).toBe(false); // codex names a default
-    expect(launchOptionRequired(effort, plain)).toBe(false); // no tiers at all
+    expect(launchOptionRequired(agyEffort, flash)).toBe(true);
+    expect(launchOptionRequired(agyEffort, plain)).toBe(false); // no tiers at all
+    // L7 review #2: only a row the server holds to a tier requires one.
+    expect(launchOptionRequired(effort, flash)).toBe(false);
+    expect(launchOptionRequired(effort, astra)).toBe(false);
     expect(launchOptionRefusal(agy, pick, flash)).toBe(
       "gemini-3.8-flash needs a reasoning effort; pick one of its tiers.",
     );
