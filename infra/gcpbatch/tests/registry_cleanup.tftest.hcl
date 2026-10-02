@@ -1,7 +1,7 @@
 mock_provider "google" {}
 
-# U10 (2026-10-02): runner and catalog-sync builds stop billing while idle; task images
-# in the same repository are never matched.
+# U10 (2026-10-02): batch-runner builds stop billing while idle; task images and the
+# digest-pinned catalog-sync builds in the same repository are never matched.
 run "runner_builds_have_a_cleanup_policy_scoped_to_their_packages" {
   command = plan
 
@@ -14,11 +14,11 @@ run "runner_builds_have_a_cleanup_policy_scoped_to_their_packages" {
     condition = alltrue([
       for policy in google_artifact_registry_repository.ge.cleanup_policies :
       alltrue(concat(
-        [for c in policy.condition : toset(c.package_name_prefixes) == toset(["batch-runner", "catalog-sync"])],
-        [for m in policy.most_recent_versions : toset(m.package_name_prefixes) == toset(["batch-runner", "catalog-sync"])],
+        [for c in policy.condition : toset(c.package_name_prefixes) == toset(["batch-runner"])],
+        [for m in policy.most_recent_versions : toset(m.package_name_prefixes) == toset(["batch-runner"])],
       ))
     ])
-    error_message = "Every rule names only batch-runner and catalog-sync, never a task image package."
+    error_message = "Every rule names only batch-runner, never a task image or a digest-pinned package."
   }
 
   assert {

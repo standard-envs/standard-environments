@@ -178,8 +178,9 @@ resource "google_service_account_key" "worker" {
 # ------------------------------------------------------------- registry --
 
 locals {
-  # The platform's own builds in the `ge` repository; task images there are never cleaned.
-  runner_packages = ["batch-runner", "catalog-sync"]
+  # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is,
+  # in infra/litellm/gcp), nor a task image (test_registry_cleanup_scope.py).
+  runner_packages = ["batch-runner"]
 }
 
 resource "google_artifact_registry_repository" "ge" {
@@ -190,7 +191,7 @@ resource "google_artifact_registry_repository" "ge" {
   # Tags move: the worker resolves `:main` to a digest at every launch, so a
   # rebuild republishes the tag instead of pinning a digest (principal, 2026-09-03).
   docker_config { immutable_tags = false }
-  # U10 (2026-10-02): runner and catalog-sync builds stop billing while idle. Each phase
+  # U10 (2026-10-02): batch-runner builds stop billing while idle. Each phase
   # resolves the configured tag at launch, so an old untagged digest is never pulled again.
   cleanup_policy_dry_run = false
   cleanup_policies {
