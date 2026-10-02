@@ -679,3 +679,15 @@ async def test_a_cancelled_listing_kills_its_group_and_removes_its_home(
     with pytest.raises(ProcessLookupError):
         os.kill(int(pidfile.read_text()), 0)
     assert not list((tmp_path / "homes").iterdir())
+
+
+def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
+    """PR 625 review: codex's binary name and sign-in path were stated twice; the
+    listing row now reads them from `pinned_clis.toml`, as agy's does."""
+    pinned = pinned_cli("codex")
+    assert pinned is not None
+    assert (CODEX.name, CODEX.signin_file, dict(CODEX.env)) == (
+        pinned.name,
+        pinned.signin_file,
+        dict(pinned.env),
+    )

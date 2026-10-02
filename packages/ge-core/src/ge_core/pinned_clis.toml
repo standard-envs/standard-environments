@@ -7,6 +7,8 @@
 
 [[cli]]
 name = "codex"
+# Where codex reads its sign-in under HOME; the main VM's listing seeds it per call.
+signin_file = ".codex/auth.json"
 version = "0.159.2"
 
 [cli.artifacts.linux-x86_64]
