@@ -115,3 +115,5 @@ Harbor wheels needs one line that copies the staged manifest to
 ## Runner contract recipe and hosted metadata (2026-10-02)
 
 The batch image now carries the executable Dockerfile recipe hash (`ge.recipe`). The contract formulas retain Harbor, dependency and bootstrap inputs until automatic preparation is enabled, so this foundation does not invalidate existing images. Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving that expected contract without a git checkout.
+
+Fresh registry probes return an immutable digest for the caller to retain. The shared tag cache records completed lookups and can change when a concurrent probe finishes; it does not bind a later tag lookup to an earlier probe.
