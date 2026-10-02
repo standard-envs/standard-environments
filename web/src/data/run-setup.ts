@@ -59,9 +59,11 @@ export function judgeSelectionEnvironment(
   judgeModel: string,
   judgeEffort: string,
 ): Record<string, string> | undefined {
+  // agy's tier is the pick, else the first it lists: a base needs one (2026-10-02).
   const agyEffort =
     judgeBackend === "agy"
-      ? judgeSources
+      ? judgeEffort ||
+        judgeSources
           .find((source) => source.id === "agy")
           ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
       : undefined;

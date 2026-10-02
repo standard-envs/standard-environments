@@ -15,6 +15,19 @@ export function launchOptionChoices(
   return option.choices;
 }
 
+/** A catalog-bound option the picked model lists values for but names no default:
+ *  the CLI needs one (agy's base takes `--effort`), so "model default" is no choice. */
+export function launchOptionRequired(
+  option: LaunchOption,
+  model?: AgentCatalogModel,
+): boolean {
+  return (
+    option.catalogField === "efforts" &&
+    (model?.efforts.length ?? 0) > 0 &&
+    model?.defaultEffort === undefined
+  );
+}
+
 export function launchOptionDefault(
   option: LaunchOption,
   model?: AgentCatalogModel,
@@ -80,6 +93,15 @@ export function launchOptionRefusal(
   gatewayRouted: boolean = Boolean(target.gateway),
 ): string | null {
   const entries = Object.entries(target.options ?? {});
+  const missing = gatewayRouted
+    ? undefined
+    : (agent.launchOptions ?? []).find(
+        (option) =>
+          launchOptionRequired(option, model) && target.options?.[option.name] === undefined,
+      );
+  if (missing && model) {
+    return `${model.providerModelId} needs a ${missing.name.replaceAll("_", " ")}; pick one of its tiers.`;
+  }
   if (entries.length === 0) return null;
   if (gatewayRouted) return "Launch options apply to the native route only.";
   const declared = new Map(

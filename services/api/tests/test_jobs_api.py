@@ -8144,6 +8144,109 @@ async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
     assert "credential_unusable" in detail
 
 
+#: agy's token-file shape, stored verbatim by the vault; values are fake.
+_AGY_SIGN_IN = json.dumps(
+    {
+        "token": {
+            "access_token": "fake-access",
+            "token_type": "Bearer",
+            "refresh_token": "fake-refresh",
+            "expiry": "2026-09-30T20:00:00Z",
+        },
+        "auth_method": "fake",
+        "id_token": "fake.id.token",
+    }
+)
+
+
+async def _agy_sign_in_listing(client, session) -> str:
+    """An Antigravity sign-in whose stored list holds one folded base and a Claude
+    slug, as `parse_tab_separated` records them (2026-10-02)."""
+    from ge_api.testing import seed_cli_listing
+
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "antigravity",
+            "kind": "oauth_subscription",
+            "label": "agy",
+            "secret": _AGY_SIGN_IN,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="antigravity-cli",
+        version="1.2.14",
+        slugs=[("gemini-3.8-flash", ["high", "medium", "low"]), "claude-sonnet-4-6"],
+    )
+    return credential_id
+
+
+async def _launch_agy(client, task, credential_id, model: str, **body):
+    """POST one agy job for `model` on the given sign-in."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["antigravity-cli"],
+            "credential_id": credential_id,
+            "models": [model],
+            **body,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def test_an_agy_base_launches_with_its_tier_as_effort(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Probe 2026-10-02: `--model gemini-3.8-flash --effort high`, priced by base."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    credential_id = await _agy_sign_in_listing(client, session)
+
+    bare = await _launch_agy(
+        client, task, credential_id, "antigravity/gemini-3.8-flash"
+    )
+    tiered = await _launch_agy(
+        client,
+        task,
+        credential_id,
+        "antigravity/gemini-3.8-flash",
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert bare.status_code == 409, bare.text
+    assert "reasoning effort" in bare.json()["detail"]
+    assert tiered.status_code == 202, tiered.text
+    job = await session.get(JobSubmission, tiered.json()["job_id"])
+    assert job is not None
+    agent = job.harbor_job_config["agents"][0]
+    assert agent["model_name"] == "antigravity/gemini-3.8-flash"
+    assert agent["kwargs"]["reasoning_effort"] == "high"
+
+
+async def test_an_earlier_runs_suffixed_agy_slug_still_admits(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A retry or replay of a run launched before the fold keeps its stored slug."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    credential_id = await _agy_sign_in_listing(client, session)
+
+    listed = await _launch_agy(
+        client, task, credential_id, "antigravity/gemini-3.8-flash-low"
+    )
+    unlisted = await _launch_agy(
+        client, task, credential_id, "antigravity/gemini-3.8-flash-max"
+    )
+
+    assert listed.status_code == 202, listed.text
+    assert unlisted.status_code == 409, unlisted.text
+
+
 async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
     client, api_app, session, task, tmp_path
 ) -> None:

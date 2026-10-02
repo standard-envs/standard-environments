@@ -252,9 +252,14 @@ def parse_codex_models_json(
 def parse_tab_separated(
     stdout: bytes, provider: ModelProvider
 ) -> tuple[CatalogModel, ...]:
-    """`slug<TAB>display name` lines in CLI order; a repeated slug is a relayed
-    catalog no account has, so the whole listing is refused (Codex, PR 470)."""
-    models: list[CatalogModel] = []
+    """`slug<TAB>display name` lines in CLI order, a tier-suffixed row's slugs folded
+    into one base each; a repeated slug is refused whole (Codex, PR 470)."""
+    suffix = (
+        re.compile(provider.effort_suffix_pattern)
+        if provider.effort_suffix_pattern is not None
+        else None
+    )
+    bases: dict[str, tuple[str, list[str]]] = {}
     seen: set[str] = set()
     for line in stdout.decode().splitlines():
         if not line.strip():
@@ -268,16 +273,31 @@ def parse_tab_separated(
         if len(seen) >= _SAFETY_CEILING:
             raise OverflowError("the listing exceeded the catalog ceiling")
         seen.add(slug)
-        if provider.admits_model(slug):
-            models.append(
-                CatalogModel(
-                    provider_model_id=slug,
-                    harbor_model_name=provider.harbor_model_name(slug),
-                    display_name=display_name,
-                    efforts=tuple(sorted(provider.efforts_for_slug(slug))),
-                )
+        if not provider.admits_model(slug):
+            continue
+        tier = suffix.search(slug) if suffix is not None else None
+        base = slug[: tier.start()] if tier else slug
+        if tier:
+            # "Gemini 3.8 Flash (High)" names the base "Gemini 3.8 Flash".
+            display_name = re.sub(
+                rf"\s*\({re.escape(tier.group(1))}\)\s*$", "", display_name, flags=re.I
             )
-    return tuple(models)
+        tiers = bases.setdefault(base, (display_name, []))[1]
+        if tier:
+            tiers.append(tier.group(1))
+    return tuple(
+        CatalogModel(
+            provider_model_id=base,
+            harbor_model_name=provider.harbor_model_name(base),
+            display_name=display_name,
+            efforts=(
+                tuple(tiers)
+                if suffix is not None
+                else tuple(sorted(provider.efforts_for_slug(base)))
+            ),
+        )
+        for base, (display_name, tiers) in bases.items()
+    )
 
 
 _PARSERS: Mapping[

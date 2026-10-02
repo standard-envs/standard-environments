@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 __all__ = [
+    "AGY_EFFORT_BASE_PATTERN",
     "AGY_EFFORT_SUFFIX_PATTERN",
     "AGY_EFFORT_VALUES",
     "AGY_MODEL_ID_PATTERN",
@@ -72,6 +73,9 @@ AGY_EFFORT_VALUES: frozenset[str] = frozenset({"high", "medium", "low"})
 #: A slug's suffix names the one tier above it accepts; no suffix means
 #: `--effort` is refused outright (agy_models.py).
 AGY_EFFORT_SUFFIX_PATTERN = r"-(high|medium|low)$"
+#: Families whose bare base takes one tier through `--effort` (probe 2026-10-02,
+#: agy 1.2.14: `--model gemini-3.8-flash --effort high`); Claude slugs take none.
+AGY_EFFORT_BASE_PATTERN = r"^(gemini|gpt-oss)-"
 
 #: One bounded lowercase slug after Google strips its ``models/`` prefix
 #: (``gemini-3.1-pro``).
@@ -89,6 +93,7 @@ CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN = (
 
 _AGY_MODEL_ID = re.compile(AGY_MODEL_ID_PATTERN)
 _AGY_EFFORT_SUFFIX = re.compile(AGY_EFFORT_SUFFIX_PATTERN)
+_AGY_EFFORT_BASE = re.compile(AGY_EFFORT_BASE_PATTERN)
 _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
 _CLAUDE_JUDGE_MODEL = re.compile(CLAUDE_JUDGE_MODEL_PATTERN)
 _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
@@ -107,9 +112,12 @@ def is_agy_model_id(value: str) -> bool:
 
 
 def agy_model_efforts(slug: str) -> frozenset[str]:
-    """The one effort a slug's suffix requires, or empty when it takes none."""
+    """The tiers `--effort` may name: a suffixed slug's own tier, any measured tier
+    for a tiered family's base, none for the rest (Claude)."""
     match = _AGY_EFFORT_SUFFIX.search(slug)
-    return frozenset({match.group(1)}) if match else frozenset()
+    if match:
+        return frozenset({match.group(1)})
+    return AGY_EFFORT_VALUES if _AGY_EFFORT_BASE.match(slug) else frozenset()
 
 
 def is_codex_judge_model(value: str) -> bool:
