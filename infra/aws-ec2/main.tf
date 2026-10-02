@@ -2,6 +2,8 @@
 # idle. Harbor launches each trial VM into the default VPC and terminates it.
 
 # The worker's identity and its fixed egress address come from the control plane.
+# `main_vm_egress_ip` is the reserved address PR 615 (U8) adds; this module plans only
+# once that output is applied, and never falls back to the NAT's changing address.
 data "terraform_remote_state" "control_plane" {
   backend = "gcs"
   config = {
@@ -86,6 +88,8 @@ resource "aws_iam_role_policy" "worker" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # No key-pair resource: the lane never sends KeyName. Each job's SSH key reaches
+      # the VM through cloud-init user_data (KTD6), so no key pair exists to launch with.
       {
         Sid    = "LaunchIntoTheTrialGroup"
         Effect = "Allow"
