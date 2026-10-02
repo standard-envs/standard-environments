@@ -8671,3 +8671,25 @@ async def test_an_active_ec2_replay_returns_the_same_job(
     assert first.status_code == 202, first.text
     assert replay.status_code == 202, replay.text
     assert replay.json()["job_id"] == first.json()["job_id"]
+
+
+async def test_a_single_job_on_a_lane_without_readiness_is_accepted(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618 (P1): gke has no execution-lane row, so the readiness check must
+    leave it as before rather than raise `KeyError` and answer 500."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def resolved(*_a, **_k):
+        """A default-gke submission, as `resolve_sandbox` returns it."""
+        return "gke", {}
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
