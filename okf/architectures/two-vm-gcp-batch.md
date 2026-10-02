@@ -533,6 +533,6 @@ Quota: the regional `NVIDIA_T4_GPUS` / `NVIDIA_L4_GPUS` row (`PREEMPTIBLE_*` on 
 
 The Batch job sets `install_gpu_drivers`, and a host script runs before the metadata guard: `nvidia-smi -L`, NVIDIA Container Toolkit `1.20.0-1` from NVIDIA's apt repo when absent (its signing key checked against a pinned SHA-256 first), `nvidia-ctk runtime configure --runtime=docker`, a dockerd restart, and a check that dockerd lists the `nvidia` runtime. Harbor wires the device into task containers: the pinned fork (`2b214569`, #637) declares GPUs only when dockerd lists the `nvidia` runtime, reserves them for `main`, and shares them with a compose service labelled `harbor.gpu`. On a VM without that runtime Harbor refuses a GPU task instead of running it on CPU.
 
-## Verified runner adoption (stack layer 4)
+## Verified runner adoption
 
-The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The durable worker callback is supplied by the later worker layer. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
+The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The caller binds its callback through `runner_launch_preparation`. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
