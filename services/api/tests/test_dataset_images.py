@@ -1282,6 +1282,7 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert di._SUBMIT_PROBES.active == 0
 
 
+<<<<<<< HEAD
 async def test_another_projects_ge_repository_is_not_the_cleaned_one(
     session, cleaned_registry
 ) -> None:
@@ -1310,3 +1311,21 @@ async def test_the_managed_repository_is_reserved_wherever_the_runner_image_live
             session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
         )
     assert refused.value.code == "registry_path_reserved"
+=======
+@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+def test_nested_runner_paths_protect_the_whole_artifact_registry_repository(provider):
+    """Catalog writes cannot target a sibling image inside the runner IAM repository."""
+    image = REGISTRY + "/nested/batch-runner:main"
+    core = Settings(
+        gcpbatch={"runner_image": image if provider == "gcpbatch" else None},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+        awsbatch={
+            "enabled": provider == "awsbatch",
+            "regions": [_runner_region("us-east-2", image)]
+            if provider == "awsbatch"
+            else [],
+        },
+    )
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=REGISTRY + "/datasets"), core)
+>>>>>>> b1492727c (Protect whole Artifact Registry repositories for nested runner paths)

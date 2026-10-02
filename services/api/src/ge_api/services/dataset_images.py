@@ -406,7 +406,7 @@ def batch_registry(settings: ApiSettings, core: Settings) -> str:
             )
         repositories = {repository_of(reference) for reference in references}
         scopes = {
-            repository.rsplit("/", 1)[0]
+            "/".join(repository.split("/")[:3])
             if repository.split("/", 1)[0].endswith("-docker.pkg.dev")
             else repository
             for repository in repositories

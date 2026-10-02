@@ -584,6 +584,8 @@ The recipe ingredient covers executable runner inputs, including provider entryp
 
 Each completed fresh registry probe seeds the mutable tag cache, including overlapping probes that return different digests. Explicit cache invalidation prevents earlier probes from repopulating it; a fresh completion also prevents older ordinary lookups from overwriting its digest.
 
+Catalog registry isolation follows Artifact Registry repository IAM boundaries (`host/project/repository`), including when runner image names contain nested paths. Sibling images inside that repository cannot become catalog build destinations.
+
 ## GPU host setup (2026-10-02)
 
 A GPU Batch VM runs one more root script before the metadata guard: it installs NVIDIA Container Toolkit at a pinned `1.20.0-1` from NVIDIA's apt repository, then restarts dockerd. The repository's signing key file is downloaded and must match a SHA-256 pinned in `client.py` (`NVIDIA_TOOLKIT_KEY_SHA256`) before apt trusts it, so a publisher that swaps the key cannot get packages installed; a rotated key fails the task until the pin is updated. The guard still runs after it, so contributed containers lose the metadata address as before.
