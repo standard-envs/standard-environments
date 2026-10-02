@@ -855,7 +855,6 @@ async def test_prepared_runner_updates_the_definition_and_reuses_it_after_restar
     runner._original_images = {
         config.region: "registry.test/ge/runner@sha256:" + "b" * 64
     }
-    runner._prepared_definitions = {}
     original = config.agent_definition if phase == "agent" else config.grader_definition
     definition = {
         "jobDefinitionName": "ge-awsbatch-us-east-2-" + phase,
@@ -895,7 +894,14 @@ async def test_prepared_runner_updates_the_definition_and_reuses_it_after_restar
         "image": config.runner_image,
     }
     assert registered[0]["timeout"] == definition["timeout"]
-    runner._prepared_definitions.clear()
+    restarted = AwsBatchRunner.__new__(AwsBatchRunner)
+    restarted._original_images = runner._original_images
+    restarted.clients = runner.clients
+    assert (
+        await restarted._phase_definition(config, BatchPhase(phase)) == "prepared-arn"
+    )
+    assert len(registered) == 1
+    registered.clear()
     assert await runner._phase_definition(config, BatchPhase(phase)) == "prepared-arn"
     assert len(registered) == 1
 
@@ -962,7 +968,6 @@ async def test_submit_phase_uses_the_image_adopted_during_preparation(tmp_path, 
     )
     runner.regions = {config.region: config}
     runner._original_images = {config.region: original_image}
-    runner._prepared_definitions = {}
     runner.settings = SimpleNamespace(
         home_region=config.region,
         registry=SimpleNamespace(
@@ -1275,3 +1280,36 @@ async def test_publication_trust_configuration_refuses_aws_readiness(
     assert await runner._probe_contract_reasons() == [
         "runner_publication_configuration: public key is missing"
     ]
+
+
+async def test_unknown_grader_allocation_waits_for_reconciled_release(tmp_path):
+    """An uncertain fleet request fails only after its journal proves release."""
+    from ge_core.gcp_batch.manifest import BatchPhase
+
+    runner, typed = runner_and_handle(tmp_path)
+    runner.regions["us-east-2"].bucket = "bucket"
+    expired = datetime.now(UTC) - timedelta(seconds=601)
+    typed.phase = BatchPhase.GRADER
+    typed.grader = AwsPhaseRecord(
+        region="us-east-2",
+        bucket="bucket",
+        instance_id="",
+        allocation_id=uuid4(),
+        allocation_status="unknown",
+        allocation_requested=True,
+        created_at=expired,
+    )
+    typed.staged = False
+    runner._allocation = AsyncMock(
+        side_effect=[
+            {"status": "unknown", "created_at": expired.isoformat()},
+            {"status": "refused", "created_at": expired.isoformat()},
+        ]
+    )
+    runner._fail = AsyncMock()
+    await runner.status(runner._handle(typed))
+    assert typed.terminal_status is None
+    assert typed.grader.allocation_status == "unknown"
+    runner._fail.assert_not_awaited()
+    await runner.status(runner._handle(typed))
+    runner._fail.assert_awaited_once_with(typed, "grader_capacity_unavailable")
