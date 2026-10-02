@@ -42,6 +42,276 @@ def test_hosted_contract_rejects_incomplete_metadata(
         runner_contract.worker_runner_contract_digest()
 
 
+async def test_only_matching_provider_contract_is_reused():
+    """An AWS image under a GCP tag cannot satisfy preparation."""
+    from ge_core.runner_images import RunnerImageRequest, verify_image
+
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    config = {
+        "Labels": {},
+        "Entrypoint": [
+            "python",
+            "/opt/ge/runner_bootstrap.py",
+            "ge_core.aws_batch.runner",
+        ],
+    }
+    with pytest.raises(ValueError, match="contract|entrypoint"):
+        verify_image(
+            request, {"architecture": "amd64", "os": "linux", "config": config}
+        )
+
+
+def test_workflow_identity_shares_code_commits_but_separates_toolchains() -> None:
+    """Branches with the same toolchain reuse builds; providers cannot collide."""
+    from ge_core.runner_images import RunnerImageRequest
+
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    other_commit = RunnerImageRequest(
+        "gcpbatch", request.repository, request.contract, "c" * 40
+    )
+    other_toolchain = RunnerImageRequest(
+        "gcpbatch", request.repository, "f" * 16, request.source_commit
+    )
+    other_provider = RunnerImageRequest(
+        "awsbatch", request.repository, request.contract, request.source_commit
+    )
+    assert request.workflow_id == other_commit.workflow_id
+    assert request.tag == other_commit.tag
+    assert request.workflow_id != other_toolchain.workflow_id
+    assert request.workflow_id != other_provider.workflow_id
+    assert request.tag != other_provider.tag
+
+
+def test_only_runner_refusals_are_repairable() -> None:
+    """Preparation cannot turn missing configuration or a registry outage green."""
+    from ge_core.runner_images import repairable
+
+    assert repairable(
+        ["runner_image_behind_contract: old", "runner_image_missing: gone"]
+    )
+    assert not repairable([])
+    assert not repairable(
+        ["runner_image_behind_contract: old", "missing service account"]
+    )
+    assert not repairable(["gcpbatch_probe_failed: registry unavailable"])
+
+
+@pytest.mark.parametrize(
+    "case", ["match", "contract", "provider", "registry", "no_labels", "untrusted"]
+)
+async def test_publication_lookup_adopts_only_the_expected_bootstrap(case):
+    """Read-only discovery never adopts a stale or foreign-provider publication."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.runner_images import compatible_publication, expected_entrypoint
+
+    labels = {
+        runner_contract.HARBOR_COMMIT_LABEL: "a" * 40,
+        runner_contract.REQUIREMENTS_LABEL: "b" * 16,
+        runner_contract.BOOTSTRAP_LABEL: "c" * 16,
+        runner_contract.RECIPE_LABEL: "d" * 16,
+    }
+    contract = runner_contract.image_contract_digest(labels)
+    digest = "registry.test/ge/runner@sha256:" + "f" * 64
+    resolver = SimpleNamespace(
+        digest_for=AsyncMock(return_value=digest),
+        labels_for=AsyncMock(return_value=labels),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("gcpbatch")),
+    )
+    if case == "contract":
+        resolver.labels_for.return_value = {}
+    elif case == "provider":
+        resolver.entrypoint_for.return_value = expected_entrypoint("awsbatch")
+    elif case == "registry":
+        resolver.digest_for.side_effect = ImageResolveError("unavailable")
+    elif case == "no_labels":
+        del resolver.labels_for
+    result = await compatible_publication(
+        resolver,
+        "registry.test/ge/runner:old",
+        "gcpbatch",
+        contract=contract,
+        publication_verifier=None
+        if case == "untrusted"
+        else AsyncMock(return_value=True),
+    )
+    assert result == (digest if case == "match" else None)
+    if case != "no_labels":
+        resolver.digest_for.assert_awaited_once_with(
+            f"registry.test/ge/runner:toolchain-{contract}-gcpbatch"
+        )
+
+
+@pytest.mark.parametrize("change", ["legacy", "digest", "repository", "version"])
+def test_publication_receipts_reject_unbound_results(change: str) -> None:
+    """Labels and old string results cannot stand in for an authenticated receipt."""
+    from dataclasses import asdict
+
+    from ge_core.runner_images import (
+        RunnerImagePublication,
+        RunnerImageRequest,
+        publication_from,
+    )
+
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    digest = request.repository + "@sha256:" + "c" * 64
+    receipt = asdict(RunnerImagePublication(request, digest))
+    assert publication_from(receipt) is not None
+    if change == "legacy":
+        receipt = digest
+    elif change == "digest":
+        receipt["digest"] = request.repository + ":latest"
+    elif change == "repository":
+        receipt["digest"] = "attacker.test/other@sha256:" + "c" * 64
+    else:
+        receipt["version"] = 0
+    assert publication_from(receipt) is None
+
+
+async def test_launch_guard_is_local_to_the_phase_boundary():
+    """Observation outside a launch boundary cannot trigger shared preparation."""
+    from unittest.mock import AsyncMock
+
+    from ge_core.runner_images import prepare_before_launch, runner_launch_preparation
+
+    prepare = AsyncMock()
+    await prepare_before_launch()
+    prepare.assert_not_awaited()
+    with runner_launch_preparation(prepare):
+        await prepare_before_launch()
+    prepare.assert_awaited_once()
+    await prepare_before_launch()
+    prepare.assert_awaited_once()
+
+
+@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize(
+    "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
+)
+async def test_provider_gate_requires_the_exact_bootstrap_command(
+    provider, refresh, command
+):
+    """Readable image entrypoints must match the complete provider bootstrap."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.runner_images import expected_entrypoint, provider_reason
+
+    expected = expected_entrypoint(provider)
+    entrypoint = {
+        "missing": None,
+        "empty": [],
+        "custom": ["/custom-entrypoint"],
+        "wrapper": ["/custom-wrapper", *expected],
+        "direct": ["python", "-m", expected[-1]],
+        "extra": [*expected, "--custom-argument"],
+        "exact": expected,
+    }[command]
+    images = SimpleNamespace(entrypoint_for=AsyncMock(return_value=entrypoint))
+    reason = await provider_reason(
+        images, "registry.test/ge/runner@sha256:" + "a" * 64, provider, refresh=refresh
+    )
+    if command == "exact":
+        assert reason is None
+    else:
+        assert reason is not None and reason.startswith("runner_image_wrong_provider:")
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("fault", ["missing", "transport"])
+async def test_provider_gate_preserves_metadata_fault_policy(refresh, fault):
+    """Unreadable metadata stays tolerated ordinarily; fresh probes hold or repair."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
+    from ge_core.runner_images import provider_reason
+
+    error = (
+        ImageMissingError("deleted")
+        if fault == "missing"
+        else ImageResolveError("unavailable")
+    )
+    images = SimpleNamespace(entrypoint_for=AsyncMock(side_effect=error))
+    if refresh and fault == "transport":
+        with pytest.raises(ImageResolveError, match="unavailable"):
+            await provider_reason(
+                images, "registry.test/ge/runner:main", "awsbatch", refresh=True
+            )
+    else:
+        reason = await provider_reason(
+            images, "registry.test/ge/runner:main", "awsbatch", refresh=refresh
+        )
+        assert reason == (
+            "runner_image_missing: registry.test/ge/runner:main" if refresh else None
+        )
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("reference_kind", ["pin", "tag"])
+@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+async def test_publication_lookup_requires_fresh_resolution_capability(
+    refresh, reference_kind, provider
+):
+    """Signed compatible publications require fresh availability at a phase gate."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.runner_images import compatible_publication, expected_entrypoint
+
+    labels = {
+        runner_contract.HARBOR_COMMIT_LABEL: "a" * 40,
+        runner_contract.REQUIREMENTS_LABEL: "b" * 16,
+        runner_contract.BOOTSTRAP_LABEL: "c" * 16,
+        runner_contract.RECIPE_LABEL: "d" * 16,
+    }
+    contract = runner_contract.image_contract_digest(labels)
+    digest = "registry.test/ge/runner@sha256:" + "f" * 64
+    reference = digest if reference_kind == "pin" else "registry.test/ge/runner:main"
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=digest),
+        labels_for=AsyncMock(return_value=labels),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint(provider)),
+    )
+    verifier = AsyncMock(return_value=True)
+    if refresh:
+        with pytest.raises(ImageResolveError, match="fresh resolution"):
+            await compatible_publication(
+                images,
+                reference,
+                provider,
+                contract=contract,
+                publication_verifier=verifier,
+                refresh=True,
+            )
+        images.digest_for.assert_not_awaited()
+        verifier.assert_not_awaited()
+    else:
+        assert (
+            await compatible_publication(
+                images,
+                reference,
+                provider,
+                contract=contract,
+                publication_verifier=verifier,
+            )
+            == digest
+        )
+        verifier.assert_awaited_once_with(
+            provider, "registry.test/ge/runner", contract, digest
+        )
+
+
 @pytest.mark.parametrize(
     "change", ["comment", "catalog", "toolchain", "provider", "directive"]
 )
