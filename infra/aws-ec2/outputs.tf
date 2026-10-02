@@ -17,3 +17,8 @@ output "ami_parameter" {
   description = "The public SSM parameter the worker may read the Ubuntu AMI id from."
   value       = local.ami_parameter
 }
+
+output "managed_tag" {
+  description = "The tag every lane VM carries and the only one the worker may terminate."
+  value       = local.managed_tag
+}

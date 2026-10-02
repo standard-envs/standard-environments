@@ -80,6 +80,9 @@ resource "aws_iam_role" "worker" {
 
 locals {
   region_arn = "arn:aws:ec2:${var.region}:${var.account_id}"
+  # The lane's tag, sizes and disk cap, read by the worker too (ge_core/ec2_lane.json).
+  lane        = jsondecode(file("${path.module}/../../packages/ge-core/src/ge_core/ec2_lane.json"))
+  managed_tag = local.lane.managed_tag
 }
 
 resource "aws_iam_role_policy" "worker" {
@@ -98,16 +101,30 @@ resource "aws_iam_role_policy" "worker" {
           "arn:aws:ec2:${var.region}::image/*",
           "${local.region_arn}:subnet/*",
           "${local.region_arn}:network-interface/*",
-          "${local.region_arn}:volume/*",
           aws_security_group.trial.arn,
         ]
       },
       {
-        Sid       = "LaunchOnlyTaggedInstances"
-        Effect    = "Allow"
-        Action    = "ec2:RunInstances"
-        Resource  = "${local.region_arn}:instance/*"
-        Condition = { StringEquals = { "aws:RequestTag/ge:managed" = "ec2" } }
+        # Even a stolen worker session buys only the lane's own sizes and disk cap.
+        Sid      = "LaunchOnlyBoundedVolumes"
+        Effect   = "Allow"
+        Action   = "ec2:RunInstances"
+        Resource = "${local.region_arn}:volume/*"
+        Condition = {
+          NumericLessThanEquals = { "ec2:VolumeSize" = local.lane.max_disk_gib }
+        }
+      },
+      {
+        Sid      = "LaunchOnlyTaggedLaneSizes"
+        Effect   = "Allow"
+        Action   = "ec2:RunInstances"
+        Resource = "${local.region_arn}:instance/*"
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/${local.managed_tag.key}" = local.managed_tag.value
+            "ec2:InstanceType"                        = [for size in local.lane.instance_types : size.name]
+          }
+        }
       },
       {
         Sid       = "TagAtLaunch"
@@ -117,11 +134,13 @@ resource "aws_iam_role_policy" "worker" {
         Condition = { StringEquals = { "ec2:CreateAction" = "RunInstances" } }
       },
       {
-        Sid       = "TerminateOnlyLaneInstances"
-        Effect    = "Allow"
-        Action    = "ec2:TerminateInstances"
-        Resource  = "${local.region_arn}:instance/*"
-        Condition = { StringEquals = { "aws:ResourceTag/ge:managed" = "ec2" } }
+        Sid      = "TerminateOnlyLaneInstances"
+        Effect   = "Allow"
+        Action   = "ec2:TerminateInstances"
+        Resource = "${local.region_arn}:instance/*"
+        Condition = {
+          StringEquals = { "aws:ResourceTag/${local.managed_tag.key}" = local.managed_tag.value }
+        }
       },
       {
         Sid    = "Read"
