@@ -48,6 +48,7 @@ def _bundle(root: Path, extra_toml: str) -> Path:
 
 
 def test_the_plan_takes_the_task_default_unless_the_launch_chooses() -> None:
+    """None takes the task default; an explicit pick wins in both directions."""
     long_task = TaskContinuation(
         default=True, agent_timeout_sec=72000.0, has_timer=True
     )
@@ -67,6 +68,7 @@ def test_the_plan_takes_the_task_default_unless_the_launch_chooses() -> None:
 def test_an_unsupported_agent_launches_single_turn_and_is_recorded(
     tmp_path: Path,
 ) -> None:
+    """Codex gets kwargs, claude-code none, and the record names both outcomes."""
     plan = plan_continuation(
         TaskContinuation(default=True, agent_timeout_sec=72000.0, has_timer=True),
         None,
@@ -95,6 +97,7 @@ def test_an_unsupported_agent_launches_single_turn_and_is_recorded(
 
 
 def test_the_run_read_projects_the_record_and_ignores_a_malformed_one() -> None:
+    """RunRead.continuation mirrors the job record; a malformed one reads as absent."""
     record = {"requested": True, "applied": ["codex"], "unsupported": ["aider"]}
 
     read = _continuation_read({"continuation": record})
@@ -109,6 +112,7 @@ def test_the_run_read_projects_the_record_and_ignores_a_malformed_one() -> None:
 
 
 def test_the_workspace_default_follows_task_toml() -> None:
+    """The launch toggle default follows task.toml, and None marks an invalid file."""
     assert workspace_continuation_default("[agent]\ntimeout_sec = 72000.0\n") is True
     assert workspace_continuation_default("[agent]\ntimeout_sec = 600.0\n") is False
     declared_off = (
@@ -135,6 +139,7 @@ def _codex_trial(kwargs: dict) -> dict:
 
 
 def test_a_continuation_run_is_its_own_labelled_configuration() -> None:
+    """Continuation runs get one GE label and their own digest; a forged shape fails."""
     single = evaluation_config(
         _codex_trial({"reasoning_effort": "medium"}),
         credential_source=CredentialSource.BYO_OAUTH,
@@ -221,6 +226,7 @@ async def long_task(session, users, bundle_storage, tmp_path):
 async def test_a_stored_task_toml_gives_the_launch_its_facts(
     long_task, bundle_storage
 ) -> None:
+    """The stored bundle answers; a missing digest or object has no default."""
     facts = await read_task_continuation(bundle_storage, long_task.archive_digest)
 
     assert facts == TaskContinuation(
@@ -238,6 +244,7 @@ async def test_a_stored_task_toml_gives_the_launch_its_facts(
 async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
     client, api_app, session, long_task, tmp_path, fake_catalogs
 ) -> None:
+    """A 20 h codex launch continues unless turned off; raw kwargs stay hidden."""
     settings = Settings(data_dir=tmp_path / "data", meter=MeterSettings())
     api_app.state.services = replace(
         build_services(settings),
@@ -298,6 +305,7 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
 async def test_a_task_declaring_a_non_boolean_choice_is_refused_at_launch(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A non-boolean `[metadata.ge] continue_until_budget` refuses the launch."""
     result = await ingest_bundle(
         session,
         bundle_storage,
@@ -313,3 +321,52 @@ async def test_a_task_declaring_a_non_boolean_choice_is_refused_at_launch(
 
     assert response.status_code == 409, response.text
     assert "continue_until_budget must be true or false" in response.text
+
+
+def _child(agents: list[dict]) -> SimpleNamespace:
+    """A run-group child job as `execution_snapshot` reads it."""
+    return SimpleNamespace(
+        harbor_job_config={"agents": agents, "n_attempts": 1},
+        credentials=[],
+        env=[],
+        gateway_route=None,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+        sandbox_disk_gib=None,
+    )
+
+
+def test_children_differing_only_in_continuation_share_one_execution_plan() -> None:
+    """A task-default group mixes timer, budget and single-turn children, and a child
+    pairs codex (continuing) with claude-code; none of that splits the plan."""
+    from ge_api.services.run_groups import execution_snapshot
+
+    codex = {"name": "codex", "model_name": "openai/gpt-6-luna"}
+    timer = _child([{**codex, "kwargs": dict(TIMER_KWARGS)}])
+    budget = _child(
+        [
+            {
+                **codex,
+                "kwargs": {
+                    "continue_min_remaining_sec": 600,
+                    "continue_budget_sec": 28800,
+                },
+            }
+        ]
+    )
+    single = _child([codex])
+    mixed = _child(
+        [
+            {**codex, "kwargs": dict(TIMER_KWARGS)},
+            {"name": "claude-code", "model_name": "anthropic/claude-sonnet-5"},
+        ]
+    )
+
+    plans = {execution_snapshot(child) for child in (timer, budget, single)}
+
+    assert len(plans) == 1
+    assert next(iter(plans)).agent_kwargs == ()
+    assert execution_snapshot(mixed).agent_kwargs == ()

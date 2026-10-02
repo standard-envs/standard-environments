@@ -138,16 +138,10 @@ def admit_continuation_kwargs(
         raise LaunchOptionRefused(f"{harness} has no continue-until-budget support")
     budget = kwargs.get(row.budget_kwarg)
     low, high = LAUNCH_OPTION_POLICY.int_range
-    by_timer = {
-        row.min_remaining_kwarg: row.min_remaining_sec,
-        row.remaining_cmd_kwarg: row.timer_command,
-    }
-    by_budget = {
-        row.min_remaining_kwarg: row.min_remaining_sec,
-        row.budget_kwarg: budget,
-    }
-    budget_ok = type(budget) is int and max(low, 1) <= budget <= high
-    if dict(kwargs) == by_timer or (budget_ok and dict(kwargs) == by_budget):
+    shapes = [continuation_kwargs(harness, TaskContinuation(False, has_timer=True))]
+    if type(budget) is int and max(low, 1) <= budget <= high:
+        shapes.append(continuation_kwargs(harness, TaskContinuation(False, budget)))
+    if dict(kwargs) in shapes:
         return dict(kwargs)
     raise LaunchOptionRefused(
         f"{harness} continue-until-budget kwargs are not the registry's shape"

@@ -35,6 +35,7 @@ def _toml(
 
 
 def test_long_horizon_tasks_default_on_and_short_ones_off() -> None:
+    """An agent budget of 8 h or more (or unbounded) continues by default."""
     assert task_continuation(_toml(72000.0)).default is True
     assert task_continuation(_toml(LONG_HORIZON_AGENT_TIMEOUT_SEC)).default is True
     assert task_continuation(_toml(float("inf"))).default is True
@@ -43,6 +44,7 @@ def test_long_horizon_tasks_default_on_and_short_ones_off() -> None:
 
 
 def test_an_explicit_task_choice_wins_over_the_long_horizon_rule() -> None:
+    """`[metadata.ge] continue_until_budget` overrides the timeout rule either way."""
     assert task_continuation(_toml(72000.0, declared=False)).default is False
     assert task_continuation(_toml(600.0, declared=True)).default is True
     with pytest.raises(ValueError, match="must be true or false"):
@@ -50,6 +52,7 @@ def test_an_explicit_task_choice_wins_over_the_long_horizon_rule() -> None:
 
 
 def test_codex_reads_the_sandbox_timer_when_the_task_injects_one() -> None:
+    """A task setting TASK_BUDGET_SECS lets codex ask `sandbox-timer` for time left."""
     facts = task_continuation(_toml(72000.0, timer=True))
 
     assert facts == TaskContinuation(
@@ -62,6 +65,7 @@ def test_codex_reads_the_sandbox_timer_when_the_task_injects_one() -> None:
 
 
 def test_codex_counts_the_agent_timeout_when_the_task_has_no_timer() -> None:
+    """Without a timer the agent timeout is the budget; with neither there is none."""
     assert continuation_kwargs("codex", task_continuation(_toml(28800.5))) == {
         "continue_min_remaining_sec": 600,
         "continue_budget_sec": 28800,
@@ -72,6 +76,7 @@ def test_codex_counts_the_agent_timeout_when_the_task_has_no_timer() -> None:
 
 
 def test_an_agent_without_a_row_gets_no_kwargs() -> None:
+    """A harness with no registry row launches single-turn with its kwargs untouched."""
     facts = task_continuation(_toml(72000.0, timer=True))
 
     assert continuation_kwargs("claude-code", facts) is None
@@ -89,6 +94,7 @@ def test_every_row_names_kwargs_its_pinned_agent_declares() -> None:
 
 
 def test_admission_takes_only_the_rows_own_shape() -> None:
+    """The runner admits the two shapes the builder makes and nothing else."""
     by_timer = {
         "continue_min_remaining_sec": 600,
         "continue_remaining_cmd": "sandbox-timer remaining",
@@ -122,6 +128,7 @@ def _render(tmp_path, kwargs: dict, continuation: dict | None) -> dict:
 def test_the_runner_passes_continuation_kwargs_only_when_the_job_recorded_them(
     tmp_path,
 ) -> None:
+    """Kwargs reach Harbor only when the job records continuation for that harness."""
     kwargs = {
         "reasoning_effort": "high",
         "continue_min_remaining_sec": 600,

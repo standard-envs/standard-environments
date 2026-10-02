@@ -94,6 +94,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.continuation import split_continuation_kwargs
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
 from ge_core.harbor.provider_support import harness_is_credentialless
@@ -415,7 +416,8 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     kwargs_by_entry = set()
     versions: dict[str, str] = {}
     for entry in entries:
-        kwargs = dict(entry.get("kwargs") or {})
+        # Continuation kwargs vary by task and harness; the job record holds the choice.
+        kwargs, _ = split_continuation_kwargs(entry["name"], entry.get("kwargs") or {})
         release = harness_release(entry["name"])
         if release is not None and release.version_kwarg in kwargs:
             pinned = pinned_version(entry["name"], kwargs)

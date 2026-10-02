@@ -1750,7 +1750,11 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0]).toMatchObject({ run: { maxConcurrency: 3 } });
   });
 
-  it("leaves continuation to each task by default and sends an explicit pick", async () => {
+  it.each([
+    ["", undefined],
+    ["on", true],
+    ["off", false],
+  ] as const)("sends continuation pick %j as %j", async (pick, sent) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -1770,13 +1774,12 @@ describe("BenchmarkRunLauncher", () => {
     });
     expect(toggle).toHaveValue("");
 
-    await user.selectOptions(toggle, "off");
+    if (pick) await user.selectOptions(toggle, pick);
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0]).toMatchObject({
-      run: { continueUntilBudget: false },
-    });
+    expect(submit.mock.calls[0]?.[0].run.continueUntilBudget).toBe(sent);
+    expect("continueUntilBudget" in submit.mock.calls[0]![0].run).toBe(sent !== undefined);
   });
 
   it("pre-fills the cap from the judge credential's own registry default, with no roster listing it (442)", async () => {
