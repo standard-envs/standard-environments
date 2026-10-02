@@ -27,9 +27,6 @@ class RunGroup(Base):
         sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
         sa.CheckConstraint("n_attempts >= 1", name="attempts_positive"),
         sa.CheckConstraint(
-            "parallelism IS NULL OR parallelism >= 1", name="parallelism_positive"
-        ),
-        sa.CheckConstraint(
             "max_concurrency IS NULL OR max_concurrency >= 1",
             name="max_concurrency_positive",
         ),
@@ -94,15 +91,11 @@ class RunGroup(Base):
     comparison_fingerprint_version: Mapped[str | None] = mapped_column(sa.Text)
     comparison_fingerprint_digest: Mapped[str | None] = mapped_column(sa.Text)
     n_attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    parallelism: Mapped[int | None] = mapped_column(sa.Integer)
     #: User-set cap on concurrent trials for a run riding a subscription CLI's
-    #: rate limiter (429); lane-agnostic, unlike AWS-only `parallelism`.
+    #: rate limiter (429); every lane honours it.
     max_concurrency: Mapped[int | None] = mapped_column(sa.Integer)
     #: Shared by sibling groups launched together to compare harness versions.
     comparison_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
-    aws_admission_deadline: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True)
-    )
     #: Set once by a group cancel: queued trials stop, in-flight ones finish and
     #: grade, and no failure after it is retried.
     cancel_requested_at: Mapped[datetime | None] = mapped_column(

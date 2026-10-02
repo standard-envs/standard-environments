@@ -32,10 +32,8 @@ from ge_api.services.task_runtime import (
     inspect_task_runtime,
 )
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
-from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
-from ge_core.gcp_batch.egress import require_workload_image_names
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.image_sources import (
@@ -308,15 +306,6 @@ async def resolve_sandbox(
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
             task, storage=storage, session=session
-        )
-    if selection.provider == "awsbatch":
-        return await resolve_aws_sandbox(
-            settings=settings,
-            storage=storage,
-            task=task,
-            gateway=gateway,
-            session=session,
-            image_liveness=image_liveness,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -613,20 +602,6 @@ async def resolve_run_group_sandboxes(
             )
             for task in tasks
         ]
-    if selection.provider == "awsbatch":
-        if storage is None:
-            raise JobSubmissionRefused("awsbatch requires stored task bundles")
-        return [
-            await resolve_aws_sandbox(
-                settings=settings,
-                storage=storage,
-                task=task,
-                gateway=gateway,
-                session=session,
-                image_liveness=image_liveness,
-            )
-            for task in tasks
-        ]
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
@@ -839,7 +814,7 @@ async def _recorded_image_bytes(
     session: AsyncSession | None, references: Sequence[str], *, task_id: UUID
 ) -> int:
     """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
-    so the AWS disk reservation covers what the host will actually pull."""
+    so a VM lane's disk reservation covers what the host will actually pull."""
     if session is None or not references:
         return 0
     pinned = {
@@ -886,117 +861,3 @@ async def _recorded_image_bytes(
         )
         sizes[identity] = max(sizes.get(identity, 0), row.size_bytes)
     return sum(sizes.values())
-
-
-async def resolve_aws_sandbox(
-    *,
-    settings: Settings,
-    storage: ObjectStorage,
-    task: StoredRunSubject,
-    gateway: str | None,
-    session: AsyncSession | None = None,
-    image_liveness: ImageLiveness | None = None,
-) -> tuple[str, dict[str, Any]]:
-    reasons = settings.awsbatch.missing()
-    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
-        # "Private until published AND reviewed": an uploaded bundle is a Task
-        # row in DRAFT review state, so the id alone proves nothing (PR 248).
-        reasons.append(
-            "AWS Batch runs accepted tasks only; publish and pass review first"
-        )
-    if gateway == "litellm":
-        host = settings.meter.cloud_unreachable_host("awsbatch")
-        if host:
-            reasons.append(f"gateway address {host} is not reachable from AWS Batch")
-    if task.archive_digest is None:
-        reasons.append("task has no stored bundle to run")
-    if reasons:
-        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
-    assert task.archive_digest is not None
-    async with _admission(storage, task.archive_digest, "awsbatch") as root:
-        return await _aws_admission(
-            root,
-            settings=settings,
-            task=task,
-            session=session,
-            image_liveness=image_liveness,
-        )
-
-
-async def _aws_admission(
-    root: Path,
-    *,
-    settings: Settings,
-    task: StoredRunSubject,
-    session: AsyncSession | None,
-    image_liveness: ImageLiveness | None,
-) -> tuple[str, dict[str, Any]]:
-    reasons: list[str] = []
-    task_toml = root / "task.toml"
-    if not task_toml.is_file():
-        raise JobSubmissionRefused("awsbatch task bundle has no task.toml")
-    reasons.extend(task_regrade_reasons(task_toml.read_text()))
-    sources = _admission_sources(root, "awsbatch")
-    all_refs = inspect_image_references(root, include_pinned=True)
-    try:
-        require_workload_image_names(
-            [*all_refs, *(sources.base_images if sources else ())]
-        )
-        size_refs = list(
-            dict.fromkeys([*all_refs, *(sources.base_images if sources else ())])
-        )
-        assert task.task_id is not None
-        image_bytes = await _recorded_image_bytes(
-            session, size_refs, task_id=task.task_id
-        )
-        resources = task_resources(root, image_bytes=image_bytes)
-    except ValueError as exc:
-        raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc
-    if not any(
-        r.enabled and r.pool(resources.vcpus) and r.disk_gib >= resources.disk_gib
-        for r in settings.awsbatch.regions
-    ):
-        reasons.append("no AWS estate has the requested CPU and disk host class")
-    from ge_core.models.sandbox_images import require_registry_digest
-
-    assert task.task_id is not None
-    refs = local_image_references(root)
-    images: dict[str, str]
-    if sources is not None:
-        images = _approved_sources(root, sources, task, "awsbatch")
-    else:
-        if refs and session is None:
-            reasons.append("central registry image resolution requires the catalog")
-            images = {}
-        else:
-            images, missing = (
-                await registry_image_map(session, refs, task_id=task.task_id)
-                if session is not None
-                else ({}, [])
-            )
-            reasons.extend(
-                f"image {ref!r} has no recorded central registry digest "
-                "for this task version; "
-                "publish and review a version with a pinned registry digest"
-                for ref in missing
-            )
-        for ref in set(all_refs) - set(refs):
-            images[ref] = ref
-    assert settings.awsbatch.registry is not None
-    for image in images.values():
-        try:
-            require_registry_digest(image, settings.awsbatch.registry.repository)
-        except ValueError as exc:
-            reasons.append(str(exc))
-    if reasons:
-        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
-    images, stale = await _demote_stale(images, image_liveness)
-    reasons.extend(
-        f"image {ref!r} is no longer live in the central registry" for ref in stale
-    )
-    if stale:
-        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
-    return "awsbatch", {
-        "resources": resources.model_dump(),
-        "images": images,
-    }

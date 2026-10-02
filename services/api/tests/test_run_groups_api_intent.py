@@ -12,7 +12,6 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import (
     USER,
-    _aws_resolver,
     _benchmark,
     _children,
     _comparison,
@@ -35,10 +34,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
-    RunGroupAttemptInitialJob,
     RunGroupAttemptRetryRequest,
-    RunGroupAttemptSlot,
-    RunGroupJob,
     RunGroupOperatorRetryRequest,
     RunGroupTarget,
     Trial,
@@ -58,7 +54,6 @@ from ge_api.services.run_groups import (
     RunGroupRefused,
 )
 from ge_api.testing import allow_only_lanes, as_user, view_of
-from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
@@ -703,224 +698,6 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
     assert body["progress"]["terminal_count"] == 3
 
 
-async def test_aws_run_group_targets_read_their_own_child_jobs(
-    client, session, users, monkeypatch
-):
-    """430 controller review: red before -- one child job stood for every
-    target, but an AWS group launches one target per child job."""
-    dataset_id, tasks = await _benchmark(session, count=1)
-
-    async def resolve(selection, *, tasks, **kwargs):
-        return [
-            (
-                "awsbatch",
-                {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}},
-            )
-            for _ in tasks
-        ]
-
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
-    )
-    body = _request(dataset_id, tasks, key="aws-per-target-snapshot")
-    body["run"].update(sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"])
-    response = await client.post("/run-groups", json=body, headers=as_user(USER))
-    assert response.status_code == 202, response.text
-    group_id = UUID(response.json()["group_id"])
-    slot_jobs = await session.execute(
-        sa.select(RunGroupAttemptSlot.target_ordinal, RunGroupAttemptInitialJob.job_id)
-        .join(
-            RunGroupAttemptInitialJob,
-            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
-        )
-        .where(RunGroupAttemptSlot.group_id == group_id)
-    )
-    by_ordinal: dict[int, list[UUID]] = {}
-    for ordinal, job_id in slot_jobs.all():
-        by_ordinal.setdefault(ordinal, []).append(job_id)
-    for ordinal, source in (
-        (0, CredentialSource.PLATFORM),
-        (1, CredentialSource.BYO_API_KEY),
-    ):
-        for job_id in by_ordinal[ordinal]:
-            job = await session.get(JobSubmission, job_id)
-            assert job is not None
-            job.credential_source = source
-        await session.flush()
-    await session.commit()
-
-    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
-
-    targets = detail.json()["targets"]
-    assert [(t["harness"], t["credential_source"]) for t in targets] == [
-        ("nop", "platform"),
-        ("oracle", "byo_api_key"),
-    ]
-
-
-async def test_aws_slots_get_distinct_physical_jobs(
-    client, session, users, monkeypatch
-):
-    dataset_id, tasks = await _benchmark(session, count=2)
-
-    async def resolve(selection, *, tasks, **kwargs):
-        assert selection.provider == "awsbatch"
-        return [
-            (
-                "awsbatch",
-                {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}},
-            )
-            for _ in tasks
-        ]
-
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
-    )
-    body = _request(dataset_id, tasks, key="aws-physical-slots")
-    body["run"].update(
-        sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=2
-    )
-    response = await client.post("/run-groups", json=body, headers=as_user(USER))
-    assert response.status_code == 202, response.text
-    group = response.json()
-    assert group["planned_trial_count"] == 8
-    assert len(group["children"]) == 2
-    jobs = list(
-        await session.scalars(
-            sa.select(JobSubmission)
-            .join(RunGroupJob)
-            .where(RunGroupJob.group_id == UUID(group["group_id"]))
-        )
-    )
-    assert len(jobs) == 8
-    assert all(
-        job.harbor_job_config["n_attempts"] == 1
-        and len(job.harbor_job_config["agents"]) == 1
-        for job in jobs
-    )
-    slots = list(
-        await session.scalars(
-            sa.select(RunGroupAttemptInitialJob).where(
-                RunGroupAttemptInitialJob.group_id == UUID(group["group_id"])
-            )
-        )
-    )
-    assert len({slot.job_id for slot in slots}) == 8
-    assert all(job.environment_kwargs["resources"]["vcpus"] == 4 for job in jobs)
-
-    from types import SimpleNamespace
-
-    from ge_core.config import Settings
-    from ge_worker.service import JobService
-
-    worker = object.__new__(JobService)
-    worker._services = SimpleNamespace(settings=Settings())
-    await worker._start_aws_admission(session, [jobs[0].job_id])
-    stored_group = await session.get(RunGroup, UUID(group["group_id"]))
-    first_deadline = stored_group.aws_admission_deadline
-    assert first_deadline is not None
-    await worker._start_aws_admission(session, [jobs[1].job_id])
-    assert stored_group.aws_admission_deadline == first_deadline
-
-
-@pytest.mark.parametrize(
-    "phase,reason",
-    [
-        ("agent", "capacity_unavailable"),
-        ("grader", "grader_capacity_unavailable"),
-    ],
-)
-async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
-    client, session, users, monkeypatch, phase, reason
-):
-    from ge_api.services.run_group_retries import read_run_group_operator_retry_state
-    from ge_worker.service import JobService
-    from ge_worker.settings import WorkerSettings
-
-    dataset_id, tasks = await _benchmark(session, count=1)
-
-    async def resolve(selection, *, tasks, **kwargs):
-        return [
-            (
-                "awsbatch",
-                {
-                    "resources": {
-                        "vcpus": 4,
-                        "memory_mib": 8192,
-                        "disk_gib": 100,
-                    }
-                },
-            )
-            for _ in tasks
-        ]
-
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
-    )
-    request = _request(dataset_id, tasks, key="aws-waves")
-    request["run"].update(
-        sandbox={"provider": "awsbatch"},
-        parallelism=2,
-        n_attempts=4,
-        automatic_retry={"max_retries": 0},
-    )
-    response = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert response.status_code == 202, response.text
-    group_id = UUID(response.json()["group_id"])
-    jobs = list(
-        await session.scalars(
-            sa.select(JobSubmission)
-            .join(RunGroupJob)
-            .where(RunGroupJob.group_id == group_id)
-        )
-    )
-    from types import SimpleNamespace
-
-    from ge_core.config import Settings
-
-    service = object.__new__(JobService)
-    service._settings = WorkerSettings(kinds=["harbor_run"])
-    service._services = SimpleNamespace(settings=Settings())
-    # Each job's workflow marks it waiting for capacity before admission.
-    from ge_worker.testing import make_admissible
-
-    await make_admissible(session)
-    first_wave = await service._aws_claimable_ids(session)
-    assert len(first_wave) == 2
-    for job in jobs:
-        if job.job_id in first_wave:
-            job.status = RunStatus.RUNNING
-    await session.flush()
-    assert await service._aws_claimable_ids(session) == []
-    for job in jobs:
-        if job.job_id == first_wave[0]:
-            job.status = RunStatus.SUCCEEDED
-    await session.flush()
-    assert len(await service._aws_claimable_ids(session)) == 1
-    for job in jobs:
-        job.status = job.terminal_status = RunStatus.FAILED
-        job.failure_stage = phase
-        job.failure_reason = reason
-        job.failure_retryable = True
-    await session.flush()
-    automatic = await schedule_automatic_run_group_retries(
-        session,
-        now=datetime.now(UTC),
-        limit=100,
-    )
-    assert automatic == AutomaticRetryBatchResult(4, 0, 4, 0)
-    state = await read_run_group_operator_retry_state(
-        session,
-        group_id,
-        Principal(user_id=USER, role=Role.CONTRIBUTOR),
-    )
-    assert state.retryable_count == 4
-    assert state.pending_count == 0
-
-
 @pytest.mark.parametrize("automatic_budget", [0, 1])
 @pytest.mark.parametrize("grader_regrade", [False, True])
 async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
@@ -1553,112 +1330,6 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
     assert response.status_code == 409, response.text
 
 
-async def test_aws_physical_slots_are_capped_by_the_lane_ceiling(
-    client, session, users, monkeypatch, api_app
-):
-    """Codex security review PR 248: NULL parallelism made a 480-task group with
-    n_attempts=8 create 3,840 hosts; the ceiling is GE_AWSBATCH__MAX_GROUP_SLOTS."""
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
-    )
-    dataset_id, tasks = await _benchmark(session, count=2)
-    original_services = api_app.state.services
-    api_app.state.services = replace(
-        original_services,
-        settings=original_services.settings.model_copy(
-            update={"awsbatch": AwsBatchSettings(max_group_slots=4)}
-        ),
-    )
-    try:
-        body = _request(dataset_id, tasks, key="aws-slot-ceiling")
-        body["run"].update(
-            sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=2
-        )
-        refused = await client.post("/run-groups", json=body, headers=as_user(USER))
-        body["run"].update(n_attempts=1)
-        body["idempotency_key"] = "aws-slot-ceiling-fits"
-        accepted = await client.post("/run-groups", json=body, headers=as_user(USER))
-    finally:
-        api_app.state.services = original_services
-    assert refused.status_code == 409, refused.text
-    assert "8 physical executions" in refused.json()["detail"]
-    assert "max_group_slots" in refused.json()["detail"]
-    assert accepted.status_code == 202, accepted.text
-    count = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(JobSubmission)
-        .join(RunGroupJob)
-        .where(RunGroupJob.group_id == UUID(accepted.json()["group_id"]))
-    )
-    assert count == 4
-
-
-async def test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix(
-    client, session, users, monkeypatch, api_app
-):
-    """229d: an oversized request must be refused before the target matrix is
-    built or sandboxes are resolved, not merely before jobs are created."""
-
-    async def _resolver_must_not_be_called(*args, **kwargs):
-        raise AssertionError(
-            "resolve_run_group_sandboxes ran for a request the ceiling refuses"
-        )
-
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes",
-        _resolver_must_not_be_called,
-    )
-    dataset_id, tasks = await _benchmark(session, count=2)
-    original_services = api_app.state.services
-    api_app.state.services = replace(
-        original_services,
-        settings=original_services.settings.model_copy(
-            update={"awsbatch": AwsBatchSettings(max_group_slots=4)}
-        ),
-    )
-    try:
-        body = _request(dataset_id, tasks, key="aws-ceiling-before-expansion")
-        body["run"].update(
-            sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=2
-        )
-        refused = await client.post("/run-groups", json=body, headers=as_user(USER))
-    finally:
-        api_app.state.services = original_services
-    assert refused.status_code == 409, refused.text
-    assert "8 physical executions" in refused.json()["detail"]
-
-
-async def test_aws_explicit_estimate_is_prorated_across_physical_slots(
-    client, session, users, monkeypatch
-):
-    """Codex PR 248: the per-task estimate was copied to every slot, multiplying
-    the reserved spend by the fan-out."""
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
-    )
-    dataset_id, tasks = await _benchmark(session, count=2)
-    body = _request(dataset_id, tasks, key="aws-prorated-estimate")
-    body["run"].update(
-        sandbox={"provider": "awsbatch"},
-        agents=["nop", "oracle"],
-        n_attempts=2,
-        estimated_usd=8.0,
-    )
-    response = await client.post("/run-groups", json=body, headers=as_user(USER))
-    assert response.status_code == 202, response.text
-    estimates = list(
-        await session.scalars(
-            sa.select(JobSubmission.estimated_usd)
-            .join(RunGroupJob)
-            .where(RunGroupJob.group_id == UUID(response.json()["group_id"]))
-        )
-    )
-    assert len(estimates) == 8
-    assert all(estimate == pytest.approx(2.0) for estimate in estimates)
-
-
 @pytest.mark.parametrize("phase,stage", [("agent", "agent"), ("verifier", "grader")])
 def test_source_builder_setup_failure_enters_bounded_group_retry(phase, stage):
     from ge_api.services.run_group_retries import _retained_retry_classification
@@ -2139,6 +1810,21 @@ async def test_run_group_refuses_a_non_positive_max_concurrency(
     assert response.status_code == 422, response.text
 
 
+async def test_a_launch_naming_the_retired_parallelism_field_is_refused(
+    client, session, users
+) -> None:
+    """`run.parallelism` left with the AWS Batch lane; `max_concurrency` caps all."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="retired-parallelism")
+    request["run"]["parallelism"] = 2
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422, response.text
+    assert "parallelism" in response.text
+    assert await _group_count(session) == 0
+
+
 async def test_a_max_concurrency_past_the_column_range_is_refused_not_a_500(
     client, session, users
 ) -> None:
@@ -2510,7 +2196,7 @@ async def test_the_concurrency_cap_is_the_comparison_total(
     ]
 
 
-@pytest.mark.parametrize("field", ["max_concurrency", "parallelism"])
+@pytest.mark.parametrize("field", ["max_concurrency"])
 async def test_a_cap_below_the_version_count_is_refused_not_multiplied(
     client, session, users, fake_catalogs, field
 ) -> None:
@@ -2518,8 +2204,7 @@ async def test_a_cap_below_the_version_count_is_refused_not_multiplied(
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
-    # Parallelism is a batch-lane setting; the refusal comes before any lane check.
-    lane = {"sandbox": {"provider": "awsbatch"}} if field == "parallelism" else {}
+    lane: dict[str, object] = {}
 
     refused = await client.post(
         "/run-groups/comparisons",
@@ -2863,44 +2548,6 @@ async def test_a_refusal_during_a_later_versions_fan_out_rolls_back_the_earlier_
     )
 
 
-async def test_a_comparisons_versions_share_one_aws_slot_ceiling(
-    client, session, users, fake_catalogs, monkeypatch
-) -> None:
-    """Code review 08ce6138a: two versions of 2 slots each fit a ceiling of 3 alone
-    but not together, so the ceiling binds their sum."""
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
-    )
-    request = await _versioned_codex_launch(
-        client, session, fake_catalogs, enabled=True
-    )
-    app = client._transport.app  # type: ignore[attr-defined]
-    app.state.services = replace(
-        app.state.services,
-        settings=app.state.services.settings.model_copy(
-            update={"awsbatch": AwsBatchSettings(max_group_slots=3)}
-        ),
-    )
-    aws = {"sandbox": {"provider": "awsbatch"}}
-
-    refused = await client.post(
-        "/run-groups/comparisons",
-        json=_comparison(
-            request,
-            "compare-aws-slots",
-            {"harness_versions": {"codex": "0.156.1"}} | aws,
-            {"harness_versions": {"codex": "0.154.0"}} | aws,
-        ),
-        headers=as_user(USER),
-    )
-
-    assert refused.status_code == 409, refused.text
-    assert "4 physical executions" in refused.json()["detail"]
-    assert "max_group_slots" in refused.json()["detail"]
-    assert await _group_count(session) == 0
-
-
 async def test_a_replay_that_leaves_out_a_version_is_refused(
     client, session, users, fake_catalogs
 ) -> None:
@@ -3109,9 +2756,7 @@ async def test_lane_readiness_names_the_deployment_allowlist(
     assert lanes["docker"]["reason"] == (
         "this deployment launches trials only on gcpbatch, not docker"
     )
-    assert lanes["awsbatch"]["reason"] == (
-        "this deployment launches trials only on gcpbatch, not awsbatch"
-    )
+    assert "awsbatch" not in lanes
     assert "this deployment" not in (lanes["gcpbatch"]["reason"] or "")
 
 

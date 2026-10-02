@@ -89,17 +89,10 @@ def _aws_sdk_owner(path: Path) -> bool:
     return relative in {
         "packages/ge-core/pyproject.toml",
         "uv.lock",
-        "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-        "packages/ge-core/src/ge_core/adapters/s3_storage.py",
+        # Its s3:// reader is dead since the AWS lane left, but any edit moves the GCP
+        # runner contract and forces a rebuild; it goes with the next Harbor pin bump.
         "packages/ge-core/src/ge_core/runner_bootstrap.py",
-        "packages/ge-core/tests/test_aws_s3_storage.py",
-    } or relative.startswith(
-        (
-            "packages/ge-core/src/ge_core/aws_batch/",
-            "packages/ge-core/tests/test_aws_",
-            "services/worker/tests/test_aws_",
-        )
-    )
+    }
 
 
 def test_legacy_object_store_removed_and_aws_sdk_confined_to_batch() -> None:
@@ -146,9 +139,14 @@ def test_uv_cutoff_exemption_does_not_hide_forbidden_values() -> None:
 
 def test_aws_sdk_exception_does_not_restore_the_api_storage_backend() -> None:
     assert _aws_sdk_owner(
-        REPO_ROOT / "packages/ge-core/src/ge_core/aws_batch/client.py"
+        REPO_ROOT / "packages/ge-core/src/ge_core/runner_bootstrap.py"
     )
     assert not _aws_sdk_owner(REPO_ROOT / "services/api/src/ge_api/settings.py")
     assert not _aws_sdk_owner(REPO_ROOT / "packages/ge-core/src/ge_core/config.py")
     match = _forbidden_surface_match('s3_endpoint_url = "http://example"', "")
     assert match is not None and match.group(0) == "s3_endpoint_url"
+
+
+def test_no_script_drives_the_retired_aws_estate() -> None:
+    """Review finding: the AWS estate is gone, so no `scripts/aws*` tool is left."""
+    assert sorted(path.name for path in (REPO_ROOT / "scripts").glob("aws*")) == []

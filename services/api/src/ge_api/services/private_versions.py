@@ -102,7 +102,7 @@ async def save_private_version(
             revision,
             base_task=base,
             fork_parent=None,
-            # Edited bytes are unreviewed, so AWS Batch and source builds stay closed.
+            # Edited bytes are unreviewed, so source builds stay closed.
             state=ReviewState.DRAFT,
             refused_from=ReviewState.DRAFT,
         )

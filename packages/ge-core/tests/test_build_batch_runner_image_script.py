@@ -124,10 +124,9 @@ def test_a_runner_image_carries_no_ge_core() -> None:
     assert "GE_CORE_WHEEL" not in args
     assert "GE_WORKSPACE_WHEELS" not in args
     assert "gcpbatch" not in mod.CODE_PROVIDERS
-    assert "awsbatch" not in mod.CODE_PROVIDERS
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch", "catalogsync"])
+@pytest.mark.parametrize("provider", ["gcpbatch", "catalogsync"])
 def test_docker_command_selects_the_requested_target(
     tmp_path: Path, provider: str
 ) -> None:
@@ -176,13 +175,17 @@ def test_catalogsync_build_args_carry_ge_core_and_its_workspace_wheels() -> None
     assert "--build-arg" in staged.docker_command(push=False, context=Path("/ctx"))
 
 
+def test_the_retired_aws_runner_is_no_provider_or_target() -> None:
+    """The AWS Batch lane is gone: no build provider, repository or Dockerfile stage."""
+    mod = _load()
+    assert set(mod.PROVIDER_REPOSITORIES) == {"gcpbatch", "catalogsync"}
+    assert "AS awsbatch" not in mod.DOCKERFILE.read_text()
+
+
 def test_the_dockerfile_runner_targets_start_the_bootstrap() -> None:
     mod = _load()
     dockerfile = mod.DOCKERFILE.read_text()
-    for target, module in (
-        ("gcpbatch", "ge_core.gcp_batch.runner"),
-        ("awsbatch", "ge_core.aws_batch.runner"),
-    ):
+    for target, module in (("gcpbatch", "ge_core.gcp_batch.runner"),):
         stage = dockerfile.split(f"AS {target}\n", 1)[1].split("\nFROM ", 1)[0]
         assert (
             f'ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "{module}"]' in stage
@@ -293,7 +296,6 @@ def test_the_toolchain_keeps_the_harbor_manifest_where_pin_reads_it() -> None:
     ("provider", "repository"),
     [
         ("gcpbatch", "batch-runner"),
-        ("awsbatch", "aws-batch-runner"),
         ("catalogsync", "catalog-sync"),
     ],
 )

@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRefused, preflight_reasons
-from ge_core.aws_batch.resources import task_resources
 from ge_core.gcp_batch.client import (
     GPU_HOST_SETUP,
     METADATA_GUARD,
@@ -446,15 +445,6 @@ async def test_cpu_job_handle_is_unchanged(tmp_path: Path) -> None:
     [request] = h.batch.requests
     assert request.machine_type == "n2-standard-4"
     assert _typed(handle).gpu_shapes == {}
-
-
-# --- AWS stays out of scope, explicitly -------------------------------------------
-
-
-def test_aws_batch_still_refuses_gpu_tasks(tmp_path: Path) -> None:
-    (tmp_path / "task.toml").write_text(TASK_TOML)
-    with pytest.raises(ValueError, match="CPU Linux tasks"):
-        task_resources(tmp_path)
 
 
 def test_request_round_trips_through_the_job_row_shape() -> None:

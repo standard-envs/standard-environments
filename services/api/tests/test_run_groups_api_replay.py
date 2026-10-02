@@ -19,7 +19,6 @@ from run_groups_api_support import (
     _request,
     _request_with_retry,
     _retry_policy,
-    _stub_lane_reasons,
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -1343,79 +1342,6 @@ async def test_progress_reports_agent_and_grader_stages_separately(
     # compatible for any reader that only wants a coarse count).
     assert progress["acquiring_capacity_count"] == 1
     assert progress["booting_count"] == 1
-
-
-async def test_phase_counts_include_every_current_execution_of_a_task(
-    client, session, users, monkeypatch
-) -> None:
-    """Codex (PR 435): one task's agent and grader executions are both counted."""
-    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
-    from ge_core.gcp_batch.manifest import BatchPhase
-
-    dataset_id, tasks = await _benchmark(session, count=1)
-
-    async def resolve(selection, *, tasks, **kwargs):
-        return [
-            (
-                "awsbatch",
-                {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}},
-            )
-        ] * len(tasks)
-
-    _stub_lane_reasons(monkeypatch, "awsbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
-    )
-    body = _request(dataset_id, tasks, key="phase-per-execution")
-    body["run"].update(
-        sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=1
-    )
-    created = await client.post("/run-groups", json=body, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = UUID(created.json()["group_id"])
-    jobs = list(
-        await session.scalars(
-            sa.select(JobSubmission)
-            .join(RunGroupJob)
-            .where(RunGroupJob.group_id == group_id)
-            .order_by(JobSubmission.job_id)
-        )
-    )
-    assert len(jobs) == 2
-    agent_job, grader_job = jobs
-    for job in jobs:
-        job.status = RunStatus.RUNNING
-        job.environment = "gcpbatch"
-    agent_job.external_ref = GcpBatchHandle(
-        job_id=agent_job.job_id,
-        project="p",
-        region="us-east1",
-        bucket="b",
-        agent=PhaseRecord(job_name="ge-agent", state="RUNNING"),
-    ).model_dump_json()
-    grader_job.external_ref = GcpBatchHandle(
-        job_id=grader_job.job_id,
-        project="p",
-        region="us-east1",
-        bucket="b",
-        phase=BatchPhase.GRADER,
-        agent=PhaseRecord(job_name="ge-agent-2", state="SUCCEEDED"),
-        grader=PhaseRecord(
-            job_name="ge-grader",
-            state="QUEUED",
-            capacity_acquired_at=datetime(2026, 9, 17, tzinfo=UTC),
-        ),
-    ).model_dump_json()
-    await session.commit()
-
-    response = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
-
-    assert response.status_code == 200, response.text
-    progress = response.json()["progress"]
-    assert progress["running_count"] == 1
-    assert progress["agent_running_count"] == 1
-    assert progress["grader_booting_count"] == 1
-    assert progress["grader_running_count"] == 0
 
 
 async def test_run_group_retains_originating_failure_on_child_and_group(

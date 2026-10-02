@@ -55,7 +55,6 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.testing import as_user
-from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.market import CredentialSource
@@ -231,20 +230,9 @@ async def test_lane_readiness_names_both_server_owned_boundaries(
 async def test_lane_readiness_lists_every_registered_lane_in_order(
     client, api_app, monkeypatch
 ) -> None:
-    """248: the launcher renders the registry, so AWS Batch appears as a row."""
+    """248: the launcher renders the registry, one row per lane in order."""
     from ge_api.services.run_group_lanes import EXECUTION_LANES
 
-    services = api_app.state.services
-    monkeypatch.setattr(
-        api_app.state,
-        "services",
-        replace(
-            services,
-            settings=services.settings.model_copy(
-                update={"awsbatch": AwsBatchSettings()}
-            ),
-        ),
-    )
     response = await client.get("/run-groups/readiness", headers=as_user(USER))
 
     assert response.status_code == 200
@@ -252,14 +240,10 @@ async def test_lane_readiness_lists_every_registered_lane_in_order(
     assert [lane["provider"] for lane in lanes] == [
         lane.provider for lane in EXECUTION_LANES
     ]
-    aws = _lanes(response)["awsbatch"]
-    assert aws["label"] == "AWS Batch"
-    assert aws["supports_parallelism"] is True
     # 415: only the VM-booting lane offers a boot disk size.
     assert _lanes(response)["gcpbatch"]["sizes_boot_disk"] is True
-    assert aws["sizes_boot_disk"] is False
-    assert aws["ready"] is False
-    assert "GE_AWSBATCH__ENABLED is false" in aws["reason"]
+    assert _lanes(response)["docker"]["sizes_boot_disk"] is False
+    assert all("supports_parallelism" not in lane for lane in lanes)
 
 
 async def test_sandbox_provider_must_be_a_registered_lane() -> None:
@@ -814,8 +798,6 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     del pre_pr_intent["run"]["agent_options"]
     # Harness versions added `harness_versions`; same rule.
     del pre_pr_intent["run"]["harness_versions"]
-    if body.run.parallelism is None:
-        pre_pr_intent["run"].pop("parallelism", None)
     pre_pr_intent["run"].pop("max_concurrency")  # 429: absent pre-429
     pre_pr_intent["run"].pop("continue_until_budget")  # absent before continuation
     pre_pr_intent["selection"]["task_ids"] = sorted(
@@ -850,7 +832,6 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent = body.model_dump(mode="json")
     legacy_intent.pop("custom_benchmark_id")  # absent before custom benchmarks
     legacy_intent["run"].pop("automatic_retry")
-    legacy_intent["run"].pop("parallelism")
     legacy_intent["run"].pop("max_concurrency")  # 429: absent pre-429
     legacy_intent["run"].pop("continue_until_budget")  # absent before continuation
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.

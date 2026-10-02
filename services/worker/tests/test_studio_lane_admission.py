@@ -305,47 +305,6 @@ async def test_gcpbatch_tick_admits_only_one_lane_worth(session, users) -> None:
     assert other.status == RunStatus.PENDING
 
 
-async def test_awsbatch_tick_also_respects_the_studio_ceiling(session, users) -> None:
-    """The AWS ranked-CTE path (`_aws_claimable_ids`) gets the same filter."""
-    from test_durability import FakeRunner, make_service
-
-    from ge_core.aws_batch.models import AwsBatchSettings
-    from ge_worker.settings import WorkerSettings
-
-    alias = "sh-00000011-model"
-    await _endpoint(session, users, label="studio-aws", alias=alias, parallel_slots=1)
-    job_a = _job(
-        status=RunStatus.PENDING, environment="awsbatch", alias=alias, sandbox=True
-    )
-    job_b = _job(
-        status=RunStatus.PENDING, environment="awsbatch", alias=alias, sandbox=True
-    )
-    session.add_all([job_a, job_b])
-    await session.flush()
-
-    remote = FakeRunner()
-    settings = WorkerSettings(
-        poll_interval_seconds=0.01,
-        max_running_jobs=1,
-        max_concurrent_vms=5,
-        max_aws_launches_per_tick=500,
-    )
-    service = make_service(session, FakeRunner(), settings)
-    wide = service._services.settings.model_copy(
-        update={"awsbatch": AwsBatchSettings(max_running_jobs=5)}
-    )
-    service._services = replace(
-        service._services,
-        runners={"awsbatch": remote},
-        settings=wide,
-        gateway_route_lifecycle=_Lifecycle(),
-    )
-
-    await drive(service)
-
-    assert len(remote.submissions) == 1
-
-
 class _FakeStudioTransport:
     """Serves `/v1/status`; counts calls so a test can prove the throttle held."""
 

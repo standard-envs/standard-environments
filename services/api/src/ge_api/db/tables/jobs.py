@@ -260,13 +260,6 @@ class JobSubmission(Base):
         sa.CheckConstraint("attempts >= 0", name="attempts_non_negative"),
         sa.CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
         sa.CheckConstraint(
-            "environment <> 'awsbatch' OR (sandbox_vcpus IS NOT NULL "
-            "AND sandbox_vcpus > 0 "
-            "AND sandbox_memory_mib IS NOT NULL AND sandbox_memory_mib >= 512 "
-            "AND sandbox_disk_gib IS NOT NULL AND sandbox_disk_gib >= 100)",
-            name="aws_resources_complete",
-        ),
-        sa.CheckConstraint(
             "estimated_usd IS NULL OR estimated_usd >= 0",
             name="estimated_usd_non_negative",
         ),
@@ -522,18 +515,6 @@ class JobSubmission(Base):
                 "images": {
                     row.reference: row.registry_reference for row in self.sandbox_images
                 }
-            }
-        if self.environment == "awsbatch":
-            return {
-                "resources": {
-                    "vcpus": self.sandbox_vcpus,
-                    "memory_mib": self.sandbox_memory_mib,
-                    "disk_gib": self.sandbox_disk_gib,
-                    "architecture": "x86_64",
-                },
-                "images": {
-                    row.reference: row.registry_reference for row in self.sandbox_images
-                },
             }
         if self.sandbox_project_id is None and self.sandbox_region is None:
             return {}

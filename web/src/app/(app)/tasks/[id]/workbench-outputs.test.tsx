@@ -201,7 +201,6 @@ async function renderActiveWorkbench(options: {
       provider: "gcpbatch",
       label: "GCP Batch",
       description: "GCP Batch (private VM pair)",
-      supportsParallelism: false,
       acceptsDrafts: true,
       ready: true,
       reason: null,

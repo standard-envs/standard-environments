@@ -58,10 +58,10 @@ real-login and production-authorization gates are still open
       │ ingest        │  │                  │
       └───────┬───────┘  └──────────────────┘
               │ one lane per run
-      ┌───────┼─────────────────────┐
-      ▼       ▼                     ▼
-    Docker  GCP Batch (two VMs:   AWS Batch
-    (local) agent VM, grader VM)  (resilience lane)
+      ┌───────┴───────┐
+      ▼               ▼
+    Docker          GCP Batch (two VMs:
+    (local)         agent VM, grader VM)
 
  A run's model calls go to the provider directly or through the platform gateway
  (LiteLLM on Cloud Run). For a gateway run, the worker mints one budgeted virtual
@@ -90,7 +90,6 @@ real-login and production-authorization gates are still open
 | --- | --- | --- |
 | `docker` | This machine | Harbor's Docker provider. The default for local work. |
 | `gcpbatch` | GCP Batch | Two VMs per trial: the agent works on one, and a separate grader VM scores the declared artifacts ([architecture](okf/architectures/two-vm-gcp-batch.md), [ADR-0004](okf/adrs/adr-0004-two-vm-isolated-execution.md)). |
-| `awsbatch` | AWS Batch on EC2 | Resilience lane with explicit partial-capacity refusal ([architecture](okf/architectures/aws-batch.md)). |
 
 Inside a trial, apps and their MCP servers live in the agent container, never as
 sidecars. The verifier runs separately, with no network, and sees only declared
@@ -116,7 +115,7 @@ images/              container images: verifier, batch-runner, egress-sidecar,
                      gateway-runtime, minimal
 catalog/mcp/         reviewed MCP server catalog
 infra/               Terraform and ops: control-plane (Cloud SQL), gcpbatch,
-                     awsbatch, litellm, relay, systemd units
+                     litellm, relay, systemd units
 okf/                 knowledge base: architectures, ADRs, runbooks, schemas,
                      datasets, and the generated graph
 docs/                plans, testing audits, diagrams, spikes, older ADRs

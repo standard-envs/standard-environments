@@ -932,11 +932,7 @@ def _build_frozen_replacement(
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
-    target_ordinal = (
-        0
-        if source.environment == "awsbatch"
-        else _target_ordinal(slot, source_attempt_number)
-    )
+    target_ordinal = _target_ordinal(slot, source_attempt_number)
     expected_config = strip_lane_reservation(deepcopy(source.harbor_job_config))
     targets = expected_config.get("agents")
     if not isinstance(targets, list) or target_ordinal >= len(targets):

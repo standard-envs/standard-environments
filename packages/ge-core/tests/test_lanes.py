@@ -55,11 +55,17 @@ def test_local_lanes_run_on_their_host_and_hold_no_vm() -> None:
 
 
 def test_batch_lanes_are_shared_and_count_against_the_vm_ceiling() -> None:
-    for environment in ("gcpbatch", "awsbatch"):
-        spec = lane(environment)
-        assert spec.queue_scope == QueueScope.SHARED
-        assert spec.uses_vm
-    assert VM_LANES == REMOTE_PHASE_LANES == {"gcpbatch", "awsbatch"}
+    spec = lane("gcpbatch")
+    assert spec.queue_scope == QueueScope.SHARED
+    assert spec.uses_vm
+    assert VM_LANES == REMOTE_PHASE_LANES == {"gcpbatch"}
+
+
+def test_the_retired_aws_batch_lane_is_no_runner_environment() -> None:
+    """Retired 2026-10-02: a stale `awsbatch` selection is refused by name."""
+    assert "awsbatch" not in {member.value for member in RunnerEnvironment}
+    with pytest.raises(KeyError, match="awsbatch"):
+        lane("awsbatch")
 
 
 def test_an_unknown_environment_is_refused() -> None:
@@ -73,7 +79,6 @@ def test_host_lanes_run_on_this_hosts_queue_and_batch_lanes_share_one() -> None:
     assert task_queue_for("docker", temporal, host) == host
     assert task_queue_for("gke", temporal, host) == host
     assert task_queue_for("gcpbatch", temporal, host) == "ge-runs"
-    assert task_queue_for("awsbatch", temporal, host) == "ge-runs"
 
 
 def test_the_host_queue_follows_the_work_dir_not_the_hostname(

@@ -6,8 +6,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ge_core.aws_batch.registry_credentials import PullToken
-from ge_core.source_token_channel import SourceTokenChannel, read_source_token_channel
+from ge_core.source_token_channel import (
+    PullToken,
+    SourceTokenChannel,
+    read_source_token_channel,
+)
 
 NOW = datetime(2026, 9, 10, tzinfo=UTC)
 HOST = "trusted.pkg.dev"

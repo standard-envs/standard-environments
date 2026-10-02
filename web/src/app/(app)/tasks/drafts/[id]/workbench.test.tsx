@@ -439,16 +439,14 @@ describe("DraftWorkbench", () => {
           provider: "docker",
           label: "Local Docker",
           description: "this worker (docker or gke)",
-          supportsParallelism: false,
           acceptsDrafts: true,
           ready: true,
           reason: null,
         },
         {
-          provider: "awsbatch",
-          label: "AWS Batch",
-          description: "AWS Batch (private host pair)",
-          supportsParallelism: true,
+          provider: "gcpbatch",
+          label: "GCP Batch",
+          description: "GCP Batch (private VM pair)",
           acceptsDrafts: false,
           ready: true,
           reason: null,
@@ -465,7 +463,7 @@ describe("DraftWorkbench", () => {
       ).toBeInTheDocument();
     });
     expect(
-      within(select).queryByText(/AWS Batch/),
+      within(select).queryByText(/GCP Batch/),
     ).not.toBeInTheDocument();
   });
 

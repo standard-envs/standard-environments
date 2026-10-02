@@ -31,14 +31,11 @@ from urllib.parse import unquote, urlsplit
 from pydantic import (
     BaseModel,
     Field,
-    ValidationError,
-    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 
@@ -81,7 +78,6 @@ class RunnerEnvironment(StrEnum):
     #: Not a Harbor provider: the GE lane that runs the whole trial inside a
     #: GCP Batch VM (ticket 121). Selected per job, never the worker default.
     GCPBATCH = "gcpbatch"
-    AWSBATCH = "awsbatch"
 
 
 class QueueBackend(StrEnum):
@@ -723,7 +719,6 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
-    awsbatch: AwsBatchSettings = Field(default_factory=AwsBatchSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
@@ -742,17 +737,6 @@ class Settings(BaseSettings):
     max_credentials_per_user: int = Field(
         default=DEFAULT_MAX_CREDENTIALS_PER_USER, ge=0
     )
-
-    @field_validator("awsbatch", mode="wrap")
-    @classmethod
-    def isolate_invalid_aws_configuration(
-        cls, value: object, handler: ValidatorFunctionWrapHandler
-    ) -> AwsBatchSettings:
-        """Quarantine schema-invalid estates after settings sources decode and merge."""
-        try:
-            return handler(value)
-        except ValidationError:
-            return AwsBatchSettings.unavailable_configuration()
 
     @field_validator("openrouter_base_url")
     @classmethod
@@ -786,10 +770,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def dev_header_is_local_only(self) -> Settings:
-        if self.runner.environment is RunnerEnvironment.AWSBATCH:
-            raise ValueError(
-                "AWS Batch must be selected per job, not as the worker default"
-            )
         if (
             not self.is_local_environment
             and self.identity.backend is IdentityBackend.DEV_HEADER

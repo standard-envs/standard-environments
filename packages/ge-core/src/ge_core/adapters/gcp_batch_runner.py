@@ -511,7 +511,7 @@ class GcpBatchRunner:
 
     async def _wrong_provider(self, digest: str) -> str | None:
         """`runner_image_wrong_provider` when the image's entrypoint starts another
-        provider's runner module (an awsbatch build under this tag, 2026-09-30)."""
+        provider's runner module (a wrong-provider build under this tag, 2026-09-30)."""
         entrypoint_for = getattr((await self._c()).images, "entrypoint_for", None)
         if entrypoint_for is None:
             return None
