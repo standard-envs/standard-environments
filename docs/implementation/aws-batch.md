@@ -90,7 +90,8 @@ passed to Terraform as `account_id`, never typed:
 
 ```sh
 eval "$(aws configure export-credentials --format env)"   # aws login session
-uv run python scripts/aws_batch_estate.py global          # state bucket, worker identity
+uv run python scripts/aws_batch_estate.py global \
+  --runner-image us-east1-docker.pkg.dev/<project>/ge/aws-batch-runner@sha256:…
 uv run python scripts/aws_batch_estate.py worker-profile  # one key for ge-awsbatch-worker
 uv run python scripts/aws_batch_estate.py plan --regions us-east-2 \
   --runner-image us-east1-docker.pkg.dev/<project>/ge/aws-batch-runner@sha256:… \
@@ -98,6 +99,10 @@ uv run python scripts/aws_batch_estate.py plan --regions us-east-2 \
 uv run python scripts/aws_batch_estate.py apply --regions us-east-2
 uv run python scripts/aws_batch_estate.py outputs --regions us-east-2 --registry-config <GCP aws_registry output JSON>
 ```
+
+On a fresh estate, `global --runner-image` must name the planned runner image so
+the worker can register immutable phase definitions in that repository. Reuse
+the same image in the regional `plan` command.
 
 `global` bootstraps `ge-awsbatch-076463784618-state-us-east-2` with local state,
 migrates that state into the bucket, and applies the rest: bucket versioning,

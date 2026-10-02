@@ -719,3 +719,43 @@ def test_global_scopes_runner_definitions_to_configured_repositories(
     estate.main()
     expected = [repository, repository + "-new"] if explicit else [repository]
     assert calls[0]["runner_image_repositories"] == expected
+
+
+def test_documented_fresh_global_setup_grants_the_planned_runner_repository(
+    tmp_path, monkeypatch
+):
+    """The documented first global command grants registration before regions exist."""
+    import shlex
+
+    estate = _load()
+    account = "076463784618"
+    document = (SCRIPT.parents[1] / "docs/implementation/aws-batch.md").read_text()
+    commands = document.replace("\\\n", " ").splitlines()
+    command = next(
+        line
+        for line in commands
+        if line.startswith("uv run python scripts/aws_batch_estate.py global")
+    )
+    command = command.replace("<project>", "project").replace("…", "a" * 64)
+    argv = shlex.split(command, comments=True)
+    monkeypatch.setattr("sys.argv", ["estate", *argv[4:]])
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: SimpleNamespace(
+                get_caller_identity=lambda: {"Account": account}
+            )
+        ),
+    )
+    calls = []
+    monkeypatch.setattr(
+        estate, "bootstrap_global", lambda *args, **kwargs: calls.append(kwargs)
+    )
+    assert not (tmp_path / account / "configuration.json").exists()
+    estate.main()
+    assert calls[0]["runner_image_repositories"] == [
+        "us-east1-docker.pkg.dev/project/ge/aws-batch-runner"
+    ]
+    assert calls[0]["plan_only"] is False

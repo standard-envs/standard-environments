@@ -420,7 +420,7 @@ prefix.
 
 The adapter adopts only signed provider-correct runner publications and fresh immutable digests. New phase definitions retain the estate roles, mounts and execution policy and reuse matching revisions across restarts. Callers bind their preparation callback through `runner_launch_preparation`; the adapter invokes it before phase submission and grader allocation.
 
-The estate CLI derives registration repositories from saved regional runner images and an explicit `global --runner-image` input. IAM permits immutable images in those repositories, rejects explicitly privileged containers and grants no registration permission to an empty estate. Local estate and mock-provider policy regressions cover this source; AWS live validation remains excluded.
+The estate CLI derives registration repositories from saved regional runner images and an explicit `global --runner-image` input. Fresh estate setup supplies the planned image to the initial global command before regional configuration exists. IAM permits immutable images in those repositories, rejects explicitly privileged containers and grants no registration permission to an empty estate. Local estate and mock-provider policy regressions cover this source; AWS live validation remains excluded.
 
 
 ## Runner contract foundation (2026-10-02)
