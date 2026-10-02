@@ -674,3 +674,48 @@ def test_terraform_runs_the_mise_pinned_binary_not_path(monkeypatch, tmp_path) -
     for argv, env in seen:
         assert argv[:6] == ["mise", "--cd", str(estate.ROOT), "exec", "--", "terraform"]
         assert env["MISE_TRUSTED_CONFIG_PATHS"] == str(estate.ROOT)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_global_scopes_runner_definitions_to_configured_repositories(
+    tmp_path, monkeypatch, explicit
+):
+    """Global IAM follows estate runner repositories rather than arbitrary images."""
+    estate = _load()
+    account = "076463784618"
+    root = tmp_path / account
+    root.mkdir()
+    repository = "us-east1-docker.pkg.dev/project/ge/aws-runner"
+    (root / "configuration.json").write_text(
+        json.dumps(
+            {
+                "regions": [
+                    {
+                        "region": "us-east-2",
+                        "runner_image": repository + "@sha256:" + "a" * 64,
+                    }
+                ]
+            }
+        )
+    )
+    argv = ["estate", "global", "--plan-only"]
+    if explicit:
+        argv += ["--runner-image", repository + "-new@sha256:" + "b" * 64]
+    monkeypatch.setattr("sys.argv", argv)
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: SimpleNamespace(
+                get_caller_identity=lambda: {"Account": account}
+            )
+        ),
+    )
+    calls = []
+    monkeypatch.setattr(
+        estate, "bootstrap_global", lambda *args, **kwargs: calls.append(kwargs)
+    )
+    estate.main()
+    expected = [repository, repository + "-new"] if explicit else [repository]
+    assert calls[0]["runner_image_repositories"] == expected

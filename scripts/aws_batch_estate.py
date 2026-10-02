@@ -147,6 +147,7 @@ def bootstrap_global(
     work: Path,
     *,
     plan_only: bool = False,
+    runner_image_repositories: list[str] | None = None,
 ) -> str:
     """Create the state bucket with local state, then migrate that state into it."""
     bucket = f"ge-awsbatch-{account}-state-{home_region}"
@@ -158,7 +159,12 @@ def bootstrap_global(
     variables = work / "variables.auto.tfvars.json"
     variables.write_text(
         json.dumps(
-            {"account_id": account, "home_region": home_region, "regions": regions}
+            {
+                "account_id": account,
+                "home_region": home_region,
+                "regions": regions,
+                "runner_image_repositories": runner_image_repositories or [],
+            }
         )
     )
     override = GLOBAL / "backend_override.tf"
@@ -304,8 +310,24 @@ def main() -> None:
         work.mkdir(exist_ok=True, mode=0o700)
         # The worker may acquire hosts only in home plus the regions asked for.
         regions = sorted({home_region, *(args.regions or [])})
+        configuration = estate / "configuration.json"
+        previous = (
+            json.loads(configuration.read_text()) if configuration.is_file() else {}
+        )
+        images = [region.get("runner_image") for region in previous.get("regions", [])]
+        if args.runner_image:
+            images.append(args.runner_image)
+        from ge_core.runner_images import repository_of
+
+        repositories = sorted({repository_of(image) for image in images if image})
         bootstrap_global(
-            session, account, home_region, regions, work, plan_only=args.plan_only
+            session,
+            account,
+            home_region,
+            regions,
+            work,
+            plan_only=args.plan_only,
+            runner_image_repositories=repositories,
         )
         verb = "planned" if args.plan_only else "applied"
         print(f"global estate {verb} in {account}; state bucket {state_bucket}")

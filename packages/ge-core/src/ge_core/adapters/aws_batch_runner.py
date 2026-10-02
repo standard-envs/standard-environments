@@ -8,6 +8,7 @@ import json
 import logging
 import time
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -54,7 +55,12 @@ from ge_core.gcp_batch.manifest import (
     manifest_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
-from ge_core.gcp_batch.registry import RegistryImageResolver
+from ge_core.gcp_batch.registry import (
+    ImageMissingError,
+    ImageResolveError,
+    ImageResolver,
+    RegistryImageResolver,
+)
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
@@ -67,6 +73,14 @@ from ge_core.runner_contract import (
     image_contract_digest,
     worker_runner_contract_digest,
 )
+from ge_core.runner_images import (
+    PublicationVerifier,
+    RunnerPreparationPending,
+    compatible_publication,
+    prepare_before_launch,
+    provider_reason,
+)
+from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 _TERMINAL = {"SUCCEEDED", "FAILED", "STOPPED"}
 #: 233c review round 1: a module attribute, not `time.monotonic` inline, so
@@ -131,6 +145,11 @@ class AwsBatchRunner:
         self.fleet = AwsFleetClient(self.clients)
         self.regions = {r.region: r for r in settings.regions if r.enabled}
         self.home = self.regions.get(settings.home_region)
+        self._original_images = {
+            name: config.runner_image for name, config in self.regions.items()
+        }
+        self._prepared_definitions: dict[tuple[str, str, str], str] = {}
+        self.publication_verifier: PublicationVerifier | None = None
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
         self._image_checked = False
@@ -274,13 +293,10 @@ class AwsBatchRunner:
             images = RegistryImageResolver(token=token)
             # 233b: every enabled region's image is read once per digest, and
             # 233a: those labels feed provenance with no second read.
-            labels_by_digest: dict[str, dict[str, str] | None] = {}
-            for _, runner_image, digest in _unique_runner_images(self.regions):
-                labels_by_digest[digest] = await read_runner_image_labels(
-                    images, runner_image
-                )
+            labels_by_digest = await self._adopt_publications(images)
+            provider_reasons = self._provider_reasons
             await self._surface_runner_image_provenance(labels_by_digest)
-            mismatches = [
+            mismatches = provider_reasons + [
                 reason
                 for entry in self.runner_image_info.values()
                 if (reason := entry.get("contract_mismatch")) is not None
@@ -289,6 +305,168 @@ class AwsBatchRunner:
                 raise ValueError("; ".join(mismatches))
             # An unreadable registry fails open for this call only.
             self._image_checked = None not in labels_by_digest.values()
+
+    @property
+    def runner_image_reference(self) -> str:
+        """Preparation requires one configured repository across enabled regions."""
+        from ge_core.runner_images import repository_of
+
+        references = list(self._original_images.values())
+        if len({repository_of(reference) for reference in references}) != 1:
+            raise ValueError("AWS runner regions must share a runner image repository")
+        return references[0]
+
+    def adopt_runner_image(self, reference: str) -> None:
+        """Select the verified digest for every enabled region in this worker."""
+        self.regions = {
+            name: config.model_copy(update={"runner_image": reference})
+            for name, config in self.regions.items()
+        }
+        self.home = self.regions.get(self.settings.home_region)
+        self._image_checked = False
+        self._contract_reasons_cache = None
+
+    async def _adopt_publications(
+        self, images: ImageResolver, *, refresh: bool = False
+    ) -> dict[str, dict[str, str] | None]:
+        """Read each image once, reusing compatible contract publications."""
+        wanted = await asyncio.to_thread(worker_runner_contract_digest)
+        provider_reasons: list[str] = []
+        providers: dict[str, str | None] = {}
+        labels_by_digest: dict[str, dict[str, str] | None] = {}
+        publications: dict[str, str | None] = {}
+        for name, config in list(self.regions.items()):
+            digest = _digest_of(config.runner_image)
+            if digest not in labels_by_digest:
+                try:
+                    if refresh:
+                        resolve = getattr(images, "fresh_digest_for", None)
+                        if resolve is None:
+                            raise ImageResolveError(
+                                "runner image fresh resolution unavailable"
+                            )
+                        await resolve(config.runner_image)
+                    labels_by_digest[digest] = await read_runner_image_labels(
+                        images, config.runner_image
+                    )
+                except ImageMissingError:
+                    labels_by_digest[digest] = {}
+                    providers[digest] = f"runner_image_missing: {config.runner_image}"
+            labels = labels_by_digest[digest]
+            if labels is None:
+                if refresh:
+                    raise ImageResolveError(
+                        f"runner image metadata unreadable: {config.runner_image}"
+                    )
+                continue
+            if digest not in providers:
+                providers[digest] = await provider_reason(
+                    images, config.runner_image, "awsbatch", refresh=refresh
+                )
+            if image_contract_digest(labels) == wanted and not providers[digest]:
+                continue
+            if digest not in publications:
+                publications[digest] = await compatible_publication(
+                    images,
+                    config.runner_image,
+                    "awsbatch",
+                    contract=wanted,
+                    publication_verifier=self.publication_verifier,
+                    refresh=refresh,
+                )
+            candidate = publications[digest]
+            if candidate is not None:
+                selected = _digest_of(candidate)
+                if selected not in labels_by_digest:
+                    labels_by_digest[selected] = await read_runner_image_labels(
+                        images, candidate
+                    )
+                if refresh and labels_by_digest[selected] is None:
+                    raise ImageResolveError(
+                        f"runner image metadata unreadable: {candidate}"
+                    )
+                self.regions[name] = config.model_copy(
+                    update={"runner_image": candidate}
+                )
+                self._image_checked = False
+            elif (reason := providers[digest]) and reason not in provider_reasons:
+                provider_reasons.append(reason)
+        self.home = self.regions.get(self.settings.home_region)
+        self._provider_reasons = provider_reasons
+        return {
+            _digest_of(config.runner_image): labels_by_digest[
+                _digest_of(config.runner_image)
+            ]
+            for config in self.regions.values()
+        }
+
+    async def _phase_definition(self, config: RegionConfig, phase: BatchPhase) -> str:
+        """A selected image needs a definition revision that actually runs it."""
+        original = (
+            config.agent_definition
+            if phase is BatchPhase.AGENT
+            else config.grader_definition
+        )
+        if config.runner_image == self._original_images[config.region]:
+            return original
+        key = (config.region, original, config.runner_image)
+        if key in self._prepared_definitions:
+            return self._prepared_definitions[key]
+        response = await self.clients.call(
+            "batch",
+            config.region,
+            "describe_job_definitions",
+            jobDefinitions=[original],
+        )
+        definition = response["jobDefinitions"][0]
+        properties = {**definition["containerProperties"], "image": config.runner_image}
+        name = (
+            definition["jobDefinitionName"][:100]
+            + "-ge-"
+            + config.runner_image.rsplit(":", 1)[-1][:16]
+        )
+        # Preserve the estate's roles, network, mounts and execution policy.
+        fields = (
+            "type",
+            "parameters",
+            "retryStrategy",
+            "timeout",
+            "platformCapabilities",
+            "propagateTags",
+            "tags",
+        )
+        desired = {
+            "containerProperties": properties,
+            **{k: definition[k] for k in fields if k in definition},
+        }
+        # Restarting a worker reuses a matching revision rather than registering again.
+        token: str | None = None
+        while True:
+            response = await self.clients.call(
+                "batch",
+                config.region,
+                "describe_job_definitions",
+                jobDefinitionName=name,
+                status="ACTIVE",
+                **({"nextToken": token} if token else {}),
+            )
+            for existing in response.get("jobDefinitions", []):
+                if all(existing.get(key) == value for key, value in desired.items()):
+                    arn = existing["jobDefinitionArn"]
+                    self._prepared_definitions[key] = arn
+                    return arn
+            token = response.get("nextToken")
+            if not token:
+                break
+        registered = await self.clients.call(
+            "batch",
+            config.region,
+            "register_job_definition",
+            jobDefinitionName=name,
+            **desired,
+        )
+        self._prepared_definitions[key] = registered["jobDefinitionArn"]
+        return registered["jobDefinitionArn"]
 
     async def _surface_runner_image_provenance(
         self, by_digest: dict[str, dict[str, str] | None]
@@ -368,20 +546,18 @@ class AwsBatchRunner:
             ),
         }
 
-    async def contract_reasons(self) -> list[str]:
-        """The API never calls `ensure_ready()`, so readiness runs its own
-        read-only probe, cached `READINESS_CACHE_TTL_SECONDS` (round 1 #1)."""
+    async def contract_reasons(self, *, refresh: bool = False) -> list[str]:
+        """Cache readiness probes unless preparation requests fresh image metadata."""
         now = _monotonic()
         cached = self._contract_reasons_cache
-        if cached is not None and cached[0] > now:
+        if not refresh and cached is not None and cached[0] > now:
             return cached[1]
-        reasons = await self._probe_contract_reasons()
+        reasons = await self._probe_contract_reasons(refresh=refresh)
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
 
-    async def _probe_contract_reasons(self) -> list[str]:
-        """One label read per distinct digest via the Artifact Registry
-        resolver; fail-open on any setup or transport error (round 1 #2)."""
+    async def _probe_contract_reasons(self, *, refresh: bool = False) -> list[str]:
+        """Fresh preparation holds when a digest's metadata cannot be read."""
         if self.settings.registry is None:
             return []
         try:
@@ -394,9 +570,11 @@ class AwsBatchRunner:
             images = RegistryImageResolver(token=token)
             worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
             reasons: list[str] = []
+            labels_by_digest = await self._adopt_publications(images, refresh=refresh)
+            reasons.extend(self._provider_reasons)
             for _, runner_image, digest in _unique_runner_images(self.regions):
-                labels = await read_runner_image_labels(images, runner_image)
-                if labels is None:
+                labels = labels_by_digest[digest]
+                if labels is None or f"runner_image_missing: {runner_image}" in reasons:
                     continue
                 if worker_contract is None:
                     if digest not in self._contract_unknown_logged:
@@ -420,6 +598,8 @@ class AwsBatchRunner:
                 if reason is not None:
                     reasons.append(reason)
             return reasons
+        except RunnerPublicationConfigurationError as exc:
+            return [f"runner_publication_configuration: {exc}"]
         except Exception as exc:  # Codex review round 1 #2: never 500 readiness
             logger.warning(
                 "awsbatch contract probe failed: %s: %s", type(exc).__name__, exc
@@ -937,10 +1117,17 @@ class AwsBatchRunner:
                 await self._delete_secrets(typed)
             return self._handle(typed)
         record = typed.live()
+        if (
+            typed.phase is BatchPhase.AGENT
+            and record.harbor_status == RunStatus.SUCCEEDED.value
+        ) or (typed.phase is BatchPhase.GRADER and not typed.staged):
+            with suppress(RunnerPreparationPending):
+                await self._advance(typed)
+            return self._handle(typed)
         # 229a #5: staging (copy_bundle) can precede submission by minutes on
         # a large first run; the startup budget starts once it is done.
         deadline = (record.staged_at or record.created_at) + timedelta(
-            seconds=self.settings.startup_seconds
+            seconds=self.settings.startup_seconds + record.startup_pause_seconds
         )
         if record.running_at is None and record.job_name:
             try:
@@ -955,19 +1142,22 @@ class AwsBatchRunner:
                 timestamp = datetime.fromisoformat(started["started_at"])
                 if timestamp <= deadline:
                     record.running_at = timestamp
-        if record.running_at is None and datetime.now(UTC) >= deadline:
+        if (
+            record.running_at is None
+            and record.runner_preparation_held_at is None
+            and datetime.now(UTC) >= deadline
+        ):
             return await self._fail(typed, "startup_timeout")
         if not record.instance_id:
             return self._handle(typed)
         if not typed.staged:
-            if typed.phase is BatchPhase.GRADER:
-                await self._advance(typed)
-                return self._handle(typed)
             typed.error = "AWS input staging is incomplete"
             return self._handle(typed)
         if record.job_name is None:
             try:
                 await self._submit_phase(typed, deadline)
+            except RunnerPreparationPending:
+                return self._handle(typed)
             except CodeBundleUnavailable as exc:
                 return await self._fail(
                     typed, "runner_code_unavailable", error=str(exc)
@@ -1012,7 +1202,9 @@ class AwsBatchRunner:
             if done.status is not RunStatus.SUCCEEDED:
                 return await self._fail(typed, f"harbor_{typed.phase.value}_failed")
             if typed.phase is BatchPhase.AGENT:
-                await self._advance(typed)
+                await self._save(typed)
+                with suppress(RunnerPreparationPending):
+                    await self._advance(typed)
             else:
                 await self._materialise(typed)
                 typed.terminal_status = RunStatus.SUCCEEDED
@@ -1020,11 +1212,8 @@ class AwsBatchRunner:
         return self._handle(typed)
 
     async def _submit_phase(self, typed: AwsBatchHandle, deadline: datetime) -> None:
+        """Submit a new phase with the image selected by its preparation callback."""
         record = typed.live()
-        config = self.regions[record.region]
-        pool = config.pool(typed.resources.vcpus)
-        if pool is None:
-            raise ValueError("AWS host class has no Batch pool")
         if record.submission_intended:
             await self._discover_submissions(typed, typed.phase, record)
             for duplicate in record.duplicate_job_ids:
@@ -1036,6 +1225,26 @@ class AwsBatchRunner:
                     reason="duplicate submission",
                 )
             return
+        try:
+            await prepare_before_launch()
+        except RunnerPreparationPending:
+            if record.runner_preparation_held_at is None:
+                record.runner_preparation_held_at = datetime.now(UTC)
+                await self._save(typed)
+            raise
+        if record.runner_preparation_held_at is not None:
+            paused_seconds = max(
+                0,
+                (datetime.now(UTC) - record.runner_preparation_held_at).total_seconds(),
+            )
+            record.startup_pause_seconds += paused_seconds
+            record.runner_preparation_held_at = None
+            deadline += timedelta(seconds=paused_seconds)
+            await self._save(typed)
+        config = self.regions[record.region]
+        pool = config.pool(typed.resources.vcpus)
+        if pool is None:
+            raise ValueError("AWS host class has no Batch pool")
         if self.registry_credentials is not None:
             await self.registry_credentials.ensure(
                 record.region, config.registry_secret_arn
@@ -1045,6 +1254,7 @@ class AwsBatchRunner:
         code_env = await self._code.env(
             self._cas(record.region, "inputs"), f"s3://{config.bucket}/inputs"
         )
+        definition = await self._phase_definition(config, typed.phase)
         record.submission_name = f"ge-{typed.job_id}-{typed.phase.value}"
         record.submission_intended = True
         await self._save(typed)
@@ -1056,9 +1266,7 @@ class AwsBatchRunner:
             jobQueue=pool.agent_queue
             if typed.phase is BatchPhase.AGENT
             else pool.grader_queue,
-            jobDefinition=config.agent_definition
-            if typed.phase is BatchPhase.AGENT
-            else config.grader_definition,
+            jobDefinition=definition,
             retryStrategy={"attempts": 1},
             timeout={"attemptDurationSeconds": self.settings.max_run_seconds},
             containerOverrides={
@@ -1231,6 +1439,22 @@ class AwsBatchRunner:
         )
 
     async def _advance(self, typed: AwsBatchHandle) -> None:
+        """Persist grader intent before preparing or allocating its capacity."""
+        if typed.phase is BatchPhase.AGENT:
+            typed.grader = AwsPhaseRecord(
+                region=typed.agent.region,
+                bucket=typed.agent.bucket,
+                instance_id="",
+                allocation_id=uuid4(),
+                allocation_requested=False,
+            )
+            typed.phase = BatchPhase.GRADER
+            typed.staged = False
+            await self._save(typed)
+        await prepare_before_launch()
+        assert typed.grader is not None
+        typed.grader.allocation_requested = True
+        await self._save(typed)
         allocation = await self._allocation(typed.job_id, typed.resources, "grader")
         agent = typed.agent
         region = allocation.get("region", agent.region)
@@ -1350,7 +1574,7 @@ class AwsBatchRunner:
                         return RuntimeState.UNKNOWN
                 return RuntimeState.INACTIVE
             for phase, record in (("agent", typed.agent), ("grader", typed.grader)):
-                if record is None:
+                if record is None or not record.allocation_requested:
                     continue
                 if record.submission_intended and not record.job_name:
                     # PR 248r7 PRRT_...tEOG: a submit_job that never reached
@@ -1359,8 +1583,12 @@ class AwsBatchRunner:
                     if not record.job_name:
                         deadline = (record.staged_at or record.created_at) + timedelta(
                             seconds=self.settings.startup_seconds
+                            + record.startup_pause_seconds
                         )
-                        if datetime.now(UTC) < deadline:
+                        if (
+                            record.runner_preparation_held_at is not None
+                            or datetime.now(UTC) < deadline
+                        ):
                             return RuntimeState.UNKNOWN
                         return RuntimeState.INACTIVE
                 if not record.instance_id and record.allocation_status != "refused":

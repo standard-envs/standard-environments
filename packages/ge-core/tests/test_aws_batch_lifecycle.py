@@ -839,3 +839,439 @@ async def test_a_worker_that_cannot_build_its_code_fails_the_aws_phase(tmp_path)
         "runner_code_unavailable",
         error="this worker is not running from a checkout",
     )
+
+
+@pytest.mark.parametrize("phase", ["agent", "grader"])
+async def test_prepared_runner_updates_the_definition_and_reuses_it_after_restart(
+    phase,
+) -> None:
+    """AWS launches the selected digest while preserving roles and isolation."""
+    from ge_core.gcp_batch.manifest import BatchPhase
+
+    runner = AwsBatchRunner.__new__(AwsBatchRunner)
+    config = region_config("us-east-2").model_copy(
+        update={"runner_image": "registry.test/ge/runner@sha256:" + "a" * 64}
+    )
+    runner._original_images = {
+        config.region: "registry.test/ge/runner@sha256:" + "b" * 64
+    }
+    runner._prepared_definitions = {}
+    original = config.agent_definition if phase == "agent" else config.grader_definition
+    definition = {
+        "jobDefinitionName": "ge-awsbatch-us-east-2-" + phase,
+        "type": "container",
+        "containerProperties": {
+            "image": runner._original_images[config.region],
+            "jobRoleArn": "phase-role",
+            "executionRoleArn": "registry-execution-role",
+            "privileged": True,
+            "volumes": [
+                {"name": "docker", "host": {"sourcePath": "/var/run/docker.sock"}}
+            ],
+        },
+        "timeout": {"attemptDurationSeconds": 3600},
+        "platformCapabilities": ["EC2"],
+    }
+    registered: list[dict] = []
+
+    async def call(service, region, method, **kwargs):
+        """Keep registered revisions as Batch does, across worker restarts."""
+        assert service == "batch" and region == config.region
+        if method == "describe_job_definitions":
+            return {
+                "jobDefinitions": [definition]
+                if kwargs.get("jobDefinitions") == [original]
+                else registered
+            }
+        assert method == "register_job_definition"
+        value = {**kwargs, "jobDefinitionArn": "prepared-arn"}
+        registered.append(value)
+        return value
+
+    runner.clients = SimpleNamespace(call=call)
+    assert await runner._phase_definition(config, BatchPhase(phase)) == "prepared-arn"
+    assert registered[0]["containerProperties"] == {
+        **definition["containerProperties"],
+        "image": config.runner_image,
+    }
+    assert registered[0]["timeout"] == definition["timeout"]
+    runner._prepared_definitions.clear()
+    assert await runner._phase_definition(config, BatchPhase(phase)) == "prepared-arn"
+    assert len(registered) == 1
+
+
+async def test_definition_lookup_failure_does_not_record_submission_intent(tmp_path):
+    """A failed registration retries before any durable SubmitJob ambiguity exists."""
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.job_name = None
+    runner.regions = {"us-east-2": region_config("us-east-2")}
+    runner.settings = SimpleNamespace(
+        registry=SimpleNamespace(
+            repository="registry.test/ge",
+            audience="aud",
+            puller_service_account="puller",
+        ),
+        max_run_seconds=3600,
+    )
+    runner.registry_credentials = None
+    runner._code = SimpleNamespace(env=AsyncMock(return_value={}))
+    runner._cas = lambda *_: None
+    runner._phase_definition = AsyncMock(
+        side_effect=[RuntimeError("throttled"), "definition-arn"]
+    )
+    runner.clients = SimpleNamespace(call=AsyncMock(return_value={"jobId": "new-job"}))
+    with pytest.raises(RuntimeError, match="throttled"):
+        await runner._submit_phase(typed, datetime.now(UTC))
+    assert not typed.agent.submission_intended
+    runner.clients.call.assert_not_awaited()
+    await runner._submit_phase(typed, datetime.now(UTC))
+    assert typed.agent.job_name == "new-job"
+    assert runner.clients.call.await_args.kwargs["jobDefinition"] == "definition-arn"
+
+
+async def test_aws_phase_boundary_waits_before_grader_allocation(tmp_path):
+    """Preparing another phase cannot allocate its host while the image is pending."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    runner, typed = runner_and_handle(tmp_path)
+    runner._allocation = AsyncMock()
+
+    async def pending():
+        """The shared preparation workflow has not returned a publication yet."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending), pytest.raises(RunnerPreparationPending):
+        await runner._advance(typed)
+    runner._allocation.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phase", ["agent", "grader"])
+async def test_submit_phase_uses_the_image_adopted_during_preparation(tmp_path, phase):
+    """A staged phase uses the freshly adopted digest in its definition and command."""
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.runner_images import runner_launch_preparation
+
+    runner, typed = runner_and_handle(tmp_path)
+    original_image = "registry.test/ge/runner@sha256:" + "a" * 64
+    adopted_image = "registry.test/ge/runner@sha256:" + "b" * 64
+    config = region_config("us-east-2").model_copy(
+        update={"runner_image": original_image}
+    )
+    runner.regions = {config.region: config}
+    runner._original_images = {config.region: original_image}
+    runner._prepared_definitions = {}
+    runner.settings = SimpleNamespace(
+        home_region=config.region,
+        registry=SimpleNamespace(
+            repository="registry.test/ge",
+            audience="aud",
+            puller_service_account="puller",
+        ),
+        max_run_seconds=3600,
+    )
+    runner.registry_credentials = None
+    runner._code = SimpleNamespace(env=AsyncMock(return_value={}))
+    runner._cas = lambda *_: None
+    typed.agent.job_name = None
+    typed.agent.staged_at = datetime.now(UTC)
+    typed.staged = True
+    typed.phase = BatchPhase(phase)
+    if phase == "grader":
+        typed.grader = typed.agent.model_copy(deep=True)
+    original_definition = (
+        config.agent_definition if phase == "agent" else config.grader_definition
+    )
+    registered = []
+    submitted = []
+
+    async def call(service, region, operation, **kwargs):
+        """Record definition registration and the exact submitted phase arguments."""
+        assert service == "batch" and region == config.region
+        if operation == "describe_job_definitions":
+            return {
+                "jobDefinitions": [
+                    {
+                        "jobDefinitionName": "phase",
+                        "type": "container",
+                        "containerProperties": {"image": original_image},
+                    }
+                ]
+                if kwargs.get("jobDefinitions") == [original_definition]
+                else []
+            }
+        if operation == "register_job_definition":
+            registered.append(kwargs)
+            return {"jobDefinitionArn": "prepared-definition"}
+        assert operation == "submit_job"
+        submitted.append(kwargs)
+        return {"jobId": "prepared-job"}
+
+    runner.clients = SimpleNamespace(call=call)
+
+    async def prepare():
+        """The preparation callback adopts its verified immutable publication."""
+        runner.adopt_runner_image(adopted_image)
+
+    with runner_launch_preparation(prepare):
+        await runner._submit_phase(typed, datetime.now(UTC))
+    command = submitted[0]["containerOverrides"]["command"]
+    assert command[command.index("--runner-image") + 1] == adopted_image
+    assert submitted[0]["jobDefinition"] == "prepared-definition"
+    assert registered[0]["containerProperties"]["image"] == adopted_image
+
+
+async def test_agent_completion_is_durable_before_grader_preparation(tmp_path):
+    """Completed agent proof survives image waits and provider record expiry."""
+    from ge_core.gcp_batch.manifest import BatchPhase, PhaseDone
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.staged = True
+    typed.agent.running_at = datetime.now(UTC)
+    done = PhaseDone(
+        job_id=typed.job_id,
+        phase=BatchPhase.AGENT,
+        output_digest="sha256:" + "a" * 64,
+        status=RunStatus.SUCCEEDED,
+        harbor_exit_code=0,
+        started_at=datetime.now(UTC),
+        finished_at=datetime.now(UTC),
+    )
+    runner._named = lambda *_: SimpleNamespace(
+        read=AsyncMock(return_value=done.model_dump_json().encode())
+    )
+    runner.clients = SimpleNamespace(
+        call=AsyncMock(return_value={"jobs": [{"status": "SUCCEEDED"}]})
+    )
+    saved = []
+
+    async def save(value):
+        """Capture the provider handle as an independent durable snapshot."""
+        saved.append(AwsBatchHandle.model_validate_json(value.model_dump_json()))
+
+    async def pending():
+        """The grader cannot launch until its publication is ready."""
+        raise RunnerPreparationPending()
+
+    runner._save = save
+    runner._allocation = AsyncMock()
+    with runner_launch_preparation(pending):
+        waiting = await runner.status(runner._handle(typed))
+    assert waiting.status is RunStatus.RUNNING
+    assert (
+        AwsBatchHandle.model_validate_json(waiting.external_ref).phase
+        is BatchPhase.GRADER
+    )
+    assert saved[-1].grader is not None and not saved[-1].grader.instance_id
+    runner._allocation.assert_not_awaited()
+    assert saved[-1].agent.harbor_status == "succeeded"
+    assert saved[-1].agent.output_digest == done.output_digest
+    assert saved[-1].agent.terminated
+    runner._load = AsyncMock(return_value=saved[-1])
+    runner.clients.call = AsyncMock(
+        side_effect=AssertionError("expired AWS record queried")
+    )
+    with runner_launch_preparation(pending):
+        waiting = await runner.status(runner._handle(saved[-1]))
+    assert waiting.status is RunStatus.RUNNING
+    runner.clients.call.assert_not_awaited()
+
+
+async def test_unallocated_grader_intent_does_not_block_shutdown_proof(tmp_path):
+    """A preparation-only grader record has no outstanding fleet acquisition."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.terminated = True
+    typed.agent.state = "SUCCEEDED"
+    typed.agent.harbor_status = RunStatus.SUCCEEDED.value
+
+    async def pending():
+        """No grader capacity request has been made."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        await runner.status(runner._handle(typed))
+    runner.allocation_journal = SimpleNamespace(
+        lookup=AsyncMock(side_effect=AssertionError("no grader acquisition exists"))
+    )
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=_aged_out))
+    assert await runner.runtime_state(typed.job_id) is RuntimeState.INACTIVE
+
+
+@pytest.mark.parametrize("phase", ["agent", "grader"])
+async def test_preparation_pauses_staged_phase_startup_clock(
+    tmp_path, monkeypatch, phase
+):
+    """Persisted preparation waits preserve each phase's remaining startup budget."""
+    from ge_core.adapters import aws_batch_runner
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    now = datetime.now(UTC)
+    clock = [now]
+
+    class Clock(datetime):
+        """Expose the same controllable wall clock across persisted handle reloads."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Return the test's current timestamp."""
+            return clock[0]
+
+    monkeypatch.setattr(aws_batch_runner, "datetime", Clock)
+    runner, typed = runner_and_handle(tmp_path)
+    config = region_config("us-east-2")
+    runner.regions = {config.region: config}
+    runner.settings = SimpleNamespace(
+        startup_seconds=300,
+        max_run_seconds=3600,
+        registry=SimpleNamespace(
+            repository="registry.test/ge",
+            audience="aud",
+            puller_service_account="puller",
+        ),
+    )
+    runner.registry_credentials = None
+    runner._code = SimpleNamespace(env=AsyncMock(return_value={}))
+    runner._cas = lambda *_: None
+    runner._phase_definition = AsyncMock(return_value="definition")
+    runner._fail = AsyncMock(
+        side_effect=AssertionError("preparation exhausted startup")
+    )
+    runner.clients = SimpleNamespace(
+        call=AsyncMock(return_value={"jobId": "batch-ready"})
+    )
+    typed.staged = True
+    typed.agent.job_name = None
+    typed.agent.staged_at = now - timedelta(seconds=10)
+    typed.phase = BatchPhase(phase)
+    if phase == "grader":
+        typed.grader = typed.agent.model_copy(deep=True)
+    loaded = [typed]
+    saved = []
+
+    async def save(value):
+        """Reload subsequent polls from the serialized provider state."""
+        loaded[0] = AwsBatchHandle.model_validate_json(value.model_dump_json())
+        saved.append(loaded[0])
+
+    runner._load = AsyncMock(side_effect=lambda _: loaded[0])
+    runner._save = save
+    ready = [False]
+    preparations = []
+
+    async def prepare():
+        """Remain pending until the build becomes available."""
+        preparations.append(clock[0])
+        if not ready[0]:
+            raise RunnerPreparationPending()
+
+    with runner_launch_preparation(prepare):
+        waiting = await runner.status(runner._handle(typed))
+        assert waiting.status is RunStatus.RUNNING
+        held = AwsBatchHandle.model_validate_json(waiting.external_ref).live()
+        assert held.runner_preparation_held_at == now
+        assert held.startup_pause_seconds == 0
+        assert saved[-1].live().runner_preparation_held_at == now
+        clock[0] += timedelta(seconds=360)
+        waiting = await runner.status(waiting)
+        assert waiting.status is RunStatus.RUNNING
+        assert loaded[0].live().runner_preparation_held_at == now
+        assert loaded[0].live().startup_pause_seconds == 0
+        runner.clients.call.assert_not_awaited()
+        clock[0] += timedelta(seconds=120)
+        ready[0] = True
+        launched = await runner.status(waiting)
+
+    record = AwsBatchHandle.model_validate_json(launched.external_ref).live()
+    assert record.staged_at == now - timedelta(seconds=10)
+    assert record.runner_preparation_held_at is None
+    assert record.startup_pause_seconds == 480
+    command = runner.clients.call.await_args.kwargs["containerOverrides"]["command"]
+    deadline = datetime.fromisoformat(command[command.index("--start-deadline") + 1])
+    assert deadline == clock[0] + timedelta(seconds=290)
+    assert len(preparations) == 3
+    runner._named = lambda *_: SimpleNamespace(
+        read=AsyncMock(
+            return_value=(
+                '{"aws_job_id":"batch-ready","started_at":"'
+                + clock[0].isoformat()
+                + '"}'
+            ).encode()
+        )
+    )
+    runner.clients.call = AsyncMock(return_value={"jobs": [{"status": "RUNNING"}]})
+    with runner_launch_preparation(prepare):
+        running = await runner.status(launched)
+    assert len(preparations) == 3
+    assert (
+        AwsBatchHandle.model_validate_json(running.external_ref)
+        .live()
+        .startup_pause_seconds
+        == 480
+    )
+
+
+async def test_preparation_does_not_revive_an_expired_startup_budget(tmp_path):
+    """The first preparation wait cannot begin after startup has already expired."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.staged = True
+    typed.agent.job_name = None
+    typed.agent.staged_at = datetime.now(UTC) - timedelta(seconds=301)
+    prepare = AsyncMock()
+    runner._fail = AsyncMock(return_value="expired")
+    with runner_launch_preparation(prepare):
+        assert await runner.status(runner._handle(typed)) == "expired"
+    runner._fail.assert_awaited_once_with(typed, "startup_timeout")
+    prepare.assert_not_awaited()
+
+
+async def test_submission_recovery_uses_preparation_adjusted_startup_deadline(tmp_path):
+    """An undiscovered submission retains the startup budget credited at preparation."""
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.job_name = None
+    typed.agent.submission_intended = True
+    typed.agent.submission_name = "ge-job-agent"
+    typed.agent.staged_at = datetime.now(UTC) - timedelta(seconds=480)
+    typed.agent.startup_pause_seconds = 480
+    runner._discover_submissions = AsyncMock()
+    runner.clients = SimpleNamespace(call=AsyncMock(return_value={"Reservations": []}))
+    assert await runner.runtime_state(typed.job_id) is RuntimeState.UNKNOWN
+    runner.clients.call.assert_not_awaited()
+    typed.agent.staged_at -= timedelta(seconds=301)
+    assert await runner.runtime_state(typed.job_id) is RuntimeState.INACTIVE
+    runner.clients.call.assert_not_awaited()
+
+
+async def test_publication_trust_configuration_refuses_aws_readiness(
+    tmp_path, monkeypatch
+):
+    """Missing trust configuration refuses readiness with an explicit operator error."""
+    from ge_core.adapters import aws_batch_runner
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    runner, _ = runner_and_handle(tmp_path)
+    runner.settings.registry = SimpleNamespace()
+    runner._token_source = AsyncMock()
+    runner._adopt_publications = AsyncMock(
+        side_effect=RunnerPublicationConfigurationError("public key is missing")
+    )
+    monkeypatch.setattr(aws_batch_runner, "worker_runner_contract_digest", lambda: None)
+    assert await runner._probe_contract_reasons() == [
+        "runner_publication_configuration: public key is missing"
+    ]

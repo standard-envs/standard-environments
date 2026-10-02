@@ -416,6 +416,12 @@ prefix.
 
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch","awsbatch"]` since 2026-09-30 (it runs no trial itself, and docker stays off). The value is the `prod-only` row in `packages/ge-core/src/ge_core/deployment_switches.py`, beside the `required` `GE_AWSBATCH` row; `infra/main-vm/env.example` is tested against both. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
+## Verified runner adoption (stack layer 5)
+
+The adapter adopts only signed provider-correct runner publications and fresh immutable digests. New phase definitions retain the estate roles, mounts and execution policy, reuse matching revisions across restarts, and invoke a preparation callback before allocation. The durable worker callback is activated by the next layer.
+
+The estate CLI derives registration repositories from saved regional runner images and an explicit `global --runner-image` input. IAM permits immutable images in those repositories, rejects explicitly privileged containers and grants no registration permission to an empty estate. Local estate and mock-provider policy regressions cover this source; AWS live validation remains excluded.
+
 
 ## Runner contract foundation (2026-10-02)
 

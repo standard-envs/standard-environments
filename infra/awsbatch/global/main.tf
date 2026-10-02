@@ -17,6 +17,15 @@ variable "regions" {
   type        = list(string)
   description = "Regions the worker may acquire hosts in; the estate CLI passes home plus applied regions."
 }
+variable "runner_image_repositories" {
+  type        = list(string)
+  default     = []
+  description = "Configured runner repositories derived by the estate CLI; empty estates cannot register definitions."
+  validation {
+    condition     = alltrue([for repository in var.runner_image_repositories : can(regex("^[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9/_.-]+$", repository))])
+    error_message = "Runner repositories must be registry paths without tags, digests or wildcards."
+  }
+}
 provider "aws" {
   region              = var.home_region
   allowed_account_ids = [var.account_id]
@@ -68,13 +77,13 @@ resource "aws_iam_user_policy_attachment" "worker" {
 }
 resource "aws_iam_policy" "worker" {
   name = "${local.prefix}-worker"
-  policy = jsonencode({ Version = "2012-10-17", Statement = [
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Sid = "Identity", Effect = "Allow", Resource = "*", Action = [
       "sts:GetCallerIdentity", "servicequotas:GetServiceQuota", "servicequotas:ListServiceQuotas",
       "ec2:DescribeInstanceTypes", "ec2:DescribeInstanceTypeOfferings", "ec2:DescribeAvailabilityZones",
       "ec2:DescribeSubnets", "ec2:DescribeInstances", "ec2:DescribeLaunchTemplates", "ec2:DescribeLaunchTemplateVersions",
       "ec2:DescribeFleets", "ec2:DescribeFleetInstances",
-      "batch:DescribeJobs", "batch:ListJobs"
+      "batch:DescribeJobs", "batch:ListJobs", "batch:DescribeJobDefinitions"
     ] },
     # Acquisition is fenced three ways: estate regions only, a ge-awsbatch
     # launch template, and the ge:managed tag on every fleet and instance.
@@ -101,6 +110,11 @@ resource "aws_iam_policy" "worker" {
     { Sid      = "PassHostRole", Effect = "Allow", Action = ["iam:PassRole"],
       Resource = "arn:aws:iam::${var.account_id}:role/${local.prefix}-*-host",
     Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } } },
+    { Sid = "PassPhaseRoles", Effect = "Allow", Action = ["iam:PassRole"], Resource = [
+      "arn:aws:iam::${var.account_id}:role/${local.prefix}-*-agent",
+      "arn:aws:iam::${var.account_id}:role/${local.prefix}-*-grader",
+      "arn:aws:iam::${var.account_id}:role/${local.prefix}-*-registry-execution"
+    ], Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } } },
     { Sid = "LeaseHosts", Effect = "Allow", Action = [
       "ecs:ListContainerInstances", "ecs:DescribeContainerInstances", "ecs:UpdateContainerInstancesState"
       ], Resource = [
@@ -133,7 +147,16 @@ resource "aws_iam_policy" "worker" {
     { Sid = "NeverTerraformState", Effect = "Deny", Action = "s3:*", Resource = [
       aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"
     ] }
-  ] })
+    ], length(var.runner_image_repositories) == 0 ? [] : [
+    { Sid      = "PrepareRunnerDefinitions", Effect = "Allow", Action = ["batch:RegisterJobDefinition"],
+      Resource = "arn:aws:batch:*:${var.account_id}:job-definition/${local.prefix}-*",
+      Condition = {
+        StringEquals = { "aws:RequestedRegion" = var.regions },
+        StringLike   = { "batch:Image" = [for repository in var.runner_image_repositories : "${repository}@sha256:*"] },
+        BoolIfExists = { "batch:Privileged" = "false" }
+      }
+    }
+  ]) })
 }
 output "state_bucket" { value = aws_s3_bucket.state.bucket }
 output "worker_user" { value = aws_iam_user.worker.name }
