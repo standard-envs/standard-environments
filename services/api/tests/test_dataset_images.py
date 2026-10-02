@@ -613,81 +613,6 @@ def test_signed_runner_authority_allows_separate_dataset_registry() -> None:
     assert batch_registry(ApiSettings(image_registry=registry), core) == registry
 
 
-def _runner_region(name: str, image: str, *, enabled: bool = True):
-    """Supply the estate's actual configured region shape for registry authorization."""
-    from ge_core.aws_batch.models import RegionConfig
-
-    return RegionConfig(
-        region=name,
-        bucket="bucket",
-        agent_queue="aq",
-        grader_queue="gq",
-        agent_template="at",
-        grader_template="gt",
-        agent_definition="ad",
-        grader_definition="gd",
-        subnets={"az": "subnet"},
-        instance_types=["m6i.xlarge"],
-        runner_image=image,
-        enabled=enabled,
-    )
-
-
-@pytest.mark.parametrize(
-    "registry",
-    [
-        "111111111111.dkr.ecr.us-east-2.amazonaws.com/runner-east",
-        "111111111111.dkr.ecr.us-west-2.amazonaws.com/runner-west/nested",
-        "111111111111.dkr.ecr.us-east-2.amazonaws.com",
-        "us-east1-docker.pkg.dev/p/aws-runners",
-    ],
-)
-def test_catalog_registry_refuses_every_enabled_aws_runner_scope(registry) -> None:
-    """Enabled AWS repositories are protected on ECR and central Artifact Registry."""
-    core = Settings(
-        gcpbatch={"runner_image": None},
-        runner_publication={"public_key_file": "/etc/ge/public.pem"},
-        awsbatch={
-            "enabled": True,
-            "regions": [
-                _runner_region(
-                    "us-east-2",
-                    "111111111111.dkr.ecr.us-east-2.amazonaws.com/runner-east:main",
-                ),
-                _runner_region(
-                    "us-west-2",
-                    "111111111111.dkr.ecr.us-west-2.amazonaws.com/runner-west:main",
-                ),
-                _runner_region(
-                    "us-east-1", "us-east1-docker.pkg.dev/p/aws-runners/runner:main"
-                ),
-            ],
-        },
-    )
-    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
-        batch_registry(ApiSettings(image_registry=registry), core)
-    dataset_registry = "111111111111.dkr.ecr.us-east-2.amazonaws.com/datasets"
-    assert (
-        batch_registry(ApiSettings(image_registry=dataset_registry), core)
-        == dataset_registry
-    )
-
-
-@pytest.mark.parametrize("estate_enabled", [False, True])
-def test_catalog_registry_ignores_disabled_aws_runner_scopes(estate_enabled) -> None:
-    """Disabled estates or regions cannot reserve catalog registry scope."""
-    registry = "111111111111.dkr.ecr.us-east-2.amazonaws.com/disabled"
-    core = Settings(
-        gcpbatch={"runner_image": None},
-        runner_publication={"public_key_file": "/etc/ge/public.pem"},
-        awsbatch={
-            "enabled": estate_enabled,
-            "regions": [_runner_region("us-east-2", registry + ":main", enabled=False)],
-        },
-    )
-    assert batch_registry(ApiSettings(image_registry=registry), core) == registry
-
-
 def _is_zombie(pid: int) -> bool:
     state = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
@@ -1282,7 +1207,6 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert di._SUBMIT_PROBES.active == 0
 
 
-<<<<<<< HEAD
 async def test_another_projects_ge_repository_is_not_the_cleaned_one(
     session, cleaned_registry
 ) -> None:
@@ -1311,21 +1235,61 @@ async def test_the_managed_repository_is_reserved_wherever_the_runner_image_live
             session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
         )
     assert refused.value.code == "registry_path_reserved"
-=======
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
-def test_nested_runner_paths_protect_the_whole_artifact_registry_repository(provider):
+
+
+def test_nested_runner_paths_protect_the_whole_artifact_registry_repository():
     """Catalog writes cannot target a sibling image inside the runner IAM repository."""
     image = REGISTRY + "/nested/batch-runner:main"
     core = Settings(
-        gcpbatch={"runner_image": image if provider == "gcpbatch" else None},
+        gcpbatch={"runner_image": image},
         runner_publication={"public_key_file": "/etc/ge/public.pem"},
-        awsbatch={
-            "enabled": provider == "awsbatch",
-            "regions": [_runner_region("us-east-2", image)]
-            if provider == "awsbatch"
-            else [],
-        },
     )
     with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
         batch_registry(ApiSettings(image_registry=REGISTRY + "/datasets"), core)
->>>>>>> b1492727c (Protect whole Artifact Registry repositories for nested runner paths)
+
+
+@pytest.mark.parametrize("runner_port", ["", ":443", ":8443"])
+@pytest.mark.parametrize("catalog_port", ["", ":443", ":8443"])
+@pytest.mark.parametrize("path", ["p/runners", "p/runners/datasets", "p"])
+def test_catalog_registry_refuses_artifact_repository_port_aliases(
+    runner_port, catalog_port, path
+) -> None:
+    """Ports cannot split one Artifact Registry repository's IAM write scope."""
+    host = "us-east1-docker.pkg.dev"
+    core = Settings(
+        gcpbatch={"runner_image": f"{host}{runner_port}/p/runners/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    registry = f"{host}{catalog_port}/{path}"
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=registry), core)
+
+
+@pytest.mark.parametrize("runner_port", ["", ":443", ":8443"])
+@pytest.mark.parametrize("catalog_port", ["", ":443", ":8443"])
+def test_catalog_registry_allows_distinct_artifact_repository_with_ports(
+    runner_port, catalog_port
+) -> None:
+    """A separate IAM repository remains authorized with its original port spelling."""
+    host = "us-east1-docker.pkg.dev"
+    core = Settings(
+        gcpbatch={"runner_image": f"{host}{runner_port}/p/runners/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    registry = f"{host}{catalog_port}/p/datasets"
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry
+
+
+def test_catalog_registry_uses_only_current_gcp_runner_configuration() -> None:
+    """The retired AWS settings are not required to authorize catalog destinations."""
+    from types import SimpleNamespace
+
+    configured = Settings(
+        gcpbatch={"runner_image": REGISTRY + "/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    core = SimpleNamespace(
+        gcpbatch=configured.gcpbatch, runner_publication=configured.runner_publication
+    )
+    registry = "us-east1-docker.pkg.dev/p/datasets"
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry

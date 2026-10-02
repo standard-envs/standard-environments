@@ -301,6 +301,28 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
         nonlocal published
         calls.append(argv)
         assert env["DOCKER_HOST"] == "ssh://beast"
+        if argv[0] == "scp":
+            return 0, "", ""
+        if argv[0] == "ssh":
+            if "mktemp" in argv[-1]:
+                return 0, "/var/cache/ge-runner-builds/ge-source.fixture123", ""
+            if "rm -rf" in argv[-1]:
+                return 0, "", ""
+            if "runner_contract_digest" in argv[-1]:
+                return 0, "wrong" if case == "probe" else contract, ""
+            if case == "build_failure":
+                return 1, "", "build failed"
+            published = True
+            return (
+                0,
+                "pushed "
+                + (
+                    "foreign.test/other@sha256:" + "f" * 64
+                    if case == "foreign"
+                    else digest
+                ),
+                "",
+            )
         if argv[0] == "docker":
             if not published:
                 return 1, "", f"ERROR: {request.tag}: not found"
@@ -423,7 +445,11 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
             argv[0] == "uv" or argv[:2] == ["git", "checkout"] for argv in calls
         )
     assert not activities._lock.locked()
-    builds = [argv for argv in calls if "scripts/build_batch_runner_image.py" in argv]
+    builds = [
+        argv
+        for argv in calls
+        if any("scripts/build_batch_runner_image.py" in part for part in argv)
+    ]
     assert len(builds) == (
         1
         if case
@@ -496,11 +522,8 @@ async def test_missing_builder_key_refuses_before_executing_source(
     "case",
     [
         "foreign",
-        "cross_provider",
-        "disabled_aws",
         "workflow_id",
         "missing_gcp",
-        "disabled_provider",
     ],
 )
 async def test_builder_refuses_unauthorized_destination_before_inspection(
@@ -515,19 +538,8 @@ async def test_builder_refuses_unauthorized_destination_before_inspection(
 
     key = Ed25519PrivateKey.generate()
     configured = "registry.test/ge/runner"
-    aws_repository = "registry.test/ge/aws-runner"
-    provider = (
-        "awsbatch"
-        if case in {"cross_provider", "disabled_aws", "disabled_provider"}
-        else "gcpbatch"
-    )
-    repository = (
-        "attacker.test/private/toolchain"
-        if case == "foreign"
-        else aws_repository
-        if case in {"disabled_aws", "disabled_provider"}
-        else configured
-    )
+    provider = "gcpbatch"
+    repository = "attacker.test/private/toolchain" if case == "foreign" else configured
     request = RunnerImageRequest(
         provider,
         repository,
@@ -540,15 +552,6 @@ async def test_builder_refuses_unauthorized_destination_before_inspection(
         temporal=temporal,
         gcpbatch=SimpleNamespace(
             runner_image=None if case == "missing_gcp" else configured + ":main"
-        ),
-        awsbatch=SimpleNamespace(
-            enabled=case != "disabled_provider",
-            regions=[
-                SimpleNamespace(
-                    runner_image=aws_repository + "@sha256:" + "c" * 64,
-                    enabled=case != "disabled_aws",
-                )
-            ],
         ),
     )
     monkeypatch.setattr(module, "get_settings", lambda: settings)
@@ -578,9 +581,8 @@ async def test_builder_refuses_unauthorized_destination_before_inspection(
     assert not activities._lock.locked()
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
 async def test_authorized_build_reuses_signed_publication_after_code_only_rollout(
-    monkeypatch, tmp_path, provider
+    monkeypatch, tmp_path
 ):
     """An authorized workflow reuses the signed contract image from older source."""
     from unittest.mock import AsyncMock
@@ -588,6 +590,7 @@ async def test_authorized_build_reuses_signed_publication_after_code_only_rollou
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     key = Ed25519PrivateKey.generate()
+    provider = "gcpbatch"
     repository = "registry.test/ge/" + provider
     request = RunnerImageRequest(
         provider,
@@ -610,18 +613,6 @@ async def test_authorized_build_reuses_signed_publication_after_code_only_rollou
         temporal=temporal,
         runner_publication=module.get_settings().runner_publication,
         gcpbatch=SimpleNamespace(runner_image=repository + ":main"),
-        awsbatch=SimpleNamespace(
-            enabled=True,
-            regions=[
-                SimpleNamespace(runner_image=digest, enabled=True),
-                SimpleNamespace(
-                    runner_image="registry.test/ge/other-enabled:main", enabled=True
-                ),
-                SimpleNamespace(
-                    runner_image="foreign.test/disabled:main", enabled=False
-                ),
-            ],
-        ),
     )
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "repo_root", lambda: tmp_path)

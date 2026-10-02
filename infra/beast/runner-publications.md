@@ -1,7 +1,7 @@
 # Runner publication signing
 
-Runner signing runs on a dedicated trusted build host, Docker daemon and registry
-identity. Catalog `build.sh` is arbitrary source execution: it must have neither
+Runner signing runs on a trusted signer host; source builds run on a separate
+keyless host with its own Docker daemon and runner-only registry identity. Catalog `build.sh` is arbitrary source execution: it must have neither
 access to the private PEM nor permission to write runner repositories. Separate
 processes, Unix users or mode 0600 on a shared Docker host do not establish this
 boundary. Docker control on that host can expose its files and alter its builds.
@@ -20,9 +20,9 @@ rather than signing an OCI image. Legacy strings and unsigned v1 results refuse.
    `python -m ge_orchestrator.main` there with public trust only. Its startup
    refuses a configured private signing key. It serves dataset workflows and
    the retained `RunnerPublicationWorkflow`, which stores receipts without a key.
-2. Provision a separate trusted runner-build host with its own Docker daemon.
+2. Provision a trusted signing host and a separate keyless Docker build host.
    Install the release checkout at `/srv/ge-runner-release` and sync its frozen
-   environment. Run `python -m ge_orchestrator.runner_main` there as
+   environment. Run `python -m ge_orchestrator.runner_main` on the signing host as
    `ge-runner-builder`; this worker serves only `RunnerImageWorkflow` and
    `runner_image_prepare`. It validates the signing key pair before polling.
    Do not install a catalog checkout, catalog build service, catalog SSH access,
@@ -32,16 +32,15 @@ rather than signing an OCI image. Legacy strings and unsigned v1 results refuse.
    repositories. For GCP, use distinct Artifact Registry repositories: an image
    name within one repository is not an IAM boundary. Set an explicit
    `GE_API_IMAGE_REGISTRY` on the catalog service; protected catalog publishing
-   refuses all configured GCP and enabled AWS runner scopes, their child paths
-   and ancestors, including AWS images hosted in Artifact Registry. For AWS,
-   grant the builder the configured enabled-region ECR repositories and deny
-   those repositories to the catalog identity. Verify both the key-read denial
+   refuses the configured GCP runner repository, its child paths and ancestors.
+   Endpoint ports do not change Artifact Registry repository IAM identity.
+   Verify both the key-read denial
    and runner-repository push denial from the catalog host before enabling it.
 4. Install the system service template
    `infra/runner-builder/ge-runner-image-builder.service` on the runner host and
    its environment from `infra/runner-builder/env.example` at
-   `/etc/ge/runner-builder.env`. The account needs Docker access on this dedicated
-   host; treat that access as host authority. The template's filesystem guards
+   `/etc/ge/runner-builder.env`. The signing account needs SSH access to the remote build account,
+   and must have no local Docker access. The template's filesystem guards
    are defense in depth, not isolation from catalog Docker on a shared host.
 
 Set `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE=ge-runner-images` consistently on
@@ -57,17 +56,11 @@ directory with `CacheDirectory=ge-runner-builds`; the service can write it while
 build scratch use this configured directory and are removed after the activity.
 
 The builder also needs the deployment's existing provider configuration:
-`GE_GCPBATCH__RUNNER_IMAGE` for GCP and the enabled `GE_AWSBATCH` estate for AWS.
-When AWS is enabled, copy the exact existing API/worker `GE_AWSBATCH` JSON into
-the builder environment, replacing the template's disabled default.
-It authorizes only that provider's configured repositories; disabled regions
-cannot authorize a destination. The activity's actual workflow ID must match
-its request-derived provider, repository, contract and verification authority.
-Invalid destinations or workflow IDs refuse before registry inspection.
+`GE_GCPBATCH__RUNNER_IMAGE` consistently on the signing, API and evaluation hosts.
 
 Runner Docker selection uses `GE_RUNNER_PUBLICATION__DOCKER_HOST`, independently
-of catalog `GE_API_IMAGE_BUILD_HOST`. Unset selects the dedicated runner host's
-local daemon; inherited `DOCKER_HOST` and `DOCKER_CONTEXT` cannot redirect it.
+of catalog `GE_API_IMAGE_BUILD_HOST`. Signing requires an explicit remote SSH build host; inherited `DOCKER_HOST`
+and `DOCKER_CONTEXT` cannot redirect it.
 A configured runner Docker host also requires `GE_API_IMAGE_BUILD_HOST` to name
 the existing catalog SSH host; missing comparison input refuses at startup.
 An explicitly shared catalog/runner SSH target refuses at runner startup.
@@ -137,7 +130,7 @@ public-key fingerprint, selecting a new v2 build/publication namespace and a
 fresh signed build. The runner contract and contract tag do not change for
 code-only commits or key rotation.
 
-Host authority and credential scope follow the [Docker security boundary](https://docs.docker.com/engine/security/), [Docker environment precedence](https://docs.docker.com/reference/cli/docker/), [Artifact Registry repository IAM](https://docs.cloud.google.com/artifact-registry/docs/access-control), and [ECR repository policies](https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-policies.html).
+Host authority and credential scope follow the [Docker security boundary](https://docs.docker.com/engine/security/), [Docker environment precedence](https://docs.docker.com/reference/cli/docker/), [Artifact Registry repository IAM](https://docs.cloud.google.com/artifact-registry/docs/access-control).
 
 Deploy the web bundle before enabling the API/worker preparation stage. Updated
 clients retain rows when a later API adds an unknown stage; already open tabs
@@ -146,3 +139,22 @@ The migration validates the expanded wait constraint after releasing its DDL
 lock; apply it before starting workers that retain preparation holds.
 
 This stack layer provides the publisher. Automatic evaluation holds and launch readiness are enabled by the later worker and API layers.
+
+## Signer and source execution hosts
+
+Keep the private PEM and signing worker on a host without local Docker authority.
+Set an explicit `ssh://` runner Docker target on a different host; local, loopback
+and non-SSH targets refuse signing startup. Provision the remote build account
+with its own HOME, uv, Git, Docker access and runner-only registry credentials,
+and a writable `/var/cache/ge-runner-builds`; install SSH trust on the signer
+host without forwarding an agent or copying SSH credentials. Do not place the
+publication private key on the remote host or in its Docker daemon.
+
+The signer authorizes the source before transferring a Git bundle containing
+objects and the selected HEAD, never `.git/config` or host credentials. The
+remote account checks out and confirms the exact requested SHA, then runs the
+contract probe and entire build, including source-selected Harbor wheel backends.
+The remote build receives only its own HOME, PATH, uv cache and Docker config.
+The signer verifies the pushed digest and signs locally; temporary remote source
+is removed afterward. Provision and verify key-read denial before enabling this
+role; this source template does not provision either host.

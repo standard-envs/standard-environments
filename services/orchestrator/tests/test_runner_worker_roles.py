@@ -98,7 +98,9 @@ def signing_settings(tmp_path, monkeypatch):
     settings = SimpleNamespace(
         temporal=TemporalSettings(),
         runner_publication=RunnerPublicationSettings(
-            public_key_file=public, signing_key_file=private
+            public_key_file=public,
+            signing_key_file=private,
+            docker_host="ssh://trusted-runner-host",
         ),
     )
     monkeypatch.setattr("ge_core.runner_publications.get_settings", lambda: settings)
@@ -234,7 +236,7 @@ async def test_runner_worker_requires_catalog_identity_for_an_explicit_daemon(
 
 @pytest.mark.parametrize(
     ("runner_host", "catalog_host"),
-    [(None, None), ("ssh://trusted-runner-host", "catalog-host")],
+    [("ssh://trusted-runner-host", "catalog-host")],
 )
 async def test_runner_worker_accepts_local_default_or_distinct_configured_daemon(
     monkeypatch, tmp_path, runner_host, catalog_host
@@ -260,3 +262,33 @@ async def test_runner_worker_accepts_local_default_or_distinct_configured_daemon
         == settings.temporal.runner_image_task_queue
     )
     assert worker.call_args.kwargs["activities"] == ["runner"]
+
+
+@pytest.mark.parametrize(
+    "host",
+    [None, "unix:///var/run/docker.sock", "tcp://remote:2376", "ssh://127.0.0.1"],
+)
+async def test_signing_worker_refuses_a_local_execution_boundary(
+    monkeypatch, tmp_path, host
+):
+    """Selected source cannot execute on the signer host through a local daemon."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+    from ge_orchestrator import runner_main
+
+    settings = signing_settings(tmp_path, monkeypatch)
+    settings.runner_publication.docker_host = host
+    connection, worker = install_worker(monkeypatch, runner_main, settings)
+    monkeypatch.setattr(
+        runner_main,
+        "get_api_settings",
+        lambda: SimpleNamespace(image_build_host="catalog-host"),
+    )
+    monkeypatch.setattr(
+        runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
+    )
+    with pytest.raises(
+        RunnerPublicationConfigurationError, match="separate remote SSH"
+    ):
+        await runner_main.run()
+    connection.assert_not_awaited()
+    worker.assert_not_called()

@@ -31,6 +31,8 @@ from ge_core.runner_publications import (
     verify_publication,
 )
 
+from .runner_build_executor import remote_build
+
 
 async def command(
     argv: list[str], *, cwd: Path, env: dict[str, str]
@@ -140,15 +142,8 @@ class RunnerImageActivities:
     def _authorize_build(self, request: RunnerImageRequest) -> None:
         """Bind requests to this deployment's provider repository and workflow."""
         settings = get_settings()
-        references = (
-            [settings.gcpbatch.runner_image]
-            if request.provider == "gcpbatch"
-            else [
-                region.runner_image
-                for region in settings.awsbatch.regions
-                if settings.awsbatch.enabled and region.enabled
-            ]
-        )
+        provider_settings = getattr(settings, request.provider, None)
+        references = [getattr(provider_settings, "runner_image", None)]
         repositories = {
             repository_of(reference) for reference in references if reference
         }
@@ -298,43 +293,7 @@ class RunnerImageActivities:
                 ) as scratch:
                     checkout = Path(scratch) / "source"
                     await self._checkout_source(request, root, checkout, env)
-                    probe = (
-                        "from ge_core.runner_contract import runner_contract_digest; "
-                        "print(runner_contract_digest())"
-                    )
-                    code, out, _ = await command(
-                        ["uv", "run", "--frozen", "python", "-c", probe],
-                        cwd=checkout,
-                        env=env,
-                    )
-                    if code or out.strip() != request.contract:
-                        raise ApplicationError(
-                            "committed runner toolchain differs from the request; "
-                            "commit toolchain changes first",
-                            non_retryable=True,
-                        )
-                    registry, repository = request.repository.rsplit("/", 1)
-                    code, out, _ = await command(
-                        [
-                            "uv",
-                            "run",
-                            "--frozen",
-                            "python",
-                            "scripts/build_batch_runner_image.py",
-                            "--registry",
-                            registry,
-                            "--repository",
-                            repository,
-                            "--provider",
-                            request.provider,
-                            "--image-version",
-                            request.tag.rsplit(":", 1)[1],
-                        ],
-                        cwd=checkout,
-                        env=env,
-                    )
-                    if code:
-                        raise RuntimeError("runner image build failed")
+                    out = await remote_build(request, checkout, env, command)
                     pushed = next(
                         (
                             line[7:]

@@ -13,6 +13,7 @@ from ge_api.settings import get_api_settings
 from ge_core.config import get_settings
 from ge_core.runner_publications import RunnerPublicationConfigurationError, signing_key
 
+from .runner_build_executor import remote_target
 from .runner_image_activities import RunnerImageActivities
 from .runner_image_workflow import RunnerImageWorkflow
 
@@ -37,6 +38,7 @@ async def run() -> None:
         raise RunnerPublicationConfigurationError(
             "runner signing worker cannot share the catalog Docker host"
         )
+    remote_target(host)
     settings = configured.temporal
     logging.basicConfig(
         level=logging.INFO,

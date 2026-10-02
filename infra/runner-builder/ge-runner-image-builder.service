@@ -1,13 +1,11 @@
-# Install on the dedicated trusted runner-build host, never a catalog-build host.
+# Install on the signer host; private trust never reaches the remote Docker host.
 [Unit]
 Description=GE trusted runner image builder
-After=network-online.target docker.service
-Requires=docker.service
+After=network-online.target
 
 [Service]
 User=ge-runner-builder
 Group=ge-runner-builder
-SupplementaryGroups=docker
 StateDirectory=ge-runner-builder
 CacheDirectory=ge-runner-builds
 WorkingDirectory=/srv/ge-runner-release

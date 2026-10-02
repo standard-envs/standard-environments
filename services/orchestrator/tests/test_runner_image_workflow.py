@@ -144,7 +144,7 @@ async def test_build_failure_has_a_finite_retry_budget(
         queue = f"runner-test-{uuid4()}"
         builds = Builds(fail=True, permanent=permanent)
         request = RunnerImageRequest(
-            "awsbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+            "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
         )
         async with Worker(
             env.client,

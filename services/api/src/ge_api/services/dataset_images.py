@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
+from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -390,6 +391,16 @@ class DatasetImagePublisher:
         return ImageOutcome(plan.reference, plan.action, mapped)
 
 
+def _registry_scope(reference: str, *, iam_repository: bool = False) -> str:
+    """Artifact Registry IAM repository identity is independent of endpoint ports."""
+    authority, separator, path = reference.partition("/")
+    host = urlsplit("//" + authority).hostname or ""
+    if host.endswith("-docker.pkg.dev"):
+        canonical = (host + separator + path).rstrip("/")
+        return "/".join(canonical.split("/")[:3]) if iam_repository else canonical
+    return reference.rstrip("/")
+
+
 def batch_registry(settings: ApiSettings, core: Settings) -> str:
     """Signed runner authority requires a separate catalog registry write scope."""
     runner = core.gcpbatch.runner_image or ""
@@ -397,24 +408,16 @@ def batch_registry(settings: ApiSettings, core: Settings) -> str:
         registry = settings.image_registry
         from ge_core.runner_images import repository_of
 
-        references = [runner] if runner else []
-        if core.awsbatch.enabled:
-            references.extend(
-                region.runner_image
-                for region in core.awsbatch.regions
-                if region.enabled
-            )
-        repositories = {repository_of(reference) for reference in references}
-        scopes = {
-            "/".join(repository.split("/")[:3])
-            if repository.split("/", 1)[0].endswith("-docker.pkg.dev")
-            else repository
-            for repository in repositories
-        }
+        scopes = (
+            {_registry_scope(repository_of(runner), iam_repository=True)}
+            if runner
+            else set()
+        )
+        catalog_scope = _registry_scope(registry) if registry else ""
         if not registry or any(
-            registry == scope
-            or registry.startswith(scope + "/")
-            or scope.startswith(registry.rstrip("/") + "/")
+            catalog_scope == scope
+            or catalog_scope.startswith(scope + "/")
+            or scope.startswith(catalog_scope.rstrip("/") + "/")
             for scope in scopes
         ):
             raise ImagePublishError(
