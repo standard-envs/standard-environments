@@ -21,7 +21,13 @@ from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
 from ge_api.services import dataset_queue
-from ge_api.services.images import ResolvedImage, parse_reference, record_image
+from ge_api.services.images import (
+    ImagePathReserved,
+    ResolvedImage,
+    parse_reference,
+    record_image,
+    refuse_cleaned_package,
+)
 from ge_api.services.sandbox import (
     ImageLiveness,
     local_image_references,
@@ -36,7 +42,6 @@ from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
-from ge_core.registry_cleanup import RUNNER_PACKAGES
 
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
@@ -179,21 +184,16 @@ class ImageOutcome:
     mapped: str
 
 
-def refuse_reserved_path(path: str) -> None:
-    """A task image may not live under a package the cleanup policy deletes by age."""
-    if path.startswith(RUNNER_PACKAGES):
-        raise ImagePublishError(
-            "registry_path_reserved",
-            f"{path} would share the cleaned {', '.join(RUNNER_PACKAGES)} packages",
-        )
-
-
 def registry_ref_for(registry: str, reference: str) -> str:
     """Keeps the full repository path, so `a/x-env` and `b/x-env` never collide."""
     repository, tag, host = parse_reference(reference)
     path = repository.removeprefix(f"{host}/") if host else repository
-    refuse_reserved_path(path)
-    return f"{registry}/{path}:{tag or 'latest'}"
+    mapped = f"{registry}/{path}"
+    try:
+        refuse_cleaned_package(mapped.split("/", 1)[0], mapped)
+    except ImagePathReserved as exc:
+        raise ImagePublishError("registry_path_reserved", str(exc)) from exc
+    return f"{mapped}:{tag or 'latest'}"
 
 
 def build_flag_for(reference: str) -> str:
@@ -232,22 +232,23 @@ async def record_registry_image(
     repository, tag, host = parse_reference(registry_ref)
     if host is None:
         raise ImagePublishError("registry_ref_invalid", registry_ref)
-    # The repository's own path within the registry, e.g. `batch-runner-env`.
-    refuse_reserved_path(repository.split("/", 3)[-1])
     _, local_tag, _ = parse_reference(local_ref)
-    await record_image(
-        session,
-        ResolvedImage(
-            reference=local_ref,
-            repository=repository,
-            tag=tag or local_tag,
-            registry_host=host,
-            resolved_digest=digest,
-            digest_source=ImageDigestSource.REGISTRY_DIGEST,
-        ),
-        origin=ImageOrigin.PLATFORM,
-        make_current=True,
-    )
+    try:
+        await record_image(
+            session,
+            ResolvedImage(
+                reference=local_ref,
+                repository=repository,
+                tag=tag or local_tag,
+                registry_host=host,
+                resolved_digest=digest,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            ),
+            origin=ImageOrigin.PLATFORM,
+            make_current=True,
+        )
+    except ImagePathReserved as exc:
+        raise ImagePublishError("registry_path_reserved", str(exc)) from exc
     return f"{repository}@{digest}"
 
 

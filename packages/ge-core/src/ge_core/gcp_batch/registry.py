@@ -53,10 +53,18 @@ class ImageResolveError(RuntimeError):
     """The registry did not answer with a digest for the tag."""
 
 
+class ImageNotFound(ImageResolveError):
+    """The registry answered 404: the manifest is gone, not merely unreadable."""
+
+
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
     async def labels_for(self, reference: str) -> dict[str, str]: ...
+
+    async def confirm(self, reference: str) -> None:
+        """Raise ImageNotFound unless the digest reference's manifest exists now."""
+        ...
 
     async def entrypoint_for(self, reference: str) -> list[str] | None:
         """The image's OCI Entrypoint, or None when it has none."""
@@ -171,6 +179,8 @@ class RegistryImageResolver:
         finally:
             if owned:
                 await http.aclose()
+        if response.status_code == 404:
+            raise ImageNotFound(f"{host}/{path}:{tag}: registry answered 404")
         if response.status_code != 200:
             raise ImageResolveError(
                 f"{host}/{path}:{tag}: registry answered {response.status_code}"
@@ -179,6 +189,12 @@ class RegistryImageResolver:
         if not digest.startswith("sha256:"):
             raise ImageResolveError(f"{host}/{path}:{tag}: no digest in the manifest")
         return digest
+
+    async def confirm(self, reference: str) -> None:
+        """HEAD a digest reference's manifest, never cached: the cleanup policy can
+        delete an untagged pin at any time (ImageNotFound), or the read can fail."""
+        host, path, digest = _split_digest_reference(reference)
+        await self._head(host, path, digest)
 
     async def labels_for(self, reference: str) -> dict[str, str]:
         """233a: every OCI config label of the resolved image, cached per
@@ -296,6 +312,7 @@ def _select_platform(entries: list[Any]) -> str | None:
 
 __all__ = [
     "DEFAULT_TTL_SECONDS",
+    "ImageNotFound",
     "ImageResolveError",
     "ImageResolver",
     "RegistryImageResolver",

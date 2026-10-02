@@ -198,9 +198,12 @@ resource "google_artifact_registry_repository" "ge" {
     id     = "delete-old-runner-builds"
     action = "DELETE"
     condition {
-      # An explicit runner digest pin of a superseded build is the one config this can
-      # remove; readiness refuses a missing runner digest by name before any launch.
-      tag_state             = "UNTAGGED"
+      # A superseded runner digest pin is the one config this can remove; every launch
+      # HEADs a pinned digest and refuses it by name once the registry answers 404.
+      tag_state = "UNTAGGED"
+      # Prefix match is all Artifact Registry offers; `batch-runner` is the only live
+      # package with it (2,467 audited 2026-10-02), and `record_image`, the one writer
+      # of task images, refuses any new `ge/batch-runner*` path (`ImagePathReserved`).
       package_name_prefixes = local.runner_packages
       older_than            = "2592000s"
     }

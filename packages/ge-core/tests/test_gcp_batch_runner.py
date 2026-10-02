@@ -4432,16 +4432,16 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
-async def test_an_unreadable_digest_pin_is_refused_not_launched(
+async def test_a_deleted_digest_pin_is_refused_even_with_cached_labels(
     tmp_path: Path,
 ) -> None:
-    """Codex PR 616: a pinned digest is never resolved, so one the registry cannot
-    read (the cleanup policy deleted it) is refused by name, not handed to Batch."""
-    from ge_core.gcp_batch.registry import ImageResolveError
+    """Codex PR 616: labels are cached forever, so only a fresh manifest HEAD proves a
+    pinned digest still exists after the cleanup policy may have deleted it."""
+    from ge_core.gcp_batch.registry import ImageNotFound
 
     class GoneImages(FakeImages):
-        async def labels_for(self, reference: str) -> dict[str, str]:
-            raise ImageResolveError(f"{reference}: registry answered 404")
+        async def confirm(self, reference: str) -> None:
+            raise ImageNotFound(f"{reference}: registry answered 404")
 
     pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
     h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
@@ -4449,6 +4449,25 @@ async def test_an_unreadable_digest_pin_is_refused_not_launched(
 
     with pytest.raises(GcpBatchRefused, match="GE_GCPBATCH__RUNNER_IMAGE"):
         await h.runner._runner_image()
+
+
+async def test_a_registry_fault_never_refuses_a_digest_pin(tmp_path: Path) -> None:
+    """Codex PR 616: a token or network fault is not a deleted image; the launch
+    proceeds as it does for a tag, and Batch's own pull is the final check."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class FlakyImages(FakeImages):
+        async def confirm(self, reference: str) -> None:
+            raise ImageResolveError(f"{reference}: registry unreachable")
+
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            raise ImageResolveError(f"{reference}: image labels unreadable")
+
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
+    h.images = FlakyImages("sha256:" + "e" * 64)
+
+    assert await h.runner._runner_image() == pinned
 
 
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(

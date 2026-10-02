@@ -97,6 +97,39 @@ async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
     assert refused.value.code == "registry_path_reserved"
 
 
+async def test_ingestion_cannot_record_an_image_under_a_cleaned_package(
+    session,
+) -> None:
+    """Codex PR 616: corpus ingestion calls `record_image` directly, so the
+    environment_images writer itself refuses the cleaned `ge` packages."""
+    from ge_api.services.images import ImagePathReserved, ResolvedImage, record_image
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    with pytest.raises(ImagePathReserved):
+        await record_image(
+            session,
+            ResolvedImage(
+                reference="batch-runner-env:1",
+                repository=f"{REGISTRY}/batch-runner-env",
+                tag="1",
+                registry_host=REGISTRY.split("/", 1)[0],
+                resolved_digest=DIGEST,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            ),
+            origin=ImageOrigin.IMPORTED,
+        )
+
+
+async def test_an_external_registry_image_with_a_runner_like_name_is_recorded(
+    session,
+) -> None:
+    """Codex PR 616: the cleanup policy deletes only from the `ge` repository, so
+    `ghcr.io/acme/batch-runner-env` is an ordinary task image."""
+    await di.record_registry_image(
+        session, "batch-runner-env:1", "ghcr.io/acme/batch-runner-env:1", DIGEST
+    )
+
+
 def test_batch_registry_derives_from_the_runner_image() -> None:
     api = ApiSettings(image_registry=None)
     core = Settings(gcpbatch={"runner_image": f"{REGISTRY}/batch-runner@{DIGEST}"})

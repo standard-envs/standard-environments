@@ -22,12 +22,15 @@ run "runner_builds_have_a_cleanup_policy_scoped_to_their_packages" {
   }
 
   assert {
-    condition = length([
+    condition = alltrue([
+      for policy in google_artifact_registry_repository.ge.cleanup_policies :
+      one(policy.condition).older_than == "2592000s" && one(policy.condition).tag_state == "UNTAGGED"
+      if policy.action == "DELETE"
+      ]) && length([
       for policy in google_artifact_registry_repository.ge.cleanup_policies : policy
-      if policy.action == "DELETE" && one(policy.condition).older_than == "2592000s"
-      && one(policy.condition).tag_state == "UNTAGGED"
-    ]) == 1
-    error_message = "One DELETE rule removes untagged builds older than 30 days; any tag a deployment names stays."
+      if policy.action == "DELETE"
+    ]) >= 1
+    error_message = "Every DELETE rule removes only untagged builds older than 30 days; any tag a deployment names stays."
   }
 
   assert {

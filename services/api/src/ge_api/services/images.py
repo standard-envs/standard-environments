@@ -64,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImage
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.registry_cleanup import RUNNER_PACKAGES
 
 ImageCommandRunner = Callable[[Sequence[str], float], Awaitable[tuple[int, str, str]]]
 
@@ -121,6 +122,23 @@ class ImageOriginConflict(ValueError):
         self.recorded = recorded
 
 
+class ImagePathReserved(ValueError):
+    """A task image named under a package the `ge` cleanup policy deletes by age."""
+
+
+def refuse_cleaned_package(registry_host: str | None, repository: str) -> None:
+    """Raise ImagePathReserved for `<region>-docker.pkg.dev/<project>/ge/<cleaned>*`:
+    the cleanup policy deletes only there, so other registries' names stay free."""
+    if not (registry_host or "").endswith("-docker.pkg.dev"):
+        return
+    parts = repository.removeprefix(f"{registry_host}/").split("/", 2)
+    if len(parts) == 3 and parts[1] == "ge" and parts[2].startswith(RUNNER_PACKAGES):
+        raise ImagePathReserved(
+            f"{repository} would share the cleaned {', '.join(RUNNER_PACKAGES)} "
+            "packages, whose untagged builds the ge repository deletes by age"
+        )
+
+
 async def _recorded(
     session: AsyncSession, resolved: ResolvedImage
 ) -> EnvironmentImage | None:
@@ -143,6 +161,7 @@ async def record_image(
 ) -> EnvironmentImage:
     """The one writer of `environment_images`: insert on first sight of
     (reference, digest), else promote portability and fill blanks, never demote."""
+    refuse_cleaned_package(resolved.registry_host, resolved.repository)
     row = await _recorded(session, resolved)
     if row is None:
         if origin is None:
