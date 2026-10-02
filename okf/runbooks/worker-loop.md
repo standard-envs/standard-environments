@@ -629,7 +629,7 @@ Fresh GCP launch probes HEAD the selected tag or digest without registry caches.
 Replacement contract tags and digests receive the same availability check;
 immutable metadata remains cached only after availability is proven.
 Missing images remain repairable; ordinary readiness retains its cached policy. Matching persisted verified digests and exact publication runs survive registry holds. Current-request identity changes clear prior preparation results; a terminal error for the same request cannot be erased by fresh readiness. Registry recovery and workflow assignment preserve the original 45-minute deadline.
-The signer accepts its deployed revision or trusted-main ancestry before transferring selected Git objects to the separate keyless build host. An existing trusted receipt for the same contract remains reusable across code revisions.
+The signer accepts its deployed revision or trusted-main ancestry before bundling authorized GE and private Harbor Git objects for a fresh managed Cloud Build worker. Controller Git credentials stay on the signer. An existing trusted receipt for the same contract remains reusable across code revisions.
 
 Live GCP acceptance on source `fc1b6581f` rebuilt the configured stale `c68304dd`
 runner into `ad3148c3`, retained the preparation hold across a worker restart,
@@ -660,6 +660,7 @@ the readiness cache. A successful hold clears its deadline, so a later phase sta
 cancel and terminalize the job after its runtime confirms that it stopped.
 GCP recovers an already-accepted intended Batch job before guarding new creates.
 Runner holds retain the durable handle's agent or grader phase in progress.
+An idle phase commits a shared VM slot under the admission lock before resuming. The claim remains counted across quota and image holds, and the worker checks the exact committed handle before allocation. Confirmed no-allocation waits release the claim without resetting clocks; uncertain creates retain it for recovery.
 
 `RunnerImageActivities` first inspects the provider's contract-specific tag in
 the configured repository. It resolves the tag to a digest, then verifies that
@@ -669,13 +670,11 @@ not count as a missing image. A compatible publication is reused.
 Only manifest-specific absence diagnostics trigger a build; unrelated HTTP 404s
 remain registry faults.
 
-When publication is absent, the signer transfers a Git bundle of the authorized committed revision to the separate keyless SSH build host. That host checks out the exact revision in clean scratch, probes its contract and runs `build_batch_runner_image.py`.
-Signing requires an explicit remote `GE_RUNNER_PUBLICATION__DOCKER_HOST`; local targets refuse. The remote host uses `/var/cache/ge-runner-builds`, and scratch is removed after the attempt. The resulting
-contract-specific tag does not overwrite another
-branch's toolchain. The activity verifies the pushed digest before returning it.
-Uncommitted toolchain changes cannot be published under a commit's identity.
-Each attempt has a 30-minute limit; three attempts with five-minute backoff must
-fit inside 45 minutes. The activity heartbeats during builds and slot waits.
+When publication is absent, the controller stages generation-pinned GE and Harbor Git bundles and generates the Cloud Build configuration from deployed code. The fresh worker has an immutable toolchain, fresh HOME, TMPDIR, uv cache and Docker daemon. A trusted bootstrap obtains a short-lived token for the dedicated build service account before selected source executes. The worker checks out the exact revision, verifies its contract and runs `build_batch_runner_image.py --no-push`.
+
+Cloud Build pushes the configured contract tag and returns its immutable digest. The signer independently inspects that digest before signing; source stdout cannot select the result. A durable, generation-fenced submission intent lets retries rejoin an accepted build after a lost acknowledgement. Queueing is capped at two minutes and execution at 25 minutes, clipped to the remaining activity deadline. Each activity attempt has a 30-minute limit; three attempts with five-minute backoff must fit inside 45 minutes. Polling heartbeats and cancellation targets the exact accepted build ID. Managed teardown removes worker state; source-object cleanup names only the accepted storage generation.
+
+Uncommitted toolchain changes cannot be published under a commit's identity. The contract-specific tag does not overwrite another branch's toolchain.
 
 Hosted control-plane images carry `/opt/ge/runner-code/runner-contract.json`,
 selected by `GE_RUNNER_METADATA`. It records the build's source commit and
@@ -693,16 +692,13 @@ cannot block a new build. Both completed build results and queried publications
 must verify against runtime trust outside Temporal. Runner builds now route to
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage remains on the dataset
 queue. Run `ge_orchestrator.runner_main` with the private PEM on a dedicated
-trusted host and Docker daemon with runner-only registry credentials. The catalog
-worker refuses signing configuration and must use a separate dataset registry.
-Process or Unix-user separation on a shared Docker host is insufficient;
-production isolation must be provisioned before enabling signing.
+trusted controller. It requires explicit `GE_RUNNER_PUBLICATION__CLOUD_BUILD__*` settings for the project, location, source bucket, dedicated build account and immutable toolchain image. The controller has no source-execution Docker daemon; fresh managed workers use restricted runner-repository credentials. The catalog worker refuses signing configuration and uses a separate dataset registry. Provision and verify the managed toolchain and IAM boundaries before enabling signing.
 The first launch after this contract extension needs a new publication unless
 one already exists. Manual `make build-batch-runner` remains an operator tool,
 not a required launch step.
 
 Apply migration `c81a9e20f601` and deploy API, evaluation worker, catalog orchestrator, dedicated runner builder
-and web together. The signer and keyless build host require separate permissions and verified key-read denial before enabling signing. Downgrade clears preparation holds on finished jobs and refuses while
+and web together. Before enabling signing, complete the managed-build setup and verify that catalog and build accounts cannot read the private key or obtain controller authority. Downgrade clears preparation holds on finished jobs and refuses while
 unfinished jobs still hold them. An orchestrator still running the old code cannot serve the new workflow.
 
 

@@ -60,7 +60,7 @@ runner-image task queue. The catalog worker refuses private signing configuratio
 
 `RunnerImageWorkflow` deduplicates demand-driven preparation by provider,
 repository and toolchain contract. It reuses a verified publication or builds
-from a clean committed snapshot on the dedicated trusted runner-build host. The evaluation job retains its exact
+from authorized Git bundles on a fresh managed Cloud Build worker. The trusted controller verifies the pushed digest and signs locally. The evaluation job retains its exact
 run ID while waiting in PREPARE; a cancelled job never cancels the shared build. A late joiner may replace an execution-timed-out run within its own original 45-minute hold budget; activity and application failures remain terminal.
 The activity has three attempts and a 45-minute overall ceiling. See
 [runner image readiness](run-submission.md#runner-image-readiness-2026-10-01).

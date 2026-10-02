@@ -833,8 +833,7 @@ readiness refreshes every five seconds. Job progress reports `preparing_runner`.
 
 The worker starts or joins `RunnerImageWorkflow` on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage stays on the dataset queue.
-Its ID contains the repository hash, provider, and requested toolchain contract; a
-code-only commit shares that ID. The job stores the exact workflow run in typed
+Its ID contains the repository hash, provider, requested toolchain contract and signing-authority fingerprint; a code-only commit shares that ID. The job stores the exact workflow run in typed
 `runner_image_*` columns, so restarts keep waiting for the same run. Cancelling a
 job does not cancel the shared build. Builds retry at most three times, with
 five-minute backoff and a 45-minute overall limit; an unlaunched job fails when

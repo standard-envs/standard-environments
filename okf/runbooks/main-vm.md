@@ -451,7 +451,7 @@ orchestrator.
 
 The control-plane image sets `GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json`.
 Before remote launches can prepare their toolchain, deploy the dedicated runner
-signer on a trusted host and source execution on a separate keyless Docker host. Run
+signer on a trusted controller and configure fresh managed Cloud Build workers for source execution. Publish the immutable build toolchain and provision the staging bucket and restricted service-account permissions described in the [builder setup](../../infra/beast/runner-publications.md). Run
 `ge_orchestrator.runner_main` there to serve `RunnerImageWorkflow` on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`. For runner preparation, the dataset/catalog
 queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
