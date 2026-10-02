@@ -31,7 +31,7 @@ extraction is a pure function of a document we already load.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -58,9 +58,11 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     EvaluationConfigurationRead,
     JobEnvSelectors,
+    RunContinuationRead,
     RunRead,
     SelfHostedReasoningRead,
 )
+from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
@@ -316,6 +318,19 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
 # --------------------------------------------------------------------------
 
 
+def _continuation_read(config: Mapping[str, Any]) -> RunContinuationRead | None:
+    """The job config's continuation record; a malformed one reads as absent."""
+    record = config.get(CONTINUATION_CONFIG_KEY)
+    if not isinstance(record, Mapping) or record.get("requested") is not True:
+        return None
+    try:
+        return RunContinuationRead.model_validate(
+            {name: record.get(name) or [] for name in ("applied", "unsupported")}
+        )
+    except ValueError:
+        return None
+
+
 def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     """One run row, redacted unless the caller owns it.
 
@@ -366,6 +381,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         reasoning_efforts=list(row.reasoning_efforts),
         model_quantization=row.model_quantization,
         model_reasoning=row.model_reasoning,
+        continuation=_continuation_read(job.harbor_job_config),
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,

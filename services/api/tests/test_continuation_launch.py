@@ -1,0 +1,372 @@
+"""Continue-until-budget at launch: task default, codex kwargs, record (2026-10-02)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from ge_api.db.tables import JobSubmission
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.continuation import (
+    ContinuationPlan,
+    plan_continuation,
+    read_task_continuation,
+    workspace_continuation_default,
+)
+from ge_api.services.evaluation_config import evaluation_config
+from ge_api.services.jobs import task_job_config
+from ge_api.services.runs import _continuation_read
+from ge_api.testing import as_user, write_bundle
+from ge_core.adapters.factory import build_services
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings, Settings
+from ge_core.harbor.continuation import TaskContinuation
+from ge_core.models.market import CredentialSource
+from ge_core.ports.identity import Principal, Role
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+#: FrontierSWE's generated shape: a 20 h agent budget and an injected timer.
+LONG_HORIZON = (
+    "\n[agent]\ntimeout_sec = 72000.0\n"
+    '\n[environment.env]\nTASK_BUDGET_SECS = "72000"\n'
+)
+TIMER_KWARGS = {
+    "continue_min_remaining_sec": 600,
+    "continue_remaining_cmd": "sandbox-timer remaining",
+}
+
+
+def _bundle(root: Path, extra_toml: str) -> Path:
+    """The shared corpus task with *extra_toml* appended to its task.toml."""
+    bundle = write_bundle(root)
+    toml = bundle / "task.toml"
+    toml.write_text(toml.read_text() + extra_toml)
+    return bundle
+
+
+def test_the_plan_takes_the_task_default_unless_the_launch_chooses() -> None:
+    """None takes the task default; an explicit pick wins in both directions."""
+    long_task = TaskContinuation(
+        default=True, agent_timeout_sec=72000.0, has_timer=True
+    )
+    short_task = TaskContinuation(default=False, agent_timeout_sec=600.0)
+
+    assert plan_continuation(long_task, None, ["codex"]).kwargs == {
+        "codex": TIMER_KWARGS
+    }
+    assert plan_continuation(long_task, False, ["codex"]) == ContinuationPlan(False)
+    assert plan_continuation(short_task, None, ["codex"]) == ContinuationPlan(False)
+    assert plan_continuation(short_task, True, ["codex"]).kwargs == {
+        "codex": {"continue_min_remaining_sec": 600, "continue_budget_sec": 600}
+    }
+    assert plan_continuation(None, None, ["codex"]) == ContinuationPlan(False)
+
+
+def test_an_unsupported_agent_launches_single_turn_and_is_recorded(
+    tmp_path: Path,
+) -> None:
+    """Codex gets kwargs, claude-code none, and the record names both outcomes."""
+    plan = plan_continuation(
+        TaskContinuation(default=True, agent_timeout_sec=72000.0, has_timer=True),
+        None,
+        ["claude-code", "codex"],
+    )
+    subject = SimpleNamespace(archive_digest="sha256:" + "a" * 64)
+
+    config = task_job_config(
+        tmp_path, subject, agents=["claude-code", "codex"], continuation=plan
+    )
+
+    assert config["agents"] == [
+        {"name": "claude-code"},
+        {"name": "codex", "kwargs": TIMER_KWARGS},
+    ]
+    assert config["continuation"] == {
+        "requested": True,
+        "applied": ["codex"],
+        "unsupported": ["claude-code"],
+    }
+    single_turn = task_job_config(
+        tmp_path, subject, agents=["codex"], continuation=ContinuationPlan(False)
+    )
+    assert "continuation" not in single_turn
+    assert single_turn["agents"] == [{"name": "codex"}]
+
+
+def test_the_run_read_projects_the_record_and_ignores_a_malformed_one() -> None:
+    """RunRead.continuation mirrors the job record; a malformed one reads as absent."""
+    record = {"requested": True, "applied": ["codex"], "unsupported": ["aider"]}
+
+    read = _continuation_read({"continuation": record})
+
+    assert read is not None
+    assert (read.applied, read.unsupported) == (["codex"], ["aider"])
+    assert _continuation_read({}) is None
+    assert _continuation_read({"continuation": {"requested": "yes"}}) is None
+    assert (
+        _continuation_read({"continuation": {"requested": True, "applied": 3}}) is None
+    )
+
+
+def test_the_workspace_default_follows_task_toml() -> None:
+    """The launch toggle default follows task.toml, and None marks an invalid file."""
+    assert workspace_continuation_default("[agent]\ntimeout_sec = 72000.0\n") is True
+    assert workspace_continuation_default("[agent]\ntimeout_sec = 600.0\n") is False
+    declared_off = (
+        "[agent]\ntimeout_sec = 72000.0\n[metadata.ge]\ncontinue_until_budget = false\n"
+    )
+    assert workspace_continuation_default(declared_off) is False
+    assert (
+        workspace_continuation_default("[metadata.ge]\ncontinue_until_budget = 1\n")
+        is None
+    )
+    assert workspace_continuation_default("not = [toml") is None
+
+
+def _codex_trial(kwargs: dict) -> dict:
+    """A retained codex trial payload carrying *kwargs* as Harbor recorded them."""
+    return {
+        "agent_info": {
+            "name": "codex",
+            "version": "0.156.0",
+            "model_info": {"provider": "openai", "name": "gpt-6-luna"},
+        },
+        "config": {"agent": {"model_name": "openai/gpt-6-luna", "kwargs": kwargs}},
+    }
+
+
+def test_a_continuation_run_is_its_own_labelled_configuration() -> None:
+    """Continuation runs get one GE label and their own digest; a forged shape fails."""
+    single = evaluation_config(
+        _codex_trial({"reasoning_effort": "medium"}),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    continued = evaluation_config(
+        _codex_trial({"reasoning_effort": "medium", **TIMER_KWARGS}),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    forged = evaluation_config(
+        _codex_trial({**TIMER_KWARGS, "continue_remaining_cmd": "id"}),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    assert single is not None and continued is not None
+    assert single[0]["agent_options"] == {"reasoning_effort": "medium"}
+    assert continued[0]["agent_options"] == {
+        "continue_until_budget": True,
+        "reasoning_effort": "medium",
+    }
+    assert single[1] != continued[1]
+    assert forged is None
+
+
+async def test_a_round_replays_its_continuation_choice(session) -> None:
+    """The round's identity decides; stored kwargs are re-derived per task."""
+    from ge_api.services.round_completion import _replayed_launch
+
+    job = SimpleNamespace(
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "codex",
+                    "model_name": "openai/gpt-6-luna",
+                    "kwargs": {"reasoning_effort": "medium", **TIMER_KWARGS},
+                }
+            ],
+            "n_attempts": 1,
+        },
+        credentials=[],
+        env=[],
+        gateway_route=None,
+        model_route=None,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+        sandbox_disk_gib=None,
+    )
+
+    def progress(options: dict) -> SimpleNamespace:
+        """A round configuration naming *options* as its agent options."""
+        return SimpleNamespace(
+            configuration=SimpleNamespace(
+                harness="codex",
+                harness_version="0.156.0",
+                model_name="gpt-6-luna",
+                agent_options=options,
+            )
+        )
+
+    continued = await _replayed_launch(
+        session,
+        None,
+        job,
+        progress({"continue_until_budget": True}),  # type: ignore[arg-type]
+    )
+    single = await _replayed_launch(session, None, job, progress({}))  # type: ignore[arg-type]
+
+    assert continued.continue_until_budget is True
+    assert continued.agent_options == {"reasoning_effort": "medium"}
+    assert single.continue_until_budget is False
+
+
+@pytest.fixture
+async def long_task(session, users, bundle_storage, tmp_path):
+    """A stored long-horizon task whose task.toml injects the sandbox timer."""
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, _bundle(tmp_path / "long", LONG_HORIZON)
+    )
+    return result.task
+
+
+async def test_a_stored_task_toml_gives_the_launch_its_facts(
+    long_task, bundle_storage
+) -> None:
+    """The stored bundle answers; a missing digest or object has no default."""
+    facts = await read_task_continuation(bundle_storage, long_task.archive_digest)
+
+    assert facts == TaskContinuation(
+        default=True, agent_timeout_sec=72000.0, has_timer=True
+    )
+    assert await read_task_continuation(bundle_storage, None) == TaskContinuation(
+        default=False
+    )
+    missing = "sha256:" + "0" * 64
+    assert await read_task_continuation(bundle_storage, missing) == TaskContinuation(
+        default=False
+    )
+
+
+async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
+    client, api_app, session, long_task, tmp_path, fake_catalogs
+) -> None:
+    """A 20 h codex launch continues unless turned off; raw kwargs stay hidden."""
+    settings = Settings(data_dir=tmp_path / "data", meter=MeterSettings())
+    api_app.state.services = replace(
+        build_services(settings),
+        storage=api_app.state.services.storage,
+        meter=NoopCostMeter(settings.meter),
+    )
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high"])])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex continuation",
+            "secret": "sk-proj-" + "C9vLq4T" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    body = {
+        "task_id": str(long_task.task_id),
+        "agents": ["codex"],
+        "credential_id": created.json()["credential_id"],
+        "models": ["openai/gpt-5.4-mini"],
+    }
+
+    async def launch(**extra: object) -> dict:
+        """Submit once, return the stored config, and cancel to free the scope."""
+        response = await client.post(
+            "/jobs", json={**body, **extra}, headers=as_user("dev-contributor")
+        )
+        assert response.status_code == 202, response.text
+        job = await session.get(JobSubmission, response.json()["job_id"])
+        assert job is not None
+        config = dict(job.harbor_job_config)
+        await session.delete(job)
+        await session.commit()
+        return config
+
+    by_default = await launch()
+    turned_off = await launch(continue_until_budget=False)
+
+    assert by_default["agents"][0]["kwargs"] == TIMER_KWARGS
+    assert by_default["continuation"] == {
+        "requested": True,
+        "applied": ["codex"],
+        "unsupported": [],
+    }
+    assert "kwargs" not in turned_off["agents"][0]
+    assert "continuation" not in turned_off
+    hidden = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"continue_min_remaining_sec": 1}},
+        headers=as_user("dev-contributor"),
+    )
+    assert hidden.status_code == 409, hidden.text
+
+
+async def test_a_task_declaring_a_non_boolean_choice_is_refused_at_launch(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A non-boolean `[metadata.ge] continue_until_budget` refuses the launch."""
+    result = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        _bundle(tmp_path / "bad", '\n[metadata.ge]\ncontinue_until_budget = "yes"\n'),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(result.task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "continue_until_budget must be true or false" in response.text
+
+
+def _child(agents: list[dict]) -> SimpleNamespace:
+    """A run-group child job as `execution_snapshot` reads it."""
+    return SimpleNamespace(
+        harbor_job_config={"agents": agents, "n_attempts": 1},
+        credentials=[],
+        env=[],
+        gateway_route=None,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+        sandbox_disk_gib=None,
+    )
+
+
+def test_children_differing_only_in_continuation_share_one_execution_plan() -> None:
+    """A task-default group mixes timer, budget and single-turn children, and a child
+    pairs codex (continuing) with claude-code; none of that splits the plan."""
+    from ge_api.services.run_groups import execution_snapshot
+
+    codex = {"name": "codex", "model_name": "openai/gpt-6-luna"}
+    timer = _child([{**codex, "kwargs": dict(TIMER_KWARGS)}])
+    budget = _child(
+        [
+            {
+                **codex,
+                "kwargs": {
+                    "continue_min_remaining_sec": 600,
+                    "continue_budget_sec": 28800,
+                },
+            }
+        ]
+    )
+    single = _child([codex])
+    mixed = _child(
+        [
+            {**codex, "kwargs": dict(TIMER_KWARGS)},
+            {"name": "claude-code", "model_name": "anthropic/claude-sonnet-5"},
+        ]
+    )
+
+    plans = {execution_snapshot(child) for child in (timer, budget, single)}
+
+    assert len(plans) == 1
+    assert next(iter(plans)).agent_kwargs == ()
+    assert execution_snapshot(mixed).agent_kwargs == ()

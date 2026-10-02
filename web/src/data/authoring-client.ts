@@ -233,6 +233,7 @@ export const draftWorkspaceWireSchema = z.object({
     }),
   ).default([]),
   schema_digest: digest.default(`sha256:${"0".repeat(64)}`),
+  continue_until_budget: z.boolean().nullable().default(null),
 });
 
 export type DraftWorkspaceWire = z.infer<typeof draftWorkspaceWireSchema>;
@@ -373,6 +374,8 @@ export interface DraftAuthoringWorkspace {
   readonly tree: readonly AuthoringTreeEntry[];
   readonly diagnostics: readonly AuthoringDiagnostic[];
   readonly schemaDigest: string;
+  /** The launch toggle's default from task.toml; null when that file is invalid. */
+  readonly continueUntilBudget: boolean | null;
 }
 
 export interface AuthoringTreeEntry {
@@ -460,6 +463,7 @@ export async function loadDraftAuthoringWorkspace(
     })),
     diagnostics: wire.diagnostics.map(mapAuthoringDiagnostic),
     schemaDigest: wire.schema_digest,
+    continueUntilBudget: wire.continue_until_budget,
   };
 }
 
@@ -1223,6 +1227,7 @@ export async function loadTaskPreviewWorkspace(
       instruction: z.string(),
       criteria: taskCriteriaWireSchema,
       can_edit: z.boolean(),
+      continue_until_budget: z.boolean().nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;
@@ -1248,6 +1253,7 @@ export async function loadTaskPreviewWorkspace(
       provenance: task.provenance,
       visibility: task.visibility,
       canEdit: wire.can_edit,
+      continueUntilBudget: wire.continue_until_budget,
     },
     criteria: mapCriteria({
       ...wire.criteria,

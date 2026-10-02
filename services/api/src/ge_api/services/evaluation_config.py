@@ -11,6 +11,11 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
+from ge_core.harbor.continuation import (
+    TASK_CONTINUATION_KEY,
+    admit_continuation_kwargs,
+    split_continuation_kwargs,
+)
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import (
     admit_launch_options,
@@ -525,14 +530,20 @@ def _safe_options(
                 candidate_kwargs.pop(name, None)
             if pinned is None or pinned != harness_version:
                 return None
+        candidate_kwargs, continuation = split_continuation_kwargs(
+            harness, candidate_kwargs
+        )
         admitted = {option.name for option in user_facing_launch_options(harness)}
         if any(name not in admitted for name in candidate_kwargs):
             return None
-        validated = admit_launch_options(
-            harness,
-            candidate_kwargs,
+        validated: dict[str, object] = dict(
+            admit_launch_options(harness, candidate_kwargs)
         )
-        return {name: value for name, value in validated.items()}, environment_identity
+        if continuation:
+            # One GE label, not the agent's kwargs: continuation runs are one class.
+            admit_continuation_kwargs(harness, continuation)
+            validated[TASK_CONTINUATION_KEY] = True
+        return validated, environment_identity
     except (ImportError, ValueError):
         return None
 

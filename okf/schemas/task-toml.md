@@ -9,16 +9,16 @@ tags:
   - harbor
   - toml-schema
   - verifier-modes
-timestamp: "2026-09-09T21:45:42Z"
+timestamp: "2026-10-02T12:00:00Z"
 status: stable
 sources:
   - ".notes/planning/131-harbor-task-shape.md"
   - "docs/spike/a2-pg/task.toml"
   - "docs/spike/a2-sep/task.toml"
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:45:42Z"
-  method: "233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: automated-schema-check"
+  by: "claude/continue-until-budget"
+  at: "2026-10-02T12:00:00Z"
+  method: "Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -96,3 +96,16 @@ spec_digest = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b78
 1. **`environment_mode` Enforcement**: Production datasets intended for GCP Batch execution MUST set `environment_mode = "separate"`.
 2. **Safe Interpolation (`${VAR:-}`)**: All credentials listed under `[verifier.env]` MUST use default fallback syntax (`${VAR:-}`) to prevent container launch crashes when optional secrets are omitted.
 3. **Artifact Path Specificity**: Paths in `artifacts` must be absolute paths inside the container filesystem.
+
+## GE launch default: `[metadata.ge] continue_until_budget` (2026-10-02)
+
+```toml
+[metadata.ge]
+continue_until_budget = true   # optional; true or false
+```
+
+Whether a launch keeps a supporting agent working until its time budget. Absent,
+GE turns it on when `[agent].timeout_sec` is at least 8 h and off otherwise; a user
+can still flip it per launch. When `[environment.env]` sets `TASK_BUDGET_SECS`, codex
+reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
+`[agent].timeout_sec`. Any value other than a boolean refuses the launch.

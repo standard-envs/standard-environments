@@ -727,6 +727,8 @@ export interface Task {
   readonly visibility?: TaskVisibility;
   /** The workspace read's `can_edit`: the current version, and the caller may edit it. */
   readonly canEdit?: boolean;
+  /** The launch toggle's default from task.toml (long-horizon tasks continue). */
+  readonly continueUntilBudget?: boolean | null;
 }
 
 export interface TaskSummary {

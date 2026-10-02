@@ -74,6 +74,19 @@ export function runReasoningLabel(run: Run): string {
   return [...new Set(efforts)].join(" + ") || "—";
 }
 
+/** "continuation", or which harnesses asked for it and could not (single-turn). */
+export function runContinuationLabel(run: Run): string | null {
+  if (!run.continuation) return null;
+  const { applied, unsupported } = run.continuation;
+  const parts = [
+    ...(applied.length > 0 ? ["continuation"] : []),
+    ...(unsupported.length > 0
+      ? [`continuation unsupported: ${unsupported.join(", ")}`]
+      : []),
+  ];
+  return parts.join(" · ");
+}
+
 export function CompletedRunsTable({
   runs,
   ariaLabel,
@@ -152,6 +165,9 @@ export function CompletedRunsTable({
                   ) : (
                     "Configuration unavailable"
                   )}
+                  {runContinuationLabel(run) ? (
+                    <div>{runContinuationLabel(run)}</div>
+                  ) : null}
                 </td>
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>

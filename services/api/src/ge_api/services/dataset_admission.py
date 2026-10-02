@@ -34,6 +34,7 @@ from ge_api.services.harbor_dataset_import import (
     verifier_environment_mode,
 )
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_core.harbor.continuation import LONG_HORIZON_AGENT_TIMEOUT_SEC
 from ge_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     STEPS_DIR,
@@ -123,9 +124,8 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
 }
 
 
-# A dataset whose every cited real-agent task allows an agent at least this long
-# (task.toml [agent] timeout_sec) is long-horizon: one real-agent run admits it.
-_LONG_HORIZON_AGENT_TIMEOUT_SEC = 8 * 60 * 60.0
+# A dataset whose every cited real-agent task is long-horizon (task.toml [agent]
+# timeout_sec at least LONG_HORIZON_AGENT_TIMEOUT_SEC) is admitted by one real run.
 _REAL_AGENT_RUNS = range(3, 11)
 _LONG_HORIZON_REAL_AGENT_RUNS = range(1, 11)
 
@@ -2926,7 +2926,7 @@ def _is_long_horizon(context: _ValidationContext, task_ids: set[str]) -> bool:
     # review asked for whole-inventory scope (finding shown not to be a defect).
     return bool(task_ids) and all(
         task_id in context.task_identities
-        and context.agent_timeouts.get(task_id, 0.0) >= _LONG_HORIZON_AGENT_TIMEOUT_SEC
+        and context.agent_timeouts.get(task_id, 0.0) >= LONG_HORIZON_AGENT_TIMEOUT_SEC
         for task_id in task_ids
     )
 

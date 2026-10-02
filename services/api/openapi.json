@@ -5798,6 +5798,17 @@
             "title": "Config",
             "type": "object"
           },
+          "continue_until_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continue Until Budget"
+          },
           "criteria": {
             "$ref": "#/components/schemas/TaskCriteriaRead"
           },
@@ -8122,6 +8133,17 @@
             "title": "Agents",
             "type": "array"
           },
+          "continue_until_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continue Until Budget"
+          },
           "credential_id": {
             "anyOf": [
               {
@@ -9959,6 +9981,27 @@
         "title": "RoundCompletionRead",
         "type": "object"
       },
+      "RunContinuationRead": {
+        "description": "A continue-until-budget run: harnesses given kwargs, and those without.",
+        "properties": {
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "unsupported": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unsupported",
+            "type": "array"
+          }
+        },
+        "title": "RunContinuationRead",
+        "type": "object"
+      },
       "RunGroupAllSelection": {
         "additionalProperties": false,
         "properties": {
@@ -10662,6 +10705,17 @@
           "automatic_retry": {
             "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Input"
           },
+          "continue_until_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continue Until Budget"
+          },
           "credential_id": {
             "anyOf": [
               {
@@ -10842,6 +10896,17 @@
           },
           "automatic_retry": {
             "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Output"
+          },
+          "continue_until_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continue Until Budget"
           },
           "credential_id": {
             "anyOf": [
@@ -12177,6 +12242,16 @@
               }
             ],
             "title": "Cancel Requested At"
+          },
+          "continuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunContinuationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cost_usd": {
             "anyOf": [
@@ -14474,6 +14549,17 @@
           "can_edit": {
             "title": "Can Edit",
             "type": "boolean"
+          },
+          "continue_until_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continue Until Budget"
           },
           "criteria": {
             "$ref": "#/components/schemas/TaskCriteriaRead"
