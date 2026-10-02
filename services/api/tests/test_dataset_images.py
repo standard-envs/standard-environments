@@ -74,6 +74,90 @@ def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
     assert build_flag_for("prbench-world:1") == ""
 
 
+@pytest.fixture
+def cleaned_registry(monkeypatch: pytest.MonkeyPatch):
+    """REGISTRY is this estate's `ge` repository (registry host + project), the one
+    the cleanup policy covers."""
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv("GE_GCPBATCH__REGISTRY_HOST", REGISTRY.split("/")[0])
+    monkeypatch.setenv("GE_GCPBATCH__PROJECT", REGISTRY.split("/")[1])
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("reference", ["batch-runner-env:1", "batch-runner/x:2"])
+def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
+    reference: str, cleaned_registry
+) -> None:
+    """Codex PR 616: the cleanup policy matches package-name prefixes, so a task image
+    under `batch-runner*` would be deleted by age; its publish is refused instead."""
+    with pytest.raises(di.ImagePublishError) as refused:
+        registry_ref_for(REGISTRY, reference)
+    assert refused.value.code == "registry_path_reserved"
+
+
+async def test_a_live_external_mapping_is_kept_under_a_reserved_name(
+    cleaned_registry,
+) -> None:
+    """Codex PR 616 (review body): a recorded mapping outside the managed repo never
+    needs the local target, so the reservation only binds when one is published."""
+    external = f"ghcr.io/acme/batch-runner-env@{DIGEST}"
+    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+
+    plan = await publisher(FakeShell(), registry).plan(
+        "batch-runner-env:1", "ds", mapped={"batch-runner-env:1": external}
+    )
+
+    assert plan.action == "mapped" and plan.registry_ref == external
+
+
+async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
+    session, cleaned_registry
+) -> None:
+    """Codex PR 616: `push_task_image.py` records without `registry_ref_for`, so the
+    one writer every path reaches refuses the reserved prefix too."""
+    with pytest.raises(di.ImagePublishError) as refused:
+        await di.record_registry_image(
+            session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
+        )
+    assert refused.value.code == "registry_path_reserved"
+
+
+async def test_ingestion_cannot_record_an_image_under_a_cleaned_package(
+    session, cleaned_registry
+) -> None:
+    """Codex PR 616: corpus ingestion calls `record_image` directly, so the
+    environment_images writer itself refuses the cleaned `ge` packages."""
+    from ge_api.services.images import ImagePathReserved, ResolvedImage, record_image
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    with pytest.raises(ImagePathReserved):
+        await record_image(
+            session,
+            ResolvedImage(
+                reference="batch-runner-env:1",
+                repository=f"{REGISTRY}/batch-runner-env",
+                tag="1",
+                registry_host=REGISTRY.split("/", 1)[0],
+                resolved_digest=DIGEST,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            ),
+            origin=ImageOrigin.IMPORTED,
+        )
+
+
+async def test_an_external_registry_image_with_a_runner_like_name_is_recorded(
+    session,
+) -> None:
+    """Codex PR 616: the cleanup policy deletes only from the `ge` repository, so
+    `ghcr.io/acme/batch-runner-env` is an ordinary task image."""
+    await di.record_registry_image(
+        session, "batch-runner-env:1", "ghcr.io/acme/batch-runner-env:1", DIGEST
+    )
+
+
 def test_batch_registry_derives_from_the_runner_image() -> None:
     api = ApiSettings(image_registry=None)
     core = Settings(gcpbatch={"runner_image": f"{REGISTRY}/batch-runner@{DIGEST}"})
@@ -1098,3 +1182,33 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert check is not None
     assert await check({f"{REGISTRY}/a@{DIGEST}"}) == set()
     assert di._SUBMIT_PROBES.active == 0
+
+
+async def test_another_projects_ge_repository_is_not_the_cleaned_one(
+    session, cleaned_registry
+) -> None:
+    """Codex PR 616: the cleanup policy covers only this deployment's own `ge`
+    repository, the one holding its runner image; another project's is untouched."""
+    other = "us-east1-docker.pkg.dev/another-project/ge"
+    await di.record_registry_image(
+        session, "batch-runner-env:1", f"{other}/batch-runner-env:1", DIGEST
+    )
+
+
+async def test_the_managed_repository_is_reserved_wherever_the_runner_image_lives(
+    session, cleaned_registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex PR 616: GE_API_IMAGE_REGISTRY can publish into the managed `ge` repository
+    while the runner image lives elsewhere; the boundary follows the estate."""
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv(
+        "GE_GCPBATCH__RUNNER_IMAGE",
+        "europe-west1-docker.pkg.dev/other/runners/batch-runner:main",
+    )
+    get_settings.cache_clear()
+    with pytest.raises(di.ImagePublishError) as refused:
+        await di.record_registry_image(
+            session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
+        )
+    assert refused.value.code == "registry_path_reserved"

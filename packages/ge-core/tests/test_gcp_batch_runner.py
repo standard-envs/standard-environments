@@ -4432,6 +4432,44 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
+async def test_a_deleted_digest_pin_is_refused_even_with_cached_labels(
+    tmp_path: Path,
+) -> None:
+    """Codex PR 616: labels are cached forever, so only a fresh manifest HEAD proves a
+    pinned digest still exists after the cleanup policy may have deleted it."""
+    from ge_core.gcp_batch.registry import ImageNotFound
+
+    class GoneImages(FakeImages):
+        async def confirm(self, reference: str) -> None:
+            raise ImageNotFound(f"{reference}: registry answered 404")
+
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
+    h.images = GoneImages("sha256:" + "e" * 64)
+
+    with pytest.raises(GcpBatchRefused, match="GE_GCPBATCH__RUNNER_IMAGE"):
+        await h.runner._runner_image()
+
+
+async def test_a_registry_fault_never_refuses_a_digest_pin(tmp_path: Path) -> None:
+    """Codex PR 616: a token or network fault is not a deleted image; the launch
+    proceeds as it does for a tag, and Batch's own pull is the final check."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class FlakyImages(FakeImages):
+        async def confirm(self, reference: str) -> None:
+            raise ImageResolveError(f"{reference}: registry unreachable")
+
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            raise ImageResolveError(f"{reference}: image labels unreadable")
+
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
+    h.images = FlakyImages("sha256:" + "e" * 64)
+
+    assert await h.runner._runner_image() == pinned
+
+
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -5541,3 +5579,24 @@ def test_the_gcpbatch_target_starts_the_module_the_launch_checks() -> None:
     target = dockerfile.read_text().split("FROM toolchain AS gcpbatch", 1)[1]
     entrypoint = target.split("ENTRYPOINT", 1)[1].splitlines()[0]
     assert f'"{GCP_RUNNER_MODULE}"' in entrypoint
+
+
+async def test_a_gone_sidecar_pin_names_the_sidecar_setting(tmp_path: Path) -> None:
+    """Codex PR 616: the runner is healthy here, so the refusal must point at
+    `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`, the one setting that can unblock it."""
+    from ge_core.gcp_batch.registry import ImageNotFound
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar@sha256:" + "c" * 64
+
+    class GoneSidecar(FakeImages):
+        async def confirm(self, reference: str) -> None:
+            if reference == sidecar:
+                raise ImageNotFound(f"{reference}: registry answered 404")
+
+    h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
+    h.images = GoneSidecar("sha256:" + "e" * 64)
+
+    with pytest.raises(GcpBatchRefused) as refused:
+        await h.runner._platform_images()
+    assert "GE_GCPBATCH__EGRESS_SIDECAR_IMAGE" in str(refused.value)
+    assert "GE_GCPBATCH__RUNNER_IMAGE" not in str(refused.value)

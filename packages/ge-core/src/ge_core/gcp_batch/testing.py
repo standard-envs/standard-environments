@@ -410,6 +410,10 @@ class FakeImages:
     async def labels_for(self, reference: str) -> dict[str, str]:
         return self.labels
 
+    async def confirm(self, reference: str) -> None:
+        """Every fake pin exists unless a test overrides this."""
+        self.asked.append(reference)
+
     async def entrypoint_for(self, reference: str) -> list[str] | None:
         """The fake image's entrypoint."""
         return self.entrypoint

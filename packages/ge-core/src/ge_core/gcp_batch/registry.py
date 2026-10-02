@@ -49,14 +49,27 @@ CONFIG_ACCEPT = ", ".join(
 DEFAULT_TTL_SECONDS = 300.0
 
 
+#: Artifact Registry's Docker hosts (`<region>-docker.pkg.dev`), the only ones that
+#: may receive the worker's token.
+ARTIFACT_REGISTRY_SUFFIX = "-docker.pkg.dev"
+
+
 class ImageResolveError(RuntimeError):
     """The registry did not answer with a digest for the tag."""
+
+
+class ImageNotFound(ImageResolveError):
+    """The registry answered 404: the manifest is gone, not merely unreadable."""
 
 
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
     async def labels_for(self, reference: str) -> dict[str, str]: ...
+
+    async def confirm(self, reference: str) -> None:
+        """Raise ImageNotFound unless the digest reference's manifest exists now."""
+        ...
 
     async def entrypoint_for(self, reference: str) -> list[str] | None:
         """The image's OCI Entrypoint, or None when it has none."""
@@ -144,9 +157,17 @@ class RegistryImageResolver:
                 self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
-    async def _bearer(self, what: str) -> str:
+    async def _bearer(self, host: str, what: str) -> str:
         """The registry token, or ImageResolveError: a refresh failure is a
         registry fault (unreadable), never an exception out of submit or status."""
+        if not host.endswith(ARTIFACT_REGISTRY_SUFFIX):
+            # The token is the worker's cloud-platform credential: Google's hosts only.
+            # Hosts come from operator env (`GE_GCPBATCH__*_IMAGE`), not users; a URL-
+            # crafted host needs write access to the worker's env, which already holds
+            # this credential, so the suffix check is not a boundary against that.
+            raise ImageResolveError(
+                f"{what}: {host} is not Artifact Registry, so no credential is sent"
+            )
         try:
             return await self._token()
         except TOKEN_FAILURES as exc:
@@ -156,10 +177,8 @@ class RegistryImageResolver:
 
     async def _head(self, host: str, path: str, tag: str) -> str:
         url = f"https://{host}/v2/{path}/manifests/{tag}"
-        headers = {
-            "Accept": MANIFEST_ACCEPT,
-            "Authorization": f"Bearer {await self._bearer(f'{host}/{path}:{tag}')}",
-        }
+        token = await self._bearer(host, f"{host}/{path}:{tag}")
+        headers = {"Accept": MANIFEST_ACCEPT, "Authorization": f"Bearer {token}"}
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
         try:
@@ -171,6 +190,8 @@ class RegistryImageResolver:
         finally:
             if owned:
                 await http.aclose()
+        if response.status_code == 404:
+            raise ImageNotFound(f"{host}/{path}:{tag}: registry answered 404")
         if response.status_code != 200:
             raise ImageResolveError(
                 f"{host}/{path}:{tag}: registry answered {response.status_code}"
@@ -179,6 +200,12 @@ class RegistryImageResolver:
         if not digest.startswith("sha256:"):
             raise ImageResolveError(f"{host}/{path}:{tag}: no digest in the manifest")
         return digest
+
+    async def confirm(self, reference: str) -> None:
+        """HEAD a digest reference's manifest, never cached: the cleanup policy can
+        delete an untagged pin at any time (ImageNotFound), or the read can fail."""
+        host, path, digest = _split_digest_reference(reference)
+        await self._head(host, path, digest)
 
     async def labels_for(self, reference: str) -> dict[str, str]:
         """233a: every OCI config label of the resolved image, cached per
@@ -246,7 +273,7 @@ class RegistryImageResolver:
         http = self._http or httpx.AsyncClient(timeout=20.0)
         body = bytearray()
         try:
-            token = await self._bearer(f"{host}/{path}@{ref}")
+            token = await self._bearer(host, f"{host}/{path}@{ref}")
             headers = {"Accept": accept, "Authorization": f"Bearer {token}"}
             # Artifact Registry serves blobs via a 302 to a same-host download path.
             async with http.stream(
@@ -271,11 +298,15 @@ class RegistryImageResolver:
 
 
 def _split_digest_reference(reference: str) -> tuple[str, str, str]:
-    """`host/path@sha256:...` -> `(host, path, digest)`."""
+    """`host/path[:tag]@sha256:...` -> `(host, path, digest)`; a tag beside the
+    digest is decorative, so it is dropped from the repository path."""
     ref, _, digest = reference.partition("@")
     host, sep, path = ref.partition("/")
     if not sep or not digest:
         raise ValueError(f"reference {reference!r} is not host/path@digest")
+    repository, colon, tag = path.rpartition(":")
+    if colon and "/" not in tag:
+        path = repository
     return host, path, digest
 
 
@@ -296,6 +327,7 @@ def _select_platform(entries: list[Any]) -> str | None:
 
 __all__ = [
     "DEFAULT_TTL_SECONDS",
+    "ImageNotFound",
     "ImageResolveError",
     "ImageResolver",
     "RegistryImageResolver",

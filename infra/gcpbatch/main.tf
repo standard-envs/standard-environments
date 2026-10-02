@@ -177,14 +177,49 @@ resource "google_service_account_key" "worker" {
 
 # ------------------------------------------------------------- registry --
 
+locals {
+  # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is, in
+  # infra/litellm/gcp). The publisher refuses task images under these (registry_cleanup).
+  registry_cleanup = jsondecode(file("${path.module}/../../packages/ge-core/src/ge_core/registry_cleanup.json"))
+  runner_packages  = local.registry_cleanup.runner_packages
+}
+
 resource "google_artifact_registry_repository" "ge" {
   location      = var.region
-  repository_id = "ge"
+  repository_id = local.registry_cleanup.repository
   format        = "DOCKER"
   labels        = local.labels
   # Tags move: the worker resolves `:main` to a digest at every launch, so a
   # rebuild republishes the tag instead of pinning a digest (principal, 2026-09-03).
   docker_config { immutable_tags = false }
+  # U10 (2026-10-02): superseded batch-runner builds stop billing. Each phase resolves
+  # its configured tag at launch, so only untagged builds go; any tag named stays.
+  cleanup_policy_dry_run = false
+  cleanup_policies {
+    id     = "delete-old-runner-builds"
+    action = "DELETE"
+    condition {
+      # A superseded runner digest pin is the one config this can remove; every launch
+      # HEADs a pinned digest and refuses it by name once the registry answers 404.
+      tag_state = "UNTAGGED"
+      # Prefix match is all Artifact Registry offers; `batch-runner` is the only live
+      # package with it (2,467 audited 2026-10-02), and `record_image`, the one writer
+      # of task images, refuses any new `ge/batch-runner*` path (`ImagePathReserved`).
+      package_name_prefixes = local.runner_packages
+      older_than            = "2592000s"
+    }
+  }
+  # Codex PR 616: a queued job's digest was :main at launch, so deleting it needs ten
+  # newer builds within its placement budget (hours); runner images rebuild only when
+  # the toolchain contract moves, never ten times in hours, so the KEEP rule covers it.
+  cleanup_policies {
+    id     = "keep-recent-runner-builds"
+    action = "KEEP"
+    most_recent_versions {
+      package_name_prefixes = local.runner_packages
+      keep_count            = 10
+    }
+  }
   depends_on = [google_project_service.apis]
 }
 

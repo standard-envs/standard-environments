@@ -1,0 +1,6 @@
+{
+  "repository": "ge",
+  "runner_packages": [
+    "batch-runner"
+  ]
+}

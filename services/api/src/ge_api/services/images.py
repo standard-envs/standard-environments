@@ -63,7 +63,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImage
+from ge_core.config import get_settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.registry_cleanup import REPOSITORY, RUNNER_PACKAGES
 
 ImageCommandRunner = Callable[[Sequence[str], float], Awaitable[tuple[int, str, str]]]
 
@@ -121,6 +123,34 @@ class ImageOriginConflict(ValueError):
         self.recorded = recorded
 
 
+class ImagePathReserved(ValueError):
+    """A task image named under a package the `ge` cleanup policy deletes by age."""
+
+
+def cleaned_repository() -> str | None:
+    """The one repository the cleanup policy covers: this estate's registry host and
+    project with `registry_cleanup.json`'s repository; None when the estate is unset."""
+    estate = get_settings().gcpbatch
+    if not estate.registry_host or not estate.project:
+        # An estate without these names publishes nowhere managed (the resolver needs
+        # them too); every deployment sets both, so this is not derived from region.
+        return None
+    return f"{estate.registry_host}/{estate.project}/{REPOSITORY}"
+
+
+def refuse_cleaned_package(repository: str) -> None:
+    """Raise ImagePathReserved for a package under `cleaned_repository()` that the
+    policy's prefixes match; every other registry's and project's names stay free."""
+    cleaned = cleaned_repository()
+    if cleaned is None or not repository.startswith(f"{cleaned}/"):
+        return
+    if repository.removeprefix(f"{cleaned}/").startswith(RUNNER_PACKAGES):
+        raise ImagePathReserved(
+            f"{repository} would share the cleaned {', '.join(RUNNER_PACKAGES)} "
+            "packages, whose untagged builds the ge repository deletes by age"
+        )
+
+
 async def _recorded(
     session: AsyncSession, resolved: ResolvedImage
 ) -> EnvironmentImage | None:
@@ -143,6 +173,7 @@ async def record_image(
 ) -> EnvironmentImage:
     """The one writer of `environment_images`: insert on first sight of
     (reference, digest), else promote portability and fill blanks, never demote."""
+    refuse_cleaned_package(resolved.repository)
     row = await _recorded(session, resolved)
     if row is None:
         if origin is None:

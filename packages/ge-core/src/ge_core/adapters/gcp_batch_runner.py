@@ -92,7 +92,7 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
-from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
+from ge_core.gcp_batch.registry import ImageNotFound, ImageResolveError, ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -366,12 +366,16 @@ class GcpBatchRunner:
                 self._clients = await self._clients_factory()
             return self._clients
 
-    async def _resolve_image(self, reference: str) -> str:
-        """The digest the tag points at right now; a digest reference passes through."""
-        if "@sha256:" in reference:
-            return reference
+    async def _resolve_image(
+        self, reference: str, setting: str = "GE_GCPBATCH__RUNNER_IMAGE"
+    ) -> str:
+        """The digest the tag points at right now; a pinned digest is confirmed live,
+        and a gone one is refused naming `setting`, the value to repoint."""
         clients = await self._c()
         if clients.images is None:
+            return reference
+        if "@sha256:" in reference:
+            await self._confirm_pin(clients.images, reference, setting)
             return reference
         try:
             return await clients.images.digest_for(reference)
@@ -413,6 +417,23 @@ class GcpBatchRunner:
         if mismatch is not None:
             raise GcpBatchRefused(mismatch)
         return digest
+
+    @staticmethod
+    async def _confirm_pin(images: Any, reference: str, setting: str) -> None:
+        """Refuse a pinned runner digest the registry reports gone (404); any other
+        fault fails open like a tag lookup, and Batch's own pull is the last check."""
+        confirm = getattr(images, "confirm", None)
+        if confirm is None:
+            return
+        try:
+            await confirm(reference)
+        except ImageNotFound as exc:
+            raise GcpBatchRefused(
+                f"image {reference} is gone from the registry ({exc}); "
+                f"repoint {setting} to a tag or a live digest"
+            ) from exc
+        except (ImageResolveError, ValueError) as exc:
+            logger.warning("runner image pin not confirmed: %s", exc)
 
     async def _check_source_commit(self, reference: str, digest: str) -> None:
         """233a: surface `ge.source_commit`/`ge.built_at` as `runner_image_info`
@@ -547,7 +568,9 @@ class GcpBatchRunner:
         reference = self._settings.egress_sidecar_image
         if not reference:
             return {}
-        resolved = await self._resolve_image(reference)
+        resolved = await self._resolve_image(
+            reference, setting="GE_GCPBATCH__EGRESS_SIDECAR_IMAGE"
+        )
         if "@sha256:" not in resolved:
             # Launching without it would let Harbor build the sidecar from
             # Docker Hub on the VM; that is a refusal at submit, never a fallback.

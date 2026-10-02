@@ -21,7 +21,13 @@ from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
 from ge_api.services import dataset_queue
-from ge_api.services.images import ResolvedImage, parse_reference, record_image
+from ge_api.services.images import (
+    ImagePathReserved,
+    ResolvedImage,
+    parse_reference,
+    record_image,
+    refuse_cleaned_package,
+)
 from ge_api.services.sandbox import (
     ImageLiveness,
     local_image_references,
@@ -182,7 +188,12 @@ def registry_ref_for(registry: str, reference: str) -> str:
     """Keeps the full repository path, so `a/x-env` and `b/x-env` never collide."""
     repository, tag, host = parse_reference(reference)
     path = repository.removeprefix(f"{host}/") if host else repository
-    return f"{registry}/{path}:{tag or 'latest'}"
+    mapped = f"{registry}/{path}"
+    try:
+        refuse_cleaned_package(mapped)
+    except ImagePathReserved as exc:
+        raise ImagePublishError("registry_path_reserved", str(exc)) from exc
+    return f"{mapped}:{tag or 'latest'}"
 
 
 def build_flag_for(reference: str) -> str:
@@ -222,19 +233,22 @@ async def record_registry_image(
     if host is None:
         raise ImagePublishError("registry_ref_invalid", registry_ref)
     _, local_tag, _ = parse_reference(local_ref)
-    await record_image(
-        session,
-        ResolvedImage(
-            reference=local_ref,
-            repository=repository,
-            tag=tag or local_tag,
-            registry_host=host,
-            resolved_digest=digest,
-            digest_source=ImageDigestSource.REGISTRY_DIGEST,
-        ),
-        origin=ImageOrigin.PLATFORM,
-        make_current=True,
-    )
+    try:
+        await record_image(
+            session,
+            ResolvedImage(
+                reference=local_ref,
+                repository=repository,
+                tag=tag or local_tag,
+                registry_host=host,
+                resolved_digest=digest,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            ),
+            origin=ImageOrigin.PLATFORM,
+            make_current=True,
+        )
+    except ImagePathReserved as exc:
+        raise ImagePublishError("registry_path_reserved", str(exc)) from exc
     return f"{repository}@{digest}"
 
 
@@ -297,12 +311,15 @@ class DatasetImagePublisher:
         mapped: dict[str, str] | None = None,
         force: bool = False,
     ) -> ImagePlan:
-        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone."""
+        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone.
+        A live mapping is kept before the local target and its reservation are named."""
+        # A pre-reservation mapping into a cleaned package is kept as it stands; prod's
+        # environment_images held no `batch-runner*` repository (checked 2026-10-02).
+        current = None if force else (mapped or {}).get(reference)
+        if current and await self.registry_digest(current) is not None:
+            return ImagePlan(reference, "mapped", current)
         registry_ref = registry_ref_for(self._registry, reference)
         if not force:
-            current = (mapped or {}).get(reference)
-            if current and await self.registry_digest(current) is not None:
-                return ImagePlan(reference, "mapped", current)
             digest = await self.registry_digest(registry_ref)
             if digest is not None:
                 return ImagePlan(reference, "record", registry_ref, digest=digest)
