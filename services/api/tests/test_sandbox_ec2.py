@@ -510,3 +510,37 @@ async def test_an_ec2_task_built_from_source_is_refused(
             task=task,
             session=session,
         )
+
+
+async def test_an_ec2_task_whose_dockerfile_harbor_builds_is_refused(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Codex PR 618: an ordinary `environment/Dockerfile` with no `docker_image` is
+    built by Harbor on the VM, whose group allows all egress, so it is refused."""
+    task = await _bundle(session, monkeypatch, tmp_path, "")
+    root = tmp_path / "bundle"
+    toml = (root / "task.toml").read_text().replace('docker_image = "x-env:1"\n', "")
+    (root / "task.toml").write_text(toml)
+    (root / "environment" / "Dockerfile").write_text("FROM ubuntu:24.04\nRUN true\n")
+    # A recorded base, so only the build itself is left to decide.
+    session.add(
+        EnvironmentImage(
+            reference="ubuntu:24.04",
+            repository=REPOSITORY,
+            tag="24.04",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=DIGEST,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+
+    with pytest.raises(JobSubmissionRefused, match="builds on the VM"):
+        await resolve_sandbox(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=session,
+        )
