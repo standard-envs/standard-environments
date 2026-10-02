@@ -172,3 +172,26 @@ async def test_a_regrade_of_a_legacy_source_reads_it_from_the_batch_bucket(
     assert not await h.tree_cas.exists(legacy.output_digest)
     agent_tree = h.runner.job_dir(spec.job_id) / BatchPhase.AGENT.value
     assert (agent_tree / "jobs" / str(source_job_id) / "result.json").is_file()
+
+
+def test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched() -> None:
+    """Codex PR 620: an older worker would drop `trees` and read the wrong bucket, so
+    these handles are v3 (it refuses newer); a v2 handle upgrades with no v1 rewrite."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.handle import HANDLE_SCHEMA_VERSION, PhaseRecord
+
+    assert HANDLE_SCHEMA_VERSION == 3
+    v2 = GcpBatchHandle(
+        job_id=uuid4(),
+        project=PROJECT,
+        region="us-east1",
+        bucket="proj-batch",
+        agent=PhaseRecord(job_name="ge-x-agent", attempt=2, region="us-west4"),
+    ).model_dump(mode="json")
+    v2["schema_version"] = 2
+
+    upgraded = GcpBatchHandle.model_validate(v2)
+
+    assert upgraded.schema_version == 3 and upgraded.trees is None
+    assert (upgraded.agent.attempt, upgraded.agent.region) == (2, "us-west4")

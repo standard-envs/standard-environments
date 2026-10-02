@@ -1467,6 +1467,8 @@ async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
     job.external_ref = json.dumps(reference)
 
     storage = await phase_storage(_u9_settings(), job, "agent")
-    await storage.close()
 
+    # Codex PR 620: the fallback store reuses the client, so it must still be open.
+    client.close.assert_not_called()
+    await storage.close()
     client.bucket.assert_called_with("project-batch")

@@ -44,7 +44,11 @@ from ge_core.gcp_batch.client import (
     GoogleSecretClient,
     ReservationHold,
 )
-from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
+from ge_core.gcp_batch.handle import (
+    HANDLE_SCHEMA_VERSION,
+    GcpBatchHandle,
+    batch_job_id,
+)
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
     SECRET_ENV_NAME,
@@ -312,7 +316,7 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
     typed = _typed(handle)
     assert typed.phase is BatchPhase.AGENT
     assert typed.machine_type == "e2-standard-8"
-    assert typed.schema_version == 2
+    assert typed.schema_version == HANDLE_SCHEMA_VERSION
     assert typed.agent.region == REGION and typed.agent.attempt == 0
     assert typed.agent.candidate_index == 0
     assert typed.agent.reservation_state is None
@@ -1864,7 +1868,7 @@ async def test_a_version_1_handle_upgrades_with_the_estate_region(
 
     typed = await h.runner.read_typed_handle(spec.job_id)
     assert typed is not None
-    assert typed.schema_version == 2
+    assert typed.schema_version == HANDLE_SCHEMA_VERSION
     assert typed.agent.region == REGION and typed.agent.attempt == 0
     assert typed.advance_pending is None
 
@@ -1874,7 +1878,7 @@ async def test_a_version_1_handle_upgrades_with_the_estate_region(
         RunHandle(job_id=spec.job_id, external_ref=json.dumps(old))
     )
     assert current.status is RunStatus.RUNNING
-    assert _typed(current).schema_version == 2
+    assert _typed(current).schema_version == HANDLE_SCHEMA_VERSION
     assert _typed(current).agent.region == REGION
     assert len(h.batch.requests) == 1
 
@@ -1976,16 +1980,22 @@ async def test_a_newer_handle_schema_is_refused_and_never_replaced(
     spec = h.spec()
     live = await h.launch(spec)
     newer = json.loads(live.external_ref or "{}")
-    newer["schema_version"] = 3
+    newer["schema_version"] = HANDLE_SCHEMA_VERSION + 1
     h.handles.rows[spec.job_id] = json.dumps(newer)
 
-    with pytest.raises(GcpBatchRefused, match="schema_version 3"):
+    with pytest.raises(
+        GcpBatchRefused, match=f"schema_version {HANDLE_SCHEMA_VERSION + 1}"
+    ):
         await h.runner.read_typed_handle(spec.job_id)
     assert await h.runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
-    with pytest.raises(GcpBatchRefused, match="schema_version 3"):
+    with pytest.raises(
+        GcpBatchRefused, match=f"schema_version {HANDLE_SCHEMA_VERSION + 1}"
+    ):
         await h.runner.submit(spec)
     assert len(h.batch.requests) == 1  # placement was not re-entered
-    with pytest.raises(GcpBatchRefused, match="schema_version 3"):
+    with pytest.raises(
+        GcpBatchRefused, match=f"schema_version {HANDLE_SCHEMA_VERSION + 1}"
+    ):
         await h.runner.status(
             RunHandle(job_id=spec.job_id, external_ref=json.dumps(newer))
         )
@@ -1993,7 +2003,9 @@ async def test_a_newer_handle_schema_is_refused_and_never_replaced(
     # version before validation can fail, so submit never overwrites it.
     stripped = {k: v for k, v in newer.items() if k != "agent"}
     h.handles.rows[spec.job_id] = json.dumps(stripped)
-    with pytest.raises(GcpBatchRefused, match="schema_version 3"):
+    with pytest.raises(
+        GcpBatchRefused, match=f"schema_version {HANDLE_SCHEMA_VERSION + 1}"
+    ):
         await h.runner.submit(spec)
     assert len(h.batch.requests) == 1
     assert json.loads(h.handles.rows[spec.job_id]) == stripped

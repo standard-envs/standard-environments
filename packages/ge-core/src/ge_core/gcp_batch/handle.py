@@ -18,7 +18,8 @@ from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
 
 #: What this code writes and the newest it reads (KTD13); newer is refused.
-HANDLE_SCHEMA_VERSION = 2
+#: 3 (U9): `trees` names where a job's phase trees are; a v2 worker must refuse it.
+HANDLE_SCHEMA_VERSION = 3
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -135,10 +136,13 @@ class GcpBatchHandle(BaseModel):
     regrade_source_job_id: UUID | None = None
 
     @model_validator(mode="after")
-    def upgrade_version_1(self) -> GcpBatchHandle:
+    def upgrade_older_versions(self) -> GcpBatchHandle:
         """A v1 handle placed every phase in the estate region and carried its
-        attempt count only in the Batch job name."""
+        attempt count only in the Batch job name; a v2 one only lacks `trees`."""
         if self.schema_version >= HANDLE_SCHEMA_VERSION:
+            return self
+        if self.schema_version >= 2:
+            self.schema_version = HANDLE_SCHEMA_VERSION
             return self
         for record in (self.agent, self.grader):
             if record is None:

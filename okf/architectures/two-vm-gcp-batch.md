@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-03T09:31:01Z"
+timestamp: "2026-10-03T09:32:33Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -27,8 +27,8 @@ sources:
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   by: "claude/gcp-batch-into-cas"
-  at: "2026-10-03T09:31:01Z"
-  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names."
+  at: "2026-10-03T09:32:33Z"
+  method: "Codex round (2026-10-02): read against handle.HANDLE_SCHEMA_VERSION/upgrade_older_versions and job_logs.phase_storage; test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched and test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket (client not closed) red then green. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names."
   status: pass
 stale_after: "2027-08-29"
 covers:
@@ -454,6 +454,7 @@ nothing is written to the worker's disk.
 ## The batch bucket is the record (453)
 
 **Since U9 (2026-10-02) the record is wherever the handle says.** `GcpBatchHandle.trees`
+(handle schema 3, so a v2 worker refuses such a handle rather than drop the field)
 records the shared CAS location at a job's first launch, and both phase manifests carry it
 as `tree_cas`, so the VM writes its tree there and ingest reads its manifests from there
 (`GcpBatchRunner.phase_tree`, through `_tree_store`).

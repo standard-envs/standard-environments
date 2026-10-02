@@ -325,8 +325,8 @@ async def phase_storage(
     )
     digest = (reference.get(phase) or {}).get("output_digest")
     if location == cas and digest and not await trees.exists(digest):
-        # A regrade's source may be a pre-U9 tree that never left the batch bucket.
-        await trees.close()
+        # A regrade's source may be a pre-U9 tree that never left the batch bucket;
+        # the client stays open, because the batch-bucket store reuses it.
         return GcsStorage(
             located.bucket,
             project=located.project,
