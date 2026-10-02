@@ -232,6 +232,31 @@ async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
     assert row.requested == []
 
 
+async def test_a_sweep_removes_homes_a_crashed_listing_left(
+    isolated_engine, store, tmp_path, http
+) -> None:
+    """PR 625 review: a worker killed mid-listing left the user's seeded sign-in in
+    its home, and nothing on the main VM swept it; each sweep removes stale homes."""
+    import os
+    import time
+
+    from ge_core.pinned_clis import HOME_PREFIX, STALE_HOME_SECONDS
+
+    stale = tmp_path / "homes" / f"{HOME_PREFIX}crashed"
+    live = tmp_path / "homes" / f"{HOME_PREFIX}running"
+    for home in (stale, live):
+        (home / ".codex").mkdir(parents=True)
+        (home / ".codex" / "auth.json").write_text("{}")
+    old = time.time() - STALE_HOME_SECONDS - 60
+    os.utime(stale, (old, old))
+    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    assert not stale.exists()
+    assert live.exists()
+
+
 async def test_an_unexpired_lease_is_not_run_again(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:

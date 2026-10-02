@@ -46,6 +46,7 @@ from ge_core.credentials.oauth_refresh import (
 )
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.pinned_clis import sweep_homes
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -87,6 +88,8 @@ class _Started:
 async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
     """One sweep: lease up to `limit` requests and list them concurrently.
     Returns how many listings ran; the caller decides whether this host lists."""
+    # A listing killed mid-run leaves its seeded sign-in; nothing else sweeps them
+    await asyncio.to_thread(sweep_homes, deps.home_root)
     async with deps.sessions() as session, session.begin():
         claims = await claim_listings(session, lease=LISTING_LEASE, limit=limit)
     outcomes = await asyncio.gather(
