@@ -20,6 +20,8 @@ EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?
 PINNED_GIT = re.compile(r"^.+\s@\sgit\+https://[^@]+@[0-9a-f]{40}(?:#.*)?$")
 EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+# A release version, prerelease suffix included, as it appears inside a download URL.
+SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]*[0-9A-Za-z])?")
 # Strings and heredocs are read before comments, so `//` in a URL is never a comment.
 HCL_TOKEN = re.compile(
     r"(?P<heredoc><<-?(?P<tag>\w+)\n.*?^[ \t]*(?P=tag)[ \t]*$)"
@@ -255,9 +257,19 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
     else:
         for name in platforms:
             # Locked mode installs from this URL; a bare table cannot install anything.
-            if not (entry.get(f"platforms.{name}") or {}).get("url"):
+            url = (entry.get(f"platforms.{name}") or {}).get("url")
+            if not url:
                 errors.append(
                     f'mise.lock: terraform "{pin}" has no {name} entry; {relock}'
+                )
+                continue
+            # A hand-bumped `version` can leave a URL on the old release, or on none.
+            named = set(SEMVER.findall(url))
+            if named != {pin}:
+                errors.append(
+                    f'mise.lock: terraform "{pin}" {name} url names '
+                    f"{', '.join(sorted(named - {pin})) or 'no version'}, not the pin; "
+                    f"{relock}"
                 )
     declared: set[Path] = set()
     # A child module keeps its own `>=` floor; only roots choose the binary.

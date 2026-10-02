@@ -21,10 +21,10 @@ covers:
   - "services/api/src/ge_api/db/cloud_sql.py"
   - "infra/control-plane/dev/**"
 verified:
-  by: "claude/terraform-pin"
-  at: "2026-10-01T21:03:14Z"
-  details: "Terraform 1.16.4 pin (2026-10-01): step 1 names the exact core pin the mise tasks use."
-  method: "Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  by: "claude/u6-terraform-lock-url"
+  at: "2026-10-02T01:38:34Z"
+  details: "Terraform through mise (2026-10-02): steps 1 and 2 run show and plan as mise exec -- terraform, so PATH's binary is never used."
+  method: "Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -121,7 +121,7 @@ save a plan:
 mise run control-plane:tf:init
 mise run control-plane:tf:validate
 mise run control-plane:tf:plan
-terraform -chdir=infra/control-plane/dev show ge-dev.tfplan
+mise exec -- terraform -chdir=infra/control-plane/dev show ge-dev.tfplan
 ```
 
 Before any cloud operation, run `mise run control-plane:db:test-transfer` to
@@ -142,7 +142,7 @@ Apply only the reviewed saved plan:
 ```sh
 export GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg
 mise run control-plane:tf:apply
-terraform -chdir=infra/control-plane/dev plan -detailed-exitcode
+mise exec -- terraform -chdir=infra/control-plane/dev plan -detailed-exitcode
 ```
 
 An empty follow-up plan exits zero. Exit two means drift remains and blocks the

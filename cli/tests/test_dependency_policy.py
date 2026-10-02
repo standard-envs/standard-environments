@@ -7,6 +7,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "scripts" / "check_dependency_policy.py"
 PLATFORMS = ("linux-x64", "macos-arm64")
+# The release-file suffix HashiCorp publishes for each mise platform name.
+HASHICORP = {"linux-x64": "linux_amd64", "macos-arm64": "darwin_arm64"}
 
 
 def _write_valid_repository(root: Path) -> None:
@@ -295,7 +297,8 @@ def _lock(terraform: str, *, platforms: tuple[str, ...] = PLATFORMS) -> str:
     )
     lines += [
         f'[tools.terraform."platforms.{name}"]\nchecksum = "sha256:{"b" * 64}"\n'
-        f'url = "https://example.test/terraform_{terraform}_{name}.zip"\n'
+        f'url = "https://releases.hashicorp.com/terraform/{terraform}/'
+        f'terraform_{terraform}_{HASHICORP[name]}.zip"\n'
         for name in platforms
     ]
     return "\n".join(lines)
@@ -470,7 +473,9 @@ def test_a_locked_terraform_platform_without_a_url_fails(tmp_path: Path) -> None
     _write_valid_repository(tmp_path)
     _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
     lock = _lock("1.16.4").replace(
-        'url = "https://example.test/terraform_1.16.4_linux-x64.zip"\n', ""
+        'url = "https://releases.hashicorp.com/terraform/1.16.4/'
+        'terraform_1.16.4_linux_amd64.zip"\n',
+        "",
     )
     (tmp_path / "mise.lock").write_text(lock)
 
@@ -478,6 +483,67 @@ def test_a_locked_terraform_platform_without_a_url_fails(tmp_path: Path) -> None
 
     assert result.returncode == 1
     assert 'mise.lock: terraform "1.16.4" has no linux-x64 entry' in result.stderr
+
+
+def test_a_locked_terraform_url_for_another_version_fails(tmp_path: Path) -> None:
+    """A hand-edited lock can bump `version` and leave a platform URL on the old
+    release; locked mode would then install the old binary on that platform."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
+    lock = _lock("1.16.4").replace(
+        "terraform/1.16.4/terraform_1.16.4_linux_amd64.zip",
+        "terraform/1.16.0/terraform_1.16.0_linux_amd64.zip",
+    )
+    (tmp_path / "mise.lock").write_text(lock)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'mise.lock: terraform "1.16.4" linux-x64 url names 1.16.0, not the pin'
+        in result.stderr
+    )
+    assert "macos-arm64 url" not in result.stderr
+
+
+def test_a_prerelease_terraform_pin_matches_its_own_urls(tmp_path: Path) -> None:
+    """A release-candidate pin's URLs carry its suffix, so they name the pin."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.17.0-rc1", required=["= 1.17.0-rc1"])
+    (tmp_path / "mise.lock").write_text(_lock("1.17.0-rc1"))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_locked_terraform_url_naming_no_version_fails(tmp_path: Path) -> None:
+    """Codex PR 613: a URL with no version at all cannot prove it is the pin."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
+    lock = _lock("1.16.4").replace(
+        "terraform/1.16.4/terraform_1.16.4_linux_amd64.zip",
+        "terraform/latest/terraform_linux_amd64.zip",
+    )
+    (tmp_path / "mise.lock").write_text(lock)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'terraform "1.16.4" linux-x64 url names no version, not the pin' in (
+        result.stderr
+    )
+
+
+def test_a_hyphenated_prerelease_pin_matches_its_own_urls(tmp_path: Path) -> None:
+    """Codex PR 613: a prerelease identifier may itself contain hyphens."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.17.0-rc-1", required=["= 1.17.0-rc-1"])
+    (tmp_path / "mise.lock").write_text(_lock("1.17.0-rc-1"))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_a_mise_lock_with_no_platform_entries_fails(tmp_path: Path) -> None:
