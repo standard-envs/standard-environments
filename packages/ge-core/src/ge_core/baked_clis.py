@@ -1,9 +1,5 @@
-"""The CLIs the control-plane image bakes: each CLI listing row's newest release.
-
-The main VM's listing sweep runs these binaries (`cli_listing.baked_binary`). The
-build resolves them before `docker build` and writes them as `pinned_clis` rows, so
-the image's CLI layer is reused until a new release appears and rebuilt when one does.
-"""
+"""The CLIs the control-plane image bakes for the main VM's listing sweep: each CLI
+listing row's newest release, resolved at build and written as `pinned_clis` rows."""
 
 from __future__ import annotations
 
@@ -59,6 +55,9 @@ async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
         if listing.kind is not ListingKind.CLI or release_row is None:
             continue
         newest = newest_release(await _releases(release_row, http))
+        # Reviewed (L6 #1): fail closed. A fallback would bake a CLI the catalog does
+        # not call newest, so a registry outage stops the build loudly instead; a
+        # fallback is a structural choice for the principal (ADR-0012 consequences).
         if newest is None or newest.artifact is None:
             raise LookupError(f"{listing.harness} has no release with a linux build")
         pinned = pinned_cli(listing.name)

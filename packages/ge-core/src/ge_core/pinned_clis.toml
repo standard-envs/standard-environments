@@ -1,7 +1,5 @@
-# The vendor CLIs beast's classifier runs (linux only), pinned by version and the
-# vendor's own digest; beast's release installs them from here (pinned_clis.py).
-# The main VM's image bakes each CLI's newest release instead, keeping only the run
-# fields here (env, sign-in path, refusal); see scripts/build_hosted_image.py.
+# Beast's classifier CLIs (linux), pinned by version and vendor digest; the main VM's
+# image bakes each CLI's newest release instead and reuses only the run fields here.
 
 # Vendor CLIs are exempt from Dependencies rule 2's 14-day age (principal, 2026-09-30):
 # that rule is for small libraries; here the digest pin stops drift, and a bump is a

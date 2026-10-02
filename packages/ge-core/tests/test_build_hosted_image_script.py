@@ -355,6 +355,33 @@ def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_rele
     assert not [row.name for row in PINNED_CLIS if row.name in block]
 
 
+def test_the_build_resolves_baked_rows_from_the_registries(tmp_path: Path) -> None:
+    """L6 review #5: the real resolution, over the recorded npm and GitHub answers."""
+    import asyncio
+    import tomllib
+
+    import httpx
+
+    fixtures = Path(__file__).parent / "fixtures"
+    codex = json.loads((fixtures / "npm" / "codex-packument.json").read_text())
+    agy = json.loads(
+        (fixtures / "cli_listing" / "agy-github-releases.json").read_text()
+    )
+
+    def registries(request: httpx.Request) -> httpx.Response:
+        """npm's codex packument and GitHub's agy releases, one page."""
+        if request.url.path == "/@openai/codex":
+            return httpx.Response(200, json=codex)
+        page = request.url.params.get("page")
+        return httpx.Response(200, json=agy if page == "1" else [])
+
+    script = _load()
+    text = asyncio.run(script._resolve_baked_clis(httpx.MockTransport(registries)))
+
+    rows = {row["name"]: row["version"] for row in tomllib.loads(text)["cli"]}
+    assert rows == {"codex": "0.156.1", "agy": "1.2.14"}
+
+
 def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -14,6 +14,7 @@ Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import io
 import json
 import shlex
@@ -25,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 from build_batch_runner_image import (
     DirtyCheckout,
     _refuse_if_dirty,
@@ -33,6 +35,7 @@ from build_batch_runner_image import (
     stage_harbor_wheels,
 )
 
+from ge_core.baked_clis import baked_rows, render_rows
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
 
@@ -89,25 +92,23 @@ def _stage_control_plane(context: Path) -> None:
     _stage_clis(context)
 
 
+async def _resolve_baked_clis(transport: httpx.AsyncBaseTransport | None = None) -> str:
+    """Each listing CLI's newest release as installer rows, read from npm and GitHub
+    as the hourly release sync reads them (`ge_core.baked_clis`)."""
+    async with httpx.AsyncClient(
+        timeout=30.0, follow_redirects=True, transport=transport
+    ) as http:
+        return render_rows(await baked_rows(http))
+
+
 def _baked_clis_toml() -> str:
-    """Each listing CLI's newest release as installer rows (`ge_core.baked_clis`)."""
-    import asyncio
-
-    import httpx
-
-    from ge_core.baked_clis import baked_rows, render_rows
-
-    async def resolve() -> str:
-        """The rows, read from npm and GitHub as the hourly release sync reads them."""
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
-            return render_rows(await baked_rows(http))
-
-    return asyncio.run(resolve())
+    """The baked rows for this build, resolved now."""
+    return asyncio.run(_resolve_baked_clis())
 
 
 def _stage_clis(context: Path) -> None:
     """The stdlib installer, its rows and the baked rows; the CLI layer is reused until
-    `baked_clis.toml` changes, which is when a CLI publishes a new release."""
+    `baked_clis.toml` changes, so a CLI release reaches the next image build."""
     _archive(
         context / "clis",
         "packages/ge-core/src/ge_core/pinned_clis.py",

@@ -8,9 +8,8 @@ RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
-# The newest release of each CLI the main VM's model listing runs (ge_core/baked_clis.py,
-# resolved at build into baked_clis.toml), in their own layer so it is reused until a
-# CLI releases; digest-checked, version-checked, root-owned, so never self-updated.
+# Each listing CLI's newest release at build time (ge_core/baked_clis.py), digest- and
+# version-checked, root-owned; the layer is reused until baked_clis.toml changes.
 COPY clis/packages/ge-core/src/ge_core/pinned_clis.py clis/packages/ge-core/src/ge_core/pinned_clis.toml clis/baked_clis.toml /opt/ge/clis/
 RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
     set -eux; \

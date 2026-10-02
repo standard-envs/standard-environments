@@ -77,7 +77,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    (`ge_core/baked_clis.py`, the [harness release catalog](../architectures/harness-release-catalog.md)'s
    rule: newest live release by publish time). The build resolves those releases into
    `baked_clis.toml`, and the image's CLI layer installs them digest-checked and
-   version-checked, so it is rebuilt exactly when a CLI releases. The sweep runs that
+   version-checked; it is reused until a CLI releases, and that release is baked at
+   the next image build (nothing triggers one). The sweep runs that
    CLI and stores the list under the version it reports. A card on a past release
    with no list of its own reads the sign-in's newest list, named by its release;
    Harbor installs the picked release in the trial container. claude-code lists once
@@ -103,5 +104,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
   only a subscription fetches a live one.
 - agy has a release row since Harbor `b881e89d` (PR #609), whose installer reads
   the picked version and checks its recorded digests.
+- A build that cannot resolve a CLI's newest release with a linux build (a registry
+  outage) fails rather than baking an older CLI; falling back to a committed pin is
+  a structural choice left to the principal.
 - `pinned_clis.toml` keeps only the linux rows Beast's classifier installs and each
   CLI's run fields (env, sign-in path, refusal), which the baked rows reuse.
