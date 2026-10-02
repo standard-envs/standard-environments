@@ -346,6 +346,7 @@ async def _enqueue(
     *,
     principal: Principal = OWNER,
 ):
+    """Enqueue a gate run of *draft* as *principal*."""
     contract = _draft_gate_contract()
     service = _service(session, _FakeRunner(draft.harbor_digest), None)
     credential = await _quality_credential(session)
@@ -388,6 +389,7 @@ async def _drive_ladder(
     principal: Principal = OWNER,
     runner: _FakeRunner | None = None,
 ):
+    """Enqueue and drive the draft's gate ladder to its end."""
     runner = runner or _FakeRunner(draft.harbor_digest)
     service = _service(session, runner, storage)
     credential = await _quality_credential(session, principal)
@@ -566,6 +568,7 @@ async def test_public_approval_of_a_real_passing_draft_mints_one_private_task(
 async def test_regating_clears_a_passing_drafts_submission_eligibility(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Regating clears a passing drafts submission eligibility."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="regate-fence"
     )
@@ -713,6 +716,7 @@ async def test_approved_changed_successor_mints_exactly_one_next_task_version(
 async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
     client, session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Approved fork preserves parent digest and benchmark provenance."""
     parent = (
         await ingest_bundle(
             session,
@@ -1250,6 +1254,7 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
 async def test_direct_ingest_ignores_an_accepted_draft_reservation(
     client, session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Direct ingest ignores an accepted draft reservation."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="accepted-reservation"
     )
@@ -1395,6 +1400,7 @@ description = "This rubric is pinned by submission."
 async def test_quality_failure_is_a_completed_nonpassing_gate_with_exact_evidence(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Quality failure is a completed nonpassing gate with exact evidence."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="quality-fail"
     )
@@ -1432,6 +1438,7 @@ async def test_quality_failure_is_a_completed_nonpassing_gate_with_exact_evidenc
 async def test_malformed_quality_evidence_voids_without_sealing_history(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Malformed quality evidence voids without sealing history."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="quality-malformed"
     )
@@ -1463,6 +1470,7 @@ async def test_malformed_quality_evidence_voids_without_sealing_history(
 async def test_quality_trial_for_a_different_wrapper_cannot_seal_history(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Quality trial for a different wrapper cannot seal history."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="quality-wrong-wrapper"
     )
@@ -1485,6 +1493,7 @@ async def test_quality_trial_for_a_different_wrapper_cannot_seal_history(
 async def test_sealed_quality_criterion_evidence_is_database_append_only(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Sealed quality criterion evidence is database append only."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="quality-append-only"
     )
@@ -1551,6 +1560,7 @@ async def test_sealed_quality_criterion_evidence_is_database_append_only(
 async def test_enqueue_pins_expected_revision_and_is_idempotent(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Enqueue pins expected revision and is idempotent."""
     draft = await create_or_resume_new_draft(
         session,
         bundle_storage,
@@ -1582,6 +1592,7 @@ async def test_enqueue_pins_expected_revision_and_is_idempotent(
 async def test_pending_quality_child_is_the_idempotent_active_draft_workflow(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Pending quality child is the idempotent active draft workflow."""
     draft = await create_or_resume_new_draft(
         session,
         bundle_storage,
@@ -1633,6 +1644,7 @@ async def test_pending_quality_child_is_the_idempotent_active_draft_workflow(
 async def test_active_oracle_replay_requires_the_original_quality_allocation(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Active oracle replay requires the original quality allocation."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="oracle-intent"
     )
@@ -1670,6 +1682,7 @@ async def test_active_oracle_replay_requires_the_original_quality_allocation(
 async def test_legacy_draft_oracle_without_quality_allocation_fails_closed(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Legacy draft oracle without quality allocation fails closed."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="legacy-quality"
     )
@@ -1704,6 +1717,7 @@ async def test_legacy_draft_oracle_without_quality_allocation_fails_closed(
 async def test_enqueue_hides_foreign_draft_and_cannot_bill_its_owner(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Enqueue hides foreign draft and cannot bill its owner."""
     draft = await create_or_resume_new_draft(
         session,
         bundle_storage,
@@ -1745,6 +1759,7 @@ async def test_enqueue_hides_foreign_draft_and_cannot_bill_its_owner(
 async def test_enqueue_rejects_submitter_different_from_authorized_principal(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Enqueue rejects submitter different from authorized principal."""
     draft = await create_or_resume_new_draft(
         session,
         bundle_storage,
@@ -1786,6 +1801,7 @@ async def test_enqueue_rejects_submitter_different_from_authorized_principal(
 async def test_stale_revision_cannot_be_enqueued_after_an_edit(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Stale revision cannot be enqueued after an edit."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="stale-enqueue"
     )
@@ -1819,6 +1835,7 @@ async def test_stale_revision_cannot_be_enqueued_after_an_edit(
 async def test_worker_materialises_the_pinned_old_manifest_after_a_later_edit(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Worker materialises the pinned old manifest after a later edit."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="old-revision"
     )
@@ -1853,6 +1870,7 @@ async def test_worker_materialises_the_pinned_old_manifest_after_a_later_edit(
 async def test_worker_refuses_materialised_bytes_whose_digest_changed(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Worker refuses materialised bytes whose digest changed."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="corrupt-materialise"
     )
@@ -1881,6 +1899,7 @@ async def test_worker_refuses_materialised_bytes_whose_digest_changed(
 async def test_worker_refuses_a_manifest_whose_task_identity_disagrees_with_draft(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Worker refuses a manifest whose task identity disagrees with draft."""
     source = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="source-identity"
     )
@@ -1928,6 +1947,7 @@ async def test_worker_refuses_a_manifest_whose_task_identity_disagrees_with_draf
 async def test_ladder_propagates_draft_subject_and_replay_does_not_duplicate_history(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Ladder propagates draft subject and replay does not duplicate history."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="whole-ladder"
     )
@@ -2017,6 +2037,7 @@ async def test_ladder_propagates_draft_subject_and_replay_does_not_duplicate_his
 async def test_draft_trials_do_not_auto_resolve_an_existing_task_by_same_digest(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Draft trials do not auto resolve an existing task by same digest."""
     task = (
         await ingest_bundle(
             session,

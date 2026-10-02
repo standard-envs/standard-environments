@@ -82,6 +82,7 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
         return resolved
 
     async def no_row(*_args, **_kwargs):
+        """No stored projection row."""
         return False, None
 
     monkeypatch.setattr(router, "_stored_trial_projection", no_row)

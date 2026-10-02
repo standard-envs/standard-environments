@@ -460,6 +460,7 @@ async def stream_trial(
             await relay.close()
 
     async def unleased_events(trial_dir: Path):
+        """Events from a trial dir on this host, watched until it is sealed."""
         nonlocal cursor
         degraded_announced = False
         watcher = awatch(
@@ -990,6 +991,7 @@ async def analyze_trial(
     trial_id: UUID,
     body: TrialAnalyzeRequest,
 ) -> TrialAnalysisRead:
+    """Queue an analysis of the trial with the chosen agent and model."""
     trial = await _get_visible_trial(session, principal, trial_id)
     if not (principal.is_admin or trial.submitted_by == principal.user_id):
         raise HTTPException(

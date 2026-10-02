@@ -218,12 +218,15 @@ class RecordingObserver:
 
 
 class RecoveryHarness:
+    """Two runners over one handle store: a stale worker and its replacement."""
+
     def __init__(
         self,
         tmp_path: Path,
         *,
         clock: Callable[[], datetime] = lambda: datetime(2026, 8, 28, tzinfo=UTC),
     ) -> None:
+        """Both runners rooted at *tmp_path*, reading time from *clock*."""
         self.stale = FakeBatch()
         self.fresh = FakeBatch()
         self.secrets = FakeSecrets()
@@ -461,6 +464,7 @@ async def test_grading_only_regrade_refuses_a_platform_image_collision(
 
 
 async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
+    """Submit is idempotent on the batch job id."""
     h = Harness(tmp_path)
     spec = h.spec()
     first = await h.launch(spec)
@@ -480,6 +484,7 @@ async def test_state_machine_agent_then_grader_then_materialised_terminal(
     tmp_path: Path,
     protocol,
 ) -> None:
+    """State machine agent then grader then materialised terminal."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -539,6 +544,7 @@ async def test_state_machine_agent_then_grader_then_materialised_terminal(
 async def test_a_restarted_worker_resumes_from_the_persisted_handle(
     tmp_path: Path,
 ) -> None:
+    """A restarted worker resumes from the persisted handle."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -1013,6 +1019,7 @@ def test_an_older_worker_reads_a_handle_with_newer_fields() -> None:
 async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
     tmp_path: Path,
 ) -> None:
+    """A failed fallback cancel is retried on a later poll."""
     h = Harness(tmp_path)
     h.batch.async_cancel = True
     h.batch.cancel_failures = 1
@@ -1615,6 +1622,7 @@ async def test_a_crash_left_reservation_keeps_computes_own_creation_time(
 async def test_provider_metadata_reports_the_machine_type_each_phase_ran_on(
     tmp_path: Path,
 ) -> None:
+    """Provider metadata reports the machine type each phase ran on."""
     h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
     spec = h.spec()
     handle = await h.launch(spec)
@@ -1814,6 +1822,7 @@ def _version_1(external_ref: str | None) -> dict[str, object]:
 async def test_a_version_1_handle_upgrades_with_the_estate_region(
     tmp_path: Path,
 ) -> None:
+    """A version 1 handle upgrades with the estate region."""
     h = Harness(tmp_path)
     spec = h.spec()
     live = await h.launch(spec)
@@ -1930,6 +1939,7 @@ async def test_a_stall_reports_the_candidate_actually_chosen_next(
 async def test_a_newer_handle_schema_is_refused_and_never_replaced(
     tmp_path: Path,
 ) -> None:
+    """A newer handle schema is refused and never replaced."""
     h = Harness(tmp_path)
     spec = h.spec()
     live = await h.launch(spec)
@@ -2155,6 +2165,7 @@ async def test_eligibility_filters_candidates_before_any_probe(tmp_path: Path) -
 async def test_a_crash_after_advance_pending_creates_exactly_the_target(
     tmp_path: Path,
 ) -> None:
+    """A crash after advance pending creates exactly the target."""
     h = _reserving(
         tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
     )
@@ -2191,6 +2202,7 @@ async def test_a_crash_after_advance_pending_creates_exactly_the_target(
 async def test_a_crash_inside_the_reserve_loop_keeps_the_original_clock(
     tmp_path: Path,
 ) -> None:
+    """A crash inside the reserve loop keeps the original clock."""
     h = _reserving(tmp_path, {("us-east1-c", "e2-standard-4")})
     h.reservations.failures = 1  # type: ignore[attr-defined]
     spec = h.spec()
@@ -2940,6 +2952,7 @@ async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
 async def test_runtime_state_is_active_while_an_advance_is_pending(
     tmp_path: Path,
 ) -> None:
+    """Runtime state is active while an advance is pending."""
     h = _reserving(
         tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
     )
@@ -3036,6 +3049,7 @@ async def test_a_pending_advance_still_gets_the_quota_hold_before_it_completes(
 async def test_cancel_on_a_pending_advance_or_deciding_handle_never_creates(
     tmp_path: Path,
 ) -> None:
+    """Cancel on a pending advance or deciding handle never creates."""
     h = _reserving(
         tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
     )
@@ -3738,6 +3752,7 @@ async def test_runtime_state_from_external_ref_finishes_a_v1_fallback(
 async def test_provider_metadata_carries_placement_for_each_phase(
     tmp_path: Path,
 ) -> None:
+    """Provider metadata carries placement for each phase."""
     h = _two_regions(tmp_path, {("us-central1-a", "e2-standard-4")})
     spec = h.spec()
     handle = await h.launch(spec)

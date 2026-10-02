@@ -34,6 +34,7 @@ def _result(trial_id) -> dict:
 
 
 def _projection(message: str) -> ProjectedTranscriptRead:
+    """A one-step goose projection saying *message*."""
     return ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(
@@ -44,12 +45,14 @@ def _projection(message: str) -> ProjectedTranscriptRead:
 
 
 def _masking(text: str) -> str:
+    """Mask the run's registered secret."""
     return text.replace(RUN_SECRET, "[redacted:run]")
 
 
 async def test_ingest_keeps_the_projection_with_the_runs_secrets_masked(
     session, users
 ) -> None:
+    """Ingest keeps the projection with the runs secrets masked."""
     trial_id = uuid4()
 
     await ingest_trial_result(
@@ -72,6 +75,7 @@ async def test_ingest_keeps_the_projection_with_the_runs_secrets_masked(
 async def test_an_ineligible_trial_is_recorded_so_no_view_looks_again(
     session, users
 ) -> None:
+    """An ineligible trial is recorded so no view looks again."""
     trial_id = uuid4()
 
     await ingest_trial_result(
@@ -88,6 +92,7 @@ async def test_an_ineligible_trial_is_recorded_so_no_view_looks_again(
 
 
 async def test_a_re_ingest_keeps_the_first_projection(session, users) -> None:
+    """A re ingest keeps the first projection."""
     trial_id = uuid4()
     for message in ("first", "second"):
         await ingest_trial_result(

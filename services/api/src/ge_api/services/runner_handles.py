@@ -16,6 +16,7 @@ class PostgresHandleStore:
     """`HandleStore` over `runner_handles`, shared by every replica."""
 
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        """Read and write handles through *sessions*, one short transaction each."""
         self._sessions = sessions
 
     async def load(self, job_id: UUID) -> str | None:

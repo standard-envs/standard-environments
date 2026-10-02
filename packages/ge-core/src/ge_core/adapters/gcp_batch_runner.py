@@ -316,6 +316,8 @@ async def _materialise_lock(job_dir: Path) -> AsyncIterator[None]:
 
 
 class GcpBatchRunner:
+    """`Runner` over GCP Batch: agent then grader jobs, outputs in the bucket."""
+
     #: KTD6: the worker passes a `PlacementObserver` only to runners saying so.
     accepts_placement_observer = True
 
@@ -335,6 +337,7 @@ class GcpBatchRunner:
         ),
         code: RunnerCode | None = None,
     ) -> None:
+        """A runner keeping per-job handles in *handles*, outputs under *work_dir*."""
         self._work_dir = Path(work_dir).resolve()
         self._work_dir.mkdir(parents=True, exist_ok=True)
         self._settings = settings
@@ -855,10 +858,12 @@ class GcpBatchRunner:
         return typed
 
     async def read_handle(self, job_id: UUID) -> RunHandle | None:
+        """The job's handle from its row as a running `RunHandle`, or None."""
         typed = await self.read_typed_handle(job_id)
         return None if typed is None else self._run_handle(typed, RunStatus.RUNNING)
 
     async def _rehydrate(self, handle: RunHandle) -> GcpBatchHandle:
+        """The typed handle for *handle*: its row, else its `external_ref`."""
         typed = await self.read_typed_handle(handle.job_id)
         if typed is not None:
             return typed
@@ -905,6 +910,7 @@ class GcpBatchRunner:
     # -- submit ----------------------------------------------------------
 
     def _task_digests(self, config: dict[str, Any]) -> list[str]:
+        """The CAS digest of every task in *config*; a path task is refused."""
         digests: list[str] = []
         for task in config.get("tasks") or []:
             digest = task_reference_digest(str(task.get("path", "")))
@@ -1677,6 +1683,7 @@ class GcpBatchRunner:
         hold: ReservationHold | None,
         skip_quota_check: bool = False,
     ) -> RunHandle:
+        """Create the Batch job for *position*, recording the handle before the call."""
         try:
             runner_image = await self._runner_image()
             code_env = await self._code_env()
@@ -1894,6 +1901,7 @@ class GcpBatchRunner:
     async def submit(
         self, spec: JobSpec, *, observer: PlacementObserver | None = None
     ) -> RunHandle:
+        """Record the job's handle and launch its first phase on Batch."""
         kwargs = dict(spec.environment_kwargs)
         raw_index = kwargs.get("placement_candidate_index") or 0
         try:
@@ -2501,6 +2509,7 @@ class GcpBatchRunner:
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Extract the phase outputs and write the handle receipt beside them."""
         # Two pollers of one job must not extract into the same tree at once:
         # the loser reported "output not materialised" on a succeeded job.
         async with _materialise_lock(self.job_dir(typed.job_id)):
@@ -2571,6 +2580,7 @@ class GcpBatchRunner:
         *,
         failure: tuple[str, str, bool] | None = None,
     ) -> RunHandle:
+        """Settle *typed* at *status*, saving the terminal handle row."""
         typed = await self._delete_secret(typed)
         typed = await self._release(typed, BatchPhase.AGENT, BatchPhase.GRADER)
         try:
@@ -2611,11 +2621,13 @@ class GcpBatchRunner:
     async def status(
         self, handle: RunHandle, *, observer: PlacementObserver | None = None
     ) -> RunHandle:
+        """Advance the job one poll from its stored handle."""
         return await self._status(await self._rehydrate(handle), observer)
 
     async def _status(
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
+        """One poll of *typed*: settle, advance a phase, or report it running."""
         record = typed.live()
         if record.job_name is None:
             if typed.terminal_status is not None:
@@ -2727,6 +2739,7 @@ class GcpBatchRunner:
     async def runtime_state(
         self, job_id: UUID, *, external_ref: str | None = None
     ) -> RuntimeState:
+        """Whether the job may still be live on Batch, read from its handle row."""
         try:
             typed = await self.read_typed_handle(job_id)
             if typed is None and external_ref:
@@ -2765,6 +2778,7 @@ class GcpBatchRunner:
     async def cancel(
         self, handle: RunHandle, *, observer: PlacementObserver | None = None
     ) -> RunHandle:
+        """Mark the handle cancel-requested and delete its live Batch job."""
         typed = await self._rehydrate(handle)
         typed = typed.model_copy(update={"cancel_requested": True})
         await self._write_handle(typed)
@@ -2796,6 +2810,7 @@ class GcpBatchRunner:
     # -- collect / cleanup ----------------------------------------------
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        """The job's `result.json`, re-extracting from the bucket when it is missing."""
         output_dir = handle.output_dir or self._output_dir(handle.job_id)
         result_path = Path(output_dir) / "result.json"
         if not result_path.exists():

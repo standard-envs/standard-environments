@@ -1543,6 +1543,7 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def submit_once() -> JobSubmission:
+        """Submit the task once, in a session of its own."""
         async with factory() as isolated:
             stored_task = await isolated.get(Task, task_id)
             assert stored_task is not None

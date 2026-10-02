@@ -175,6 +175,7 @@ async def enqueue_trial_analysis(
     submitted_by: str,
     environment: str,
 ) -> TrialAnalysis:
+    """Queue an analysis job for *trial* on *agent* and *model*."""
     if trial.finished_at is None:
         raise TrialAnalysisRefused("only completed trials can be analyzed")
     source_job = await _source_job(session, trial)

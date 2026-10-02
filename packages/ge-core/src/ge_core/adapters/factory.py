@@ -326,6 +326,7 @@ def build_services(
     api_key_authenticator: ApiKeyAuthenticator | None = None,
     handle_store: HandleStore | None = None,
 ) -> Services:
+    """The adapters *settings* select; remote runner handles go to *handle_store*."""
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
     storage = build_object_storage(resolved)

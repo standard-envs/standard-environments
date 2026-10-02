@@ -15,6 +15,7 @@ from ge_core.ports.runner_state import HandleStore
 
 
 async def test_a_saved_handle_is_read_back_and_replaced(isolated_engine) -> None:
+    """A saved handle is read back and replaced."""
     store = PostgresHandleStore(async_sessionmaker(isolated_engine))
     job_id = uuid4()
     assert isinstance(store, HandleStore)

@@ -1666,15 +1666,20 @@ async def test_a_remote_lanes_async_handle_and_cleanup_are_awaited(
     coroutines; the worker awaits both rather than running them off-loop."""
 
     class RowBackedRunner(FakeRunner):
+        """A runner whose handle is only a row: nothing live, a settled handle."""
+
         async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            """Nothing is live."""
             return RuntimeState.INACTIVE
 
         async def read_handle(self, job_id: UUID) -> RunHandle:
+            """The settled handle its row records."""
             return RunHandle(
                 job_id=job_id, status=RunStatus.SUCCEEDED, external_ref="4242"
             )
 
         async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+            """Record the discard and report it complete."""
             self.discarded.append(job_id)
             return EvidenceCleanupResult(complete=True, progressed=True)
 

@@ -218,6 +218,7 @@ async def retained_log(
         return JobLogRead(phase=phase, status="too_large")
 
     def read() -> JobLogRead:
+        """The selected log objects, verified and combined (blocking)."""
         chunks = [(entry.path, _verified_log(storage, entry)) for entry in selected]
         return combined_log(chunks, phase, scrub_log)
 
@@ -517,6 +518,7 @@ async def read_job_logs(
     scrub_log: Callable[[str], str],
     default_storage: ObjectStorage | None = None,
 ) -> list[JobLogRead]:
+    """Each phase's log for *job*, scrubbed by *scrub_log*."""
     status = getattr(job, "status", None)
     # Only an active execution streams: not a pending job, not one whose
     # terminal checkpoint is already durable (CodeRabbit, 418).

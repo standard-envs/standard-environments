@@ -61,6 +61,7 @@ logger = logging.getLogger("ge_worker")
 
 
 async def run() -> None:
+    """Start the worker: take the queue locks, check the schema and serve its queues."""
     settings = get_worker_settings()
     logging.basicConfig(
         level=settings.log_level,

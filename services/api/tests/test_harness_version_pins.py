@@ -182,6 +182,7 @@ async def test_an_agy_release_recorded_without_digests_cannot_be_launched(
 
 
 def test_the_job_config_carries_the_digests_beside_the_version(tmp_path) -> None:
+    """The job config carries the digests beside the version."""
     task = SimpleNamespace(archive_digest="sha256:" + "a" * 64)
 
     config = task_job_config(

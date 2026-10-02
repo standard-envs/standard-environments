@@ -430,6 +430,7 @@ class MemoryHandleStore:
     """A `HandleStore` for tests: one dict standing in for `runner_handles`."""
 
     def __init__(self) -> None:
+        """No handles saved yet."""
         self.rows: dict[UUID, str] = {}
 
     async def load(self, job_id: UUID) -> str | None:
@@ -443,7 +444,10 @@ class MemoryHandleStore:
 
 
 class Harness:
+    """A `GcpBatchRunner` over fakes for Batch, secrets, capacity and handle rows."""
+
     def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
+        """Fakes rooted at *tmp_path*, with *settings* or the test defaults."""
         self.batch = FakeBatch()
         self.secrets = FakeSecrets()
         self.named = LocalNamedObjectStore(tmp_path / "named")

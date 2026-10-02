@@ -2025,12 +2025,8 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
 
 
 def _safe_cut(buffer: str) -> int | None:
-    """The largest newline no scrubber pattern can straddle, or ``None``.
-
-    Only `bearer` (whitespace-separated) and PEM blocks (`[\\s\\S]*?`) span
-    lines among the shapes; the keyed-value pass also skips newlines between a
-    key, its `:` and its value, so a cut never falls inside that gap either.
-    """
+    """The largest newline no scrubber pattern can straddle (`bearer`, a PEM block,
+    or a key and its value across lines), or ``None``."""
     end = len(buffer)
     for _ in range(4):
         index = buffer.rfind("\n", 0, end)

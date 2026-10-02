@@ -4037,6 +4037,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
 
 
 async def _run_gate(args: argparse.Namespace) -> int:
+    """`ge-api gate`: run the gate ladder for one task, or every task with --all."""
     if args.all:
         return await _run_gate_all(args)
     if not args.task_id:
@@ -4102,6 +4103,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
 
 
 async def _run_job_submit(args: argparse.Namespace) -> int:
+    """`ge-api job submit`: queue a run of the given task for each target."""
     settings = get_settings()
     api_settings = get_api_settings()
     if args.targets and (args.agents or args.models):

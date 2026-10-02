@@ -361,9 +361,8 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
 async def test_a_local_claim_hands_harbor_a_host_path_for_either_row(
     session, users, ingested_task, bundle_storage, tmp_path, row
 ) -> None:
-    """SN-U9: a `cas:` row and a row written before it (the `bundle_path` the
-    API used to store) both materialise under the worker's root and reach Harbor
-    as that host path."""
+    """SN-U9: a `cas:` row and an older `bundle_path` row both materialise under
+    the worker's root and reach Harbor as that host path."""
     data_dir = tmp_path / "data"
     runner = FakeRunner(job_result([]))
     service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
@@ -512,6 +511,7 @@ async def test_a_finished_local_job_sweeps_the_bundle_cache(
 async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Gcp batch claim leaves task bytes in gcs."""
     data_dir = tmp_path / "gcp-data"
     local_runner = FakeRunner()
     batch_runner = FakeRunner()
@@ -554,6 +554,7 @@ async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
 async def _submit_pending_gcpbatch_job(
     session, service, ingested_task, data_dir, *, deadline=None
 ):
+    """Submit a pending gcpbatch job for *ingested_task*."""
     from datetime import UTC, datetime, timedelta
 
     return await submit_task_job(
@@ -1588,6 +1589,7 @@ async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
 async def test_gateway_route_is_materialized_only_at_launch_and_released_terminally(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Gateway route is materialized only at launch and released terminally."""
     from ge_core.ports.model_gateway import ModelTarget
 
     runner = FakeRunner(
@@ -1679,6 +1681,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
 async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
+    """Cancellation after gateway preparation prevents runner submit."""
     from ge_core.ports.model_gateway import ModelTarget
 
     runner = FakeRunner()
@@ -2007,6 +2010,7 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
 async def test_cheaperinference_admission_freezes_user_route_without_key(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Cheaperinference admission freezes user route without key."""
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import (
@@ -2309,6 +2313,7 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
 async def test_cheaperinference_admission_refuses_a_foreign_credential(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Cheaperinference admission refuses a foreign credential."""
     from ge_core.ports.model_gateway import ModelTarget
 
     service = make_service(
@@ -2349,6 +2354,7 @@ async def test_cheaperinference_admission_refuses_a_foreign_credential(
 async def test_cheaperinference_admission_refuses_a_revoked_credential(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Cheaperinference admission refuses a revoked credential."""
     from ge_core.ports.model_gateway import ModelTarget
 
     service = make_service(
@@ -2391,6 +2397,7 @@ async def test_cheaperinference_admission_refuses_a_revoked_credential(
 async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Cheaperinference admission refuses a wrong provider credential."""
     from ge_core.ports.model_gateway import ModelTarget
 
     service = make_service(
@@ -2431,6 +2438,7 @@ async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
 async def test_gateway_activation_refuses_a_replaced_job_lease(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Gateway activation refuses a replaced job lease."""
     from ge_core.ports.model_gateway import ModelTarget
 
     lifecycle = RecordingGatewayRoutes()
@@ -2471,6 +2479,7 @@ async def test_gateway_activation_refuses_a_replaced_job_lease(
 async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Gateway activation keeps integrity error when compensation fails."""
     from ge_core.ports.model_gateway import ModelTarget
 
     class DisagreeingGatewayRoutes(RecordingGatewayRoutes):
@@ -2913,6 +2922,7 @@ async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
 async def test_prelaunch_gateway_retry_keeps_no_key_copy(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Prelaunch gateway retry keeps no key copy."""
     from ge_core.adapters.litellm_proxy import LiteLlmProxyError
     from ge_core.ports.model_gateway import ModelTarget
 
@@ -2969,6 +2979,7 @@ async def test_prelaunch_gateway_retry_keeps_no_key_copy(
 async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Gateway rate limit is retained as a distinct retryable failure."""
     from ge_core.adapters.litellm_proxy import LiteLlmProxyError
     from ge_core.ports.model_gateway import ModelTarget
 
@@ -3013,6 +3024,7 @@ async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
 async def test_gateway_contract_failure_is_not_retryable(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Gateway contract failure is not retryable."""
     from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError
     from ge_core.ports.model_gateway import ModelTarget
 
@@ -3238,6 +3250,7 @@ async def test_gateway_token_is_durable_before_runner_submit(
 async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Restart sweep releases an orphaned terminal gateway route."""
     lifecycle = RecordingGatewayRoutes()
     service = make_service(
         session,
@@ -3318,6 +3331,7 @@ async def test_route_sweep_leaves_another_deployments_route_alone(
 async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
+    """Failed terminal revoke is retained for the next worker tick."""
     advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=1)
     service = make_service(
@@ -3418,6 +3432,7 @@ async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
 async def test_gateway_release_escalation_does_not_abandon_cleanup(
     session, users, ingested_task, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:
+    """Gateway release escalation does not abandon cleanup."""
     advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=2)
     service = make_service(
@@ -4109,6 +4124,7 @@ def test_the_config_survives_harbors_own_parser(ingested_task) -> None:
 async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_requery(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """Openrouter worker launches persisted typed route without catalog requery."""
     from ge_core.ports.model_gateway import (
         GatewayKind,
         ModelPrice,
@@ -4488,6 +4504,7 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     )
 
     async def submit(user_id: str) -> JobSubmission:
+        """Submit the task as *user_id*."""
         await session.refresh(ingested_task)
         return await submit_task_job(
             session,
@@ -4625,6 +4642,7 @@ def _with_meter(service: JobService, **meter) -> JobService:
 
 
 async def _claimed_gateway_job(session, ingested_task, service, lifecycle, environment):
+    """A gateway-routed job claimed on *environment*."""
     from ge_core.ports.model_gateway import ModelTarget
 
     job = await submit_task_job(
@@ -4755,6 +4773,7 @@ async def test_docker_gateway_job_keeps_the_docker_host_address(
 
 
 async def _harbor_job_with_trials(session, ingested_task, service, payloads):
+    """A harbor job whose trials carry *payloads*."""
     from ge_api.db.tables import Job
     from ge_core.models.market import CredentialSource as _CredentialSource
 
@@ -5106,6 +5125,7 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
     graded_trial,
     exception_type,
 ) -> None:
+    """Harbor image pull error cannot make an all errored job succeed."""
     failed = trial_result(
         task_name=ingested_task.qualified_name,
         agent_result=None,
@@ -5174,6 +5194,7 @@ async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order
     retryable,
     build_failure_first,
 ) -> None:
+    """Preagent build failure keeps classifier policy across trial order."""
     failed = trial_result(
         task_name=ingested_task.qualified_name,
         agent_result=None,

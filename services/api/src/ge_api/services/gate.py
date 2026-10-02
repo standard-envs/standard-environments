@@ -1075,17 +1075,8 @@ async def _enqueue_oracle_rung(
     *,
     meter: CostMeter,
 ) -> GateEnqueueResult:
-    """Queue the paid rung behind a clean nop.
-
-    Everything it needs is on the nop job: the same submitter to meter against,
-    the same environment, and the task reference already in its config -- so the
-    ladder carries its own context rather than needing settings re-read in a
-    worker that may be configured differently from the API that started it.
-
-    The ceiling is checked again here, against the rung that actually spends. It
-    was checked at enqueue for the whole ladder, but that was minutes ago and a
-    balance moves.
-    """
+    """Queue the paid rung behind a clean nop, from the nop job's own submitter,
+    environment and task; the ceiling is checked again because a balance moves."""
     return await enqueue_gate_run_idempotent(
         session,
         task,

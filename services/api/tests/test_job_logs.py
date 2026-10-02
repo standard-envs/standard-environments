@@ -19,6 +19,7 @@ from ge_core.scrubber import scrub
 
 @pytest.fixture(autouse=True)
 def isolated_log_admission(monkeypatch):
+    """A fresh log-read admission and no redaction materials for each test."""
     from ge_api.routers import jobs
     from ge_api.services import job_logs
 
@@ -169,6 +170,7 @@ async def test_source_limit_is_explicit_for_local_and_remote(tmp_path, monkeypat
 async def test_running_handle_exposes_retained_phase_before_metadata_rows(
     tmp_path, monkeypatch, partial_rows
 ):
+    """Running handle exposes retained phase before metadata rows."""
     import json
 
     from ge_api.services import job_logs
@@ -424,6 +426,7 @@ async def test_each_remote_log_read_goes_to_storage_and_masks_with_its_scrubber(
     )
 
     async def read(masker):
+        """The job's logs scrubbed by *masker*."""
         return await job_logs.read_job_logs(job, [], settings, None, masker)
 
     first = await read(scrub)
@@ -923,6 +926,7 @@ async def test_a_failing_storage_close_keeps_the_shipped_log(
 
 @pytest.mark.anyio
 async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypatch):
+    """Phase cleanup failure does not hide other logs."""
     import json
 
     from ge_api.services import job_logs
@@ -968,6 +972,7 @@ async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypa
 async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     tmp_path, monkeypatch, available, released
 ):
+    """Gateway key is exactly scrubbed or cloud preview refused."""
     import json
 
     from ge_api.services import job_logs
@@ -1284,10 +1289,12 @@ async def test_a_tree_over_the_source_cap_is_too_large_with_no_log_transferred(
     real_prefix = storage.get_prefix
 
     def recording_open(digest, **kwargs):
+        """Record each object opened, then open it."""
         opened.append(digest)
         return real_open(digest, **kwargs)
 
     async def recording_prefix(digest, max_bytes):
+        """Record each prefix read of another object, then read it."""
         if digest != stored.digest:
             opened.append(digest)
         return await real_prefix(digest, max_bytes)
@@ -1303,6 +1310,7 @@ async def test_a_tree_over_the_source_cap_is_too_large_with_no_log_transferred(
 
 @pytest.mark.anyio
 async def test_a_corrupt_log_object_is_refused_by_its_digest(tmp_path):
+    """A corrupt log object is refused by its digest."""
     from ge_core.layer_manifest import decode_layer_manifest
 
     storage = LocalFileStorage(tmp_path / "cas")

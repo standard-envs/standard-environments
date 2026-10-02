@@ -354,6 +354,7 @@ async def enable_passing_quality_check(session, task_id: UUID) -> None:
 async def test_completed_ladder_snapshots_exact_selected_gate_trials(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Completed ladder snapshots exact selected gate trials."""
     runner, selected = evidence_ladder(gated_task.digest)
     await enable_passing_quality_check(session, gated_task.task_id)
 
@@ -385,6 +386,7 @@ async def test_completed_ladder_snapshots_exact_selected_gate_trials(
 async def test_terminal_gate_replay_does_not_duplicate_history(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Terminal gate replay does not duplicate history."""
     runner, _ = evidence_ladder(gated_task.digest)
     await enable_passing_quality_check(session, gated_task.task_id)
     await run_gate(
@@ -412,6 +414,7 @@ async def test_terminal_gate_replay_does_not_duplicate_history(
 async def test_regate_appends_history_without_mutating_prior_evidence(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Regate appends history without mutating prior evidence."""
     first_runner, _ = evidence_ladder(gated_task.digest)
     await enable_passing_quality_check(session, gated_task.task_id)
     await run_gate(
@@ -876,6 +879,7 @@ async def test_a_thrown_rung_is_recorded_by_its_cause(
 async def test_an_errored_judge_dimension_voids_the_rung_without_a_false_zero(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """An errored judge dimension voids the rung without a false zero."""
     oracle = rung_trial("oracle", None)
     oracle["verifier_result"] = {"rewards": {"programmatic": 1.0}}
     oracle["_ge_reward_errors"] = {
@@ -913,6 +917,7 @@ async def test_an_errored_judge_dimension_voids_the_rung_without_a_false_zero(
 async def test_a_reserved_verifier_error_maps_to_verifier_failed_not_judge(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A reserved verifier error maps to verifier failed not judge."""
     oracle = rung_trial("oracle", None)
     oracle["verifier_result"] = {"rewards": {"stale-programmatic": 1.0}}
     oracle["_ge_reward_errors"] = {
@@ -944,6 +949,7 @@ async def test_a_reserved_verifier_error_maps_to_verifier_failed_not_judge(
 async def test_mixed_judge_and_verifier_errors_fail_closed_to_verifier(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Mixed judge and verifier errors fail closed to verifier."""
     oracle = rung_trial("oracle", None)
     oracle["verifier_result"] = {"rewards": {"stale-programmatic": 1.0}}
     oracle["_ge_reward_errors"] = {
@@ -978,6 +984,7 @@ async def test_mixed_judge_and_verifier_errors_fail_closed_to_verifier(
 async def test_multiple_judge_errors_choose_a_deterministic_dimension(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Multiple judge errors choose a deterministic dimension."""
     oracle = rung_trial("oracle", None)
     oracle["_ge_reward_errors"] = {
         "z-last": {
@@ -1135,6 +1142,7 @@ async def test_a_gate_run_starts_on_the_free_rung(
 async def test_repeated_pending_nop_reuses_the_active_ladder(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Repeated pending nop reuses the active ladder."""
     service = make_service(session, ladder(), worker_settings, storage=bundle_storage)
     first = await enqueue_gate_run_idempotent(
         session,
@@ -1158,6 +1166,7 @@ async def test_repeated_pending_nop_reuses_the_active_ladder(
 async def test_full_ladder_refuses_to_reuse_legacy_nop_only_intent(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Full ladder refuses to reuse legacy nop only intent."""
     meter = make_service(
         session, ladder(), worker_settings, storage=bundle_storage
     )._services.meter
@@ -1185,6 +1194,7 @@ async def test_full_ladder_refuses_to_reuse_legacy_nop_only_intent(
 async def test_concurrent_sessions_create_one_pending_ladder(
     engine, worker_settings, tmp_path
 ) -> None:
+    """Concurrent sessions create one pending ladder."""
     user_id = f"gate-concurrency-{uuid4()}"
     task_id = uuid4()
     digest = "sha256:" + "b" * 64
@@ -1208,6 +1218,7 @@ async def test_concurrent_sessions_create_one_pending_ladder(
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def enqueue_once():
+        """Enqueue the gate run once, in a session of its own."""
         async with factory() as isolated:
             task = await isolated.get(Task, task_id)
             meter = make_service(isolated, ladder(), worker_settings)._services.meter
@@ -1241,6 +1252,7 @@ async def test_concurrent_sessions_create_one_pending_ladder(
 async def test_nop_only_sweep_finishes_without_chaining_oracle(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Nop only sweep finishes without chaining oracle."""
     runner = ladder()
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
     await enqueue_gate_run(
@@ -1263,6 +1275,7 @@ async def test_nop_only_sweep_finishes_without_chaining_oracle(
 async def test_pending_oracle_is_reused_when_nop_completion_replays(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Pending oracle is reused when nop completion replays."""
     meter = make_service(
         session, ladder(), worker_settings, storage=bundle_storage
     )._services.meter
@@ -1544,12 +1557,8 @@ async def test_recording_a_non_gate_job_is_a_no_op(
 async def test_the_bundle_is_materialised_before_harbor_is_launched(
     session, gated_task, bundle_storage, worker_settings, tmp_path, row
 ) -> None:
-    """`harbor run` needs a directory, and the store holds blobs.
-
-    Both storage forms have to work: 006 writes layered manifests and an upload
-    writes a tarball, and `archive_digest` is documented as an address rather
-    than a format -- so the reader has to cope with a store holding a mix.
-    """
+    """`harbor run` needs a directory and the store holds blobs: a layered
+    manifest (006) and an uploaded tarball both materialise."""
     runner = ladder()
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
     job = await enqueue_gate_run(

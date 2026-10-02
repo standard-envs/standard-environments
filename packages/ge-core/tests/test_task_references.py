@@ -38,6 +38,7 @@ def test_both_encodings_decode_to_the_same_digest() -> None:
     ],
 )
 def test_anything_else_names_no_task_digest(value: str) -> None:
+    """Anything else names no task digest."""
     assert task_reference_digest(value) is None
 
 
@@ -58,11 +59,13 @@ def test_a_reference_resolves_under_the_hosts_own_root(tmp_path: Path) -> None:
 def test_a_malformed_reference_is_refused_not_resolved(
     value: str, tmp_path: Path
 ) -> None:
+    """A malformed reference is refused not resolved."""
     with pytest.raises(ValueError):
         resolve_task_path(value, tmp_path)
 
 
 def test_encoders_refuse_what_they_cannot_name() -> None:
+    """Encoders refuse what they cannot name."""
     with pytest.raises(ValueError):
         task_reference("/data/bundles/" + DIGEST)
     with pytest.raises(ValueError):
@@ -70,6 +73,7 @@ def test_encoders_refuse_what_they_cannot_name() -> None:
 
 
 def test_resolving_a_config_rewrites_only_task_paths(tmp_path: Path) -> None:
+    """Resolving a config rewrites only task paths."""
     config = {
         "n_attempts": 1,
         "agents": [{"name": "nop"}],
