@@ -109,6 +109,7 @@ from ge_api.db.tables.jobs import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    RunnerHandle,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -236,6 +237,7 @@ __all__ = [
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",
+    "RunnerHandle",
     "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",

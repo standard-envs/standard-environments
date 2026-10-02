@@ -176,6 +176,19 @@ class JobSandboxImage(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
 
 
+class RunnerHandle(Base):
+    """A remote runner's per-job handle (SN-KTD5). No foreign key: the worker holds
+    the job row `FOR UPDATE` while the runner saves this one in its own transaction."""
+
+    __tablename__ = "runner_handles"
+
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    provider: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The provider's handle document, written and read verbatim.
+    handle: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    updated_at: Mapped[datetime] = created_at()
+
+
 class JobProviderPhase(Base):
     """One remote execution phase of a job (121): what the provider reported.
 

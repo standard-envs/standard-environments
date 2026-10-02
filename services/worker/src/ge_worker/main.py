@@ -29,6 +29,7 @@ from ge_api.db.session import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
+from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     connect_temporal,
@@ -97,7 +98,8 @@ async def run() -> None:
         await assert_verifier_parity(settings.verifier_image)
 
         services = build_services(
-            principal_repository=DatabasePrincipalRepository(sessionmaker)
+            principal_repository=DatabasePrincipalRepository(sessionmaker),
+            handle_store=PostgresHandleStore(sessionmaker),
         )
         await warm_runner_code(services.runners)
         service = JobService(sessionmaker, services, settings)

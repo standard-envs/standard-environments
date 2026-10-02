@@ -59,6 +59,7 @@ from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
+from ge_core.ports.runner_state import HandleStore, UnconfiguredHandleStore
 from ge_core.ports.secrets import (
     EnumerableSecretStore,
     ReservedSecretStore,
@@ -140,7 +141,10 @@ async def load_gcp_worker_credentials(
 
 
 def build_gcp_batch_runner(
-    settings: Settings, secrets: SecretStore
+    settings: Settings,
+    secrets: SecretStore,
+    *,
+    handles: HandleStore | None = None,
 ) -> GcpBatchRunner | None:
     """The `gcpbatch` lane, or None when the estate names are not configured.
 
@@ -227,6 +231,7 @@ def build_gcp_batch_runner(
         settings=batch,
         task_cas=task_cas,
         clients=clients,
+        handles=handles or UnconfiguredHandleStore(),
         n_concurrent_trials=settings.runner.n_concurrent_trials,
     )
 
@@ -319,12 +324,13 @@ def build_services(
     *,
     principal_repository: PrincipalRepository | None = None,
     api_key_authenticator: ApiKeyAuthenticator | None = None,
+    handle_store: HandleStore | None = None,
 ) -> Services:
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
     storage = build_object_storage(resolved)
     runners: dict[str, JobRunner] = {}
-    gcpbatch = build_gcp_batch_runner(resolved, secrets)
+    gcpbatch = build_gcp_batch_runner(resolved, secrets, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
     gateway_route_lifecycle = None

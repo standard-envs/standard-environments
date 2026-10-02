@@ -75,6 +75,7 @@ from ge_core.gcp_batch.testing import (
     FakeReservations,
     FakeSecrets,
     Harness,
+    MemoryHandleStore,
     batch_settings,
     contract_for,
     image_labels,
@@ -232,9 +233,11 @@ class RecoveryHarness:
         self.built = 0
         self.closed: list[str] = []
         self.delays: list[float] = []
+        self.handles = MemoryHandleStore()
         self.runner = GcpBatchRunner(
             tmp_path / "runs",
             settings=batch_settings(),
+            handles=self.handles,
             task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
             clients=self.clients,
             clock=clock,
@@ -462,7 +465,7 @@ async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     spec = h.spec()
     first = await h.launch(spec)
     # Lose the local handle: a fresh worker retrying the same job.
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     second = await h.launch(spec)
     assert len(h.batch.requests) == 1
     assert _typed(first).agent.job_name == _typed(second).agent.job_name
@@ -525,9 +528,8 @@ async def test_state_machine_agent_then_grader_then_materialised_terminal(
     agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
     assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
     assert await h.runner.collect(handle) == result
-    phases = json.loads(
-        (h.runner.job_dir(spec.job_id) / "batch-phases.json").read_text()
-    )
+    phases = await h.runner.provider_metadata(spec.job_id)
+    assert phases is not None
     assert set(phases["phases"]) == {"agent", "grader"}
     assert phases["phases"]["agent"]["running_at"] is not None
     # Batch jobs are kept for evidence; nothing was deleted on the happy path.
@@ -542,7 +544,7 @@ async def test_a_restarted_worker_resumes_from_the_persisted_handle(
     handle = await h.launch(spec)
     # Only the database column survives the restart.
     rebuilt = RunHandle(job_id=spec.job_id, external_ref=handle.external_ref)
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     current = await h.runner.status(rebuilt)
     assert current.status is RunStatus.RUNNING
     assert len(h.batch.requests) == 1
@@ -1023,10 +1025,10 @@ async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
     with pytest.raises(RuntimeError):
         await h.runner.status(handle)
     # Intent was written before the cancel call failed.
-    assert _typed(h.runner.read_handle(spec.job_id)).advance_pending is not None
+    assert _typed(await h.runner.read_handle(spec.job_id)).advance_pending is not None
     assert h.batch.cancelled == []
 
-    handle = await h.runner.status(h.runner.read_handle(spec.job_id))
+    handle = await h.runner.status(await h.runner.read_handle(spec.job_id))
     assert h.batch.cancelled == [first]
     assert len(h.batch.requests) == 1
     handle = await h.runner.status(handle)
@@ -1616,9 +1618,8 @@ async def test_provider_metadata_reports_the_machine_type_each_phase_ran_on(
     h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
     spec = h.spec()
     handle = await h.launch(spec)
-    phases = json.loads(
-        (h.runner.job_dir(spec.job_id) / "batch-phases.json").read_text()
-    )
+    phases = await h.runner.provider_metadata(spec.job_id)
+    assert phases is not None
     assert phases["phases"]["agent"]["machine_type"] == "c2d-standard-4"
     assert phases["machine_type"] == h.settings.machine_type  # what was asked for
     assert _typed(handle).machine_type == h.settings.machine_type
@@ -1818,16 +1819,16 @@ async def test_a_version_1_handle_upgrades_with_the_estate_region(
     live = await h.launch(spec)
     old = _version_1(live.external_ref)
     assert "region" not in old["agent"]  # type: ignore[operator]
-    h.runner._handle_path(spec.job_id).write_text(json.dumps(old))
+    h.handles.rows[spec.job_id] = json.dumps(old)
 
-    typed = h.runner.read_typed_handle(spec.job_id)
+    typed = await h.runner.read_typed_handle(spec.job_id)
     assert typed is not None
     assert typed.schema_version == 2
     assert typed.agent.region == REGION and typed.agent.attempt == 0
     assert typed.advance_pending is None
 
     # The same upgrade when only the database column survives.
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     current = await h.runner.status(
         RunHandle(job_id=spec.job_id, external_ref=json.dumps(old))
     )
@@ -1847,10 +1848,10 @@ async def test_a_version_1_fallback_pending_recreates_on_the_fallback_type(
     first = h.job_name(spec.job_id, BatchPhase.AGENT)
     old = _version_1(handle.external_ref)
     old["fallback_pending"] = True
-    h.runner._handle_path(spec.job_id).write_text(json.dumps(old))
+    h.handles.rows[spec.job_id] = json.dumps(old)
     h.batch.set_state(first, CANCELLED)
 
-    adopted = h.runner.read_typed_handle(spec.job_id)
+    adopted = await h.runner.read_typed_handle(spec.job_id)
     assert adopted is not None and adopted.fallback_pending is False
     assert adopted.advance_pending is not None
     assert adopted.advance_pending.candidate_index == 0
@@ -1871,11 +1872,9 @@ async def test_a_version_1_live_handle_starts_the_budget_clock_at_creation(
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
-    h.runner._handle_path(spec.job_id).write_text(
-        json.dumps(_version_1(handle.external_ref))
-    )
+    h.handles.rows[spec.job_id] = json.dumps(_version_1(handle.external_ref))
 
-    typed = h.runner.read_typed_handle(spec.job_id)
+    typed = await h.runner.read_typed_handle(spec.job_id)
     assert typed is not None
     assert typed.placement_started_at == typed.agent.created_at
 
@@ -1936,10 +1935,10 @@ async def test_a_newer_handle_schema_is_refused_and_never_replaced(
     live = await h.launch(spec)
     newer = json.loads(live.external_ref or "{}")
     newer["schema_version"] = 3
-    h.runner._handle_path(spec.job_id).write_text(json.dumps(newer))
+    h.handles.rows[spec.job_id] = json.dumps(newer)
 
     with pytest.raises(GcpBatchRefused, match="schema_version 3"):
-        h.runner.read_typed_handle(spec.job_id)
+        await h.runner.read_typed_handle(spec.job_id)
     assert await h.runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
     with pytest.raises(GcpBatchRefused, match="schema_version 3"):
         await h.runner.submit(spec)
@@ -1951,15 +1950,15 @@ async def test_a_newer_handle_schema_is_refused_and_never_replaced(
     # Devin r5: a v3 handle whose required fields changed is refused by its
     # version before validation can fail, so submit never overwrites it.
     stripped = {k: v for k, v in newer.items() if k != "agent"}
-    h.runner._handle_path(spec.job_id).write_text(json.dumps(stripped))
+    h.handles.rows[spec.job_id] = json.dumps(stripped)
     with pytest.raises(GcpBatchRefused, match="schema_version 3"):
         await h.runner.submit(spec)
     assert len(h.batch.requests) == 1
-    assert json.loads(h.runner._handle_path(spec.job_id).read_text()) == stripped
+    assert json.loads(h.handles.rows[spec.job_id]) == stripped
     # A malformed handle is a refusal too, never "absent" (that path relaunches).
-    h.runner._handle_path(spec.job_id).write_text("not json")
+    h.handles.rows[spec.job_id] = "not json"
     with pytest.raises(GcpBatchRefused, match="not a gcpbatch handle"):
-        h.runner.read_typed_handle(spec.job_id)
+        await h.runner.read_typed_handle(spec.job_id)
 
 
 def test_preflight_accepts_any_declared_candidate_region() -> None:
@@ -2174,11 +2173,11 @@ async def test_a_crash_after_advance_pending_creates_exactly_the_target(
     with pytest.raises(RuntimeError):
         await h.runner.status(handle)
     assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
-    resumed = h.runner.read_handle(spec.job_id)
+    resumed = await h.runner.read_handle(spec.job_id)
     assert resumed is not None and _typed(resumed).advance_pending is not None
 
     # Crash two: the local handle is gone; only the database column remains.
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     rebuilt = RunHandle(job_id=spec.job_id, external_ref=resumed.external_ref)
     handle = await h.runner.status(rebuilt)
     typed = _typed(handle)
@@ -2203,7 +2202,7 @@ async def test_a_crash_inside_the_reserve_loop_keeps_the_original_clock(
     assert h.batch.requests == []
 
     h.now += timedelta(seconds=100)
-    resumed = h.runner.read_handle(spec.job_id)
+    resumed = await h.runner.read_handle(spec.job_id)
     assert resumed is not None
     handle = await h.runner.status(resumed)
     typed = _typed(handle)
@@ -2956,7 +2955,7 @@ async def test_runtime_state_is_active_while_an_advance_is_pending(
     assert h.batch.jobs[first].state == CANCELLED
     assert await h.runner.runtime_state(spec.job_id) is RuntimeState.ACTIVE
     # And from the database column alone, on a host that never saw the job.
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     assert await h.runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
     assert (
         await h.runner.runtime_state(spec.job_id, external_ref=handle.external_ref)
@@ -3056,7 +3055,7 @@ async def test_cancel_on_a_pending_advance_or_deciding_handle_never_creates(
     # The database column still says "advance pending, no cancel"; the runner
     # must not complete the advance from it.
     stale = RunHandle(job_id=spec.job_id, external_ref=handle.external_ref)
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     done = await h.runner.cancel(stale)
     assert done.status is RunStatus.CANCELLED
     assert len(h.batch.requests) == 1
@@ -3453,7 +3452,7 @@ async def test_a_bad_candidate_index_is_refused_before_any_external_write(
     with pytest.raises(GcpBatchRefused, match="placement_candidate_index"):
         await h.runner.submit(spec)
     assert h.secrets.payloads == {}
-    assert h.runner.read_handle(spec.job_id) is None
+    assert await h.runner.read_handle(spec.job_id) is None
 
 
 async def test_a_spot_job_releases_a_hold_a_reserving_predecessor_left(
@@ -3522,8 +3521,8 @@ async def test_a_quota_recreate_adopted_after_a_crash_keeps_the_prior_hold(
     after = _typed(handle)
     assert after.agent.attempt == 1 and after.agent.reservation == first.reservation
     # Crash between create and write: the -r1 job exists, the handle does not know.
-    h.runner._write_handle(before_create)
-    resumed = _typed(await h.runner.status(h.runner.read_handle(spec.job_id)))
+    await h.runner._write_handle(before_create)
+    resumed = _typed(await h.runner.status(await h.runner.read_handle(spec.job_id)))
     assert len(h.batch.requests) == 2, "adopted, not recreated"
     assert resumed.agent.attempt == 1
     assert resumed.agent.reservation == first.reservation
@@ -3730,7 +3729,7 @@ async def test_runtime_state_from_external_ref_finishes_a_v1_fallback(
     first = h.job_name(spec.job_id, BatchPhase.AGENT)
     old = _version_1(handle.external_ref)
     old["fallback_pending"] = True
-    h.runner._handle_path(spec.job_id).unlink()
+    del h.handles.rows[spec.job_id]
     h.batch.set_state(first, CANCELLED)
     state = await h.runner.runtime_state(spec.job_id, external_ref=json.dumps(old))
     assert state is RuntimeState.ACTIVE
@@ -3742,7 +3741,7 @@ async def test_provider_metadata_carries_placement_for_each_phase(
     h = _two_regions(tmp_path, {("us-central1-a", "e2-standard-4")})
     spec = h.spec()
     handle = await h.launch(spec)
-    payload = h.runner.provider_metadata(spec.job_id)
+    payload = await h.runner.provider_metadata(spec.job_id)
     assert payload is not None
     agent = payload["phases"]["agent"]
     assert agent["region"] == "us-central1" and agent["candidate_index"] == 1
@@ -3900,7 +3899,7 @@ async def test_a_rehydrated_settled_handle_keeps_its_terminal_failure(
     settled = _typed(first).terminal_failure
     assert settled is not None and settled.retryable is False
     assert settled.stage == "agent" and settled.error == first.error
-    (h.runner.job_dir(spec.job_id) / "handle.json").unlink()
+    del h.handles.rows[spec.job_id]
 
     rehydrated = await h.runner.status(first)
     assert rehydrated.status is RunStatus.FAILED
@@ -3968,9 +3967,9 @@ async def test_a_version_1_handle_reads_its_attempt_from_the_job_name(
         f"projects/{PROJECT}/locations/{REGION}/jobs/"
         f"{batch_job_id(spec.job_id, BatchPhase.AGENT, 1)}"
     )
-    h.runner._handle_path(spec.job_id).write_text(json.dumps(old))
+    h.handles.rows[spec.job_id] = json.dumps(old)
 
-    typed = h.runner.read_typed_handle(spec.job_id)
+    typed = await h.runner.read_typed_handle(spec.job_id)
     assert typed is not None
     assert typed.agent.attempt == 1
     assert batch_job_id(
@@ -4020,11 +4019,11 @@ async def test_a_crash_between_create_and_write_adopts_the_job_not_a_twin(
             ),
         }
     )
-    h.runner._write_handle(pre)
+    await h.runner._write_handle(pre)
     # Region 0 now has no headroom, so a re-decision would pick us-east4.
     h.capacity.quota[("us-east1", "CPUS")] = (8.0, 8.0)
 
-    resumed = await h.runner.status(h.runner.read_handle(spec.job_id))
+    resumed = await h.runner.status(await h.runner.read_handle(spec.job_id))
     typed = _typed(resumed)
     assert len(h.batch.requests) == 1, "no second paid job"
     assert typed.agent.job_name == created.agent.job_name
@@ -5154,7 +5153,8 @@ async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
     assert sorted(removed) == [".agent.manifest", ".grader.manifest", "agent", "grader"]
     assert [p.name for p in job_dir.iterdir() if p.is_dir()] == []
     assert not list(job_dir.glob(".*.manifest"))
-    assert (job_dir / "handle.json").is_file()
+    # SN-U10: the handle is a row, so the VM keeps no file for the job at all.
+    assert not (job_dir / "handle.json").exists() and spec.job_id in h.handles.rows
     assert await h.runner.collect(handle)  # the bucket still answers
     assert (handle.output_dir / "result.json").is_file()
 
@@ -5191,8 +5191,58 @@ async def test_collect_fetches_a_result_the_terminal_poll_failed_to_extract(
 
     assert isinstance(result, dict) and result
     assert (handle.output_dir / "result.json").is_file()
-    typed = h.runner.read_typed_handle(spec.job_id)
+    typed = await h.runner.read_typed_handle(spec.job_id)
     assert typed is not None and typed.materialised
+
+
+async def test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committed(
+    tmp_path: Path,
+) -> None:
+    """SN-U10: the handle written before the provider call is a shared row, so a
+    worker on another host adopts the job without `external_ref` ever committed."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    await h.launch(spec)  # Deciding, then the agent job is created
+    replica = GcpBatchRunner(
+        tmp_path / "another-host-runs",
+        settings=h.settings,
+        task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
+        clients=h._clients,
+        handles=h.handles,
+        clock=lambda: h.now,
+    )
+
+    adopted = await replica.read_handle(spec.job_id)
+
+    assert adopted is not None and adopted.external_ref is not None
+    assert _typed(adopted).agent.job_name == h.job_name(spec.job_id, BatchPhase.AGENT)
+    handle = await replica.status(RunHandle(job_id=spec.job_id))
+    assert handle.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 1  # adopted, never created twice
+
+
+async def test_a_handle_a_previous_worker_left_on_disk_moves_into_its_row(
+    tmp_path: Path,
+) -> None:
+    """SN-U10: a job submitted before the row existed is read from its old
+    `handle.json` once, then served from the row."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    raw = h.handles.rows.pop(spec.job_id)
+    legacy = h.runner.job_dir(spec.job_id) / "handle.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(raw)
+
+    typed = await h.runner.read_typed_handle(spec.job_id)
+
+    assert (
+        typed is not None
+        and typed.model_dump_json() == _typed(handle).model_dump_json()
+    )
+    assert spec.job_id in h.handles.rows
+    legacy.unlink()
+    assert await h.runner.read_typed_handle(spec.job_id) == typed
 
 
 async def test_collect_on_another_worker_recovers_from_the_durable_handle(
@@ -5214,6 +5264,7 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
     replica = GcpBatchRunner(
         tmp_path / "another-worker-runs",
         settings=h.settings,
+        handles=h.handles,
         task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
         clients=h._clients,
         n_concurrent_trials=2,

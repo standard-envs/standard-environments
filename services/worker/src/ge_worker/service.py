@@ -956,13 +956,15 @@ class JobService:
                     failed,
                 )
 
-    def _record_provider_metadata(self, job: JobSubmission) -> None:
+    async def _record_provider_metadata(self, job: JobSubmission) -> None:
         """Persist what a remote lane knows about the run that the tree does not."""
         describe = self._runner_attr(job, "provider_metadata")
         if describe is None:
             return
         try:
             metadata = describe(job.job_id)
+            if inspect.isawaitable(metadata):
+                metadata = await metadata
         except Exception:  # noqa: BLE001 -- metadata must not fail a finished job
             logger.warning("provider metadata unavailable for %s", job.job_id)
             return
@@ -2165,7 +2167,12 @@ class JobService:
         if discard is None:
             return EvidenceCleanupResult(complete=True, progressed=False)
         try:
-            cleanup = await asyncio.to_thread(discard, job.job_id)
+            # A remote lane's handle lives in a row; a local runner's on its disk.
+            cleanup = (
+                await discard(job.job_id)
+                if inspect.iscoroutinefunction(discard)
+                else await asyncio.to_thread(discard, job.job_id)
+            )
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
             return EvidenceCleanupResult(complete=False, progressed=False)
@@ -2256,7 +2263,7 @@ class JobService:
         True means handled, not requeued; an unreadable handle is never relaunched."""
         if job.external_ref is not None:
             return False
-        durable, invalid = self._read_valid_durable_handle(job)
+        durable, invalid = await self._read_valid_durable_handle(job)
         if durable is None and not invalid:
             return False
         if invalid:
@@ -2273,7 +2280,7 @@ class JobService:
         await self.poll(session, job)
         return True
 
-    def _read_valid_durable_handle(
+    async def _read_valid_durable_handle(
         self, job: JobSubmission
     ) -> tuple[RunHandle | None, bool]:
         """Return a strictly job-bound persisted handle and invalidity flag."""
@@ -2282,6 +2289,8 @@ class JobService:
             return None, False
         try:
             durable = read_handle(job.job_id)
+            if inspect.isawaitable(durable):
+                durable = await durable
         except Exception:  # noqa: BLE001 -- malformed state fails closed
             logger.exception("could not rehydrate runner handle for %s", job.job_id)
             return None, True
@@ -2323,7 +2332,7 @@ class JobService:
         rehydrated: RunHandle | None = None
         invalid_handle = False
         if runtime_state is RuntimeState.INACTIVE:
-            rehydrated, invalid_handle = self._read_valid_durable_handle(job)
+            rehydrated, invalid_handle = await self._read_valid_durable_handle(job)
             if invalid_handle:
                 await session.flush()
                 return PollOutcome(
@@ -2793,7 +2802,7 @@ class JobService:
             scrub=terminal_scrub or _reject_untrusted_artifact,
         )
 
-        self._record_provider_metadata(job)
+        await self._record_provider_metadata(job)
         await self._record_retained_evidence_digests(session, job)
         await self._record_terminal_failure(session, job, current, demoted=demoted)
 
