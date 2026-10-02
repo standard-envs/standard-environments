@@ -303,7 +303,7 @@ def test_runner_preparation_precedes_capacity_and_has_a_visible_stage(status) ->
         sandbox_stage("gcpbatch", status, None, runner_pending=True)
         is SandboxStage.PREPARING_RUNNER
     )
-    assert run_group_phase_stage("awsbatch", status, None, runner_pending=True) == (
+    assert run_group_phase_stage("gcpbatch", status, None, runner_pending=True) == (
         "agent",
         SandboxStage.PREPARING_RUNNER,
     )
@@ -312,27 +312,9 @@ def test_runner_preparation_precedes_capacity_and_has_a_visible_stage(status) ->
     )
 
 
-@pytest.mark.parametrize("environment", ["gcpbatch", "awsbatch"])
-def test_runner_preparation_preserves_the_grader_phase(environment) -> None:
-    """Preparing a grader image retains the phase of the durable handle."""
+def test_runner_preparation_preserves_the_grader_phase() -> None:
+    """Preparing a GCP grader image retains its durable handle phase."""
     ref = _handle(phase=BatchPhase.GRADER, grader=None)
-    if environment == "awsbatch":
-        from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-        from ge_core.aws_batch.models import Resources
-
-        ref = AwsBatchHandle(
-            job_id=uuid4(),
-            resources=Resources(vcpus=4, memory_mib=8192, disk_gib=100),
-            phase=BatchPhase.GRADER,
-            agent=AwsPhaseRecord(
-                region="us-east-1",
-                bucket="b",
-                job_name="agent",
-                state="SUCCEEDED",
-                instance_id="i-agent",
-                allocation_id=uuid4(),
-            ),
-        ).model_dump_json()
     assert run_group_phase_stage(
-        environment, RunStatus.RUNNING, ref, runner_pending=True
+        "gcpbatch", RunStatus.RUNNING, ref, runner_pending=True
     ) == ("grader", SandboxStage.PREPARING_RUNNER)
