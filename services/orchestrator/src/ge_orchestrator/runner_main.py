@@ -9,11 +9,10 @@ import signal
 from temporalio.worker import Worker
 
 from ge_api.services.temporal_control import connect_temporal
-from ge_api.settings import get_api_settings
 from ge_core.config import get_settings
-from ge_core.runner_publications import RunnerPublicationConfigurationError, signing_key
+from ge_core.runner_publications import signing_key
 
-from .runner_build_executor import remote_target
+from .runner_build_executor import cloud_build_settings
 from .runner_image_activities import RunnerImageActivities
 from .runner_image_workflow import RunnerImageWorkflow
 
@@ -24,21 +23,7 @@ async def run() -> None:
     """Preflight signing authority before serving only trusted runner builds."""
     configured = get_settings()
     signing_key()
-    host = configured.runner_publication.docker_host
-    catalog_host = get_api_settings().image_build_host
-    if host and not catalog_host:
-        raise RunnerPublicationConfigurationError(
-            "GE_API_IMAGE_BUILD_HOST is required when runner Docker host is configured"
-        )
-    if (
-        host
-        and catalog_host
-        and host.rstrip("/") == f"ssh://{catalog_host}".rstrip("/")
-    ):
-        raise RunnerPublicationConfigurationError(
-            "runner signing worker cannot share the catalog Docker host"
-        )
-    remote_target(host)
+    cloud_build_settings()
     settings = configured.temporal
     logging.basicConfig(
         level=logging.INFO,

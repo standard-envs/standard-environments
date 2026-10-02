@@ -6,7 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ge_core.config import RunnerPublicationSettings, TemporalSettings
+from ge_core.config import (
+    RunnerCloudBuildSettings,
+    RunnerPublicationSettings,
+    TemporalSettings,
+)
 from ge_orchestrator import main as dataset_main
 from ge_orchestrator.runner_image_workflow import (
     RunnerImageWorkflow,
@@ -100,7 +104,13 @@ def signing_settings(tmp_path, monkeypatch):
         runner_publication=RunnerPublicationSettings(
             public_key_file=public,
             signing_key_file=private,
-            docker_host="ssh://trusted-runner-host",
+            cloud_build=RunnerCloudBuildSettings(
+                project="runner-project",
+                location="us-east1",
+                source_bucket="runner-source",
+                toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
+                service_account="build@runner-project.iam.gserviceaccount.com",
+            ),
         ),
     )
     monkeypatch.setattr("ge_core.runner_publications.get_settings", lambda: settings)
@@ -116,9 +126,7 @@ async def test_runner_worker_registers_only_trusted_build_execution(
     settings = signing_settings(tmp_path, monkeypatch)
     _, worker = install_worker(monkeypatch, runner_main, settings)
     monkeypatch.setattr(
-        runner_main,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host="catalog-host"),
+        "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
     )
     monkeypatch.setattr(
         runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
@@ -183,134 +191,30 @@ async def test_runner_worker_preflights_real_signing_configuration(
     activities.assert_not_called()
 
 
-async def test_runner_worker_refuses_an_explicit_catalog_daemon(monkeypatch, tmp_path):
-    """An explicitly shared SSH Docker target is an observable configuration refusal."""
+async def test_signing_worker_refuses_missing_managed_executor(monkeypatch, tmp_path):
+    """Signing never falls back to persistent SSH or local source execution."""
     from ge_core.runner_publications import RunnerPublicationConfigurationError
     from ge_orchestrator import runner_main
 
     settings = signing_settings(tmp_path, monkeypatch)
-    settings.runner_publication.docker_host = "ssh://catalog-host"
+    settings.runner_publication.cloud_build = None
     connection, worker = install_worker(monkeypatch, runner_main, settings)
     monkeypatch.setattr(
-        runner_main,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host="catalog-host"),
+        "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
     )
-    with pytest.raises(RunnerPublicationConfigurationError, match="share the catalog"):
-        await runner_main.run()
-    connection.assert_not_awaited()
-    worker.assert_not_called()
-
-
-@pytest.mark.parametrize("catalog_host", [None, ""])
-@pytest.mark.parametrize(
-    "runner_host", ["ssh://trusted-runner-host", "tcp://trusted-runner-host:2376"]
-)
-async def test_runner_worker_requires_catalog_identity_for_an_explicit_daemon(
-    monkeypatch, tmp_path, catalog_host, runner_host
-):
-    """Configured Docker cannot bypass separation without catalog input."""
-    from ge_core.runner_publications import RunnerPublicationConfigurationError
-    from ge_orchestrator import runner_main
-
-    settings = signing_settings(tmp_path, monkeypatch)
-    settings.runner_publication.docker_host = runner_host
-    connection, worker = install_worker(monkeypatch, runner_main, settings)
-    monkeypatch.setattr(
-        runner_main,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host=catalog_host),
-    )
-    activities = MagicMock(
-        side_effect=AssertionError("activities constructed before refusal")
-    )
-    monkeypatch.setattr(runner_main, "RunnerImageActivities", activities)
     with pytest.raises(
-        RunnerPublicationConfigurationError, match="GE_API_IMAGE_BUILD_HOST"
-    ):
-        await runner_main.run()
-    connection.assert_not_awaited()
-    worker.assert_not_called()
-    activities.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("runner_host", "catalog_host"),
-    [("ssh://trusted-runner-host", "catalog-host")],
-)
-async def test_runner_worker_accepts_a_distinct_configured_daemon(
-    monkeypatch, tmp_path, runner_host, catalog_host
-):
-    """Configured distinct remote targets still poll."""
-    from ge_orchestrator import runner_main
-
-    settings = signing_settings(tmp_path, monkeypatch)
-    settings.runner_publication.docker_host = runner_host
-    connection, worker = install_worker(monkeypatch, runner_main, settings)
-    monkeypatch.setattr(
-        runner_main,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host=catalog_host),
-    )
-    monkeypatch.setattr(
-        runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
-    )
-    await runner_main.run()
-    connection.assert_awaited_once()
-    assert (
-        worker.call_args.kwargs["task_queue"]
-        == settings.temporal.runner_image_task_queue
-    )
-    assert worker.call_args.kwargs["activities"] == ["runner"]
-
-
-@pytest.mark.parametrize(
-    "host",
-    [
-        None,
-        "unix:///var/run/docker.sock",
-        "tcp://remote:2376",
-        "ssh://127.0.0.1",
-        "ssh://127.1",
-        "ssh://localhost.",
-        "ssh://[::ffff:0.0.0.0]",
-        "ssh://0",
-        "ssh://[::]",
-    ],
-)
-async def test_signing_worker_refuses_a_local_execution_boundary(
-    monkeypatch, tmp_path, host
-):
-    """Selected source cannot execute on the signer host through a local daemon."""
-    from ge_core.runner_publications import RunnerPublicationConfigurationError
-    from ge_orchestrator import runner_main
-
-    settings = signing_settings(tmp_path, monkeypatch)
-    settings.runner_publication.docker_host = host
-    connection, worker = install_worker(monkeypatch, runner_main, settings)
-    monkeypatch.setattr(
-        runner_main,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host="catalog-host"),
-    )
-    activities = MagicMock(
-        side_effect=AssertionError("source constructed before refusal")
-    )
-    monkeypatch.setattr(runner_main, "RunnerImageActivities", activities)
-    with pytest.raises(
-        RunnerPublicationConfigurationError, match="separate remote SSH"
+        RunnerPublicationConfigurationError, match="managed Cloud Build"
     ):
         await runner_main.run()
     connection.assert_not_awaited()
     worker.assert_not_called()
 
-    activities.assert_not_called()
 
-
-async def test_publisher_template_configures_distinct_hosts_for_startup(
+async def test_template_requires_operator_pinned_managed_toolchain(
     monkeypatch, tmp_path
 ):
-    """The publisher-layer template supplies both separation inputs before polling."""
+    """The template supplies required settings and polls only after a real
+    digest is set."""
     from pathlib import Path
 
     from dotenv import dotenv_values
@@ -319,17 +223,19 @@ async def test_publisher_template_configures_distinct_hosts_for_startup(
 
     template = Path(__file__).resolve().parents[3] / "infra/runner-builder/env.example"
     values = dotenv_values(template)
-    runner_host = values["GE_RUNNER_PUBLICATION__DOCKER_HOST"]
-    catalog_host = values["GE_API_IMAGE_BUILD_HOST"]
-    assert runner_host == "ssh://ge-runner-build@trusted-runner-build-host"
-    assert catalog_host == "ge-catalog-build@catalog-build-host"
+    prefix = "GE_RUNNER_PUBLICATION__CLOUD_BUILD__"
+    supplied = {
+        key.removeprefix(prefix).lower(): value
+        for key, value in values.items()
+        if key.startswith(prefix)
+    }
+    assert supplied["toolchain_image"] == ""
+    supplied["toolchain_image"] = "registry.test/toolchain@sha256:" + "1" * 64
     settings = signing_settings(tmp_path, monkeypatch)
-    settings.runner_publication.docker_host = runner_host
+    settings.runner_publication.cloud_build = RunnerCloudBuildSettings(**supplied)
     connection, worker = install_worker(monkeypatch, runner_main, settings)
     monkeypatch.setattr(
-        runner_main,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host=catalog_host),
+        "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
     )
     monkeypatch.setattr(
         runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")

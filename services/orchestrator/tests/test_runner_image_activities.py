@@ -32,9 +32,6 @@ def configured_runner_destination(monkeypatch):
             "gcpbatch": settings.gcpbatch.model_copy(
                 update={"runner_image": "registry.test/ge/runner:main"}
             ),
-            "runner_publication": settings.runner_publication.model_copy(
-                update={"docker_host": "ssh://beast"}
-            ),
         }
     )
     monkeypatch.setattr(module, "get_settings", lambda: configured)
@@ -89,9 +86,8 @@ async def test_reuse_inspects_the_resolved_digest_not_the_mutable_tag(
     assert calls[1][4] == result
 
 
-@pytest.mark.parametrize("docker_host", [None, "ssh://trusted-runner-host"])
 async def test_runner_docker_target_never_inherits_catalog_configuration(
-    monkeypatch, tmp_path, docker_host
+    monkeypatch, tmp_path
 ):
     """Trusted builds use their own daemon or the dedicated host's local daemon."""
     from unittest.mock import AsyncMock
@@ -99,21 +95,6 @@ async def test_runner_docker_target_never_inherits_catalog_configuration(
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     key = Ed25519PrivateKey.generate()
-    settings = module.get_settings()
-    settings = settings.model_copy(
-        update={
-            "runner_publication": settings.runner_publication.model_copy(
-                update={"docker_host": docker_host}
-            )
-        }
-    )
-    monkeypatch.setattr(module, "get_settings", lambda: settings)
-    monkeypatch.setattr(
-        module,
-        "get_api_settings",
-        lambda: SimpleNamespace(image_build_host="catalog-host"),
-        raising=False,
-    )
     monkeypatch.setenv("DOCKER_HOST", "ssh://inherited-catalog-host")
     monkeypatch.setenv("DOCKER_CONTEXT", "catalog-context")
     monkeypatch.setattr(module, "repo_root", lambda: tmp_path)
@@ -145,11 +126,8 @@ async def test_runner_docker_target_never_inherits_catalog_configuration(
         runner_publication=AsyncMock(return_value=receipt)
     )
     assert await activities.prepare(request) == receipt
-    assert "DOCKER_CONTEXT" not in seen[0]
-    if docker_host:
-        assert seen[0]["DOCKER_HOST"] == docker_host
-    else:
-        assert "DOCKER_HOST" not in seen[0]
+    assert seen[0]["DOCKER_CONTEXT"] == "default"
+    assert seen[0]["DOCKER_HOST"] == "unix:///var/run/docker.sock"
 
 
 @pytest.mark.parametrize(
@@ -300,7 +278,7 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
         """Script commands with the metadata shape the real registry returns."""
         nonlocal published
         calls.append(argv)
-        assert env["DOCKER_HOST"] == "ssh://beast"
+        assert env["DOCKER_HOST"] == "unix:///var/run/docker.sock"
         if argv[0] == "scp":
             return 0, "", ""
         if argv[0] == "ssh":
@@ -401,6 +379,20 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
             "",
         )
 
+    async def managed_build(request, checkout, env, run):
+        """Model managed service results while preserving local authorization and
+        inspection."""
+        nonlocal published
+        calls.append(["managed-build", "scripts/build_batch_runner_image.py"])
+        assert env["DOCKER_CONTEXT"] == "default"
+        if case == "probe":
+            raise ApplicationError("toolchain differs", non_retryable=True)
+        if case == "build_failure":
+            raise RuntimeError("managed build failed")
+        published = True
+        return "foreign.test/other@sha256:" + "f" * 64 if case == "foreign" else digest
+
+    monkeypatch.setattr(module, "remote_build", managed_build)
     monkeypatch.setattr(module, "command", command)
     monkeypatch.setattr(module, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(module.activity, "heartbeat", lambda *_: None)
@@ -455,6 +447,7 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
         if case
         in {
             "build",
+            "probe",
             "untrusted",
             "foreign",
             "build_failure",

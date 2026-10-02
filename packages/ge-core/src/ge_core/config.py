@@ -805,12 +805,28 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+class RunnerCloudBuildSettings(BaseModel):
+    """Trusted submission settings for fresh managed runner-build workers."""
+
+    project: str = Field(pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+    location: str = Field(pattern=r"^[a-z][a-z0-9-]+$")
+    source_bucket: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$")
+    toolchain_image: str = Field(
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$"
+    )
+    service_account: str = Field(
+        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
+    )
+    timeout_seconds: int = Field(default=1500, ge=60, le=1500)
+    queue_seconds: int = Field(default=120, ge=1, le=120)
+
+
 class RunnerPublicationSettings(BaseModel):
     """Runtime verification trust and the build worker's separate signing key."""
 
     public_key_file: Path | None = None
     signing_key_file: Path | None = None
-    docker_host: str | None = Field(default=None, min_length=1)
+    cloud_build: RunnerCloudBuildSettings | None = None
     build_work_dir: Path | None = None
 
 

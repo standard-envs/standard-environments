@@ -1,4 +1,4 @@
-# Install on the signer host; private trust never reaches the remote Docker host.
+# Install on the signer host; private trust never reaches the managed execution worker.
 [Unit]
 Description=GE trusted runner image builder
 After=network-online.target

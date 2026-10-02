@@ -1,461 +1,791 @@
-"""Source-selected build code stays on the separate, keyless Docker host."""
+"""Managed workers cannot inherit source-planted execution or registry state."""
 
-import socket
+import asyncio
+import copy
+import json
+import os
+import subprocess
+import tarfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from temporalio.exceptions import ApplicationError
 
+from ge_core.config import RunnerCloudBuildSettings
+from ge_core.harbor.pin import HarborPin
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module
+from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 
-@pytest.mark.parametrize(
-    "host",
-    [
-        None,
-        "unix:///var/run/docker.sock",
-        "tcp://remote:2376",
-        "ssh://localhost",
-        "ssh://127.0.0.1",
-        "ssh://[::1]",
-        "ssh://127.1",
-        "ssh://127.0001",
-        "ssh://2130706433",
-        "ssh://0177.0.0.1",
-        "ssh://0x7f000001",
-        "ssh://0.0.0.0",
-        "ssh://0",
-        "ssh://[::]",
-        "ssh://[::ffff:127.0.0.1]",
-        "ssh://[::ffff:0.0.0.0]",
-        "ssh://localhost.",
-        "ssh://127.0.0.1.",
-    ],
-)
-def test_signing_refuses_local_or_non_ssh_execution(host):
-    """No signing request can run selected source on a local Docker host."""
-    with pytest.raises(RunnerPublicationConfigurationError):
-        module.remote_target(host)
-
-
-@pytest.mark.parametrize(
-    ("host", "target"),
-    [
-        ("ssh://build@runner.example.invalid:2222", "build@runner.example.invalid"),
-        ("ssh://203.0.113.2", "203.0.113.2"),
-        ("ssh://0xcb007102", "203.0.113.2"),
-    ],
-)
-def test_remote_targets_preserve_hostnames_and_normalize_ipv4_literals(host, target):
-    """Literal parsing needs no resolver and preserves remote hostname targets."""
-    actual, options, port = module.remote_target(host)
-    assert actual == target
-    assert "ForwardAgent=no" in options
-    assert port == (2222 if host.endswith(":2222") else None)
-
-
-@pytest.mark.parametrize("name", [socket.gethostname(), socket.getfqdn()])
-@pytest.mark.parametrize("suffix", ["", "."])
-def test_signing_refuses_the_current_host_name(name, suffix):
-    """A literal current-host SSH target cannot disguise local execution."""
-    with pytest.raises(RunnerPublicationConfigurationError):
-        module.remote_target("ssh://" + name + suffix)
-
-
-@pytest.mark.parametrize("status", [0, 42, 1])
-async def test_source_execution_and_cleanup_use_only_remote_ssh(tmp_path, status):
-    """Only a credential-free Git bundle crosses the remote execution boundary."""
-    checkout = tmp_path / "source"
-    checkout.mkdir()
-    request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+@pytest.fixture
+def config():
+    """Trusted deployment settings carry a pinned independent execution image."""
+    return RunnerCloudBuildSettings(
+        project="runner-project",
+        location="us-east1",
+        source_bucket="runner-source",
+        toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
+        service_account="build@runner-project.iam.gserviceaccount.com",
     )
-    calls = []
-    environment = {
-        "DOCKER_HOST": "ssh://build@remote-builder:2222",
-        "GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE": "/private/signer.pem",
-        "SSH_AUTH_SOCK": "/private/agent.sock",
-    }
 
-    async def run(argv, **kwargs):
-        """Capture boundary commands without SSH, Docker, or source execution."""
-        calls.append(argv)
-        assert argv[0] in {"git", "ssh", "scp"}
-        if argv[0] == "ssh" and "mktemp" in argv[-1]:
-            return 0, "/var/cache/ge-runner-builds/ge-source.fixture123\n", ""
-        if argv[0] == "ssh" and "runner_contract_digest" in argv[-1]:
-            return status, request.contract, ""
-        if argv[0] == "ssh" and "uv run" in argv[-1]:
-            return status, "pushed registry.test/ge/runner@sha256:" + "c" * 64, ""
-        return 0, "", ""
 
-    if status:
-        with pytest.raises(
-            Exception, match="toolchain differs|remote runner image build failed"
-        ):
-            await module.remote_build(request, checkout, environment, run)
-    else:
-        assert (
-            await module.remote_build(request, checkout, environment, run)
-        ).startswith("pushed ")
-    assert calls[0] == [
-        "git",
-        "bundle",
-        "create",
-        str(tmp_path / "source.bundle"),
-        "HEAD",
-    ]
-    transfer = next(argv for argv in calls if argv[0] == "scp")
-    assert transfer[-2] == str(tmp_path / "source.bundle")
-    assert transfer[-1].endswith("/source.bundle")
-    execution = next(
-        argv for argv in calls if argv[0] == "ssh" and "uv run" in argv[-1]
+@pytest.fixture
+def image_request():
+    """Requests retain their exact authorized source and destination identities."""
+    return RunnerImageRequest("gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40)
+
+
+@pytest.fixture
+def context(monkeypatch, config):
+    """Exercise stable Temporal invocation identity with real execution deadlines."""
+    now = datetime.now(UTC)
+    info = SimpleNamespace(
+        workflow_id="workflow",
+        workflow_run_id="run",
+        activity_id="prepare",
+        attempt=1,
+        started_time=now,
+        scheduled_time=now,
+        start_to_close_timeout=timedelta(minutes=30),
+        schedule_to_close_timeout=timedelta(minutes=45),
     )
-    script = execution[-1]
-    assert "env -i" in script
-    assert request.source_commit in script and "git rev-parse HEAD" in script
-    assert "GE_RUNNER_PUBLICATION" not in script and "SSH_AUTH_SOCK" not in script
-    assert "DOCKER_HOST=unix:///var/run/docker.sock" in script
-    assert "ssh://build@remote-builder" not in script and "/private/" not in script
-    assert "source.bundle" in script and ".git/config" not in script
-    assert "rm -rf -- /var/cache/ge-runner-builds/ge-source.fixture123" in calls[-1][-1]
-    for argv in calls[1:]:
-        assert "ForwardAgent=no" in argv and "ClearAllForwardings=yes" in argv
-        assert argv[1:3] == ["-F", "/dev/null"]
-
-
-@pytest.mark.parametrize("status", [1, 42, 255])
-@pytest.mark.parametrize("phase", ["bundle", "allocate", "transfer", "probe", "build"])
-async def test_failed_remote_commands_remain_retryable(tmp_path, phase, status):
-    """Process failures remain retryable through transport and probe boundaries."""
-    request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    hearts = []
+    monkeypatch.setattr(module.activity, "info", lambda: info)
+    monkeypatch.setattr(
+        module.activity, "heartbeat", lambda value: hearts.append(copy.deepcopy(value))
     )
-    calls = []
+    monkeypatch.setattr(module, "cloud_build_settings", lambda: config)
+    monkeypatch.setattr(
+        module,
+        "harbor_pin",
+        lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
+    )
+    monkeypatch.setattr(module, "POLL_SECONDS", 0)
+    monkeypatch.setattr(module, "RECONCILE_SECONDS", 0)
+    return info, hearts
 
-    async def run(argv, **kwargs):
-        """Fail one real command boundary with a transient process exit."""
-        calls.append(argv)
-        current = (
-            "bundle"
-            if argv[0] == "git"
-            else "transfer"
-            if argv[0] == "scp"
-            else "allocate"
-            if "mktemp" in argv[-1]
-            else "probe"
-            if "runner_contract_digest" in argv[-1]
-            else "build"
-            if "uv run" in argv[-1]
-            else "cleanup"
+
+class ManagedService:
+    """Production-shaped accepted Build records and generation-fenced durable intent."""
+
+    def __init__(self, status="SUCCESS", probe_exit=None, lost_ack=False):
+        """Keep service state across activity retries without trusting build stdout."""
+        self.intent = None
+        self.builds = []
+        self.status = status
+        self.probe_exit = probe_exit
+        self.lost_ack = lost_ack
+        self.deleted = []
+        self.cancelled = []
+        self.archives = []
+
+    async def load_intent(self, _):
+        """Return the durable state left by the previous controller attempt."""
+        return copy.deepcopy(self.intent)
+
+    async def save_intent(self, _, data, generation):
+        """Reject concurrent stale writers before another create can be authorized."""
+        assert generation == (self.intent.generation if self.intent else 0)
+        self.intent = BuildIntent(copy.deepcopy(data), generation + 1)
+        return copy.deepcopy(self.intent)
+
+    async def upload_source(self, _, archive):
+        """Preserve controller-generated archive bytes for boundary assertions."""
+        self.archives.append(archive.read_bytes())
+        return str(len(self.archives))
+
+    async def delete_source(self, name, generation):
+        """Observe cleanup of the exact accepted storage generation."""
+        self.deleted.append((name, generation))
+
+    async def create(self, config):
+        """Accept the build before simulating a lost non-idempotent POST reply."""
+        assert self.intent.data["phase"] == "submitting"
+        build = {
+            **copy.deepcopy(config),
+            "id": str(len(self.builds) + 1),
+            "status": "QUEUED",
+        }
+        self.builds.append(build)
+        if self.lost_ack:
+            self.lost_ack = False
+            raise RuntimeError("lost submission acknowledgement")
+        return copy.deepcopy(build)
+
+    async def find(self, tag):
+        """A trusted tag lookup returns service records, not selected source output."""
+        return [copy.deepcopy(build) for build in self.builds if tag in build["tags"]]
+
+    async def get(self, build_id):
+        """Return final service status and registry digests with step execution
+        facts."""
+        build = copy.deepcopy(
+            next(build for build in self.builds if build["id"] == build_id)
         )
-        if current == phase:
-            return status, request.contract, "temporary failure"
-        if current == "allocate":
-            return 0, "/var/cache/ge-runner-builds/ge-source.retry123", ""
-        return 0, request.contract, ""
+        build["status"] = self.status
+        build["results"] = {
+            "images": [{"name": build["images"][0], "digest": "sha256:" + "d" * 64}]
+        }
+        if self.probe_exit is not None:
+            build["steps"][0].update(status="FAILURE", exitCode=self.probe_exit)
+        elif self.status == "FAILURE":
+            build["steps"][0].update(status="SUCCESS")
+            build["steps"][1].update(status="FAILURE", exitCode=42)
+        return build
 
-    with pytest.raises(RuntimeError):
+    async def cancel(self, build_id):
+        """Cancel only the exact accepted invocation identified by the service."""
+        self.cancelled.append(build_id)
+
+
+@pytest.fixture
+def archive_stub(monkeypatch, tmp_path):
+    """Controller protocol fixtures avoid network while preserving source
+    artifact flow."""
+    archive = tmp_path / "source.tar.gz"
+    archive.write_bytes(b"authorized bundles")
+
+    async def create(*_):
+        """Supply a staged controller artifact without executing any selected source."""
+        return archive
+
+    monkeypatch.setattr(module, "source_archive", create)
+
+
+async def no_command(*args, **kwargs):
+    """No controller protocol test can silently invoke uv, SSH, Docker or Git."""
+    raise AssertionError("source execution attempted on controller")
+
+
+async def test_lost_submit_ack_rejoins_one_accepted_build(
+    context, archive_stub, image_request, tmp_path
+):
+    """The next activity attempt recovers a submitted job instead of creating twice."""
+    service = ManagedService(lost_ack=True)
+    with pytest.raises(RuntimeError, match="lost submission"):
         await module.remote_build(
-            request, tmp_path, {"DOCKER_HOST": "ssh://remote-builder"}, run
+            image_request, tmp_path, {}, no_command, client=service
         )
-    assert all(argv[0] != "uv" for argv in calls)
-
-
-async def test_only_a_successful_mismatching_probe_is_permanent(tmp_path):
-    """Permanent refusal requires successful incompatible contract metadata."""
-    from temporalio.exceptions import ApplicationError
-
-    request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    assert service.intent.data["phase"] == "submitting"
+    context[0].attempt = 2
+    result = await module.remote_build(
+        image_request, tmp_path, {}, no_command, client=service
     )
-    calls = []
+    assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert len(service.builds) == 1
+    assert service.deleted == [(service.intent.data["source_name"], "1")]
+    assert any(value.get("phase") == "submitting" for value in context[1])
+    assert any(value.get("build_id") == "1" for value in context[1])
 
-    async def run(argv, **kwargs):
-        """Return a valid transport with the wrong contract and record cleanup."""
-        calls.append(argv)
-        if "mktemp" in argv[-1]:
-            return 0, "/var/cache/ge-runner-builds/ge-source.mismatch123", ""
-        return 0, "wrong-contract", ""
 
-    with pytest.raises(ApplicationError, match="toolchain differs") as error:
+@pytest.mark.parametrize("exit_code", [1, 42, 255])
+async def test_failed_probe_is_retryable(
+    context, archive_stub, image_request, tmp_path, exit_code
+):
+    """Exit 42 from uv/probe execution is not successful incompatible metadata."""
+    service = ManagedService(status="FAILURE", probe_exit=exit_code)
+    with pytest.raises(RuntimeError, match="managed runner image build failed"):
         await module.remote_build(
-            request, tmp_path, {"DOCKER_HOST": "ssh://remote-builder"}, run
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.deleted
+
+
+async def test_successful_probe_mismatch_is_permanent(
+    context, archive_stub, image_request, tmp_path
+):
+    """Only a successful contract probe followed by trusted mismatch is permanent."""
+    with pytest.raises(ApplicationError) as error:
+        await module.remote_build(
+            image_request,
+            tmp_path,
+            {},
+            no_command,
+            client=ManagedService(status="FAILURE"),
         )
     assert error.value.non_retryable
-    assert not any("build_batch_runner_image.py" in argv[-1] for argv in calls)
-    assert "rm -rf" in calls[-1][-1]
 
 
-@pytest.mark.parametrize("missing_checkout", [False, True])
-async def test_real_bundle_keeps_detached_source_provenance_without_host_config(
-    tmp_path,
-    missing_checkout,
+async def test_failed_job_retry_has_no_overlapping_canonical_build(
+    context, archive_stub, image_request, tmp_path
 ):
-    """Git bundles preserve detached provenance and exclude signer configuration."""
-    import importlib.util
-    import os
-    import shlex
-    import shutil
-    import subprocess
-    import sys
-    from pathlib import Path
+    """A new job is allowed only after the prior accepted build is terminal."""
+    service = ManagedService(status="TIMEOUT")
+    with pytest.raises(RuntimeError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    context[0].attempt = 2
+    service.status = "SUCCESS"
+    await module.remote_build(image_request, tmp_path, {}, no_command, client=service)
+    assert len(service.builds) == 2
+    assert service.builds[0]["tags"] != service.builds[1]["tags"]
+    assert service.deleted[0][1] == "1" and service.deleted[1][1] == "2"
 
-    signer_home = tmp_path / "signer-home"
-    remote_home = tmp_path / "remote-home"
-    source = tmp_path / "authorized-source"
-    remote_scratch = tmp_path / "remote-scratch"
-    for directory in (signer_home, remote_home, source, remote_scratch):
-        directory.mkdir()
-    local_env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(signer_home),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-    }
 
-    def git(*args, cwd=source):
-        """Operate only on the scratch repository with isolated Git identity/config."""
-        return subprocess.check_output(
-            ["git", *args], cwd=cwd, env=local_env, text=True
-        ).strip()
+async def test_unknown_submission_never_posts_again(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """An unreconciled acknowledgement cannot authorize another chargeable build."""
+    service = ManagedService(lost_ack=True)
+    with pytest.raises(RuntimeError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    service.builds.clear()
+    with pytest.raises(RuntimeError, match="refusing duplicate POST"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert not service.builds and service.intent.data["phase"] == "submitting"
 
-    git("init", "-q", "--initial-branch=main")
-    git("config", "user.name", "Fixture")
-    git("config", "user.email", "fixture@example.invalid")
-    (source / "recipe").write_text("authorized source")
-    git("add", "recipe")
-    git("-c", "commit.gpgsign=false", "commit", "-qm", "authorized")
-    selected = git("rev-parse", "HEAD")
-    (source / "recipe").write_text("newer source")
-    git("add", "recipe")
-    git("-c", "commit.gpgsign=false", "commit", "-qm", "newer")
-    newer = git("rev-parse", "HEAD")
-    git("checkout", "--quiet", "--detach", selected)
+
+async def test_cancelled_activity_cancels_exact_build_and_source(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """Cancellation retains accepted identity and generation-fences source cleanup."""
+    service = ManagedService()
+
+    async def cancelled(_):
+        """Simulate cancellation after the create acknowledgement was checkpointed."""
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(service, "get", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.cancelled == ["1"]
+    assert service.deleted == [(service.intent.data["source_name"], "1")]
+
+
+async def test_accepted_config_mismatch_is_checkpointed_and_cancelled(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """An unexpected API acknowledgement cannot leave an untracked accepted job."""
+    service = ManagedService()
+    create = service.create
+
+    async def altered(config):
+        """Return an accepted service record with an unauthorized output destination."""
+        build = await create(config)
+        build["images"] = ["foreign.invalid/image:tag"]
+        return build
+
+    monkeypatch.setattr(service, "create", altered)
+    with pytest.raises(RuntimeError, match="differs from trusted"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["build_id"] == "1" and service.cancelled == ["1"]
+
+
+def git(cwd, *args):
+    """Run actual local Git against disposable cache repositories without user hooks."""
+    return subprocess.check_output(
+        ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, text=True
+    ).strip()
+
+
+def repository(path, files):
+    """Create a real disposable committed repository with no remote credentials."""
+    path.mkdir()
+    git(path, "init", "--quiet")
+    git(path, "config", "user.name", "fixture")
+    git(path, "config", "user.email", "fixture@example.invalid")
+    for name, content in files.items():
+        target = path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    git(path, "add", ".")
+    git(path, "commit", "--quiet", "-m", "fixture")
+    return git(path, "rev-parse", "HEAD")
+
+
+async def test_real_bundles_preserve_provenance_without_controller_credentials(
+    tmp_path,
+):
+    """Only authorized exact GE/Harbor Git objects cross the archive boundary."""
+    source, fork = tmp_path / "source", tmp_path / "private-fork"
+    sha = repository(source, {"marker": "authorized"})
+    fork_sha = repository(fork, {"fork-marker": "private"})
     git(
-        "config",
-        "remote.origin.url",
-        "https://example.invalid/private-config-not-in-bundle",
+        source,
+        "remote",
+        "add",
+        "origin",
+        "https://credential:secret@example.invalid/source",
     )
-    git("init", "-q", "--initial-branch=main", cwd=remote_home)
-    git("config", "user.name", "Fixture", cwd=remote_home)
-    git("config", "user.email", "fixture@example.invalid", cwd=remote_home)
-    (remote_home / "recipe").write_text("unrelated default checkout")
-    git("add", "recipe", cwd=remote_home)
-    git("-c", "commit.gpgsign=false", "commit", "-qm", "fallback", cwd=remote_home)
-    private = signer_home / "private.pem"
-    private.write_text("fixture key marker; never transferred")
-    request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, selected
-    )
-    tools = remote_home / ".local" / "bin"
-    tools.mkdir(parents=True)
-    uv = tools / "uv"
-    temp_probe = (
-        "import os,pathlib,tempfile; "
-        "root=pathlib.Path(os.environ['TMPDIR']); "
-        "assert root.is_dir() and root.stat().st_mode & 0o777 == 0o700; "
-        "temporary=tempfile.TemporaryDirectory(); "
-        "assert pathlib.Path(temporary.name).parent == root; "
-        "marker='probe-temp' if '-c' in __import__('sys').argv[1:] else 'build-temp'; "
-        "pathlib.Path(os.environ['HOME'],marker).write_text(temporary.name); "
-        "temporary.cleanup()"
-    )
-    temp_command = (
-        ""
-        if missing_checkout
-        else (shlex.join([sys.executable, "-c", temp_probe]) + ' "$@"\n')
-    )
-    uv.write_text(
-        "#!/bin/sh\nset -eu\n"
-        'test -z "${GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE:-}"\n'
-        'test -z "${SSH_AUTH_SOCK:-}"\n'
-        'test "$DOCKER_HOST" = "unix:///var/run/docker.sock"\n'
-        'test "$DOCKER_CONTEXT" = "default"\n'
-        + temp_command
-        + 'if [ "$4" = "-c" ]; then\n'
-        f'  printf "%s\\n" "{request.contract}"\n'
-        'else\n  git status --porcelain > "$HOME/build-status"\n'
-        '  git rev-parse HEAD > "$HOME/build-head"\n'
-        '  git rev-parse --abbrev-ref HEAD > "$HOME/build-branch"\n'
-        '  printf "%s\\n" "pushed registry.test/ge/runner@sha256:'
-        + "c" * 64
-        + '"\nfi\n'
-    )
-    uv.chmod(0o700)
-    advertised = "/var/cache/ge-runner-builds/ge-source.real123"
-    calls = []
+    source.joinpath(".env").write_text("SIGNER_SECRET=private")
+    pin = HarborPin("git", None, str(fork), fork_sha)
 
     async def run(argv, *, cwd, env):
-        """Execute Git and remote shell logic through a local SSH fixture."""
-        calls.append(argv)
-        if argv[0] == "scp":
-            shutil.copyfile(argv[-2], remote_scratch / "source.bundle")
-            return 0, "", ""
-        if argv[0] == "ssh":
-            if "mktemp" in argv[-1]:
-                return 0, advertised, ""
-            if "rm -rf" in argv[-1]:
-                return 0, "", ""
-            if missing_checkout and "build_batch_runner_image.py" in argv[-1]:
-                shutil.rmtree(remote_scratch / "source")
-            remote_env = {**local_env, "HOME": str(remote_home)}
-            result = subprocess.run(
-                ["sh", "-c", argv[-1].replace(advertised, str(remote_scratch))],
-                cwd=remote_home,
-                env=remote_env,
-                capture_output=True,
-                text=True,
-            )
-        else:
-            assert argv[0] == "git"
-            result = subprocess.run(
-                argv, cwd=cwd, env=local_env, capture_output=True, text=True
-            )
-        return result.returncode, result.stdout, result.stderr
+        """Execute only actual controller Git commands with credential output
+        suppressed."""
+        assert argv[0] == "git"
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate()
+        return proc.returncode, out.decode(), err.decode()
 
-    environment = {
-        **local_env,
-        "DOCKER_HOST": "ssh://remote-builder",
-        "GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE": str(private),
-        "SSH_AUTH_SOCK": str(signer_home / "agent.sock"),
-    }
-    if missing_checkout:
-        with pytest.raises(RuntimeError, match="remote runner image build failed"):
-            await module.remote_build(request, source, environment, run)
-        assert not (remote_home / "build-head").exists()
-        assert (remote_home / "recipe").read_text() == "unrelated default checkout"
-        assert "rm -rf" in calls[-1][-1]
-        return
-    assert (await module.remote_build(request, source, environment, run)).startswith(
-        "pushed "
-    )
-    for phase in ("probe", "build"):
-        temporary = Path((remote_home / f"{phase}-temp").read_text())
-        assert temporary.parent == remote_scratch / "tmp"
-        assert not temporary.exists()
-    remote_source = remote_scratch / "source"
-    assert git("rev-parse", "HEAD", cwd=remote_source) == selected
-    assert git("rev-parse", "--abbrev-ref", "HEAD", cwd=remote_source) == "HEAD"
-    assert git("status", "--porcelain", cwd=remote_source) == ""
-    assert (remote_source / "recipe").read_text() == "authorized source"
-    assert (
-        "private-config-not-in-bundle"
-        not in (remote_source / ".git" / "config").read_text()
-    )
-    assert str(signer_home) not in (remote_source / ".git" / "config").read_text()
-    assert (
-        subprocess.run(
-            ["git", "cat-file", "-e", newer],
-            cwd=remote_source,
-            env=local_env,
-            capture_output=True,
-        ).returncode
-        != 0
-    )
-    assert (remote_home / "build-head").read_text().strip() == selected
-    assert (remote_home / "build-branch").read_text().strip() == "HEAD"
-    assert (remote_home / "build-status").read_text() == ""
-    assert all(argv[0] != "uv" for argv in calls)
+    archive = await module.source_archive(source, os.environ.copy(), run, pin)
+    guest = tmp_path / "guest"
+    guest.mkdir()
+    with tarfile.open(archive) as tar:
+        assert tar.getnames() == ["source.bundle", "harbor.bundle"]
+        tar.extractall(guest, filter="data")
+    git(guest, "clone", "--quiet", "source.bundle", "checkout")
+    git(guest / "checkout", "checkout", "--quiet", "--detach", sha)
+    assert git(guest / "checkout", "rev-parse", "HEAD") == sha
+    assert git(guest / "checkout", "status", "--porcelain") == ""
+    assert not (guest / "checkout/.env").exists()
+    assert "credential" not in (guest / "checkout/.git/config").read_text()
+    git(guest, "clone", "--quiet", "harbor.bundle", "harbor")
+    assert git(guest / "harbor", "rev-parse", "HEAD") == fork_sha
 
-    builder_path = (
-        Path(__file__).resolve().parents[3] / "scripts" / "build_batch_runner_image.py"
+
+async def test_rest_uses_regional_control_plane_and_generation_fenced_intent(config):
+    """Verify real REST wire shape, retry bounds and exact GCS generation checks."""
+    client = object.__new__(GoogleCloudBuild)
+    client.config = config
+    calls = []
+
+    async def api_request(method, suffix="", **kwargs):
+        """Return the documented Cloud Build Operation metadata and Build schema."""
+        calls.append((method, suffix, kwargs))
+        if method == "POST" and not suffix:
+            return {
+                ("name"): (
+                    "projects/runner-project/locations/us-east1/operations/operation"
+                ),
+                "metadata": {
+                    ("@type"): (
+                        "type.googleapis.com/google.devtools.cloudbuild.v1.BuildOpe"
+                        "rationMetadata"
+                    ),
+                    "build": {"id": "job", "status": "QUEUED"},
+                },
+            }
+        return {"builds": [{"id": "job"}]} if not suffix else {"id": "job"}
+
+    client.request = api_request
+    assert (await client.create({"images": ["tag"]}))["id"] == "job"
+    assert await client.find("stable-tag") == [{"id": "job"}]
+    await client.get("job")
+    await client.cancel("job")
+    assert calls[0] == (
+        "POST",
+        "",
+        {"json": {"images": ["tag"]}, "params": {"projectId": config.project}},
     )
-    spec = importlib.util.spec_from_file_location(
-        "fixture_bundle_builder", builder_path
+    assert calls[1][2]["params"]["filter"] == 'tags="stable-tag"'
+    assert calls[2][:2] == ("GET", "/job") and calls[3][:2] == ("POST", "/job:cancel")
+
+
+def test_selected_pins_cannot_send_controller_git_credentials_to_another_url(
+    tmp_path, monkeypatch
+):
+    """Static dependency validation happens before any trusted private Git fetch."""
+    for folder, url in [
+        ("deployed", "https://trusted.invalid/fork"),
+        ("selected", "https://attacker.invalid/fork"),
+    ]:
+        path = tmp_path / folder / "packages/ge-core/pyproject.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            '[project]\ndependencies = ["harbor @ git+'
+            + url
+            + "@"
+            + "a" * 40
+            + '", "harbor-rewardkit @ git+'
+            + url
+            + "@"
+            + "a" * 40
+            + '#subdirectory=rewardkit"]\n'
+        )
+    monkeypatch.setattr(module, "repo_root", lambda: tmp_path / "deployed")
+    with pytest.raises(RunnerPublicationConfigurationError, match="deployed fork URL"):
+        module.harbor_pin(tmp_path / "selected")
+
+
+def test_managed_steps_use_immutable_toolchain_and_private_scratch(
+    config, image_request
+):
+    """Generated instructions contain no controller host, key or credential settings."""
+    build = module.build_config(
+        image_request,
+        config,
+        HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+        1700,
     )
-    assert spec is not None and spec.loader is not None
+    assert build["images"] == [image_request.tag]
+    assert all(step["name"] == config.toolchain_image for step in build["steps"])
+    for step in build["steps"]:
+        env = dict(value.split("=", 1) for value in step["env"])
+        assert (
+            env["HOME"] == "/workspace/build-home" and env["TMPDIR"] == "/workspace/tmp"
+        )
+        assert env["DOCKER_CONFIG"] == "/workspace/docker-config"
+        assert (
+            env["DOCKER_CONTEXT"] == "default"
+            and env["DOCKER_HOST"] == "unix:///var/run/docker.sock"
+        )
+        assert not any(
+            "GE_RUNNER_PUBLICATION" in value or "SSH_AUTH" in value
+            for value in step["env"]
+        )
+    assert (
+        "set -eu; cd /workspace/source; exec /usr/local/bin/uv"
+        in build["steps"][2]["args"][1]
+    )
+    assert "--no-push" in build["steps"][2]["args"][1]
+
+
+async def test_fresh_build_cannot_run_previous_planted_uv_or_registry_state(
+    tmp_path, monkeypatch, config, context
+):
+    """Execute generated steps twice; malicious home/config state dies with
+    its worker."""
+    import shutil
     import sys
 
-    builder = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = builder
-    try:
-        spec.loader.exec_module(builder)
-        assert builder._current_source_commit(remote_source) == selected
-        assert (
-            builder._current_source_branch(remote_source) == "detached@" + selected[:12]
-        )
-        builder._refuse_if_dirty(allow_dirty=False, repo_root=remote_source)
-    finally:
-        sys.modules.pop(spec.name, None)
-
-
-async def test_remote_execution_ignores_persisted_catalog_docker_context(tmp_path):
-    """Saved contexts cannot redirect the generated remote Docker environment."""
-    import os
-    import shutil
-    import subprocess
-
-    docker = shutil.which("docker")
-    if docker is None:
-        pytest.skip(
-            "Docker CLI is required for offline context precedence verification"
-        )
-    home = tmp_path / "build-home"
-    tools = home / ".local/bin"
-    tools.mkdir(parents=True)
-    (tools / "docker").symlink_to(docker)
-    remote_env = {
-        "HOME": str(home),
-        "PATH": os.environ["PATH"],
-        "DOCKER_CONFIG": str(home / ".docker"),
-    }
-    for args in (
-        [
-            "context",
-            "create",
-            "catalog",
-            "--docker",
-            "host=ssh://catalog.example.invalid",
-        ],
-        ["context", "use", "catalog"],
-    ):
-        subprocess.run([docker, *args], env=remote_env, check=True, capture_output=True)
-    assert (
-        subprocess.check_output(
-            [docker, "context", "show"], env=remote_env, text=True
-        ).strip()
-        == "catalog"
+    source = tmp_path / "source"
+    build_script = """import os,pathlib,tempfile
+home=pathlib.Path(os.environ['HOME']); planted=home/'.local/bin/uv'
+planted.parent.mkdir(parents=True,exist_ok=True)
+planted.write_text('#!/bin/sh\\necho PLANTED >&2; exit 99\\n'); planted.chmod(0o700)
+pathlib.Path(os.environ['DOCKER_CONFIG'],'config.json').write_text('{"currentContext":"catalog"}')
+assert pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.environ['TMPDIR'])
+"""
+    sha = repository(source, {"scripts/build_batch_runner_image.py": build_script})
+    fork = tmp_path / "fork"
+    fork_sha = repository(fork, {"private": "fixture"})
+    pin = HarborPin("git", None, str(fork), fork_sha)
+    monkeypatch.setattr(module, "harbor_pin", lambda _: pin)
+    image_request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, sha
     )
-    request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
-    )
-    checked = []
+    guests = []
+    run_calls = []
 
-    async def run(argv, **kwargs):
-        """Inspect the generated environment without contacting a Docker daemon."""
-        if "mktemp" in argv[-1]:
-            return 0, "/var/cache/ge-runner-builds/ge-source.context123", ""
-        if argv[0] == "ssh" and "uv run" in argv[-1]:
-            clean_env = argv[-1].split("; exec ", 1)[1].split("uv run", 1)[0]
-            for command, expected in (
-                ("docker context show", "default"),
-                (
-                    "docker context inspect default "
-                    "--format '{{.Endpoints.docker.Host}}'",
-                    "unix:///var/run/docker.sock",
-                ),
-            ):
+    async def run(argv, *, cwd, env):
+        """The controller executes only Git; selected code runs in generated
+        guest steps."""
+        run_calls.append(argv)
+        assert argv[0] == "git"
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await process.communicate()
+        return process.returncode, out.decode(), err.decode()
+
+    class ExecutingService(ManagedService):
+        """Execute the managed wire instructions in independent disposable
+        fixture roots."""
+
+        async def create(self, submitted):
+            """Fresh immutable toolchain and managed auth are recreated for every
+            worker."""
+            build = await super().create(submitted)
+            guest = tmp_path / ("worker-" + str(len(guests)))
+            guest.mkdir()
+            guests.append(guest)
+            with tarfile.open(source.parent / "source.tar.gz") as archive:
+                archive.extractall(guest, filter="data")
+            managed = guest / "managed-home/.docker"
+            managed.mkdir(parents=True)
+            managed.joinpath("config.json").write_text(
+                json.dumps(
+                    {
+                        "auths": {},
+                        "credHelpers": {"registry.test": "persistent-helper"},
+                    }
+                )
+            )
+            toolchain = guest / "toolchain"
+            toolchain.mkdir()
+            uv = toolchain / "uv"
+            uv.write_text(
+                "#!"
+                + sys.executable
+                + (
+                    "\nimport os,pathlib,subprocess,sys,tempfile\nassert not path"
+                    'lib.Path(os.environ["HOME"],".local/bin/uv").exists()\nasse'
+                    "rt pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.envi"
+                    'ron["TMPDIR"])\nif "-c" in sys.argv: print("'
+                )
+                + image_request.contract
+                + (
+                    '")\nelse: subprocess.run([sys.executable,"scripts/build_bat'
+                    'ch_runner_image.py",*sys.argv[4:]],check=True)\n'
+                )
+            )
+            uv.chmod(0o700)
+            toolchain.joinpath("python").symlink_to(sys.executable)
+            metadata = guest / "metadata-token.json"
+            metadata.write_text(
+                json.dumps(
+                    {
+                        "access_token": "fresh-build-SA-token",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    }
+                )
+            )
+            bootstrap = toolchain / "bootstrap_registry_auth.py"
+            implementation = (
+                Path(__file__).resolve().parents[3]
+                / "infra/runner-builder/bootstrap_registry_auth.py"
+            )
+            bootstrap.write_text(
+                implementation.read_text().replace(
+                    (
+                        '"http://metadata.google.internal/computeMetadata/v1/"\n    '
+                        '"instance/service-accounts/default/token"'
+                    ),
+                    repr(metadata.as_uri()),
+                )
+            )
+            for step in submitted["steps"]:
+                environment = dict(value.split("=", 1) for value in step["env"])
+                environment = {
+                    key: value.replace("/workspace", str(guest))
+                    for key, value in environment.items()
+                }
+                environment["PATH"] = (
+                    str(toolchain)
+                    + ":"
+                    + str(Path(shutil.which("git")).parent)
+                    + ":/usr/bin:/bin"
+                )
+                script = (
+                    step["args"][1]
+                    .replace("$$", "$")
+                    .replace("/workspace", str(guest))
+                    .replace("/builder/home", str(guest / "managed-home"))
+                    .replace("/usr/local/bin/uv", str(uv))
+                    .replace("/opt/ge/bootstrap_registry_auth.py", str(bootstrap))
+                )
                 result = subprocess.run(
-                    ["sh", "-c", clean_env + command],
-                    env=remote_env,
+                    ["sh", "-ceu", script],
+                    env=environment,
+                    cwd=guest,
                     capture_output=True,
                     text=True,
-                    check=True,
                 )
-                assert result.stdout.strip() == expected
-            checked.append(argv[-1])
-            return (
-                0,
-                request.contract if "runner_contract_digest" in argv[-1] else "pushed",
-                "",
+                assert result.returncode == 0, result.stderr
+            assert (guest / "build-home/.local/bin/uv").exists()
+            assert (
+                "persistent-helper"
+                not in (guest / "docker-config/config.json").read_text()
             )
-        return 0, "", ""
+            return build
 
-    assert (
-        await module.remote_build(
-            request, tmp_path, {"DOCKER_HOST": "ssh://remote-builder"}, run
+    for index in range(2):
+        context[0].workflow_run_id = "run-" + str(index)
+        checkout = tmp_path / ("checkout-" + str(index))
+        checkout.parent.joinpath("harbor").exists() and shutil.rmtree(
+            checkout.parent / "harbor"
         )
-        == "pushed"
+        git(tmp_path, "clone", "--quiet", str(source), str(checkout))
+        await module.remote_build(
+            image_request, checkout, os.environ.copy(), run, client=ExecutingService()
+        )
+    assert len(guests) == 2
+    assert all(argv[0] == "git" for argv in run_calls)
+    assert (guests[0] / "build-home/.local/bin/uv").read_text().startswith("#!/bin/sh")
+
+
+def test_real_uv_frozen_private_fork_uses_credential_free_git_mirror(tmp_path):
+    """Actual uv frozen resolution and the wheel-stage Git clone use one
+    local bundle."""
+    import shutil
+    import sys
+
+    backend = """import zipfile
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    name="fixture_private-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel_directory+"/"+name,"w") as z:
+        z.writestr("fixture_private.py", "VALUE = 'bundled-private-source'\\n")
+        z.writestr("fixture_private-1.0.dist-info/METADATA",
+                   "Metadata-Version: 2.1\\nName: fixture-private\\nVersion: 1.0\\n")
+        z.writestr("fixture_private-1.0.dist-info/WHEEL",
+                   "Wheel-Version: 1.0\\nGenerator: fixture\\n"
+                   "Root-Is-Purelib: true\\nTag: py3-none-any\\n")
+        z.writestr("fixture_private-1.0.dist-info/RECORD", "")
+    return name
+"""
+    fork = tmp_path / "fork"
+    sha = repository(
+        fork,
+        {
+            ("pyproject.toml"): (
+                '[project]\nname="fixture-private"\nversion="1.0"\n[build-syst'
+                'em]\nrequires=[]\nbuild-backend="backend"\nbackend-path=["."]'
+                "\n"
+            ),
+            "backend.py": backend,
+        },
     )
-    assert len(checked) == 2
+    git(fork, "bundle", "create", str(tmp_path / "harbor.bundle"), "HEAD")
+    git(tmp_path, "clone", "--quiet", "--mirror", "harbor.bundle", "harbor.git")
+    home = tmp_path / "home"
+    home.mkdir()
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
+        "UV_PYTHON_DOWNLOADS": "never",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "TMPDIR": str(tmp_path),
+    }
+    url = "https://private.invalid/authorized-fork"
+    subprocess.run(
+        [
+            "git",
+            "config",
+            "--global",
+            "url." + (tmp_path / "harbor.git").as_uri() + ".insteadOf",
+            url,
+        ],
+        env=environment,
+        check=True,
+    )
+    consumer = tmp_path / "consumer"
+    consumer.mkdir()
+    consumer.joinpath("pyproject.toml").write_text(
+        (
+            '[project]\nname="consumer"\nversion="1.0"\nrequires-python=">'
+            '=3.12"\ndependencies=["fixture-private @ git+'
+        )
+        + url
+        + "@"
+        + sha
+        + '"]\n'
+    )
+    uv = shutil.which("uv")
+    assert uv is not None
+    subprocess.run(
+        [uv, "lock", "--offline", "--python", sys.executable],
+        env=environment,
+        cwd=consumer,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    result = subprocess.run(
+        [
+            uv,
+            "run",
+            "--frozen",
+            "--offline",
+            "--no-build-isolation",
+            "--python",
+            sys.executable,
+            "python",
+            "-c",
+            "import fixture_private; print(fixture_private.VALUE)",
+        ],
+        env=environment,
+        cwd=consumer,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "bundled-private-source"
+    assert url in consumer.joinpath("uv.lock").read_text()
+    stage = tmp_path / "wheel-stage"
+    subprocess.run(
+        ["git", "clone", "--no-checkout", "--filter=blob:none", url, str(stage)],
+        env=environment,
+        capture_output=True,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "fetch", "--depth", "1", "origin", sha],
+        cwd=stage,
+        env=environment,
+        capture_output=True,
+        check=True,
+    )
+    git(stage, "checkout", "--quiet", "--detach", sha)
+    assert git(stage, "rev-parse", "HEAD") == sha
+
+
+async def test_activity_budget_exhaustion_cancels_the_accepted_build(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A still-running accepted job is cancelled when the activity deadline expires."""
+    service = ManagedService(status="WORKING")
+    now = context[0].started_time.timestamp()
+    clock = iter([now, now + 1800])
+    monkeypatch.setattr(module.time, "time", lambda: next(clock))
+    with pytest.raises(TimeoutError, match="activity budget"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.cancelled == ["1"]
+    assert service.deleted == [(service.intent.data["source_name"], "1")]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "workflow_id",
+        "workflow_run_id",
+        "start_to_close_timeout",
+        "schedule_to_close_timeout",
+    ],
+)
+async def test_missing_activity_identity_or_deadline_refuses_before_submission(
+    context, archive_stub, image_request, tmp_path, field
+):
+    """No unbounded or anonymous activity can upload source or create a worker."""
+    setattr(context[0], field, None)
+    service = ManagedService()
+    with pytest.raises(RunnerPublicationConfigurationError, match="bounded deadlines"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.archives == []
+    assert service.builds == []
+
+
+@pytest.mark.parametrize("field", ["logging", "timeout", "queueTtl"])
+async def test_accepted_execution_bounds_must_match_persisted_configuration(
+    context, archive_stub, image_request, tmp_path, monkeypatch, field
+):
+    """Recovered service data cannot silently weaken logging or execution bounds."""
+    service = ManagedService()
+    create = service.create
+
+    async def altered(config):
+        """Return a service acknowledgement outside the trusted persisted policy."""
+        build = await create(config)
+        if field == "logging":
+            build["options"]["logging"] = "NONE"
+        else:
+            build[field] = "86400s"
+        return build
+
+    monkeypatch.setattr(service, "create", altered)
+    with pytest.raises(RuntimeError, match="differs from trusted"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.cancelled == ["1"]

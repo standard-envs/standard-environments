@@ -1,4 +1,4 @@
-"""Prepare runner images from clean source snapshots using Beast's Docker."""
+"""Prepare runner images on fresh managed workers; sign verified digests locally."""
 
 from __future__ import annotations
 
@@ -256,11 +256,8 @@ class RunnerImageActivities:
             )
         self._authorize_build(request)
         env = dict(os.environ)
-        host = get_settings().runner_publication.docker_host
-        env.pop("DOCKER_HOST", None)
-        env.pop("DOCKER_CONTEXT", None)
-        if host:
-            env["DOCKER_HOST"] = host
+        env["DOCKER_HOST"] = "unix:///var/run/docker.sock"
+        env["DOCKER_CONTEXT"] = "default"
         env.pop("GE_RUNNER_CONTRACT", None)
         env.pop("GE_RUNNER_METADATA", None)
         await self._acquire()
@@ -293,15 +290,7 @@ class RunnerImageActivities:
                 ) as scratch:
                     checkout = Path(scratch) / "source"
                     await self._checkout_source(request, root, checkout, env)
-                    out = await remote_build(request, checkout, env, command)
-                    pushed = next(
-                        (
-                            line[7:]
-                            for line in reversed(out.splitlines())
-                            if line.startswith("pushed ")
-                        ),
-                        "",
-                    )
+                    pushed = await remote_build(request, checkout, env, command)
                     if (
                         repository_of(pushed) != request.repository
                         or "@sha256:" not in pushed

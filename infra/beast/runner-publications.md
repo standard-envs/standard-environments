@@ -1,72 +1,105 @@
 # Runner publication signing
 
-Runner signing runs on a trusted signer host; source builds run on a separate
-keyless host with its own Docker daemon and runner-only registry identity. Catalog `build.sh` is arbitrary source execution: it must have neither
-access to the private PEM nor permission to write runner repositories. Separate
-processes, Unix users or mode 0600 on a shared Docker host do not establish this
-boundary. Docker control on that host can expose its files and alter its builds.
-Production host and IAM provisioning are required before enabling signing; this
-PR provides source roles and deployment templates, and applies neither.
+Runner signing runs on a trusted controller. Every source-selected probe, uv
+installation and Harbor wheel backend runs on a fresh managed Cloud Build VM
+with its own ephemeral filesystem and Docker daemon. A reusable SSH build
+account is insufficient: source can replace its toolchain or mount its host
+filesystem through Docker and affect later publications. The private PEM and
+controller credentials never enter the managed worker. This layer supplies the
+controller, configuration and toolchain recipe; it provisions no cloud resources.
 
-The API and evaluation worker verify Ed25519 receipts against a public PEM
-outside Temporal. The dedicated builder signs clean, committed runner builds
-with a private PKCS8 PEM. OCI labels establish compatibility; signed v2 receipts
-authorize automatic replacement adoption. This authenticates build provenance,
-rather than signing an OCI image. Legacy strings and unsigned v1 results refuse.
+API and evaluation workers verify Ed25519 v2 receipts against an external public
+PEM. Labels establish compatibility; the signature authorizes adoption of the
+verified immutable digest. Unsigned results and legacy v1 receipts refuse.
 
-## Provision the two build roles
+## Provision the controller and managed build role
 
-1. Keep Beast's dataset orchestrator on its catalog build host. Run
-   `python -m ge_orchestrator.main` there with public trust only. Its startup
-   refuses a configured private signing key. It serves dataset workflows and
-   the retained `RunnerPublicationWorkflow`, which stores receipts without a key.
-2. Provision a trusted signing host and a separate keyless Docker build host.
-   Install the release checkout at `/srv/ge-runner-release` and sync its frozen
-   environment. Run `python -m ge_orchestrator.runner_main` on the signing host as
-   `ge-runner-builder`; this worker serves only `RunnerImageWorkflow` and
-   `runner_image_prepare`. It validates the signing key pair before polling.
-   Do not install a catalog checkout, catalog build service, catalog SSH access,
-   or catalog Docker credentials on this host.
-3. Give the runner-build identity write access only to the configured runner
-   repositories. Give the catalog identity access only to separate dataset
-   repositories. For GCP, use distinct Artifact Registry repositories: an image
-   name within one repository is not an IAM boundary. Set an explicit
-   `GE_API_IMAGE_REGISTRY` on the catalog service; protected catalog publishing
-   refuses the configured GCP runner repository, its child paths and ancestors.
-   Endpoint ports do not change Artifact Registry repository IAM identity.
-   Verify both the key-read denial
-   and runner-repository push denial from the catalog host before enabling it.
-4. Install the system service template
-   `infra/runner-builder/ge-runner-image-builder.service` on the runner host and
-   its environment from `infra/runner-builder/env.example` at
-   `/etc/ge/runner-builder.env`. The signing account needs SSH access to the remote build account,
-   and must have no local Docker access. The template's filesystem guards
-   are defense in depth, not isolation from catalog Docker on a shared host.
+1. Keep the dataset orchestrator and catalog scripts on the catalog host.
+   `python -m ge_orchestrator.main` rejects private signing configuration and
+   retains `RunnerPublicationWorkflow` receipt storage on the dataset queue.
+2. Install the trusted release and frozen environment at `/srv/ge-runner-release`
+   on the signing controller. Run `python -m ge_orchestrator.runner_main` as
+   `ge-runner-builder`, with no local Docker authority, catalog checkout or
+   catalog registry credentials. It serves only `RunnerImageWorkflow` and its
+   activity on `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE=ge-runner-images`; use that
+   same queue on API and evaluation workers, separately from the dataset queue.
+3. Enable Cloud Build in the configured project/location and provision a private
+   source bucket. The controller identity needs Cloud Build create/get/list/cancel,
+   permission to act as the dedicated build service account, and create/read/update/
+   delete access to staging objects and durable intents. Give the build account
+   read access to staged source, logging write access, read access to private base
+   and toolchain images, and write access only to configured runner repositories.
+   Give it no Cloud Build create, IAM administration, controller impersonation,
+   signer-key access or persistent credential/secret access.
+4. Use separate Artifact Registry repositories for toolchain images, runner outputs
+   and catalog outputs. Image names within one repository are not IAM boundaries.
+   Catalog publishing retains its own `GE_API_IMAGE_REGISTRY` and credentials and
+   must be denied runner-repository writes. Verify these IAM denials separately;
+   configuration and fixtures do not prove deployed permissions.
+5. Install `infra/runner-builder/ge-runner-image-builder.service` and fill
+   `/etc/ge/runner-builder.env` from the template. All managed execution settings
+   are required, including the actual immutable toolchain image digest. There is
+   no SSH or local execution fallback. `BUILD_WORK_DIR=/var/cache/ge-runner-builds`
+   is the controller's Git-only scratch; systemd makes the release read-only and
+   removes local source clones after each activity.
 
-Set `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE=ge-runner-images` consistently on
-API, evaluation workers and the runner builder. It must differ from the dataset
-queue. Runner builds route to this queue; receipt storage stays on the dataset
-queue so existing retained v2 publication histories continue to answer queries.
-A missing runner worker cannot release preparation or consume a launch attempt.
+Build and publish the reviewed toolchain once from a trusted release checkout:
 
-Set `GE_RUNNER_PUBLICATION__BUILD_WORK_DIR=/var/cache/ge-runner-builds` on the
-dedicated builder, as the environment template specifies. Systemd creates this
-directory with `CacheDirectory=ge-runner-builds`; the service can write it while
-`ProtectSystem=strict` keeps `/srv/ge-runner-release` read-only. Clean clones and
-build scratch use this configured directory and are removed after the activity.
+```sh
+docker buildx build --platform linux/amd64 --file infra/runner-builder/toolchain.Dockerfile --tag REGION-docker.pkg.dev/PROJECT/TOOLCHAIN_REPOSITORY/runner-builder:release --push .
+docker buildx imagetools inspect REGION-docker.pkg.dev/PROJECT/TOOLCHAIN_REPOSITORY/runner-builder:release
+```
 
-The builder also needs the deployment's existing provider configuration:
-`GE_GCPBATCH__RUNNER_IMAGE` consistently on the signing, API and evaluation hosts.
+Record the returned immutable digest as
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__TOOLCHAIN_IMAGE=REGION-docker.pkg.dev/PROJECT/TOOLCHAIN_REPOSITORY/runner-builder@sha256:ACTUAL_DIGEST`.
+The recipe explicitly installs uv 0.11.32, released 2026-07-23, and reuses the
+reviewed Python, Docker CLI and buildx pins from `images/batch-runner/Dockerfile`.
+It contains no selected Harbor checkout or contract. No image or digest has been
+published by these offline checks; replace the template's blank value after
+publishing and verifying your image.
 
-Runner Docker selection uses `GE_RUNNER_PUBLICATION__DOCKER_HOST`, independently
-of catalog `GE_API_IMAGE_BUILD_HOST`. Signing requires an explicit remote SSH build host; inherited `DOCKER_HOST`
-and `DOCKER_CONTEXT` cannot redirect it.
-A configured runner Docker host also requires `GE_API_IMAGE_BUILD_HOST` to name
-the existing catalog SSH host; missing comparison input refuses at startup.
-An explicitly shared catalog/runner SSH target refuses at runner startup.
-Use a separate runner Docker config and registry identity even with SSH Docker;
-never point it at the catalog daemon. Configuration checks do not prove host or
-IAM separation; retain the provisioning and denial-test evidence separately.
+The generated configuration ignores selected `cloudbuild.yaml`, ignore files,
+credential helpers and user caches. Its only source is a generation-pinned
+archive of authorized GE and Harbor Git bundles. The controller checks the
+selected static Harbor and rewardkit pins against its deployed private fork URL
+before using its Git read credentials to fetch that exact commit. Those
+credentials and `.git/config` are absent from the bundles. The worker clones a
+bare Harbor mirror and rewrites that exact URL locally, preserving frozen uv
+resolution and the original provenance labels without a GitHub credential.
+
+Each managed worker gets fresh HOME, TMPDIR, uv cache and Docker configuration.
+The immutable toolchain's trusted bootstrap obtains the dedicated build service
+account token from Google's fixed metadata endpoint with `Metadata-Flavor: Google`,
+no proxies or redirects, and a bounded request. It requires a nonempty Bearer token
+valid for the configured build budget and writes only the exact requested registry's
+`oauth2accesstoken` auth with mode 0600. It runs before selected source and ignores
+built-in Docker config, helpers and controller credentials.
+Docker is explicitly
+bound to the managed worker's local daemon and default context. The access token
+is short-lived, not cryptographically restricted to one use; source can exfiltrate
+it until expiry. Dedicated least-privilege build IAM remains required.
+
+The worker checks out and confirms the exact requested SHA, probes its contract,
+and builds with `--no-push`. Cloud Build's configured `images` push supplies the
+service-owned immutable digest. The controller independently inspects that exact
+digest's labels, platform and provider bootstrap before signing locally. Source
+stdout cannot select the signed digest.
+
+The controller persists invocation identity, source generation, configuration
+identity and submission intent before the non-idempotent create API. Retries
+rejoin an accepted ID or reconcile its trusted tag and exact configuration; an
+uncertain acknowledgement never triggers an immediate duplicate submission.
+A later attempt may create a new job only after the prior job is terminal.
+Execution is capped at 25 minutes and queueing at 2 minutes, clipped to the
+remaining Temporal budget. Polling heartbeats; cancellation targets the exact
+accepted ID. Terminal cleanup deletes only its source generation. Configure
+bucket lifecycle deletion for abandoned source objects and intents after seven
+days, longer than the 45-minute activity retry window. Uncertain acceptance can
+require bounded reconciliation before cancellation; managed timeout bounds jobs
+when controller connectivity is unavailable.
+
+Set the deployment's `GE_GCPBATCH__RUNNER_IMAGE` consistently on signing, API and
+evaluation hosts. Catalog SSH settings are independent of this managed route.
 
 ## Generate and distribute trust
 
@@ -114,7 +147,7 @@ revisions must belong to `main` fetched from the release checkout's configured
 `origin`; the request cannot select a remote or ref. Fetches and ancestry checks
 run only in disposable build scratch, keeping the release checkout read-only.
 Give the builder read access to that trusted origin and protect its `main`
-branch: merged code is allowed to execute with the builder's signing authority.
+branch: merged code is allowed to execute only on fresh managed workers.
 Unmerged revisions refuse before checkout or toolchain execution; origin outages
 retry without weakening authorization. After provisioning and restart, future
 merged toolchain changes build automatically without updating the builder's
@@ -140,26 +173,17 @@ lock; apply it before starting workers that retain preparation holds.
 
 This stack layer provides the publisher. Automatic evaluation holds and launch readiness are enabled by the later worker and API layers.
 
-## Signer and source execution hosts
+## Execution boundary verification
 
-Keep the private PEM and signing worker on a host without local Docker authority.
-Set an explicit `ssh://` runner Docker target on a different host; local, loopback,
-unspecified and non-SSH targets refuse signing startup. Hostname targets still
-require operator-verified DNS and physically separate hosts. Provision the remote build account
-with its own HOME, uv, Git, Docker Engine at `unix:///var/run/docker.sock` and
-runner-only registry credentials,
-and a writable `/var/cache/ge-runner-builds`; install SSH trust on the signer
-host without forwarding an agent or copying SSH credentials. Do not place the
-publication private key on the remote host or in its Docker daemon.
+Before enabling automatic preparation, verify the managed toolchain digest,
+private-base pulls, build-service-account registry auth and restricted service-account IAM
+with a controlled build. The offline fixtures validate generated instructions,
+real Git bundle provenance, actual frozen uv URL rewriting, retry checkpoints,
+and independent fresh worker state; they do not attest deployed VM isolation,
+network policy, quotas or runtime availability.
 
-The signer authorizes the source before transferring a Git bundle containing
-objects and the selected HEAD, never `.git/config` or host credentials. The
-remote account checks out and confirms the exact requested SHA, then runs the
-contract probe and entire build, including source-selected Harbor wheel backends.
-Both remote phases use a private `TMPDIR` inside allocated scratch and require
-the authorized checkout directory before execution. Their clean environment fixes
-`DOCKER_CONTEXT=default` and `DOCKER_HOST=unix:///var/run/docker.sock`, preserving
-the remote account's Docker config for registry credentials while ignoring saved contexts.
-The signer verifies the pushed digest and signs locally; temporary remote source
-is removed afterward. Provision and verify key-read denial before enabling this
-role; this source template does not provision either host.
+Provider references: [fresh VM lifecycle](https://docs.cloud.google.com/build/docs/overview),
+[explicit build service accounts](https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts),
+[regional create API](https://docs.cloud.google.com/build/docs/api/reference/rest/v1/projects.locations.builds/create),
+[Cloud Build metadata access tokens](https://docs.cloud.google.com/docs/authentication/rest),
+and [uv release history](https://github.com/astral-sh/uv/blob/main/changelogs/0.11.x.md).

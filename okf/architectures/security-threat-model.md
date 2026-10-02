@@ -573,7 +573,7 @@ Every app page and bridged call needs a WorkOS session, so no API route, `/docs`
 
 The dedicated runner-image worker builds a clean authorized source snapshot, verifies its contract and pushed linux/amd64 provider bootstrap, and returns an Ed25519 signed v2 receipt. The receipt binds provider, repository, contract, source revision, digest and external verification-key fingerprint; unsigned Temporal results cannot authenticate a publication. The builder authorizes configured destinations and exact workflow identity before inspection.
 
-Catalog workers store retained receipts on the dataset queue and reject private signing configuration; runner builds use a separate queue, host, Docker daemon and registry identity. API receipt queries verify signatures against external public trust. Provider-adapter adoption and evaluation-worker phase holds are activated by later layers. See [runner builder setup](../../infra/beast/runner-publications.md).
+Catalog workers store retained receipts on the dataset queue and reject private signing configuration; runner builds use a separate queue, fresh managed VM and Docker daemon, and dedicated build identity. API receipt queries verify signatures against external public trust. Provider-adapter adoption and evaluation-worker phase holds are activated by later layers. See [runner builder setup](../../infra/beast/runner-publications.md).
 
 Source authorization accepts only the deployed revision or trusted-origin `main` ancestry, checked in disposable scratch before checkout or execution. The read-only builder release need not advance for future merged toolchains.
 
@@ -605,6 +605,8 @@ For suspected compromise, stop the signer and new phase admission, replace the k
 
 Owner: Build/security. Required deployment proof: private-key access boundaries, registry writer IAM, complete public-key replacement and rejection of an old-authority receipt. This note records the response procedure, not an executed rotation or deployed IAM verification.
 
-Runner signing requires a remote SSH build host and the catalog SSH host setting before connecting to Temporal; missing or shared host settings, signer hostnames, non-SSH targets, and numeric loopback or unspecified addresses refuse startup. Numeric legacy spellings and trailing-dot local names cannot bypass that check; DNS and physical host separation still require operator verification.
+Runner signing requires explicit managed Cloud Build project, location, source bucket, dedicated build service account and immutable toolchain image settings before polling. It has no persistent SSH execution route. Selected code runs only on a fresh managed VM/daemon; source cannot plant HOME, toolchain or Docker state for a later build.
 
-Both remote phases use private scratch `TMPDIR`, require the authorized checkout directory, and bind Docker to `default` at `unix:///var/run/docker.sock` on the keyless host. A saved catalog Docker context cannot redirect these commands.
+The trusted controller stages exact authorized GE and Harbor Git bundles without host configuration or credentials, generates the build instructions, and records submission intent before create. Retries rejoin an accepted job rather than duplicating an uncertain submission. Service-owned output digests undergo independent registry inspection before local signing. Guest HOME, uv cache, Docker config and TMPDIR are fresh; successful checkout is a hard precondition.
+
+The managed build service account has short-lived credentials scoped to staged source, required image reads, runner output writes and logs. These tokens can be exfiltrated until expiry; they are not single-use. No signer key or controller Git/cloud credential is transferred. IAM denial, build-service-account registry auth, toolchain image publication and cloud runtime readiness require separate deployment verification; offline fixtures prove the generated boundary and retry protocol only.
