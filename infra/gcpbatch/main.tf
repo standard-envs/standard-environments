@@ -208,6 +208,9 @@ resource "google_artifact_registry_repository" "ge" {
       older_than            = "2592000s"
     }
   }
+  # Codex PR 616: a queued job's digest was :main at launch, so deleting it needs ten
+  # newer builds within its placement budget (hours); runner images rebuild only when
+  # the toolchain contract moves, never ten times in hours, so the KEEP rule covers it.
   cleanup_policies {
     id     = "keep-recent-runner-builds"
     action = "KEEP"

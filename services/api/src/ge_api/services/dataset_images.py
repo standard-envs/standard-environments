@@ -190,7 +190,7 @@ def registry_ref_for(registry: str, reference: str) -> str:
     path = repository.removeprefix(f"{host}/") if host else repository
     mapped = f"{registry}/{path}"
     try:
-        refuse_cleaned_package(mapped.split("/", 1)[0], mapped)
+        refuse_cleaned_package(mapped)
     except ImagePathReserved as exc:
         raise ImagePublishError("registry_path_reserved", str(exc)) from exc
     return f"{mapped}:{tag or 'latest'}"

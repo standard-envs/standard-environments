@@ -63,6 +63,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImage
+from ge_core.config import get_settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.registry_cleanup import RUNNER_PACKAGES
 
@@ -126,13 +127,20 @@ class ImagePathReserved(ValueError):
     """A task image named under a package the `ge` cleanup policy deletes by age."""
 
 
-def refuse_cleaned_package(registry_host: str | None, repository: str) -> None:
-    """Raise ImagePathReserved for `<region>-docker.pkg.dev/<project>/ge/<cleaned>*`:
-    the cleanup policy deletes only there, so other registries' names stay free."""
-    if not (registry_host or "").endswith("-docker.pkg.dev"):
+def cleaned_repository() -> str | None:
+    """The one repository the cleanup policy covers: this deployment's `ge`, where
+    its runner image lives (`GE_GCPBATCH__RUNNER_IMAGE`); None when it names none."""
+    runner = get_settings().gcpbatch.runner_image or ""
+    return runner.rsplit("/", 1)[0] if "/" in runner else None
+
+
+def refuse_cleaned_package(repository: str) -> None:
+    """Raise ImagePathReserved for a package under `cleaned_repository()` that the
+    policy's prefixes match; every other registry's and project's names stay free."""
+    cleaned = cleaned_repository()
+    if cleaned is None or not repository.startswith(f"{cleaned}/"):
         return
-    parts = repository.removeprefix(f"{registry_host}/").split("/", 2)
-    if len(parts) == 3 and parts[1] == "ge" and parts[2].startswith(RUNNER_PACKAGES):
+    if repository.removeprefix(f"{cleaned}/").startswith(RUNNER_PACKAGES):
         raise ImagePathReserved(
             f"{repository} would share the cleaned {', '.join(RUNNER_PACKAGES)} "
             "packages, whose untagged builds the ge repository deletes by age"
@@ -161,7 +169,7 @@ async def record_image(
 ) -> EnvironmentImage:
     """The one writer of `environment_images`: insert on first sight of
     (reference, digest), else promote portability and fill blanks, never demote."""
-    refuse_cleaned_package(resolved.registry_host, resolved.repository)
+    refuse_cleaned_package(resolved.repository)
     row = await _recorded(session, resolved)
     if row is None:
         if origin is None:

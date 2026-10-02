@@ -74,9 +74,20 @@ def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
     assert build_flag_for("prbench-world:1") == ""
 
 
+@pytest.fixture
+def cleaned_registry(monkeypatch: pytest.MonkeyPatch):
+    """The runner image lives in REGISTRY, so REGISTRY is the repo the policy cleans."""
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv("GE_GCPBATCH__RUNNER_IMAGE", f"{REGISTRY}/batch-runner:main")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.mark.parametrize("reference", ["batch-runner-env:1", "batch-runner/x:2"])
 def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
-    reference: str,
+    reference: str, cleaned_registry
 ) -> None:
     """Codex PR 616: the cleanup policy matches package-name prefixes, so a task image
     under `batch-runner*` would be deleted by age; its publish is refused instead."""
@@ -86,7 +97,7 @@ def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
 
 
 async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
-    session,
+    session, cleaned_registry
 ) -> None:
     """Codex PR 616: `push_task_image.py` records without `registry_ref_for`, so the
     one writer every path reaches refuses the reserved prefix too."""
@@ -98,7 +109,7 @@ async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
 
 
 async def test_ingestion_cannot_record_an_image_under_a_cleaned_package(
-    session,
+    session, cleaned_registry
 ) -> None:
     """Codex PR 616: corpus ingestion calls `record_image` directly, so the
     environment_images writer itself refuses the cleaned `ge` packages."""
@@ -1154,3 +1165,14 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert check is not None
     assert await check({f"{REGISTRY}/a@{DIGEST}"}) == set()
     assert di._SUBMIT_PROBES.active == 0
+
+
+async def test_another_projects_ge_repository_is_not_the_cleaned_one(
+    session, cleaned_registry
+) -> None:
+    """Codex PR 616: the cleanup policy covers only this deployment's own `ge`
+    repository, the one holding its runner image; another project's is untouched."""
+    other = "us-east1-docker.pkg.dev/another-project/ge"
+    await di.record_registry_image(
+        session, "batch-runner-env:1", f"{other}/batch-runner-env:1", DIGEST
+    )

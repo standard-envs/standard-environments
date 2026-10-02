@@ -5579,3 +5579,24 @@ def test_the_gcpbatch_target_starts_the_module_the_launch_checks() -> None:
     target = dockerfile.read_text().split("FROM toolchain AS gcpbatch", 1)[1]
     entrypoint = target.split("ENTRYPOINT", 1)[1].splitlines()[0]
     assert f'"{GCP_RUNNER_MODULE}"' in entrypoint
+
+
+async def test_a_gone_sidecar_pin_names_the_sidecar_setting(tmp_path: Path) -> None:
+    """Codex PR 616: the runner is healthy here, so the refusal must point at
+    `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`, the one setting that can unblock it."""
+    from ge_core.gcp_batch.registry import ImageNotFound
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar@sha256:" + "c" * 64
+
+    class GoneSidecar(FakeImages):
+        async def confirm(self, reference: str) -> None:
+            if reference == sidecar:
+                raise ImageNotFound(f"{reference}: registry answered 404")
+
+    h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
+    h.images = GoneSidecar("sha256:" + "e" * 64)
+
+    with pytest.raises(GcpBatchRefused) as refused:
+        await h.runner._platform_images()
+    assert "GE_GCPBATCH__EGRESS_SIDECAR_IMAGE" in str(refused.value)
+    assert "GE_GCPBATCH__RUNNER_IMAGE" not in str(refused.value)
