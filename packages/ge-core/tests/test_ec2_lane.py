@@ -190,6 +190,8 @@ def test_an_ec2_job_renders_its_frozen_size_key_tags_and_images(
     assert kwargs["root_volume_size_gb"] == 120
     assert kwargs["security_group_ids"] == ["sg-0123456789abcdef0"]
     assert kwargs["instance_initiated_shutdown_behavior"] == "terminate"
+    # Codex PR 618: the download cap reaches the environment, in bytes.
+    assert kwargs["max_download_bytes"] == 4096 << 20
     assert kwargs["metadata_options"]["HttpPutResponseHopLimit"] == 1
     assert kwargs["tags"] == {
         "ge:managed": "ec2",

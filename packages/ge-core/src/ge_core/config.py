@@ -713,6 +713,8 @@ class Ec2Settings(BaseModel):
     max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
     #: A task author's `storage_mb` sizes the root volume; this bounds what it can buy.
     max_disk_gib: int = Field(default=EC2_LANE["max_disk_gib"], ge=100, le=16384)
+    #: Cap on one artifact download from a trial VM; it streams to the worker's disk.
+    max_artifact_mib: int = Field(default=4096, ge=1, le=65536)
     instance_types: tuple[Ec2InstanceType, ...] = tuple(
         Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]
     )

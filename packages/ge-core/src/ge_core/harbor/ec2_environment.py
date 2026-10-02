@@ -4,11 +4,15 @@ AWS call, and frozen images are pulled from the central registry onto the VM (KT
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shlex
+import tarfile
 from collections.abc import Callable
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from harbor.environments.ec2 import EC2Environment
+from harbor.environments.tar_transfer import extract_dir_from_file
 
 from ge_core.aws_federation import session as federated_session
 from ge_core.config import Ec2Settings
@@ -18,6 +22,10 @@ from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 _CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
 #: A pull token outlives the pulls it serves, then lapses; nothing on the VM keeps it.
 _TOKEN_LIFETIME_SECONDS = 1800
+#: Read size for a streamed download; only this much of an artifact is ever in memory.
+_CHUNK_BYTES = 1 << 20
+#: How much of a failed download's stderr is kept for its error message.
+_STDERR_TAIL_BYTES = 8 << 10
 
 
 def registry_token(puller: str) -> str:
@@ -51,10 +59,13 @@ class GeEc2Environment(EC2Environment):
         aws_role_arn: str | None = None,
         aws_web_identity_audience: str | None = None,
         token_source: Callable[[str], str] = registry_token,
+        max_download_bytes: int = 4 << 30,
         **kwargs: Any,
     ) -> None:
-        """Harbor's EC2 environment plus the images to stage and the role to use."""
+        """Harbor's EC2 environment plus the images to stage, the role to use and the
+        byte cap on one artifact download (`GE_EC2__MAX_ARTIFACT_MIB`)."""
         super().__init__(*args, **kwargs)
+        self._max_download_bytes = max_download_bytes
         if not (aws_role_arn and aws_web_identity_audience):
             raise ValueError("the EC2 lane needs its worker role and identity audience")
         self._aws = Ec2Settings(
@@ -78,6 +89,106 @@ class GeEc2Environment(EC2Environment):
                 "ec2", config=Config(retries={"max_attempts": 10, "mode": "standard"})
             )
         return self._ec2_client
+
+    def _tar_stream_argv(self, remote_command: str) -> list[str]:
+        """The SSH command whose stdout is the VM's tar stream for *remote_command*."""
+        return [
+            *self._ssh_base_cmd(stdin_null=True),
+            f"bash -lc {shlex.quote(remote_command)}",
+        ]
+
+    async def _stream_tar(
+        self, remote_command: str, staging: Path, *, timeout_sec: int, what: str
+    ) -> None:
+        """Copy the VM's tar stream into *staging* chunk by chunk, refusing it past
+        `max_download_bytes`; Harbor read the whole stream into memory first."""
+        process = await asyncio.create_subprocess_exec(
+            *self._tar_stream_argv(remote_command),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        assert process.stdout is not None and process.stderr is not None
+        stderr = bytearray()
+
+        async def drain_stderr() -> None:
+            """Keep only the tail of stderr, so a chatty failure stays bounded too."""
+            assert process.stderr is not None
+            while chunk := await process.stderr.read(_CHUNK_BYTES):
+                stderr.extend(chunk)
+                del stderr[:-_STDERR_TAIL_BYTES]
+
+        async def copy() -> None:
+            """Write stdout to *staging*, stopping once it passes the cap."""
+            assert process.stdout is not None
+            written = 0
+            with staging.open("wb") as out:
+                while chunk := await process.stdout.read(_CHUNK_BYTES):
+                    written += len(chunk)
+                    if written > self._max_download_bytes:
+                        raise RuntimeError(
+                            f"EC2 download of {what} exceeds max_download_bytes "
+                            f"({self._max_download_bytes}); refused"
+                        )
+                    out.write(chunk)
+
+        reader = asyncio.ensure_future(drain_stderr())
+        try:
+            await asyncio.wait_for(copy(), timeout=timeout_sec)
+            code = await asyncio.wait_for(process.wait(), timeout=timeout_sec)
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+            raise
+        finally:
+            await reader
+        if code != 0:
+            raise RuntimeError(
+                f"Failed to download EC2 {what}: {stderr.decode(errors='replace')}"
+            )
+
+    async def _download_dir_from_host(
+        self, host_dir: str, target_dir: Path | str
+    ) -> None:
+        """Harbor's directory download, streamed to disk under the byte cap."""
+        target = Path(target_dir)
+        target.mkdir(parents=True, exist_ok=True)
+        staging = target.parent / f".{target.name}.download.tar"
+        try:
+            await self._stream_tar(
+                f"cd {shlex.quote(host_dir)} && sudo tar cf - .",
+                staging,
+                timeout_sec=300,
+                what=f"directory {host_dir}",
+            )
+            extract_dir_from_file(staging, target)
+        finally:
+            staging.unlink(missing_ok=True)
+
+    async def _download_file_from_host(
+        self, host_path: str, target_path: Path | str
+    ) -> None:
+        """Harbor's single-file download, streamed to disk under the byte cap."""
+        target = Path(target_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        host = PurePosixPath(host_path)
+        staging = target.parent / f".{target.name}.download.tar"
+        try:
+            await self._stream_tar(
+                f"sudo tar cf - -C {shlex.quote(str(host.parent))} "
+                f"{shlex.quote(host.name)}",
+                staging,
+                timeout_sec=120,
+                what=f"file {host_path}",
+            )
+            with tarfile.open(staging, mode="r") as tar:
+                member = next(iter(tar.getmembers()), None)
+                if member is None:
+                    raise RuntimeError(f"EC2 file archive was empty: {host_path}")
+                member.name = target.name
+                tar.extract(member, path=target.parent, filter="data")
+        finally:
+            staging.unlink(missing_ok=True)
 
     async def start(self, force_build: bool) -> None:
         """Refuse task Compose that reaches the host before a VM is launched."""

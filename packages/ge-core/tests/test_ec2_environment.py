@@ -232,3 +232,50 @@ async def test_an_image_named_by_its_own_digest_is_pulled_not_tagged(
         command for kind, command in calls if kind == "exec" and " pull " in command
     ]
     assert pulls == [f"docker pull --quiet --platform linux/amd64 {IMAGE}"]
+
+
+def _local_tar(environment: GeEc2Environment, source: Path, monkeypatch) -> None:
+    """Serve the VM's `tar cf -` from a local directory instead of over SSH."""
+
+    def argv(remote_command: str) -> list[str]:
+        """The local stand-in for `ssh ... bash -lc <remote_command>`."""
+        return ["tar", "cf", "-", "-C", str(source), "."]
+
+    monkeypatch.setattr(environment, "_tar_stream_argv", argv)
+
+
+async def test_an_artifact_directory_streams_to_disk_and_extracts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Codex PR 618: Harbor buffered the whole `tar` stream in memory; GE streams it to
+    a file beside the target, extracts it with Harbor's own filter, then removes it."""
+    source = tmp_path / "vm-logs"
+    (source / "agent").mkdir(parents=True)
+    (source / "agent" / "trajectory.json").write_text('{"ok": true}')
+    environment = _environment(tmp_path, max_download_bytes=1 << 20)
+    _local_tar(environment, source, monkeypatch)
+    target = tmp_path / "trial" / "logs"
+
+    await environment._download_dir_from_host("/logs", target)
+
+    assert (target / "agent" / "trajectory.json").read_text() == '{"ok": true}'
+    assert not list(target.parent.glob(".*.download.tar"))
+
+
+async def test_an_artifact_over_the_cap_is_refused_before_it_lands(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Codex PR 618: past `max_download_bytes` the transfer stops and the trial fails,
+    so one oversized output cannot fill the worker's memory or disk."""
+    source = tmp_path / "vm-logs"
+    source.mkdir()
+    (source / "big.bin").write_bytes(b"\0" * (256 << 10))
+    environment = _environment(tmp_path, max_download_bytes=64 << 10)
+    _local_tar(environment, source, monkeypatch)
+    target = tmp_path / "trial" / "logs"
+
+    with pytest.raises(RuntimeError, match="max_download_bytes"):
+        await environment._download_dir_from_host("/logs", target)
+
+    assert not (target / "big.bin").exists()
+    assert not list(target.parent.glob(".*.download.tar"))

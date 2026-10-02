@@ -161,6 +161,7 @@ class Ec2Lane:
                 "HttpEndpoint": "enabled",
             },
             "instance_initiated_shutdown_behavior": "terminate",
+            "max_download_bytes": settings.max_artifact_mib << 20,
             "tags": {
                 MANAGED_TAG: MANAGED_VALUE,
                 DEPLOYMENT_TAG: self.deployment,
