@@ -11,12 +11,14 @@ from ge_core import runner_contract
 from ge_core.runner_contract import (
     BOOTSTRAP_LABEL,
     HARBOR_COMMIT_LABEL,
+    RECIPE_LABEL,
     REQUIREMENTS_LABEL,
     bootstrap_ingredient,
     contract_digest,
     contract_mismatch_reason,
     harbor_commit_ingredient,
     image_contract_digest,
+    recipe_ingredient,
     repo_root,
     requirements_ingredient,
     runner_contract_digest,
@@ -32,6 +34,7 @@ def _labels(**overrides: str) -> dict[str, str]:
         HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
         REQUIREMENTS_LABEL: requirements,
         BOOTSTRAP_LABEL: bootstrap_ingredient(),
+        RECIPE_LABEL: recipe_ingredient(),
         "ge.source_commit": "66b5410c4ac8b53085e18c7e192233a4299a6fcf",
         "ge.built_at": "2026-09-23T00:00:00Z",
         **overrides,
@@ -45,6 +48,7 @@ def test_the_digest_is_the_harbor_pin_the_lock_and_the_bootstrap() -> None:
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
         bootstrap=bootstrap_ingredient(),
+        recipe=recipe_ingredient(),
     )
     assert runner_contract_digest() == expected
     assert worker_runner_contract_digest() == expected

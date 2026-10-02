@@ -37,7 +37,7 @@ from ge_core.runner_code import (
     uv_export,
     workspace_members,
 )
-from ge_core.runner_contract import bootstrap_ingredient
+from ge_core.runner_contract import bootstrap_ingredient, recipe_ingredient
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GE_CORE = REPO_ROOT / "packages" / "ge-core"
@@ -101,6 +101,7 @@ class BuildInputs:
     source_branch: str
     built_at: str
     tag: str
+    recipe: str = ""
     provider: str = "gcpbatch"
     #: Set only for `CODE_PROVIDERS`: ge-core and the workspace members it
     #: depends on, since pip cannot install `-e ./packages/...` in the build.
@@ -114,6 +115,7 @@ class BuildInputs:
             "HARBOR_COMMIT": self.harbor_commit,
             "GE_REQUIREMENTS": self.requirements,
             "GE_BOOTSTRAP": self.bootstrap,
+            "GE_RECIPE": self.recipe,
             "GE_SOURCE_COMMIT": self.source_commit,
             "GE_SOURCE_BRANCH": self.source_branch,
             "GE_BUILT_AT": self.built_at,
@@ -251,6 +253,7 @@ def stage(
             rewardkit_wheel=wheels["harbor_rewardkit"],
             requirements=requirements_digest(requirements),
             bootstrap=bootstrap_ingredient(),
+            recipe=recipe_ingredient(),
             source_commit=_current_source_commit(),
             source_branch=_current_source_branch(),
             built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),

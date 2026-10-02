@@ -48,10 +48,12 @@ from ge_core.runner_code import CodeWheel, RunnerCode
 from ge_core.runner_contract import (
     BOOTSTRAP_LABEL,
     HARBOR_COMMIT_LABEL,
+    RECIPE_LABEL,
     REQUIREMENTS_LABEL,
     bootstrap_ingredient,
     contract_digest,
     harbor_commit_ingredient,
+    recipe_ingredient,
     requirements_ingredient,
 )
 
@@ -63,6 +65,7 @@ DIGEST = "sha256:" + "a" * 64
 #: Harbor commit per fixture gives each image its own contract.
 IMAGE_PIN, WORKER_PIN, SAME_PIN, EAST_PIN = "1" * 40, "2" * 40, "3" * 40, "4" * 40
 REQUIREMENTS, BOOTSTRAP = "r" * 16, "b" * 16
+RECIPE = recipe_ingredient()
 
 
 def image_labels(harbor_commit: str) -> dict[str, str]:
@@ -70,12 +73,16 @@ def image_labels(harbor_commit: str) -> dict[str, str]:
         HARBOR_COMMIT_LABEL: harbor_commit,
         REQUIREMENTS_LABEL: REQUIREMENTS,
         BOOTSTRAP_LABEL: BOOTSTRAP,
+        RECIPE_LABEL: RECIPE,
     }
 
 
 def contract_for(harbor_commit: str) -> str:
     return contract_digest(
-        harbor_commit=harbor_commit, requirements=REQUIREMENTS, bootstrap=BOOTSTRAP
+        harbor_commit=harbor_commit,
+        requirements=REQUIREMENTS,
+        bootstrap=BOOTSTRAP,
+        recipe=RECIPE,
     )
 
 
@@ -87,6 +94,7 @@ def current_labels() -> dict[str, str]:
         HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
         REQUIREMENTS_LABEL: requirements,
         BOOTSTRAP_LABEL: bootstrap_ingredient(),
+        RECIPE_LABEL: RECIPE,
     }
 
 

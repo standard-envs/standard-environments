@@ -165,7 +165,8 @@ def contract_mismatch_reason(
     configured_reference: str | None = None,
     reference_setting: str | None = None,
 ) -> str | None:
-    """Describe the toolchain refusal; launches prepare a replacement automatically."""
+    """`runner_image_behind_contract`, or `None`; a digest-pinned reference
+    also names the setting to repoint, since a rebuild alone won't repair it."""
     if worker_contract is None or image_contract == worker_contract:
         return None
     found = (
@@ -177,7 +178,12 @@ def contract_mismatch_reason(
         f"runner_image_behind_contract: {image_digest} {found} (commit "
         f"{source_commit or 'unknown'}, built {built_at or 'unknown'}), "
         f"worker wants {worker_contract}; "
-        "the launch will prepare a compatible runner image automatically"
+        "rebuild with `make build-batch-runner`"
+        + (
+            f"; then point {reference_setting} at the newly pushed image"
+            if configured_reference and "@sha256:" in configured_reference
+            else ""
+        )
     )
 
 

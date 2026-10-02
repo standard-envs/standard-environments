@@ -151,3 +151,8 @@ About 50 MB a night today, growing with the database (roughly 5.5 MB a day of da
 ~380 MB a night in a year, an estimate). In ARCHIVE that stays under a dollar for the first
 year; the nightly job fits Cloud Run's and Cloud Scheduler's free tiers (list prices, not
 checked against a bill).
+
+
+## Runner preparation (2026-10-01)
+
+`build_hosted_image.py` now stages runner-contract metadata when building the control-plane image. The `db-dump` image still stages its own dump script and PostgreSQL client; runner preparation neither schedules dumps nor changes their image or database identity.

@@ -27,6 +27,19 @@ DIGEST = "sha256:" + "ab" * 32
 WHEEL = "ge_core-0.1.0-py3-none-any.whl"
 
 
+@pytest.fixture(autouse=True)
+def _clear_runner_code_settings():
+    """Prebuilt-wheel settings must not leak into another provider's tests."""
+    from ge_core.config import get_settings
+    from ge_core.runner_code import process_wheels
+
+    get_settings.cache_clear()
+    process_wheels.cache_clear()
+    yield
+    get_settings.cache_clear()
+    process_wheels.cache_clear()
+
+
 def test_the_bootstrap_reads_the_key_both_cas_adapters_write() -> None:
     assert cas_key("", DIGEST) == gcs_key(DIGEST)
     assert cas_key("inputs", DIGEST) == f"inputs/{s3_key(DIGEST)}"

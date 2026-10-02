@@ -11,10 +11,12 @@ from ge_core.gcp_batch.registry import RegistryImageResolver
 from ge_core.runner_contract import (
     BOOTSTRAP_LABEL,
     HARBOR_COMMIT_LABEL,
+    RECIPE_LABEL,
     REQUIREMENTS_LABEL,
     bootstrap_ingredient,
     contract_digest,
     harbor_commit_ingredient,
+    recipe_ingredient,
     requirements_ingredient,
 )
 
@@ -60,6 +62,7 @@ def _current(**labels: object) -> dict[str, object]:
         HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
         REQUIREMENTS_LABEL: requirements,
         BOOTSTRAP_LABEL: bootstrap_ingredient(),
+        RECIPE_LABEL: recipe_ingredient(),
         **labels,
     }
 
