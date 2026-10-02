@@ -154,18 +154,10 @@ the `harbor.log.tail` that `GET /jobs/{id}/logs` streams while a batch job runs.
 The tail is scrubbed on the VM before it is pushed. The worker's relay pull, its
 rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
-<<<<<<< HEAD
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
 shipped manifests through the bucket and extracts nothing, so a remote lane keeps
 nothing on the worker host and the bucket is the record
 (`test_a_batch_jobs_ingest_writes_nothing_to_disk`). A local lane's
-=======
-terminal ack, `_discard_run_output` asks the runner to `discard_output`: a batch
-job's extracted phase trees were scratch for ingest (a slice without a trial's
-large outputs, attested against the shipped manifest; see the GCP lane note),
-the bucket the handle names is the record, and only `handle.json` stays
-(`test_a_finished_batch_job_discards_its_local_trees`). A local lane's
->>>>>>> cb897ddb8 (U9: GCP Batch phase trees and runner wheels go to the shared CAS; the handle records where, legacy runs keep the batch bucket until migrated)
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
 tree so the same readers serve it), to `default_storage` with

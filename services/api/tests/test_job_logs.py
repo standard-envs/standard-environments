@@ -1352,6 +1352,7 @@ async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
 
 
 def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
+    """Settings shaped as `Settings` carries them: the batch estate and a GCS CAS."""
     from ge_core.config import StorageBackend
 
     return SimpleNamespace(
@@ -1437,3 +1438,35 @@ async def test_phase_trees_outside_this_estate_are_refused(
 
     with pytest.raises(ValueError, match="estate"):
         await phase_storage(_u9_settings(), _u9_job("someone-elses-cas"), "agent")
+
+
+async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """U9: a regrade handle records the CAS, but its agent record names a pre-U9
+    source tree the CAS lacks; that phase's logs open in the batch bucket."""
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    async def absent(self, digest: str) -> bool:
+        """The CAS holds no copy of the legacy source tree."""
+        return False
+
+    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", absent)
+    job = _u9_job("project-cas")
+    reference = json.loads(job.external_ref)
+    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
+    job.external_ref = json.dumps(reference)
+
+    storage = await phase_storage(_u9_settings(), job, "agent")
+    await storage.close()
+
+    client.bucket.assert_called_with("project-batch")

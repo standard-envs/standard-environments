@@ -453,13 +453,10 @@ nothing is written to the worker's disk.
 
 ## The batch bucket is the record (453)
 
-<<<<<<< HEAD
-Since 449 the shipped tree in the bucket is the only copy of a finished run's folder, and
-since SN-U11 the worker never extracts one. `infra/gcpbatch/main.tf` therefore gives the bucket
-=======
 **Since U9 (2026-10-02) the record is wherever the handle says.** `GcpBatchHandle.trees`
 records the shared CAS location at a job's first launch, and both phase manifests carry it
-as `tree_cas`, so the VM writes its tree there and the worker extracts it from there.
+as `tree_cas`, so the VM writes its tree there and ingest reads its manifests from there
+(`GcpBatchRunner.phase_tree`, through `_tree_store`).
 `tree_location` is the one rule the runner and `job_logs.phase_storage` share:
 - the recorded `trees` wins;
 - a pre-U9 handle (`trees` is None) reads its own `bucket`;
@@ -467,7 +464,7 @@ as `tree_cas`, so the VM writes its tree there and the worker extracts it from t
   purge sweep stops visiting `-batch`.
 
 A regrade's source tree may be a pre-U9 one that never left `-batch`, so both the grader VM
-and the worker read a digest the CAS lacks from the batch bucket. The `-cas` bucket has
+and the worker read a legacy digest from the batch bucket. The `-cas` bucket has
 versioning on and no lifecycle rule (read live 2026-10-02), so a deleted or overwritten tree
 stays restorable as a noncurrent version: 454's protection with no 90-day limit. Migration,
 run once no non-terminal pre-U9 handle remains:
@@ -477,9 +474,8 @@ by this.
 
 Before U9:
 
-Since 449 the worker deletes its slice after the ack, so the shipped tree in the bucket is
-the only copy of a finished run's folder. `infra/gcpbatch/main.tf` therefore gives the bucket
->>>>>>> cb897ddb8 (U9: GCP Batch phase trees and runner wheels go to the shared CAS; the handle records where, legacy runs keep the batch bucket until migrated)
+Since 449 the shipped tree in the bucket is the only copy of a finished run's folder, and
+since SN-U11 the worker never extracts one. `infra/gcpbatch/main.tf` therefore gives the bucket
 no lifecycle rule: the 14-day delete it carried from ticket 121, when the worker's disk was
 the record, removed 1,052 objects of 5 to 6 Sep runs on 2026-09-20 before it was cleared.
 `test_run_bucket_retention.py` fails if the lane's Terraform gives the run bucket a rule

@@ -20,11 +20,13 @@ SUCCEEDED = "SUCCEEDED"
 
 
 def _typed(handle: RunHandle) -> GcpBatchHandle:
+    """The runner's typed handle inside a port `RunHandle`."""
     assert handle.external_ref is not None
     return GcpBatchHandle.model_validate_json(handle.external_ref)
 
 
 def test_the_recorded_location_wins_then_the_legacy_bucket_until_migrated() -> None:
+    """`tree_location` is the one rule the runner and the job-log reader share."""
     legacy = CasLocation(bucket="proj-batch", project=PROJECT)
     assert tree_location("proj-batch", PROJECT, CAS, cas=CAS, migrated=False) == CAS
     assert tree_location("proj-batch", PROJECT, None, cas=CAS, migrated=False) == legacy
@@ -34,6 +36,7 @@ def test_the_recorded_location_wins_then_the_legacy_bucket_until_migrated() -> N
 async def test_a_new_job_records_its_trees_in_the_cas_and_tells_both_vms(
     tmp_path: Path,
 ) -> None:
+    """Submit records the CAS in the handle and both manifests; wheels go there too."""
     h = Harness(tmp_path)
     spec = h.spec()
 
@@ -51,6 +54,7 @@ async def test_a_new_job_records_its_trees_in_the_cas_and_tells_both_vms(
 
 
 async def _run_to_terminal(h: Harness, handle: RunHandle) -> RunHandle:
+    """Both phases succeed and ship their trees, then one terminal poll."""
     spec_id = _typed(handle).job_id
     h.batch.set_state(h.job_name(spec_id, BatchPhase.AGENT), SUCCEEDED)
     await h.ship_done(spec_id, BatchPhase.AGENT)
@@ -61,6 +65,7 @@ async def _run_to_terminal(h: Harness, handle: RunHandle) -> RunHandle:
 
 
 async def test_a_new_job_materialises_its_trees_from_the_cas(tmp_path: Path) -> None:
+    """A post-U9 job's trees are written to and extracted from the CAS only."""
     h = Harness(tmp_path)
     handle = await _run_to_terminal(h, await h.launch(h.spec()))
 
@@ -85,6 +90,7 @@ async def _as_legacy(h: Harness, handle: RunHandle) -> RunHandle:
 
 
 async def test_a_legacy_job_keeps_its_trees_in_the_batch_bucket(tmp_path: Path) -> None:
+    """An in-flight pre-U9 job stays wholly in the batch bucket across the deploy."""
     h = Harness(tmp_path)
     handle = await _as_legacy(h, await h.launch(h.spec()))
 
@@ -98,6 +104,7 @@ async def test_a_legacy_job_keeps_its_trees_in_the_batch_bucket(tmp_path: Path) 
 async def test_once_migrated_a_legacy_job_reads_its_trees_from_the_cas(
     tmp_path: Path,
 ) -> None:
+    """After the copy and the flag, a pre-U9 job's trees are read from the CAS."""
     h = Harness(tmp_path, settings=batch_settings(legacy_trees_migrated=True))
     handle = await _as_legacy(h, await h.launch(h.spec()))
     # The VM wrote to the batch bucket; the operator's copy put them in the CAS.
@@ -122,3 +129,46 @@ async def test_trees_in_the_cas_with_no_cas_client_are_refused_not_misread(
 
     with pytest.raises(RuntimeError, match="shared CAS"):
         await h.runner._tree_store(clients, typed, "sha256:" + "0" * 64)  # noqa: SLF001
+
+
+async def test_a_regrade_of_a_legacy_source_reads_it_from_the_batch_bucket(
+    tmp_path: Path,
+) -> None:
+    """A new regrade job records the CAS, but its source agent tree may be pre-U9 and
+    exist only in the batch bucket; the worker reads it from there."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
+
+    h = Harness(tmp_path)
+    source_job_id = uuid4()
+    legacy = await h.ship_done(source_job_id, BatchPhase.AGENT)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": (
+                            f"{TASK_PATH_SCHEME}{legacy.output_digest}:{source_job_id}"
+                        ),
+                    }
+                ],
+            }
+        }
+    )
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+
+    handle = await h.runner.status(handle)
+
+    typed = _typed(handle)
+    assert typed.trees == CAS and typed.materialised
+    assert not await h.tree_cas.exists(legacy.output_digest)
+    agent_tree = h.runner.job_dir(spec.job_id) / BatchPhase.AGENT.value
+    assert (agent_tree / "jobs" / str(source_job_id) / "result.json").is_file()

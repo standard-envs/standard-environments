@@ -550,6 +550,7 @@ class GcpBatchRunner:
         store = f"gs://{self._task_cas.bucket}"
 
         def ship(clients: GcpBatchClients) -> Awaitable[dict[str, str]]:
+            """Upload the wheels the CAS lacks and name them for the VM."""
             assert clients.tree_cas is not None, "no client for the shared CAS"
             return self._code.env(clients.tree_cas, store)
 
