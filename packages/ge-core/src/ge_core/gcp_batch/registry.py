@@ -269,7 +269,7 @@ class RegistryImageResolver:
     async def _get_json(
         self, host: str, path: str, kind: str, ref: str, accept: str
     ) -> dict[str, Any] | None:
-        """Return registry JSON, or None on transport/parse faults; missing manifests raise."""
+        """Return JSON; missing manifests raise, other read faults return None."""
         url = f"https://{host}/v2/{path}/{kind}/{ref}"
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
