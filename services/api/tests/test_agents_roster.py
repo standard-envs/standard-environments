@@ -2519,6 +2519,7 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
     assert calls == 0
 
     def claude(response: httpx.Response) -> list[str]:
+        """The claude-code row's model choices in one roster response."""
         items = {e["name"]: e for e in response.json()["items"]}
         return items["claude-code"]["model_catalog"]["choices"]
 
@@ -2527,15 +2528,15 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
 
 
 async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() -> None:
-    """191 item 3: eager fetch on API start, one task per keyed provider.
-    193: openrouter's public catalog is always platform-keyed, key or not.
-    The CLI rows read stored lists, so an Anthropic catalog key warms nothing."""
+    """191 item 3: one warm fetch per platform-keyed provider (openrouter always, 193);
+    the CLI rows read stored lists, so an Anthropic catalog key warms nothing."""
     from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=json.dumps({"data": []}).encode())
 
     def openai_adapter(provider, secret_store, *, refresh_seconds, platform_key):
+        """An OpenAI catalog over the mock transport, keyed by the platform key."""
         del secret_store
         return OpenAIModelsCatalog(
             provider,
@@ -4125,9 +4126,8 @@ async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys
     session: AsyncSession,
     users: dict[str, str],
 ) -> None:
-    """2026-09-30: beside an OpenAI key, the subscription choice borrowed the key's
-    `/v1/models`, offering old models it refuses (gpt-5.4-mini); each choice now
-    shows the list its own sign-in got from the CLI."""
+    """2026-09-30: a subscription beside an OpenAI key borrowed the key's `/v1/models`;
+    each choice now shows the list its own sign-in got from the CLI."""
     from ge_api.testing import seed_cli_listing
 
     subscription, key = await _register_codex_key_and_subscription(client, users)

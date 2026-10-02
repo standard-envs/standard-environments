@@ -74,9 +74,8 @@ class _OpenRouter:
 
 @pytest.fixture
 async def picker(api_app, client: httpx.AsyncClient, session, users: dict[str, str]):
-    """A caller with a codex subscription (listed at 0.159.3), a Claude token (not
-    listed yet) and an OpenRouter key, so native, CLI and OpenRouter-derived
-    verdicts all appear on one roster."""
+    """A codex subscription (listed at 0.159.3), an unlisted Claude token and an
+    OpenRouter key, so native, CLI and OpenRouter verdicts share one roster."""
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
     from ge_api.deps import get_harness_registry, get_model_catalogs
     from ge_api.testing import seed_cli_listing

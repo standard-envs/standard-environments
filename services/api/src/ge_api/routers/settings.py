@@ -498,7 +498,7 @@ async def refresh_credential_models(
     session: DbSession,
     credential_id: UUID,
 ) -> CredentialModelsRefreshRead:
-    """Ask the main VM to list this sign-in again; reads show `listing` until done."""
+    """Ask the main VM to list this sign-in again; a good list serves until it lands."""
     try:
         credential = await read_credential(
             session, credential_id=credential_id, user_id=principal.user_id

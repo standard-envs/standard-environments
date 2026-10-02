@@ -904,5 +904,5 @@ async def seed_cli_listing(
         version=version,
         models=[model_to_json(model) for model in models],
         reason=None,
-        reported_version=None if version == "*" else version,
+        reported_version=version if row.per_version else None,
     )

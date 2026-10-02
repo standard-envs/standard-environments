@@ -8062,6 +8062,7 @@ async def test_a_launch_is_admitted_only_by_its_own_sign_ins_list(
     launcher_kind,
     prefix,
 ) -> None:
+    """Admission reads the launching sign-in's stored list, never a sibling's."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
     sibling = await _register_sign_in(client, provider, sibling_kind, "sibling", n=1)
     launcher = await _register_sign_in(client, provider, launcher_kind, "launcher", n=2)
@@ -8084,6 +8085,7 @@ async def test_a_launch_is_admitted_only_by_its_own_sign_ins_list(
 async def test_a_siblings_failed_listing_never_hides_the_launchers_list(
     client, api_app, session, task, tmp_path
 ) -> None:
+    """A sibling sign-in's failed listing leaves the launcher's own list admitting."""
     from ge_api.services.user_cli_models import record_listing
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
@@ -8113,6 +8115,7 @@ async def test_a_siblings_failed_listing_never_hides_the_launchers_list(
 async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
     client, api_app, session, task, tmp_path
 ) -> None:
+    """A failed own listing refuses the launch naming the CLI, release and sign-in."""
     from ge_api.services.user_cli_models import record_listing
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
@@ -8144,6 +8147,7 @@ async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
 async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
     client, api_app, session, task, tmp_path
 ) -> None:
+    """With no list yet the launch is refused and a listing is requested."""
     from ge_api.db.tables import HarnessReleaseRow
     from ge_api.services.user_cli_models import read_listing
 

@@ -4662,9 +4662,8 @@ async def test_refresh_now_clears_a_named_live_catalog(
 async def test_refresh_now_clears_the_platform_cache_entry(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
-    """191 round-2 finding 1(d): refresh-now must drop the ONE platform-wide
-    entry, not just a per-credential one -- proven against the real cache. The
-    OpenAI row keeps a platform-keyed cache; the CLI rows read stored lists."""
+    """191 r2 1(d): refresh-now drops the one platform-wide entry, proven against the
+    real cache on the OpenAI row (the CLI rows read stored lists)."""
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import build_model_catalog_service
     from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
@@ -4678,6 +4677,7 @@ async def test_refresh_now_clears_the_platform_cache_entry(
         return httpx.Response(200, content=json.dumps({"data": []}).encode())
 
     def platform_openai(provider, secret_store, *, refresh_seconds, platform_key):
+        """The OpenAI catalog keyed by the operator's platform key."""
         del secret_store
         return OpenAIModelsCatalog(
             provider,

@@ -153,6 +153,7 @@ async def user_listed_catalog(
     endpoint = f"{harness} {key}" if key is not None else harness
 
     def unavailable(reason: CatalogUnavailableReason) -> ModelCatalog:
+        """An unavailable catalog for this sign-in's list, carrying `reason`."""
         return ModelCatalog(
             provider=provider.credential_provider,
             credential_id=credential.credential_id,
@@ -174,28 +175,33 @@ async def user_listed_catalog(
         for listed, sign_ins in (row.versions.items() if row is not None else ())
         if mine in sign_ins
     }
+    queued = row is not None and any(
+        pending["credential_id"] == mine for pending in row.requested
+    )
     listed_version, entry = key, entries.get(key)
-    if entry is None and entries:
-        # The main VM lists only its baked CLI; a past pick reads the newest list.
+    if (entry is None or entry["reason"] is not None) and entries:
+        # The VM lists only its baked CLI; a pick with no good list reads the newest
         listed_version, entry = max(
             entries.items(), key=lambda item: item[1]["listed_at"]
         )
     if entry is None:
-        await _request_listing_now(
-            session,
-            user_id=credential.user_id,
-            harness=harness,
-            credential_id=credential.credential_id,
-            version=key,
-        )
+        if not queued:
+            await _request_listing_now(
+                session,
+                user_id=credential.user_id,
+                harness=harness,
+                credential_id=credential.credential_id,
+                version=key,
+            )
+        # Reviewed (L4 #4): a request ages out only through the sweep's lease, two
+        # expired leases recording listing_timed_out; with the sweep down `listing`
+        # is the truth, and a reader-side clock would duplicate that rule. The
+        # launcher's poll deadline tells the user the main VM has not listed it.
         return unavailable(CatalogUnavailableReason.LISTING)
     if entry["reason"] is not None:
-        retrying = row is not None and any(
-            pending["credential_id"] == mine for pending in row.requested
-        )
         return unavailable(
             CatalogUnavailableReason.LISTING
-            if retrying
+            if queued
             else CatalogUnavailableReason(entry["reason"])
         )
     models = tuple(model_from_json(model) for model in entry["models"])
@@ -284,8 +290,7 @@ async def selected_account_catalog(
     *,
     version: str | None = None,
 ) -> ModelCatalog:
-    """`selected`'s own list for this row, rechecked for revocation after the fetch,
-    for when the path-wide pick was another credential or failed (391 r3); a
+    """`selected`'s own list for this row, rechecked for revocation (391 r3); a
     `USER_LISTED` row reads that sign-in's stored list at `version` instead."""
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, selected, version=version)

@@ -321,9 +321,8 @@ def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRea
 def _unread_catalogs(
     catalogs: ModelCatalogService, *, only: str | None, include_models: bool
 ) -> frozenset[str]:
-    """Run-surface catalogs this read never needs: a deferred read keeps only the
-    OpenRouter list verdicts read, one agent skips other agents' CLIs, and stored
-    per-sign-in lists are read per choice at the card's version, never path-wide."""
+    """Run-surface catalogs this read never needs: a deferred read keeps the OpenRouter
+    list, one agent skips other CLIs, and stored lists are read per choice."""
     return frozenset(
         provider.id
         for provider in catalogs.providers_for(ModelSurface.RUN)
@@ -361,9 +360,8 @@ async def _native_catalog_for(
     catalog_by_credential_path: Mapping[tuple[Any, Any], CredentialModelCatalog],
     harness_version: str | None = None,
 ) -> AgentModelCatalogRead:
-    """The catalog one credential path derives: the provider's live row outranks
-    the credential-path settings list, and unavailability is shown, never hidden;
-    a `USER_LISTED` row reads this sign-in's stored list at `harness_version`."""
+    """The catalog one credential path derives (live row over the settings list,
+    unavailability shown); a `USER_LISTED` row reads its list at `harness_version`."""
     row = catalogs.provider_for_harness(definition.name)
     if (
         row is not None
@@ -427,8 +425,7 @@ async def list_agent_roster(
     harness_version: str | None = None,
 ) -> list[AgentRosterRead]:
     """`only` resolves one agent, its stored lists read at `harness_version`;
-    `include_models=False` resolves every verdict but fetches no model list
-    beyond the OpenRouter one verdicts read."""
+    `include_models=False` resolves each verdict, fetching only the OpenRouter list."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )

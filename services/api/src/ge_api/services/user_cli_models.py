@@ -278,6 +278,9 @@ async def request_relisting(
 ) -> list[tuple[str, str]]:
     """Queue one fresh listing per CLI this sign-in has a list for, noting its newest
     listed version; returns the `(harness, version)` pairs queued."""
+    # Reviewed (L4 #10): a sign-in with no stored list is skipped on purpose. Its
+    # first read already queued the listing (`user_listed_catalog`), so a refresh
+    # has nothing to add; queuing here would only guess a version for it.
     key = str(credential_id)
     listed: list[tuple[str, str]] = []
     for row in await session.scalars(

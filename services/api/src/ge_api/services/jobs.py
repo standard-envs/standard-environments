@@ -1984,9 +1984,8 @@ async def _validate_models_for_selected_credential(
     agents: Sequence[str] = (),
     harness_versions: Mapping[str, str] | None = None,
 ) -> dict[str, ModelCatalog]:
-    """Fail closed when an explicit model cannot follow its bound credential
-    (live provider catalog, else the credential-path list); returns served catalogs.
-    A stored per-sign-in list is read at the agent's picked or frozen version."""
+    """Fail closed when an explicit model cannot follow its bound credential; a stored
+    list is read at the agent's picked or frozen version. Returns served catalogs."""
     if not models:
         return {}
     credential = selected.get(CredentialRole.AGENT)
