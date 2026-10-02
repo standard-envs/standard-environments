@@ -8641,3 +8641,33 @@ async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
     assert "EC2 lane is not configured" in response.json()["detail"]
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
+
+
+async def test_an_active_ec2_replay_returns_the_same_job(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618: a fresh EC2 resolution carries `resources`, which the row stores
+    only as columns; comparing raw kwargs refused every replay as a sandbox change."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    kwargs = {
+        "images": {},
+        "resources": {"vcpus": 2, "memory_mib": 4096, "disk_gib": 100},
+        "machine_type": "m7i-flex.large",
+        "disk_gb": 100,
+    }
+
+    async def resolved(*_a, **_k):
+        """The EC2 admission's frozen shape, as `_ec2_sandbox` returns it."""
+        return "ec2", dict(kwargs)
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
+    body = {"task_id": str(task.task_id), "agents": ["nop"]}
+    headers = as_user("dev-contributor")
+
+    first = await client.post("/jobs", json=body, headers=headers)
+    replay = await client.post("/jobs", json=body, headers=headers)
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]

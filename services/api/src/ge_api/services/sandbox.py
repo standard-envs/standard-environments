@@ -16,7 +16,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -675,8 +675,13 @@ async def resolve_run_group_sandboxes(
                     catalog=catalog,
                 )
 
-        admitted = await asyncio.gather(*(admit(task) for task in tasks))
-        return [(EC2, kwargs) for kwargs in admitted]
+        # All admissions settle before a refusal is raised; none outlives the request.
+        settled = await asyncio.gather(
+            *(admit(task) for task in tasks), return_exceptions=True
+        )
+        if failed := next((o for o in settled if isinstance(o, BaseException)), None):
+            raise failed
+        return [(EC2, cast(dict[str, Any], kwargs)) for kwargs in settled]
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (

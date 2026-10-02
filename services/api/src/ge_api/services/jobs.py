@@ -2263,7 +2263,9 @@ def _incompatible_active_fields(
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
-    if (active.environment_kwargs or {}) != (environment_kwargs or {}):
+    if (active.environment_kwargs or {}) != stored_sandbox_kwargs(
+        environment, environment_kwargs
+    ):
         fields.append("sandbox")
     if active.estimated_usd != estimated_usd and (
         active.model_route is None or model_route is None
@@ -2496,6 +2498,15 @@ def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]
             for reference, registry in sorted((kwargs.get("images") or {}).items())
         ],
     }
+
+
+def stored_sandbox_kwargs(
+    environment: str, environment_kwargs: dict[str, Any] | None
+) -> dict[str, Any]:
+    """*environment_kwargs* as a row stores and rebuilds them, so a replay compares
+    what was persisted (EC2's `resources` survive only as columns)."""
+    row = JobSubmission(environment=environment, **sandbox_columns(environment_kwargs))
+    return row.environment_kwargs
 
 
 async def submit_task_job(

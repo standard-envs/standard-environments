@@ -455,3 +455,34 @@ async def test_concurrent_readiness_polls_share_one_aws_probe(
 
     await _ec2_reasons(services, object())
     assert len(calls) == 2, "a finished probe is never reused"
+
+
+async def test_a_refused_ec2_task_waits_out_its_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 618: one refusal must not leave sibling admissions running on the
+    request's session after it unwinds; the first refusal is raised once all settle."""
+    import asyncio
+
+    settled: list[str] = []
+
+    async def admit(task: Any, **_: Any) -> dict[str, Any]:
+        """The first task is refused at once; the second finishes a moment later."""
+        if task == "refused":
+            raise JobSubmissionRefused("ec2 refused at submit: test")
+        await asyncio.sleep(0.05)
+        settled.append(task)
+        return {}
+
+    monkeypatch.setattr("ge_api.services.sandbox._ec2_sandbox", admit)
+
+    with pytest.raises(JobSubmissionRefused, match="test"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            tasks=["refused", "slow"],
+            session=object(),
+            storage=object(),
+        )
+
+    assert settled == ["slow"]

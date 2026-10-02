@@ -4119,10 +4119,14 @@ class JobService:
                 # holds its slot for the VM's lifetime and never uses docker.
                 # Host lanes are this stack's own machine; the VM ceiling below
                 # is one GCP quota, so it counts every deployment's rows.
+                # A registered lane whose Harbor runs here (ec2 beside a docker
+                # default) draws on the host cap too; only shared lanes skip it.
+                host_remote = [e for e in remote if e in WORKER_LOCAL_ENVIRONMENTS]
+                shared_remote = [e for e in remote if e not in host_remote]
                 running_local = await store.running_count(
                     session,
                     kinds=self._settings.kinds,
-                    environments=[local],
+                    environments=[local, *host_remote],
                     deployment=self.deployment,
                 )
                 cap_local = max(0, self._settings.max_running_jobs - running_local)
@@ -4141,7 +4145,7 @@ class JobService:
                     session, environments=vm_lanes
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
-                cap_remote = cap_vms if remote else 0
+                cap_remote = cap_vms if shared_remote else 0
                 # A default lane that starts a VM per job (ec2) is bounded by both caps.
                 local_holds_vm = local in VM_LANES
                 if local_holds_vm:
@@ -4150,7 +4154,7 @@ class JobService:
                     session,
                     running_count=running_local,
                     capacity=cap_local,
-                    environments=[local],
+                    environments=[local, *host_remote],
                 )
                 candidate_job_ids = set(
                     await session.scalars(
@@ -4202,11 +4206,28 @@ class JobService:
                             if local_holds_vm:
                                 cap_vms -= 1
                                 cap_remote = min(cap_remote, cap_vms)
+                    host_lanes = [
+                        e for e in host_remote if e not in VM_LANES or cap_vms > 0
+                    ]
+                    if claimed is None and cap_local > 0 and host_lanes:
+                        claimed = await store.claim(
+                            session,
+                            kinds=claim_kinds,
+                            environments=host_lanes,
+                            job_ids=candidate_job_list,
+                            exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
+                        )
+                        if claimed is not None:
+                            cap_local -= 1
+                            if claimed.environment in VM_LANES:
+                                cap_vms -= 1
+                                cap_remote = min(cap_remote, cap_vms)
                     if claimed is None and cap_remote > 0:
                         claimed = await store.claim(
                             session,
                             kinds=claim_kinds,
-                            environments=remote,
+                            environments=shared_remote,
                             job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
                             deployment=self.deployment,

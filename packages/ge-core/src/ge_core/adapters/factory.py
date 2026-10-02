@@ -239,6 +239,8 @@ def build_gcp_batch_runner(
 def build_ec2_runner(settings: Settings) -> JobRunner | None:
     """The `ec2` lane, or None until `infra/aws-ec2`'s outputs are configured."""
     if settings.ec2.missing():
+        # ec2 as the default lane with these unset is an operator misconfiguration;
+        # deployments keep docker the default (prod sets no GE_RUNNER__ENVIRONMENT).
         return None
     from ge_core.adapters.ec2_lane import Ec2HarborRunner, Ec2Lane
     from ge_core.aws_federation import session
