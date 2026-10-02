@@ -111,7 +111,7 @@ To change the pin:
 3. If the new Harbor adds a file to its egress sidecar context
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
    `images/egress-sidecar/Dockerfile`; `2b214569` carries `bin/dns-snoop` (added by #21), and
-   `test_gcp_batch_egress` asserts the context carries every file that image copies.
+   `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
 4. Nothing else: retained proofs stay admitted, and discovery re-derives each
    harness's facts from the new Harbor, failing only on real provider drift.
 
