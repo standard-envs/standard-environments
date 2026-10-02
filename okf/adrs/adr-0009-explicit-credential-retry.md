@@ -20,7 +20,7 @@ sources:
 verified:
   by: "claude/continue-until-budget"
   at: "2026-10-02T12:00:00Z"
-  details: "Continue until budget (2026-10-02): test_run_groups_api.py's two pre-change digest emulations also pop continue_until_budget, which the run intent drops when unset; retry authority and lineage unchanged. Earlier: Custom benchmarks, layer 1 API (2026-09-30): test_run_groups_api.py's two pre-change digest emulations also pop custom_benchmark_id; retry authority and lineage unchanged. Earlier: Restores the 'Platform-funded retries are the owner's' section, dropped when the PR 503 merge conflict took main's whole file."
+  details: "AWS Batch retired (2026-10-02): the mapped run-group tests lost only their AWS cases (per-execution fan-out, slot ceiling, waves, one AWS replay) and gained a parallelism refusal; re-read the credential-binding and retry sections against run_group_retries.py (target_ordinal now always from the slot) and the remaining credential-retry tests, all green; nothing this ADR decides changed. Earlier: Continue until budget (2026-10-02): test_run_groups_api.py's two pre-change digest emulations also pop continue_until_budget, which the run intent drops when unset; retry authority and lineage unchanged. Earlier: Custom benchmarks, layer 1 API (2026-09-30): test_run_groups_api.py's two pre-change digest emulations also pop custom_benchmark_id; retry authority and lineage unchanged. Earlier: Restores the 'Platform-funded retries are the owner's' section, dropped when the PR 503 merge conflict took main's whole file."
   method: "Continue until budget (2026-10-02): read against run_groups._canonical_run_intent; retries copy the child job config, so a retry keeps its continuation record."
   status: pass
 related:

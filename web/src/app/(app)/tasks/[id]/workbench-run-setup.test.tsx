@@ -24,8 +24,13 @@ vi.mock("next/navigation", () => ({
 const LANES = [
   { provider: "docker", description: "this worker (docker or gke)", ready: true },
   { provider: "gcpbatch", description: "GCP Batch (private VM pair)", ready: true, sizesBootDisk: true },
-  { provider: "awsbatch", description: "AWS Batch (private host pair)", ready: false, reason: "GE_AWSBATCH__ENABLED is off" },
 ] as const;
+// A registry lane the API reports unavailable, with the reason it gives.
+const UNAVAILABLE_GCP = {
+  ...LANES[1],
+  ready: false,
+  reason: "runner_image_behind_contract: rebuild the runner image",
+} as const;
 
 beforeEach(() => {
   navigation.replace.mockClear();
@@ -34,9 +39,8 @@ beforeEach(() => {
   // Registry rows as the API returns them (RunGroupLaneReadinessRead).
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
     lanes: [
-      { ...LANES[0], label: "Local Docker", supportsParallelism: false, acceptsDrafts: true, ready: true, reason: null },
-      { ...LANES[1], label: "GCP Batch", supportsParallelism: false, acceptsDrafts: true, ready: true, reason: null },
-      { ...LANES[2], label: "AWS Batch", supportsParallelism: true, acceptsDrafts: false, ready: false, reason: null },
+      { ...LANES[0], label: "Local Docker", acceptsDrafts: true, ready: true, reason: null },
+      { ...LANES[1], label: "GCP Batch", acceptsDrafts: true, ready: true, reason: null },
     ],
   });
 });
@@ -478,9 +482,9 @@ describe("execution lane", () => {
         loadAgentModels={modelsFrom([])}
         target={null}
         onTargetChange={vi.fn()}
-        sandboxProvider="awsbatch"
+        sandboxProvider="gcpbatch"
         onPickSandbox={vi.fn()}
-        lanes={LANES}
+        lanes={[LANES[0], UNAVAILABLE_GCP]}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend=""
@@ -497,7 +501,9 @@ describe("execution lane", () => {
     );
 
     expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
-    expect(screen.getByText("GE_AWSBATCH__ENABLED is off")).toBeVisible();
+    expect(
+      screen.getByText("runner_image_behind_contract: rebuild the runner image"),
+    ).toBeVisible();
   });
 
   it("blocks Run while lane readiness has not loaded, instead of reading empty as ready (PR 248 r7 PRRT_...tEOD)", () => {
@@ -602,7 +608,7 @@ describe("execution lane", () => {
         onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={onPickSandbox}
-        lanes={LANES}
+        lanes={[LANES[0], UNAVAILABLE_GCP]}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend=""
@@ -620,14 +626,14 @@ describe("execution lane", () => {
 
     const lane = screen.getByRole("combobox", { name: "run on" });
     expect(lane).toHaveValue("docker");
-    expect(
-      within(lane).getByRole("option", { name: /GCP Batch/ }),
-    ).toHaveValue("gcpbatch");
     // The API's readiness travels with the option (PR 248 review): an unavailable
     // lane cannot be picked and says why.
-    const aws = within(lane).getByRole("option", { name: /AWS Batch/ });
-    expect(aws).toBeDisabled();
-    expect(aws).toHaveTextContent("unavailable: GE_AWSBATCH__ENABLED is off");
+    const gcp = within(lane).getByRole("option", { name: /GCP Batch/ });
+    expect(gcp).toHaveValue("gcpbatch");
+    expect(gcp).toBeDisabled();
+    expect(gcp).toHaveTextContent(
+      "unavailable: runner_image_behind_contract: rebuild the runner image",
+    );
   });
 });
 

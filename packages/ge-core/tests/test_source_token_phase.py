@@ -6,12 +6,15 @@ from unittest.mock import AsyncMock
 import pytest
 import test_gcp_batch_runner_script as fixtures
 
-from ge_core.aws_batch.registry_credentials import PullToken
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload, manifest_object
 from ge_core.gcp_batch.runner import run_phase
 from ge_core.ports.runner import RunStatus
-from ge_core.source_token_channel import SourceTokenChannel, read_source_token_channel
+from ge_core.source_token_channel import (
+    PullToken,
+    SourceTokenChannel,
+    read_source_token_channel,
+)
 
 HOST = "registry.example"
 BASE = HOST + "/base@sha256:" + "a" * 64

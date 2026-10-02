@@ -4134,7 +4134,8 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
                     {"job_id": job_id, "id": allocation_id},
                 )
 
-        command.upgrade(config, "head")
+        # The index revision itself; head drops these tables (AWS Batch retired).
+        command.upgrade(config, "a5b4c3d2e106")
 
         with engine.connect() as connection:
             active = (
@@ -4162,7 +4163,7 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
         assert active == [new_allocation]
         assert set(all_rows) == {old_allocation, new_allocation}
     finally:
-        command.upgrade(config, "head")
+        command.upgrade(config, "a5b4c3d2e106")
         with engine.begin() as connection:
             connection.execute(
                 sa.text("DELETE FROM aws_allocation_slots WHERE job_id = :job_id"),
@@ -4176,6 +4177,7 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
                 sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
                 {"job_id": job_id},
             )
+        command.upgrade(config, "head")
         engine.dispose()
 
 
@@ -4795,3 +4797,50 @@ def test_one_task_source_is_added_without_a_blocking_scan(
         )
     engine.dispose()
     assert validated is True
+
+
+def test_retire_aws_batch_drops_its_objects_and_downgrade_restores_them(
+    migrated_database: str,
+) -> None:
+    """The AWS lane's journal tables, admission deadline, `parallelism` and resource
+    check are gone at head; one downgrade step puts each back with its constraints."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    tables = ("aws_allocations", "aws_allocation_slots", "aws_allocation_instances")
+
+    def shape() -> tuple[set[str], set[str], set[str]]:
+        inspector = sa.inspect(engine)
+        present = set(inspector.get_table_names()) & set(tables)
+        columns = {column["name"] for column in inspector.get_columns("run_groups")} & {
+            "parallelism",
+            "aws_admission_deadline",
+        }
+        checks = {
+            check["name"]
+            for check in inspector.get_check_constraints("job_submissions")
+            if check["name"]
+        } | {
+            check["name"]
+            for check in inspector.get_check_constraints("run_groups")
+            if check["name"]
+        }
+        return (
+            present,
+            columns,
+            {name for name in checks if "aws" in name or "parallelism" in name},
+        )
+
+    try:
+        assert shape() == (set(), set(), set())
+        command.downgrade(config, "2a7c4e1f9b3d")
+        present, columns, checks = shape()
+        assert present == set(tables)
+        assert columns == {"parallelism", "aws_admission_deadline"}
+        assert checks == {
+            "ck_job_submissions_aws_resources_complete",
+            "ck_run_groups_parallelism_positive",
+        }
+    finally:
+        command.upgrade(config, "head")
+        engine.dispose()
+    assert shape() == (set(), set(), set())

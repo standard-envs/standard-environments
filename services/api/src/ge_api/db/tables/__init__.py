@@ -20,11 +20,6 @@ from ge_api.db.tables.authoring import (
     DraftRevisionRun,
     TaskDraft,
 )
-from ge_api.db.tables.aws_batch import (
-    AwsAllocation,
-    AwsAllocationInstance,
-    AwsAllocationSlot,
-)
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
@@ -168,9 +163,6 @@ from ge_api.db.tables.tasks import (
 )
 
 __all__ = [
-    "AwsAllocation",
-    "AwsAllocationInstance",
-    "AwsAllocationSlot",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
     "LEDGER_APPEND_ONLY_TRIGGER",
     "LISTING_PROVENANCE_TRIGGER",

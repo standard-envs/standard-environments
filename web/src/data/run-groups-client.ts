@@ -187,7 +187,6 @@ const laneWireSchema = z.object({
   provider: z.string().min(1),
   label: z.string().min(1),
   description: z.string(),
-  supports_parallelism: z.boolean(),
   accepts_drafts: z.boolean(),
   sizes_boot_disk: z.boolean().default(false),
   ready: z.boolean(),
@@ -444,7 +443,6 @@ export interface RunGroupLane {
   readonly provider: string;
   readonly label: string;
   readonly description: string;
-  readonly supportsParallelism: boolean;
   /** False when the lane structurally refuses an unreviewed draft subject
    *  (229d) -- the draft workbench must not offer it. */
   readonly acceptsDrafts: boolean;
@@ -533,9 +531,8 @@ export interface SubmitRunGroupInput {
     }[];
     readonly gateway?: "litellm";
     readonly nAttempts: number;
-    readonly parallelism?: number;
     /** User-set cap on concurrent trials for a run riding a subscription
-     *  CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`. */
+     *  CLI's own rate limiter (429); every lane honours it. */
     readonly maxConcurrency?: number;
     /** Continue until budget on every task; absent keeps each task's default. */
     readonly continueUntilBudget?: boolean;
@@ -692,7 +689,6 @@ export async function fetchRunGroupLaneReadiness(
       provider: lane.provider,
       label: lane.label,
       description: lane.description,
-      supportsParallelism: lane.supports_parallelism,
       acceptsDrafts: lane.accepts_drafts,
       sizesBootDisk: lane.sizes_boot_disk,
       ready: lane.ready,
@@ -839,7 +835,6 @@ function runBody(run: SubmitRunGroupInput["run"]) {
       : {}),
     ...(run.gateway ? { gateway: run.gateway } : {}),
     n_attempts: run.nAttempts,
-    ...(run.parallelism !== undefined ? { parallelism: run.parallelism } : {}),
     ...(run.maxConcurrency !== undefined
       ? { max_concurrency: run.maxConcurrency }
       : {}),

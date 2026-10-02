@@ -17,9 +17,9 @@ generated:
   by: "process:security-threat-model-index-sync"
   at: "2026-09-03T18:47:09-04:00"
 verified:
-  by: "ge-okf/0.1.0"
-  at: "2026-09-03T18:47:09-04:00"
-  method: "automated-schema-and-graph-check"
+  by: "claude/aws-retire-batch-lane"
+  at: "2026-10-02T02:42:53Z"
+  method: "AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -82,7 +82,7 @@ System blueprints, component topologies, and runtime data flows:
 - [General Environments Threat Model](architectures/security-threat-model.md)
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
-- [AWS Batch Resilience Lane](architectures/aws-batch.md) — live-accepted on 2026-09-08 in account 076463784618 (us-east-2); app switch off by default.
+- [AWS Batch Resilience Lane](architectures/aws-batch.md) — retired 2026-10-02 (tombstone).
 - [Run Outcome Classification](architectures/run-outcome-classification.md) — how a trial's outcome is decided at ingest and partitioned by a run group.
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
 - [Self-Hosted Model Relay Architecture](architectures/self-hosted-model-relay.md)

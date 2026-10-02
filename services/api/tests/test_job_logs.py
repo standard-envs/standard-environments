@@ -205,64 +205,6 @@ async def test_running_handle_exposes_retained_phase_before_metadata_rows(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("phase", ["agent", "grader"])
-async def test_aws_log_reads_configured_profile_and_phase_keys(
-    tmp_path, monkeypatch, phase
-):
-    import io
-    import json
-    from unittest.mock import Mock
-
-    from ge_api.services.job_logs import phase_storage
-    from ge_core.adapters.s3_storage import key_for
-    from ge_core.layer_manifest import digest_bytes
-
-    source = LocalFileStorage(tmp_path / "cas")
-    output = tmp_path / "output"
-    output.mkdir()
-    payload = b"retained AWS failure"
-    (output / "harbor.log").write_bytes(payload)
-    manifest = await source.put_dir_layered(output)
-    raw = await source.get_bytes(manifest.digest)
-    objects = {
-        f"{phase}/{key_for(manifest.digest)}": raw,
-        f"{phase}/{key_for(digest_bytes(payload))}": payload,
-    }
-    client = Mock()
-    client.get_object.side_effect = lambda **kwargs: {
-        "Body": io.BytesIO(objects[kwargs["Key"]])
-    }
-    clients = Mock()
-    clients.get.return_value = client
-    clients_factory = Mock(return_value=clients)
-    monkeypatch.setattr("ge_api.services.job_logs.AwsClients", clients_factory)
-    region = SimpleNamespace(region="us-east-1", bucket="logs")
-    settings = SimpleNamespace(
-        awsbatch=SimpleNamespace(
-            profile="configured-worker", regions=[region], api_concurrency=4
-        )
-    )
-    job = SimpleNamespace(
-        environment="awsbatch",
-        external_ref=json.dumps(
-            {phase: {"region": region.region, "bucket": region.bucket}}
-        ),
-    )
-    storage = await phase_storage(settings, None, job, phase)
-    try:
-        assert (
-            await retained_log(storage, manifest.digest, phase)
-        ).content == payload.decode()
-    finally:
-        await storage.close()
-    clients_factory.assert_called_once_with(settings.awsbatch)
-    clients.get.assert_called_once_with("s3", region.region)
-    assert all(
-        call.kwargs["Bucket"] == "logs" for call in client.get_object.call_args_list
-    )
-
-
-@pytest.mark.anyio
 async def test_gcp_log_client_uses_vault_worker_credential(monkeypatch):
     import json
     from unittest.mock import Mock

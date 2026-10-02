@@ -4022,38 +4022,6 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
     assert "ds-env:1" in response.json()["detail"]
 
 
-async def test_an_awsbatch_source_is_refused_because_its_lane_has_no_regrade(
-    client, api_app, session, users, task, tmp_path
-) -> None:
-    """Codex PR 394 r1: AwsBatchRunner has no foreign-CAS grading-only path and
-    the replacement would fail `aws_resources_complete`; the lane row says no."""
-    source, trial, _ = await _failed_grading_source(
-        client, api_app, session, task, tmp_path, suffix="awsbatch"
-    )
-    source.environment = "awsbatch"
-    source.output_dir = None
-    source.retained_output_ref = _remote_ref(source.job_id)
-    # `aws_resources_complete` (20260905_0100): an AWS row carries its sizing.
-    source.sandbox_vcpus = 2
-    source.sandbox_memory_mib = 4096
-    source.sandbox_disk_gib = 100
-    await session.flush()
-
-    detail = await client.get(
-        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
-    )
-    response = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading",
-        headers=as_user("dev-contributor"),
-    )
-
-    expected = "the awsbatch lane has no grader-only regrade"
-    assert detail.json()["grading_retryable"] is False
-    assert detail.json()["grading_retry_reason"] == expected
-    assert response.status_code == 409
-    assert response.json()["detail"] == expected
-
-
 async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
     client, api_app, session, users, task, tmp_path
 ) -> None:

@@ -64,6 +64,10 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/local_storage.py"
   - "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
+  - "services/api/src/ge_api/services/sandbox.py"
+  - "packages/ge-core/src/ge_core/models/sandbox_images.py"
+  - "services/api/src/ge_api/services/run_group_lanes.py"
+  - "packages/ge-core/src/ge_core/config.py"
 ---
 
 # Run Submission and Durable Run Groups
@@ -449,7 +453,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   dispatcher of the row's own `deployment` starts a fresh job workflow, which collects and ingests it; no job is created and no VM runs, so
   a second press finds nothing. `retry-state` reports `recoverable_count`.
   `GcpBatchRunner.collect` re-extracts the phase archive when the local result is
-  missing, as `AwsBatchRunner.collect` already did, so the lane heals itself too.
+  missing, so the lane heals itself too.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the
   source's, `_regrade_judge_route` replaces the clone. A gateway-routed judge
   (self-hosted, CheaperInference) gets a judge-only `job_gateway_routes` row: `model`
@@ -537,8 +541,8 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   leaf blob) may still physically exist until the sweep runs.
 - **`ge-ingest content-store-sweep`** (459, `content_store_sweep.py`) reclaims
   a purged run's content-store tree, which the purge step leaves in place, in every
-  store a tree can land in (`configured_content_stores`: the CAS bucket, the gcpbatch
-  bucket, each awsbatch region's bucket per phase): it walks
+  store a tree can land in (`configured_content_stores`: the CAS bucket and the
+  gcpbatch bucket): it walks
   `default_storage.iter_digests()` against every digest the schema's own
   `digest_check` columns declare as a possible CAS reference (read off
   `Base.metadata`, so a new digest column needs no edit here), plus
@@ -577,7 +581,7 @@ Dockerfiles its compose names (`declared_build_files`, matched by exact path),
 written to a private temporary tree that is removed when the check returns.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
-`resolve_sandbox`, `_docker_frozen_images` and `resolve_aws_sandbox` read the
+`resolve_sandbox` and `_docker_frozen_images` read the
 same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 (`stored_task_regrade_reasons`, used by `retry_grading_job` and the trial page)
 reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
@@ -629,34 +633,20 @@ the configured model, harness, and registry-validated configured reasoning effor
 it does not relabel those independently known agent fields as unresolved.
 
 
-## AWS physical execution admission
+## Execution lane registry
 
-The optional [AWS Batch lane](aws-batch.md) freezes CPU, memory, disk and regional
-image aliases at submission. It materializes the stored task before admitting
-resources and refuses unsupported host classes or image mappings. Execution lanes
-come from one registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`): the
-readiness endpoint lists every lane with its live readiness, the CLI `--sandbox`
-choices and the launcher radios derive from that list, and a sandbox provider
-outside the registry is refused at validation (PR 248).
+Execution lanes come from one registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`):
+the readiness endpoint lists every lane with its live readiness, the CLI `--sandbox`
+choices and the launcher radios derive from that list, and a sandbox provider outside
+the registry is refused at validation (PR 248).
 
-AWS groups create one physical job per task/target/sample, while task-level
-children retain their existing summary role. Each physical Harbor config has one
-target and one attempt. Queries choose a representative task job instead of
-multiplying result rows through all physical memberships. Existing Docker/GCP
-fan-out and historical idempotency hashes retain their behavior.
-
-`run.parallelism` is optional and positive. An omitted value admits the initial
-group together, with one durable acquisition deadline across worker ticks.
-A deliberate limit admits waves; retries and new waves get fresh acquisition
-windows. A single-task AWS submission must describe exactly one execution;
-multiple targets/samples use the group endpoint.
-
-AWS capacity and startup refusals are typed retryable system failures through
-the shared retry-policy registry (`capacity_unavailable`,
-`grader_capacity_unavailable`, `startup_timeout`), bounded by the group's frozen
-automatic-retry budget like every other provider; a zero budget leaves them to the
-operator. An operator retry retains logical lineage and frozen resources in a new
-physical job.
+The AWS Batch lane was retired on 2026-10-02 ([tombstone](aws-batch.md)), and with it
+the per-execution fan-out it needed (one physical job per task, target and sample) and
+`run.parallelism`. Every lane now creates one child job per task, `max_concurrency` is
+the one concurrency cap, and a launch that names `parallelism` is refused with a 422.
+Capacity and startup refusals stay typed retryable system failures through the shared
+retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
+`startup_timeout`), bounded by the group's frozen automatic-retry budget.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 
@@ -668,8 +658,7 @@ matching an endpoint row by its `gateway_alias` or the `legacy_gateway_alias`
 a renamed row keeps registered (`_ALIAS_MATCH`, 2026-09-30), sums the `n_concurrent_trials` already reserved on RUNNING jobs touching the
 same endpoint(s), and admits oldest-first up to what remains -- the rest stay
 PENDING. `store.claim` gained `exclude_job_ids` for this, wired into the
-local/remote claim loop and, via a post-filter on `_aws_claimable_ids`, the
-AWS ranked admission above. An admitted job's `n_concurrent_trials` is
+local/remote claim loop. An admitted job's `n_concurrent_trials` is
 stamped onto its `harbor_job_config` at claim time, capped at
 `min(requested, trial_count, remaining lanes,
 RunnerSettings.n_concurrent_trials)` -- never raised above a caller's own
@@ -706,36 +695,21 @@ worker's own claim-time stamp cannot make an identical retry read as
 changed intent (409) or hand its reduced concurrency down to a new
 physical job.
 
-## AWS central image references (232)
-
-AWS submission resolves image aliases from ingest-produced registry-digest rows
-and freezes their Artifact Registry references in existing job image records.
-It accepts embedded central digests and refuses foreign or unresolved images;
-no regional mirror map participates. Resource sizing still uses recorded image
-bytes. The worker preserves these references through agent and grader phases.
-
-
 ## Per-task source builds (GE-265)
 
-Individual and grouped GCP/AWS submissions inspect explicitly opted-in source
+Individual and grouped GCP submissions inspect explicitly opted-in source
 bundles and exclude source output aliases from registry requirements. For these
 tasks, the immutable bundle takes precedence over stale flattened image indexes.
 Image-only Compose services use the same immutable task approvals. Shared-image
 inventories retain their catalog mapping behavior. Provider enablement, resource admission,
 and credential requirements continue to gate launch.
 
-## AWS image and network admission (232 follow-up)
+## Compose network admission (232 follow-up)
 
-AWS submissions size disks from the same accepted task version's image bindings
-used to freeze registry digests. A later catalog publication under an existing
-alias cannot reduce the reservation for the admitted older image. Admission
-refuses an estate whose disk class cannot fit that reservation before capacity
-allocation. Unknown recorded sizes remain best-effort zero.
-
-AWS resource inspection also rejects task-authored Compose networking that can
-escape the managed bridges: `network_mode`, custom/external network definitions,
-nondefault attachment options, includes and extensions. The direct Harbor runtime
-rechecks these controls before startup, including extra Compose overlays.
+The direct Harbor runtime rejects task-authored Compose networking that can escape the
+managed bridges before startup, including extra Compose overlays: `network_mode`,
+custom/external network definitions, nondefault attachment options, includes and
+extensions.
 Frozen task selection, durable job workflows, retry lineage and gateway-route persistence
 retain their existing contracts.
 
@@ -757,7 +731,7 @@ On-demand admission now requires metadata.ge.build_network and a pinned trusted 
 
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted
-provider registry origin: configured GCP registry host, or AWS/local bootstrap
+provider registry origin: configured GCP registry host, or the local bootstrap
 registry. A public GCP bootstrap does not narrow the private dependency grant;
 task kwargs cannot expand it.
 
@@ -765,7 +739,7 @@ For long GCP phases, every source recipe/import refreshes the private client tok
 for the exact registry authorized by the GCP runner, intersected with approved
 platform dependency hosts. The fixed metadata request bypasses environment proxies
 and rejects redirects; task kwargs cannot grant this capability, and cleanup does
-not depend on metadata. AWS and local authentication behavior remains unchanged.
+not depend on metadata. Local authentication behavior remains unchanged.
 
 
 Exact digest-pinned ancillary images are sized without mutable task bindings.
@@ -793,7 +767,7 @@ the bulk screens do (2026-09-28).
 
 `GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
 submitter or an admin, using the same non-disclosing 404 as job status. It does
-not require a Trial row. GCP and AWS reads use the phase output manifest and
+not require a Trial row. GCP reads use the phase output manifest and
 configured cloud estate (`phase_storage`, and `phase_output_digests`: the ingested
 `job_provider_phases` row, else the runner handle in `external_ref`; the trial
 artifact locator of ticket 445 uses the same two); the local lane reads the fixed runner log path and
@@ -884,7 +858,7 @@ before reuse. Mutable local logs are read afresh. Cancellation does not release
 an admission slot while its background read or scrubbing work is still active.
 
 GCP reads honor the configured worker credential through the shared factory
-loader; AWS reads use the configured profile and phase-specific CAS prefix.
+loader.
 Completed agent/grader digests can be read from the current durable handle while
 the job is still running, without waiting for terminal phase-table projection.
 This is retained output, not live cloud stdout streaming. Reading logs neither
@@ -956,11 +930,11 @@ launcher's agent selector. The submitted intent (`gateway: "litellm"`,
 
 Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_versions`, a harness to CLI release map. Before any child job exists, the job and run-group routers and the `ge job-submit` CLI call `freeze_launch_versions` (which freezes the launch's targets, else its agents, and re-raises a refusal as the caller's own error) once, so every child of one launch runs the same release: a cataloged pick is kept, a pickable harness left out takes its newest live release, and a harness with no release row or no catalog rows runs unpinned as before. The worker's hourly `harness-release-sync` Schedule keeps that newest release current; an unpinned trial runs whatever CLI its environment image baked in, which can be too old for a new model (a baked codex 0.153.4 refused gpt-6.1-sol). A pick outside the catalog, or any pick while `GE_HARNESS_VERSIONS_ENABLED` is off, is refused with 409, before sandbox resolution can start an image publish. A `/jobs` request that replays an active job keeps that job's frozen release for every harness it did not pick explicitly, so a newer catalog release does not turn the replay into a 409; run groups replay before any freeze. The `ge job-submit` CLI freezes the same way the API does. The catalog and release rows are described in [Harness release catalog](harness-release-catalog.md).
 
-`task_job_config` writes the frozen release into each matching `agents[]` entry under the row's Harbor kwarg (`version` today); for a row with a `digests_kwarg` (antigravity-cli) it also writes the release's recorded digests (`release_digests`), and a release recorded without them is refused at submit as `JobSubmissionRefused`. `execution_snapshot` lifts those kwargs out before comparing the shared kwargs and records it in `ExecutionSnapshot.harness_versions`; the harness identity digest includes it only when non-empty, so unpinned and older groups keep their fingerprints and replay digests (the intent digest also drops an empty `harness_versions`); both `execution_snapshot` and the `/jobs` replay read a stored pin through `pinned_version`, so a pin the release row does not admit is refused or ignored. On AWS, where each child carries one target, the merged snapshot holds the union and each child is compared against its own harness's release. `run_group_targets.harness_version` persists it and `RunGroupTargetRead` returns it; retries copy the frozen `agents[]` entry verbatim, so a retry runs the launch's release even after a newer one is cataloged.
+`task_job_config` writes the frozen release into each matching `agents[]` entry under the row's Harbor kwarg (`version` today); for a row with a `digests_kwarg` (antigravity-cli) it also writes the release's recorded digests (`release_digests`), and a release recorded without them is refused at submit as `JobSubmissionRefused`. `execution_snapshot` lifts those kwargs out before comparing the shared kwargs and records it in `ExecutionSnapshot.harness_versions`; the harness identity digest includes it only when non-empty, so unpinned and older groups keep their fingerprints and replay digests (the intent digest also drops an empty `harness_versions`); both `execution_snapshot` and the `/jobs` replay read a stored pin through `pinned_version`, so a pin the release row does not admit is refused or ignored. `run_group_targets.harness_version` persists it and `RunGroupTargetRead` returns it; retries copy the frozen `agents[]` entry verbatim, so a retry runs the launch's release even after a newer one is cataloged.
 
 Two versions of the same harness are compared as sibling run groups over the same task selection, linked by a `comparison_id` (persisted on `run_groups`, returned on `RunGroupRead`). One group never holds two versions of one harness: routing dedup, cost reconciliation and per-target attribution all key on harness and model.
 
-`POST /run-groups/comparisons` (`RunGroupComparisonSubmitRequest`: one `dataset_id`, `selection` and `idempotency_key`, and a `runs` list of 2 to 4 launches, since every version fans out inside one held transaction) creates every sibling in the request's one transaction, or none: any refusal names the compared version and rolls all of them back. Sibling i is stored under `<idempotency_key>:<i>` through the same check, resolve and fan-out steps as `POST /run-groups`. The route first looks every sibling key up: all present with the same intent, and as many as the stored comparison created, returns those groups and their stored `comparison_id`; only some present, or a different intent, is a 409; none present mints a new `comparison_id`. Every sibling must name the same sandbox, so its sandboxes resolve once (under the LiteLLM gateway when any version routes through it, since only resolution refuses an unreachable gateway), after every version's gateway and credential-ownership checks, the lane readiness and one live credential preflight shared by all versions; a publish therefore starts at most once per comparison, as on the single-group route. The summed slot count is checked against that lane's `max_group_slots` before anything is created, a harness left on newest resolves once for the whole comparison (across exact-target and agent-form versions alike), two siblings with the same launch and frozen releases are refused as identical, a sibling whose frozen releases equal an earlier one's is refused because nothing it compares is a release, and `parallelism` and `max_concurrency` are the comparison's total, which every version must state identically, split evenly; a total smaller than the number of versions is refused, since each version runs at least one at a time. The single-group request no longer takes a `comparison_id`, so a comparison can only come from this route. The created or replayed groups come back from one batched read whose statement count does not grow with the number of versions.
+`POST /run-groups/comparisons` (`RunGroupComparisonSubmitRequest`: one `dataset_id`, `selection` and `idempotency_key`, and a `runs` list of 2 to 4 launches, since every version fans out inside one held transaction) creates every sibling in the request's one transaction, or none: any refusal names the compared version and rolls all of them back. Sibling i is stored under `<idempotency_key>:<i>` through the same check, resolve and fan-out steps as `POST /run-groups`. The route first looks every sibling key up: all present with the same intent, and as many as the stored comparison created, returns those groups and their stored `comparison_id`; only some present, or a different intent, is a 409; none present mints a new `comparison_id`. Every sibling must name the same sandbox, so its sandboxes resolve once (under the LiteLLM gateway when any version routes through it, since only resolution refuses an unreachable gateway), after every version's gateway and credential-ownership checks, the lane readiness and one live credential preflight shared by all versions; a publish therefore starts at most once per comparison, as on the single-group route. A harness left on newest resolves once for the whole comparison (across exact-target and agent-form versions alike), two siblings with the same launch and frozen releases are refused as identical, a sibling whose frozen releases equal an earlier one's is refused because nothing it compares is a release, and `max_concurrency` is the comparison's total, which every version must state identically, split evenly; a total smaller than the number of versions is refused, since each version runs at least one at a time. The single-group request no longer takes a `comparison_id`, so a comparison can only come from this route. The created or replayed groups come back from one batched read whose statement count does not grow with the number of versions.
 
 The web launcher (`benchmark-run-launcher.tsx`) builds those siblings with `siblingRunGroups` in `web/src/lib/harness-versions.ts`: group i takes each harness's i-th card. Before launch it refuses two cards that would run the same harness, route, model and release (a card left on newest resolves to the roster's `newestVersion`), two sibling groups that resolve to the same releases, more than `MAX_COMPARED_VERSIONS` (4) groups, and a second card for a harness that cannot pick a version; the selector stops offering cards at that cap, and counts a kept pick that aged out of the roster window as a release. More than one group is sent as one `submitComparison` request; a single group still uses `submitRunGroup` with the same body as before. `harness_versions` carries the cards' explicit picks, including a pick older than the roster's window (the picker still shows it and the API checks it against the catalog); a pick on a harness the roster cannot version is dropped. Subset task ids, including a subset handed in by the benchmark page, are sorted as the server's canonical intent sorts them. The launch's idempotency key is kept in `localStorage` in a slot per viewer, dataset and exact request, and decided under a Web Lock named for that slot where the browser has one, so two tabs launching the same request share one key; the in-page key of an unsettled launch is reused only for the same request, so a request a roster refresh changed gets a new key; so a retry of the same request within 15 minutes of a lost response, even after a page reload, replays the launch instead of running it again (an older entry is ignored, so a later identical launch runs again); it is cleared once any response arrives or the API refuses with a status below 500, and an identical launch after an accepted one runs again under a new key. The form says the concurrency and execution caps are shared across the compared versions. A response that arrives while the benchmark page shows a different task selection than it was launched for, or after the launcher unmounted, updates nothing (a selection changed and changed back still shows it), and Launch stays disabled until that request settles. The runs table tags each group of a comparison with the first eight characters of its `comparison_id`. An empty card list keeps the "Select at least one harness" refusal.
 

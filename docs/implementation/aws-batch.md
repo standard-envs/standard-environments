@@ -1,4 +1,7 @@
-# AWS Batch implementation ledger
+# AWS Batch implementation ledger (historical)
+
+> Historical: the AWS Batch lane was retired on 2026-10-02 and its code and estate are
+> gone. See `okf/architectures/aws-batch.md` for what replaced it.
 
 Branch `aws-batch` (PR 248), merged with `origin/main` at `b9534427`. The lane
 runs in AWS account `076463784618`, home region `us-east-2`, and passed a live

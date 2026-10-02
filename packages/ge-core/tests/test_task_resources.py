@@ -2,7 +2,7 @@
 
 import pytest
 
-from ge_core.aws_batch.resources import task_resources
+from ge_core.task_resources import task_resources
 
 BASE = """schema_version = "1.4"
 [task]

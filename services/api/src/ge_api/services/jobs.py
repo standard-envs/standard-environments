@@ -2526,16 +2526,6 @@ async def submit_task_job(
     `continue_until_budget` overrides `task_continuation`'s default when set.
     """
     normalized_targets = tuple(targets or ())
-    if (
-        environment == "awsbatch"
-        and n_attempts
-        * (len(normalized_targets) or len(agents) * max(1, len(models or [])))
-        != 1
-    ):
-        raise JobSubmissionRefused(
-            "AWS single-task submission requires one target and one attempt; "
-            "use a run group for parallel execution slots"
-        )
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
             "exact targets cannot be combined with agents or models"
