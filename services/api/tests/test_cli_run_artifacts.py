@@ -13,6 +13,7 @@ import pytest
 import ge_api.services.cli_run_artifacts as cli_run_artifacts
 from ge_api.services.cli_run_artifacts import (
     DatasetPublicationTarget,
+    _heredoc_analysis_content,
     inventory_cli_runs,
 )
 
@@ -2559,3 +2560,24 @@ def test_optional_typed_calls_bind_only_when_rescuing_usage(tmp_path, usage, bin
         assert _validate_typed_call_source(artifact) is None
         cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
     assert path.read_bytes() == original_result
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The shell ends the heredoc at the first `1` line; the rest is not written.
+        "cat << '1' > /app/analysis.json\n{\"a\":\n1\n}\n1",
+        # Only space, tab and newline may precede the command.
+        "\u00a0cat << 'EOF' > /app/analysis.json\n{}\nEOF",
+        "\x0bcat << 'EOF' > /app/analysis.json\n{}\nEOF",
+    ],
+)
+def test_heredoc_content_refuses_what_a_shell_would_not_write_whole(
+    command: str,
+) -> None:
+    assert _heredoc_analysis_content(command) is None
+
+
+def test_heredoc_content_is_the_exact_body() -> None:
+    command = "cat > /app/analysis.json << 'EOF'\n{\"a\": 1}\nEOF\n"
+    assert _heredoc_analysis_content(command) == '{"a": 1}'

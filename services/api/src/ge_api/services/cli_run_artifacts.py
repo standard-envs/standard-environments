@@ -469,7 +469,8 @@ _HEREDOC_OPEN = r"<<[ \t]*'(?P<delimiter>\w+)'"
 _WRITE_TARGET = r">[ \t]*/app/analysis\.json"
 _ANALYSIS_HEREDOCS = tuple(
     re.compile(
-        rf"\A\s*cat[ \t]*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\n*\Z", re.DOTALL
+        rf"\A[ \t\n]*cat[ \t]*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\n*\Z",
+        re.DOTALL,
     )
     for head in (
         f"{_HEREDOC_OPEN}[ \\t]*{_WRITE_TARGET}",
@@ -484,8 +485,9 @@ def _heredoc_analysis_content(command: object) -> str | None:
         return None
     for pattern in _ANALYSIS_HEREDOCS:
         match = pattern.match(command)
-        # Text after an early delimiter line stays in the body and fails JSON parsing.
-        if match:
+        # The shell ends the heredoc at the first delimiter line, so a greedy body that
+        # spans one proves nothing, whatever it parses as.
+        if match and match["delimiter"] not in match["body"].split("\n"):
             return match["body"]
     return None
 
