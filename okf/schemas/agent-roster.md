@@ -149,7 +149,7 @@ depend on model data and runs those checks when the option is picked.
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the picked sign-in's list as the main
 VM stored it, marked `user_listed: true` (omitted otherwise). A release with no
-list of its own reads the sign-in's newest list, and the catalog's `endpoint` names
+good list of its own reads the sign-in's newest list, and the catalog's `endpoint` names
 the release it was listed at. With no list at all, or a failed list being listed
 again, the catalog is unavailable with reason `listing`; a listing whose attempts
 all expired reads `listing_timed_out`. `POST /settings/credentials/{id}/models/refresh`

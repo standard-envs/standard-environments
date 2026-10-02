@@ -189,11 +189,12 @@ stays `credential_unusable`), rendered by `harness-routing.ts`'s
 SQL `user_cli_models`, which the main VM's `cli-model-listing` sweep writes by
 running its own baked CLI ([worker loop](../runbooks/worker-loop.md)); no API process runs a
 vendor CLI for a list. A read at the picked release (default the newest) takes
-that release's entry, and a release with no entry reads the sign-in's newest list
+that release's entry, and a release with no good entry reads the sign-in's newest list
 (`max(listed_at)`), labelled with the release it was listed at, because the main
-VM lists only the CLI its image bakes. A sign-in with no list at all enqueues one
-(`request_listing`, committed on its own) and reads `listing`; a failed entry reads
-its reason, or `listing` while that sign-in has a request queued. `claude-code`
+VM lists only the CLI its image bakes. A sign-in with no list at all reads
+`listing`, and its first read enqueues one (`request_listing`, committed on its
+own); when the newest entry failed it reads that reason, or `listing` while that
+sign-in has a request queued. `claude-code`
 keeps one unversioned (`*`) list per sign-in. `POST
 /settings/credentials/{id}/models/refresh` queues one listing per CLI the sign-in
 has a list for. The in-process `CLI_CATALOG_ADAPTERS` path is no longer built for

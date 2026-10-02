@@ -266,7 +266,7 @@ there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored
 CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the launching
 sign-in's own stored list at each agent's frozen release (`_listed_for_admission`),
-and a release with no list reads that sign-in's newest list, as the launcher does;
+and a release with no good list reads that sign-in's newest list, as the launcher does;
 a sign-in with no list yet is refused as being listed on the main VM (and a listing
 is requested), and a failed list is refused with its reason. Other rows enumerate
 with `enumeration_credential`'s pick. When the launching credential's
