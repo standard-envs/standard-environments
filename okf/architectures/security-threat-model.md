@@ -557,3 +557,7 @@ Each completed fresh registry probe seeds the mutable tag cache, including overl
 ## GPU host setup (2026-10-02)
 
 A GPU Batch VM runs one more root script before the metadata guard: it installs NVIDIA Container Toolkit at a pinned `1.20.0-1` from NVIDIA's apt repository, then restarts dockerd. The repository's signing key file is downloaded and must match a SHA-256 pinned in `client.py` (`NVIDIA_TOOLKIT_KEY_SHA256`) before apt trusts it, so a publisher that swaps the key cannot get packages installed; a rotated key fails the task until the pin is updated. The guard still runs after it, so contributed containers lose the metadata address as before.
+
+## Signed runner publication format (2026-10-02)
+
+`RunnerImagePublication` v2 binds the provider, repository, contract, committed source, external key authority and immutable digest in an Ed25519 signature. Verification rejects altered or unsigned receipts. The key-generation helper refuses replacement and prints paths and the public fingerprint; private material is written with mode 0600.
