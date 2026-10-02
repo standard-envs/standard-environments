@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections import OrderedDict
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +19,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSubmission,
     RunPurge,
+    RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
     TrialReward,
@@ -625,6 +628,56 @@ async def test_a_preview_token_is_good_for_one_purge(
     assert once.status_code == 200, once.text
     assert twice.status_code == 409
     assert twice.json()["detail"] == {"code": "purge_preview_expired"}
+
+
+async def test_a_preview_confirmed_on_another_replica_purges(
+    session, users, api_app, client, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preview is a row named by its token's digest, so a confirm served by a
+    process that never saw it still purges (red before: an emptied per-process
+    `_PREVIEW_CACHE` answered 409)."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    await _job(session, runs_root)
+    preview = await _preview(client, lanes=["docker"])
+    monkeypatch.setattr(
+        run_purge_module, "_PREVIEW_CACHE", OrderedDict(), raising=False
+    )
+    token = preview["preview_token"]
+    stored = await session.scalars(sa.select(RunPurgePreviewToken.token_sha256))
+    assert list(stored) == [hashlib.sha256(token.encode()).hexdigest()]
+
+    purge = await client.post(
+        "/admin/runs/purge", json={"preview_token": token}, headers=as_user(ADMIN)
+    )
+
+    assert purge.status_code == 200, purge.text
+    left = sa.select(sa.func.count()).select_from(RunPurgePreviewToken)
+    assert await session.scalar(left) == 0
+
+
+async def test_an_expired_preview_is_refused(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """A token past its row's `expires_at` purges nothing, on any replica."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root)
+    preview = await _preview(client, lanes=["docker"])
+    await session.execute(
+        sa.update(RunPurgePreviewToken).values(
+            expires_at=sa.func.now() - timedelta(seconds=1)
+        )
+    )
+
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert purge.status_code == 409
+    assert purge.json()["detail"] == {"code": "purge_preview_expired"}
+    await session.refresh(job)
+    assert job.purged_at is None
 
 
 async def test_a_job_graded_after_the_preview_is_left_alone(

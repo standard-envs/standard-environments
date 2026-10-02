@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ge_api.db.base import Base, created_at
+from ge_api.db.base import Base, Timestamp, created_at
 
 
 class RunPurge(Base):
@@ -48,6 +48,21 @@ class RunPurge(Base):
         lazy="selectin",
         order_by="RunPurgeJobOutcome.job_id",
     )
+
+
+class RunPurgePreviewToken(Base):
+    """A preview an admin may confirm once: the exact jobs it showed and its
+    filter, a row so any replica honours it (Q-SN4); dropped when used or expired."""
+
+    __tablename__ = "run_purge_previews"
+
+    #: sha256 of the token; the token itself is never stored.
+    token_sha256: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    statuses: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)
+    lanes: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    older_than_days: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
 
 
 class RunPurgeJobOutcome(Base):
