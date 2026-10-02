@@ -177,6 +177,11 @@ resource "google_service_account_key" "worker" {
 
 # ------------------------------------------------------------- registry --
 
+locals {
+  # The platform's own builds in the `ge` repository; task images there are never cleaned.
+  runner_packages = ["batch-runner", "catalog-sync"]
+}
+
 resource "google_artifact_registry_repository" "ge" {
   location      = var.region
   repository_id = "ge"
@@ -185,6 +190,35 @@ resource "google_artifact_registry_repository" "ge" {
   # Tags move: the worker resolves `:main` to a digest at every launch, so a
   # rebuild republishes the tag instead of pinning a digest (principal, 2026-09-03).
   docker_config { immutable_tags = false }
+  # U10 (2026-10-02): runner and catalog-sync builds stop billing while idle. Each phase
+  # resolves the configured tag at launch, so an old untagged digest is never pulled again.
+  cleanup_policy_dry_run = false
+  cleanup_policies {
+    id     = "delete-old-runner-builds"
+    action = "DELETE"
+    condition {
+      tag_state             = "ANY"
+      package_name_prefixes = local.runner_packages
+      older_than            = "2592000s"
+    }
+  }
+  cleanup_policies {
+    id     = "keep-recent-runner-builds"
+    action = "KEEP"
+    most_recent_versions {
+      package_name_prefixes = local.runner_packages
+      keep_count            = 10
+    }
+  }
+  cleanup_policies {
+    id     = "keep-resolved-runner-tags"
+    action = "KEEP"
+    condition {
+      tag_state             = "TAGGED"
+      tag_prefixes          = ["main", "toolchain-"]
+      package_name_prefixes = local.runner_packages
+    }
+  }
   depends_on = [google_project_service.apis]
 }
 
