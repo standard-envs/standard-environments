@@ -486,8 +486,7 @@ class GcpBatchRunner:
     async def _check_source_commit(
         self, reference: str, digest: str, *, refresh: bool = False
     ) -> str | None:
-        """233a: surface `ge.source_commit`/`ge.built_at` as `runner_image_info`
-        and WARN (never refuse) when the image is proven not on worker history."""
+        """Record image provenance and return its toolchain mismatch reason, if any."""
         clients = await self._c()
         if clients.images is None:
             if refresh:
@@ -1069,6 +1068,7 @@ class GcpBatchRunner:
         )
 
     def _budget_expired(self, typed: GcpBatchHandle) -> bool:
+        """Check placement expiry; runner preparation suspends this budget."""
         if typed.live().runner_preparation_held_at is not None:
             return False
         started = typed.placement_started_at

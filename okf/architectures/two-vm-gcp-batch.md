@@ -431,6 +431,6 @@ that deletes objects. The AWS bucket's only rule aborts unfinished multipart upl
 
 The same retries, and run-group operator retries, ask `lane_refusal` about the lane they clone, and the Temporal dispatcher's start pass leaves a row on a lane the allowlist leaves out unowned (and Studio admission never claims it), so a docker job queued by any path never runs on a gcpbatch-only VM.
 
-## Verified runner adoption (stack layer 4)
+## Verified runner adoption
 
-The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The durable worker callback is supplied by the later worker layer. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
+The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The caller binds its callback through `runner_launch_preparation`. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
