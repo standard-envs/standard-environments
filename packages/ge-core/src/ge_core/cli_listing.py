@@ -131,14 +131,13 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 harness="codex",
                 provider_id="codex",
                 kind=ListingKind.CLI,
-                name="codex",
                 argv=("debug", "models"),
                 output=ListingFormat.CODEX_MODELS_JSON,
-                signin_file=".codex/auth.json",
                 api_key_field="OPENAI_API_KEY",
                 account_marker=".codex/models_cache.json",
                 rotation_field=("tokens", "refresh_token"),
                 version_prefix="codex-cli ",
+                **pinned_signin(pinned_cli("codex")),
             ),
             ListingRow(
                 harness="antigravity-cli",
@@ -219,9 +218,10 @@ def parse_codex_models_json(
         slug = str(item.get("slug", ""))
         if not provider.admits_model(slug):
             continue
+        raw_levels = item.get("supported_reasoning_levels")
         levels = [
             level
-            for level in item.get("supported_reasoning_levels", [])
+            for level in (raw_levels if isinstance(raw_levels, list) else ())
             if isinstance(level, dict)
         ]
         efforts = tuple(
@@ -420,7 +420,10 @@ async def list_with_cli(
     """List with `binary` in a fresh private home under `home_root`, seeded with
     the sign-in; the home is removed whatever happens. Failures are reasons."""
     seeded = _seeded(row, secret, kind)
-    home = make_home(home_root, row, seeded)
+    try:
+        home = make_home(home_root, row, seeded)
+    except OSError:
+        return ListingResult(reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
     env = child_env(row, home)
 
     def rotation() -> str | None:
@@ -470,18 +473,20 @@ async def list_with_cli(
                 return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             # stderr may carry account identifiers; report the class, not text.
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
-        if (
-            row.account_marker is not None
-            and kind is CredentialKind.OAUTH_SUBSCRIPTION
-            and not (home / row.account_marker).is_file()
-        ):
-            return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
         assert row.output is not None
         try:
             models = _PARSERS[row.output](listed.stdout, provider)
         except OverflowError:
             return failed(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         except (ValueError, UnicodeDecodeError, KeyError):
+            return failed(CatalogUnavailableReason.INVALID_RESPONSE)
+        if (
+            row.account_marker is not None
+            and kind is CredentialKind.OAUTH_SUBSCRIPTION
+            and not (home / row.account_marker).is_file()
+        ):
+            return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        if not models:
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
         return ListingResult(
             models=models, reported_version=reported, rotated_signin=rotation()

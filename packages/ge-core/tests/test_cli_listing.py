@@ -400,3 +400,74 @@ def test_agy_lists_with_the_sign_in_its_pinned_row_states() -> None:
     )
     assert pinned_signin(moved)["signin_file"] == ".agy/token"
     assert pinned_signin(moved)["signin_refusal"] == "sign in again"
+
+
+# -- PR 625 review ----------------------------------------------------------
+
+
+def test_a_codex_model_with_null_reasoning_levels_lists_without_tiers() -> None:
+    """PR 625 review: `supported_reasoning_levels: null` raised TypeError past the
+    reasons `list_with_cli` maps, so the request only expired."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-5.4-mini",
+                    "visibility": "list",
+                    "supported_reasoning_levels": None,
+                }
+            ]
+        }
+    ).encode()
+
+    (model,) = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert (model.provider_model_id, model.efforts) == ("gpt-5.4-mini", ())
+
+
+async def test_a_listing_with_no_admissible_model_is_an_invalid_response(
+    tmp_path,
+) -> None:
+    """PR 625 review: an empty agy listing recorded as a success replaced the last
+    good list; as a failure reason, `record_listing` keeps it."""
+    binary = _fake_cli(tmp_path, "agy", "true", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="token")
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert result.models == ()
+
+
+def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
+    """PR 625 review: codex's binary name and sign-in path were stated twice; the
+    listing row now reads them from `pinned_clis.toml`, as agy's does."""
+    pinned = pinned_cli("codex")
+    assert pinned is not None
+    assert (CODEX.name, CODEX.signin_file, dict(CODEX.env)) == (
+        pinned.name,
+        pinned.signin_file,
+        dict(pinned.env),
+    )
+
+
+async def test_an_unusable_home_root_is_provider_unavailable(tmp_path) -> None:
+    """PR 625 review: a home that could not be made raised OSError before the
+    run's own handling, so the request only expired."""
+    binary = _fake_cli(tmp_path, "agy", "true", "1.2.14")
+    (tmp_path / "homes").write_text("a file where the home root should be")
+
+    result = await _list(AGY, binary, tmp_path, secret="token")
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+
+async def test_malformed_codex_output_without_a_cache_is_an_invalid_response(
+    tmp_path,
+) -> None:
+    """PR 625 review: schema-drift output with no cache was read as a dead sign-in,
+    which replaces the last good list; it parses first now."""
+    binary = _fake_cli(tmp_path, "codex", "echo not-json", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
