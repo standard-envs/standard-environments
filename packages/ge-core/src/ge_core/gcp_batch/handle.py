@@ -92,6 +92,8 @@ class PhaseRecord(BaseModel):
     quota_held_at: datetime | None = None
     #: Runner preparation uses its own deadline, outside the placement budget.
     runner_preparation_held_at: datetime | None = None
+    #: Worker admission durably reacquired the VM slot for this idle phase.
+    runner_preparation_slot_acquired_at: datetime | None = None
 
 
 class GcpBatchHandle(BaseModel):

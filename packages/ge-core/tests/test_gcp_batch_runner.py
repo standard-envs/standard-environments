@@ -6995,6 +6995,105 @@ async def test_preparation_delete_timeout_adopts_accepted_job_first(tmp_path):
     assert len(h.batch.requests) == 1
 
 
+@pytest.mark.parametrize("ready", [False, True])
+async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(tmp_path, ready):
+    """A worker's durable slot survives launch copies but idle waits free it."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+
+    async def pending():
+        """The initial agent has no allocation while its image prepares."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.launch(h.spec())
+    typed = _typed(held)
+    stamp = h.now
+    live = typed.live().model_copy(
+        update={"runner_preparation_slot_acquired_at": stamp}
+    )
+    claimed = typed.model_copy(update={typed.phase.value: live})
+    held = held.model_copy(update={"external_ref": claimed.model_dump_json()})
+    original_create = h.batch.create_job
+    observed = []
+
+    async def create(request):
+        """Provider creation sees the copied, persisted slot before allocating."""
+        durable = h.runner.read_typed_handle(held.job_id)
+        observed.append(durable.live().runner_preparation_slot_acquired_at)
+        return await original_create(request)
+
+    h.batch.create_job = create
+
+    async def prepare():
+        """Sync the worker checkpoint into the adapter only after the DB commit."""
+        h.runner.restore_preparation_slot(claimed.model_dump_json())
+        if not ready:
+            raise RunnerPreparationPending()
+
+    with runner_launch_preparation(prepare):
+        resumed = await h.runner.status(held)
+    if ready:
+        assert observed == [stamp]
+        assert len(h.batch.requests) == 1
+    else:
+        assert observed == []
+        assert h.batch.requests == []
+        assert _typed(resumed).live().runner_preparation_slot_acquired_at is None
+        assert (
+            _typed(resumed).live().runner_preparation_held_at
+            == typed.live().runner_preparation_held_at
+        )
+
+
+async def test_confirmed_quota_wait_releases_worker_slot_without_resetting_clocks(
+    tmp_path,
+):
+    """An idle quota wave frees its slot while retaining the original budgets."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    assert h.capacity is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)
+    held = await h.launch(h.spec())
+    typed = _typed(held)
+    quota_started = typed.live().quota_held_at
+    placement_started = typed.placement_started_at
+    assert quota_started is not None and typed.live().job_name is None
+    h.now += timedelta(seconds=60)
+
+    async def claim():
+        """The worker reacquires an idle quota phase before this placement pass."""
+        current = h.runner.read_typed_handle(held.job_id)
+        live = current.live().model_copy(
+            update={"runner_preparation_slot_acquired_at": h.now}
+        )
+        h.runner.restore_preparation_slot(
+            current.model_copy(update={current.phase.value: live}).model_dump_json()
+        )
+
+    with runner_launch_preparation(claim):
+        waiting = await h.runner.status(held)
+    live = _typed(waiting).live()
+    assert live.runner_preparation_slot_acquired_at is None
+    assert live.quota_held_at == quota_started
+    assert live.capacity_acquired_at is None
+    assert _typed(waiting).placement_started_at == placement_started
+    assert h.batch.requests == []
+    assert h.reservations.held == {}
+
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 0.0)
+    with runner_launch_preparation(claim):
+        resumed = await h.runner.status(waiting)
+    assert _typed(resumed).live().job_name is not None
+    assert len(h.batch.requests) == 1
+    assert _typed(resumed).live().quota_held_at is None
+
+
 @pytest.mark.parametrize("mode", ["reserve_disabled", "no_client", "spot"])
 async def test_preparation_wait_preserves_quota_skip_without_a_reservation(
     tmp_path, mode

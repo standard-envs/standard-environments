@@ -123,6 +123,7 @@ from ge_core.runner_images import (
     PublicationVerifier,
     RunnerImageRequest,
     RunnerPreparationPending,
+    RunnerPreparationSlot,
     build_request,
     checkpoint_runner_preparation,
     compatible_publication,
@@ -722,6 +723,39 @@ class GcpBatchRunner:
             self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 
+    @staticmethod
+    def inspect_preparation_slot(external_ref: str) -> RunnerPreparationSlot:
+        """Describe the active GCP phase's allocation and durable slot claim."""
+        typed = GcpBatchHandle.model_validate_json(external_ref)
+        live = typed.live()
+        return RunnerPreparationSlot(
+            idle=(
+                live.job_name is None
+                and live.reservation is None
+                and live.reservation_state in (None, "released")
+                and (
+                    live.runner_preparation_held_at is not None
+                    or live.quota_held_at is not None
+                )
+            ),
+            acquired_at=live.runner_preparation_slot_acquired_at,
+        )
+
+    @staticmethod
+    def claim_preparation_slot(external_ref: str, acquired_at: datetime) -> str:
+        """Serialize only the active phase's worker slot without resetting clocks."""
+        typed = GcpBatchHandle.model_validate_json(external_ref)
+        return _with_record(
+            typed,
+            typed.live().model_copy(
+                update={"runner_preparation_slot_acquired_at": acquired_at}
+            ),
+        ).model_dump_json()
+
+    def restore_preparation_slot(self, external_ref: str) -> None:
+        """Sync the worker's committed slot into this job's durable handle."""
+        self._write_handle(GcpBatchHandle.model_validate_json(external_ref))
+
     async def _prepare_launch_image(self) -> str | None:
         """Capture the fresh immutable image for this task's placement pass."""
         token = self._launch_runner_image.set(None)
@@ -1249,6 +1283,17 @@ class GcpBatchRunner:
         """The quota-held transition itself, so a caller that already knows
         `held` (fobS0's no-Batch-job wait) need not fake a stall/observer."""
         record = typed.live()
+        if (
+            held
+            and record.job_name is None
+            and record.reservation is None
+            and record.reservation_state in (None, "released")
+            and record.runner_preparation_slot_acquired_at is not None
+        ):
+            record = record.model_copy(
+                update={"runner_preparation_slot_acquired_at": None}
+            )
+            typed = _with_record(typed, record)
         if held and record.quota_held_at is None:
             logger.warning(
                 "batch %s %s held by project quota; placement budget paused",
@@ -1470,7 +1515,11 @@ class GcpBatchRunner:
             value = _with_record(
                 value,
                 value.live().model_copy(
-                    update={"skip_quota_check": False, "capacity_acquired_at": None}
+                    update={
+                        "skip_quota_check": False,
+                        "capacity_acquired_at": None,
+                        "runner_preparation_slot_acquired_at": None,
+                    }
                 ),
             )
             if value.advance_pending is not None:
@@ -1527,6 +1576,23 @@ class GcpBatchRunner:
             )
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
+        durable = self.read_typed_handle(typed.job_id)
+        if (
+            durable is not None
+            and durable.phase is typed.phase
+            and durable.live().attempt == typed.live().attempt
+            and durable.live().runner_preparation_slot_acquired_at is not None
+        ):
+            typed = _with_record(
+                typed,
+                typed.live().model_copy(
+                    update={
+                        "runner_preparation_slot_acquired_at": (
+                            durable.live().runner_preparation_slot_acquired_at
+                        )
+                    }
+                ),
+            )
         typed = self._apply_preparation_hold(typed, False)
         await self._write_handle(typed)
         await checkpoint_runner_preparation(

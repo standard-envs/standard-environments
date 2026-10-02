@@ -498,6 +498,7 @@ async def quota_waiting_count(
     kinds: list[str] | None = None,
     environments: Sequence[str] | None = None,
     include_runner_preparation: bool = False,
+    job_ids: Sequence[UUID] | None = None,
 ) -> int:
     """Count no-VM quota waits, optionally including runner preparation holds."""
     handle = sa.cast(JobSubmission.external_ref, JSONB)
@@ -512,6 +513,7 @@ async def quota_waiting_count(
     held: sa.ColumnElement[bool] = live["quota_held_at"].astext.is_not(None)
     if include_runner_preparation:
         held = sa.and_(
+            live["runner_preparation_slot_acquired_at"].astext.is_(None),
             live["reservation"].astext.is_(None),
             sa.or_(
                 live["reservation_state"].astext.is_(None),
@@ -530,6 +532,8 @@ async def quota_waiting_count(
         conditions.append(JobSubmission.kind.in_(kinds))
     if environments is not None:
         conditions.append(JobSubmission.environment.in_(list(environments)))
+    if job_ids is not None:
+        conditions.append(JobSubmission.job_id.in_(job_ids))
     return int(
         await session.scalar(
             sa.select(sa.func.count())

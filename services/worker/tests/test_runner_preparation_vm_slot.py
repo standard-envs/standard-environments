@@ -1,0 +1,422 @@
+"""A resumed no-VM preparation hold reacquires the shared durable VM ceiling."""
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_durability import FakeRunner, make_service
+from test_runner_preparation_capacity_recovery import _held_handle
+
+from ge_api.db.tables import JobSubmission
+from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.ports.runner import RunStatus
+from ge_core.runner_images import (
+    RunnerImageRequest,
+    RunnerPreparationPending,
+    prepare_before_launch,
+)
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+
+class SlotCrash(BaseException):
+    """Crash after the durable claim and before an external VM is created."""
+
+
+async def _rows(factory, *, quota=False):
+    """Commit two no-VM holds and one replacement admitted against their vacancy."""
+    ids = []
+    async with factory() as session:
+        for index in range(3):
+            row = await store.enqueue(
+                session, harbor_job_config={}, environment="gcpbatch"
+            )
+            row.status = RunStatus.RUNNING if index < 2 else RunStatus.PENDING
+            row.workflow_run_id = f"owner-{index}"
+            if index < 2:
+                row.external_ref = _held_handle(row.job_id, quota=quota)
+            else:
+                row.wait_reason = "capacity"
+                row.runner_image_workflow_id = RunnerImageRequest(
+                    "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40, "c" * 64
+                ).workflow_id
+                row.runner_image_digest = "registry.test/ge/runner@sha256:" + "a" * 64
+            ids.append(row.job_id)
+        await session.commit()
+        admission = make_service(
+            session, FakeRunner(), WorkerSettings(max_concurrent_vms=1)
+        )
+        admission._services = replace(
+            admission._services, runners={"gcpbatch": FakeRunner()}
+        )
+        admission._sessionmaker = factory
+        assert await admission.admit() == [ids[2]]
+    return ids
+
+
+async def _cleanup(factory, ids):
+    """Remove only committed rows this physical transaction test owns."""
+    async with factory() as session:
+        await session.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id.in_(ids))
+        )
+        await session.commit()
+
+
+class PhaseCapacityAdapter:
+    """Delegate lease serialization to the production GCP provider capability."""
+
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner as _Gcp
+
+    def inspect_preparation_slot(self, external_ref):
+        """Use the real provider's phase allocation inspection."""
+        return self._Gcp.inspect_preparation_slot(external_ref)
+
+    def claim_preparation_slot(self, external_ref, acquired_at):
+        """Use the real provider's immutable slot serialization."""
+        return self._Gcp.claim_preparation_slot(external_ref, acquired_at)
+
+    def restore_preparation_slot(self, external_ref):
+        """The physical DB test has no adapter-local file; GCP tests cover copies."""
+        pass
+
+
+def _service(factory, creates, *, crash=True):
+    """Use the actual poll callback and owner fencing with an observable provider."""
+    service = JobService.__new__(JobService)
+    service._sessionmaker = factory
+    service._settings = WorkerSettings(max_concurrent_vms=1)
+    service._services = SimpleNamespace(runner_for=lambda _: PhaseCapacityAdapter())
+    service._prepare_runner_image = AsyncMock(return_value=None)
+    service._schedule_live_preview = lambda _: None
+    service._retire_live_if_terminal = lambda *_: None
+
+    async def phase_status(job, handle):
+        """GCP adopts existing jobs first; this absent intended job must prepare."""
+        try:
+            await prepare_before_launch()
+        except RunnerPreparationPending:
+            return handle
+        async with factory() as reader:
+            durable = await reader.get(JobSubmission, job.job_id)
+            typed = GcpBatchHandle.model_validate_json(durable.external_ref)
+            creates.append(
+                (
+                    job.job_id,
+                    getattr(typed.live(), "runner_preparation_slot_acquired_at", None),
+                )
+            )
+        if crash:
+            raise SlotCrash()
+        live = typed.live().model_copy(
+            update={"job_name": "new-grader", "runner_preparation_held_at": None}
+        )
+        return handle.model_copy(
+            update={
+                "external_ref": typed.model_copy(
+                    update={typed.phase.value: live}
+                ).model_dump_json()
+            }
+        )
+
+    service._runner_status = phase_status
+    return service
+
+
+@pytest.mark.parametrize("quota", [False, True])
+async def test_vm_slot_blocks_held_resume_then_serializes_two_physical_callbacks(
+    engine, quota
+):
+    """A replacement blocks resume; after release only one racing hold can claim."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    ids = await _rows(factory, quota=quota)
+    creates = []
+    services = [_service(factory, creates), _service(factory, creates)]
+    try:
+        results = await asyncio.gather(
+            *(s.poll_once(ids[i], f"owner-{i}") for i, s in enumerate(services)),
+            return_exceptions=True,
+        )
+        assert creates == []
+        assert results == [True, True]
+        async with factory() as session:
+            replacement = await session.get(JobSubmission, ids[2])
+            replacement.status = RunStatus.CANCELLED
+            await session.commit()
+        results = await asyncio.gather(
+            *(s.poll_once(ids[i], f"owner-{i}") for i, s in enumerate(services)),
+            return_exceptions=True,
+        )
+        assert len(creates) == 1
+        assert creates[0][1] is not None
+        assert sum(isinstance(value, SlotCrash) for value in results) == 1
+        async with factory() as reader:
+            assert await store.running_count(reader, environments=["gcpbatch"]) == 2
+            assert (
+                await store.quota_waiting_count(
+                    reader, environments=["gcpbatch"], include_runner_preparation=True
+                )
+                == 1
+            )
+            held = await reader.get(JobSubmission, creates[0][0])
+            typed = GcpBatchHandle.model_validate_json(held.external_ref)
+            assert typed.live().runner_preparation_held_at is not None
+            assert typed.live().runner_preparation_slot_acquired_at == creates[0][1]
+        winner = ids.index(creates[0][0])
+        recovered = _service(factory, creates, crash=False)
+        assert await recovered.poll_once(ids[winner], f"owner-{winner}")
+        assert len(creates) == 2
+        assert creates[1][1] == creates[0][1]
+    finally:
+        await _cleanup(factory, ids)
+
+
+async def test_vm_slot_owner_loss_after_commit_refuses_provider_create(engine):
+    """A replacement workflow taking ownership after the claim prevents creation."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    ids = await _rows(factory)
+    creates = []
+    service = _service(factory, creates)
+    original = service._relock_owned
+    calls = 0
+
+    async def takeover(session, job_id, owner, **kwargs):
+        """Take over only after the slot checkpoint releases its row lock."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            async with factory() as replacement:
+                row = await replacement.get(JobSubmission, job_id)
+                row.workflow_run_id = "new-owner"
+                await replacement.commit()
+        return await original(session, job_id, owner, **kwargs)
+
+    service._relock_owned = takeover
+    try:
+        async with factory() as session:
+            row = await session.get(JobSubmission, ids[2])
+            row.status = RunStatus.CANCELLED
+            await session.commit()
+        with pytest.raises(store.StaleRun):
+            await service.poll_once(ids[0], "owner-0")
+        assert creates == []
+    finally:
+        await _cleanup(factory, ids)
+
+
+@pytest.mark.parametrize("quota", [False, True])
+async def test_vm_slot_marker_prevents_double_deduction_of_overlapping_holds(
+    session, quota
+):
+    """Neither a quota hold nor a preparation hold can deduct a claimed VM slot."""
+    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+    row.status = RunStatus.RUNNING
+    typed = GcpBatchHandle.model_validate_json(_held_handle(row.job_id, quota=quota))
+    live = typed.live().model_copy(
+        update={"runner_preparation_slot_acquired_at": datetime.now(UTC)}
+    )
+    row.external_ref = typed.model_copy(
+        update={typed.phase.value: live}
+    ).model_dump_json()
+    await session.flush()
+    assert (
+        await store.quota_waiting_count(
+            session, environments=["gcpbatch"], include_runner_preparation=True
+        )
+        == 0
+    )
+
+
+async def test_resumed_agent_group_observer_completes_under_slot_owner_lock(
+    isolated_engine,
+):
+    """The real observer's decider FK cannot deadlock its owning poll session."""
+    from test_run_group_concurrency import _seed_capped_group
+
+    from ge_api.db.tables import User
+    from ge_core.gcp_batch.handle import BatchPhase
+    from ge_core.gcp_batch.placement import DEFAULT_US_PLACEMENTS, as_eligible
+    from ge_core.ports.identity import Role
+    from ge_worker.placement_observer import PlacementDecisionObserver
+    from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(User(user_id="slot-observer-owner", role=Role.ADMIN))
+        await session.flush()
+        group_id, jobs = await _seed_capped_group(
+            session, submitted_by="slot-observer-owner", max_concurrency=1, count=2
+        )
+        job, sibling = jobs
+        job.status = RunStatus.RUNNING
+        job.workflow_run_id = "group-owner"
+        job.external_ref = _held_handle(job.job_id, phase=BatchPhase.AGENT)
+        job_id, sibling_id = job.job_id, sibling.job_id
+        await store.seed_placement_decision(
+            session,
+            group_id=group_id,
+            candidate_index=0,
+            region=DEFAULT_US_PLACEMENTS[0].region,
+            zone=DEFAULT_US_PLACEMENTS[0].zones[0],
+            machine_type="e2-standard-4",
+        )
+        await session.commit()
+
+    async def fit(*_, **__):
+        """A real group decision moves to the next declared eligible candidate."""
+        return as_eligible(1, DEFAULT_US_PLACEMENTS[1], "e2-standard-4"), None, 0.0, 0.0
+
+    observer = PlacementDecisionObserver(
+        factory,
+        job_id=job_id,
+        placements=DEFAULT_US_PLACEMENTS,
+        group_eligible_from=fit,
+    )
+    creates = []
+    service = _service(factory, creates, crash=False)
+
+    async def phase_status(job, handle):
+        """Run the real observer after the actual worker slot callback."""
+        await prepare_before_launch()
+        await observer.attempt_started(
+            0,
+            DEFAULT_US_PLACEMENTS[0].region,
+            DEFAULT_US_PLACEMENTS[0].zones[0],
+            "e2-standard-4",
+            0,
+            phase="agent",
+        )
+        creates.append(job.job_id)
+        return handle.model_copy(update={"external_ref": job.external_ref})
+
+    service._runner_status = phase_status
+    assert await asyncio.wait_for(service.poll_once(job_id, "group-owner"), timeout=2)
+    assert creates == [job_id]
+    async with factory() as session:
+        decision = await store.placement_decision(session, group_id, for_update=False)
+        assert decision.candidate_index == 1
+        admission = await run_group_concurrency_for_tick(
+            session, candidate_job_ids={sibling_id}
+        )
+        assert sibling_id in admission.blocked_job_ids
+
+
+async def test_slot_post_checkpoint_lock_blocks_owner_update_until_release(engine):
+    """The weaker key lock still fences ownership writes until the poll releases it."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    ids = await _rows(factory)
+    service = _service(factory, [])
+    try:
+        async with factory() as session:
+            replacement = await session.get(JobSubmission, ids[2])
+            replacement.status = RunStatus.CANCELLED
+            await session.commit()
+        async with service._owned_session(ids[0], "owner-0") as owned:
+            row = await owned.get(JobSubmission, ids[0])
+            assert await service._reacquire_prepared_vm_slot(owned, row)
+            async with factory() as challenger:
+                await challenger.execute(
+                    sa.text("SET LOCAL statement_timeout = '200ms'")
+                )
+                with pytest.raises(sa.exc.DBAPIError, match="statement timeout"):
+                    await challenger.execute(
+                        sa.update(JobSubmission)
+                        .where(JobSubmission.job_id == ids[0])
+                        .values(workflow_run_id="new-owner")
+                    )
+                await challenger.rollback()
+            await owned.commit()
+        async with factory() as challenger:
+            await challenger.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == ids[0])
+                .values(workflow_run_id="new-owner")
+            )
+            await challenger.commit()
+            assert (
+                await challenger.get(JobSubmission, ids[0])
+            ).workflow_run_id == "new-owner"
+    finally:
+        await _cleanup(factory, ids)
+
+
+async def test_deducted_idle_phase_without_capacity_capability_fails_before_create(
+    engine,
+):
+    """An adapter cannot consume a vacated slot without the durable lease protocol."""
+    from ge_core.ports.runner import RunHandle
+    from ge_worker.service import PollOutcome
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    ids = await _rows(factory)
+    creates = []
+    service = _service(factory, creates)
+    service._services = SimpleNamespace(runner_for=lambda _: SimpleNamespace())
+    service._runner_cancel = AsyncMock(
+        return_value=RunHandle(job_id=ids[0], status=RunStatus.CANCELLED)
+    )
+    service._claim_and_finish_observed_terminal = AsyncMock(
+        return_value=PollOutcome(job_id=ids[0], status=RunStatus.FAILED)
+    )
+    try:
+        assert not await service.poll_once(ids[0], "owner-0")
+        assert creates == []
+        service._runner_cancel.assert_awaited_once()
+        async with factory() as reader:
+            assert (
+                await reader.get(JobSubmission, ids[0])
+            ).runner_image_error == "VM runner lacks phase capacity capability"
+    finally:
+        await _cleanup(factory, ids)
+
+
+async def test_ordinary_future_vm_handle_stays_counted_without_gcp_parsing(
+    engine, monkeypatch
+):
+    """A future VM that never vacated its slot needs no GCP handle or lease API."""
+    import ge_worker.service as service_module
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        row = await store.enqueue(session, harbor_job_config={}, environment="futurevm")
+        row.status = RunStatus.RUNNING
+        row.workflow_run_id = "future-owner"
+        row.external_ref = '{"allocation":"provider-live"}'
+        job_id = row.job_id
+        await session.commit()
+    monkeypatch.setattr(
+        service_module, "VM_LANES", {*service_module.VM_LANES, "futurevm"}
+    )
+    service = _service(factory, [], crash=False)
+    service._services = SimpleNamespace(runner_for=lambda _: SimpleNamespace())
+    called = []
+
+    async def future_status(job, handle):
+        """The provider's own opaque JSON handle survives its ordinary phase gate."""
+        await prepare_before_launch()
+        called.append(job.job_id)
+        return handle
+
+    service._runner_status = future_status
+    parser = AsyncMock(side_effect=AssertionError("future VM was parsed as GCP"))
+    monkeypatch.setattr(GcpBatchHandle, "model_validate_json", parser)
+    try:
+        assert await service.poll_once(job_id, "future-owner")
+        assert called == [job_id]
+        parser.assert_not_called()
+        async with factory() as reader:
+            assert await store.running_count(reader, environments=["futurevm"]) == 1
+            assert (
+                await store.quota_waiting_count(
+                    reader, environments=["futurevm"], include_runner_preparation=True
+                )
+                == 0
+            )
+    finally:
+        await _cleanup(factory, [job_id])

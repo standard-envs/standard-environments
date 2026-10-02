@@ -3497,13 +3497,18 @@ class JobService:
                     sa.event.remove(sync, name, hook)
 
     async def _relock_owned(
-        self, session: AsyncSession, job_id: UUID, run_id: str | None
+        self,
+        session: AsyncSession,
+        job_id: UUID,
+        run_id: str | None,
+        *,
+        key_share: bool = False,
     ) -> JobSubmission | None:
         """The row locked again for this run, or None once another run owns it."""
         row = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.job_id == job_id)
-            .with_for_update()
+            .with_for_update(key_share=key_share)
             .execution_options(populate_existing=True)
         )
         if row is None or row.workflow_run_id != run_id:
@@ -3874,6 +3879,76 @@ class JobService:
         if outcome.status not in (RunStatus.PENDING, RunStatus.RUNNING):
             self._schedule_live_retirement(job)
 
+    async def _reacquire_prepared_vm_slot(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """Commit an idle phase's VM slot under the shared admission lock."""
+        from ge_core.runner_images import RunnerPhaseCapacity
+
+        if job.environment not in VM_LANES or not job.external_ref:
+            return True
+        runner = self._runner_for(job)
+        if not isinstance(runner, RunnerPhaseCapacity):
+            deducted = await store.quota_waiting_count(
+                session,
+                environments=[job.environment],
+                include_runner_preparation=True,
+                job_ids=[job.job_id],
+            )
+            if deducted:
+                raise RunnerPreparationFailed(
+                    "VM runner lacks phase capacity capability"
+                )
+            return True
+        slot = runner.inspect_preparation_slot(job.external_ref)
+        if not slot.idle:
+            return True
+        owner = job.workflow_run_id
+        previous_ref = job.external_ref
+        await session.commit()
+        await session.execute(
+            sa.text(
+                "SELECT pg_advisory_xact_lock(hashtext(current_database()), :lock_key)"
+            ),
+            {"lock_key": 0x474521},
+        )
+        current = await self._relock_owned(session, job.job_id, owner)
+        if (
+            current is None
+            or current.status is not RunStatus.RUNNING
+            or current.terminal_status is not None
+            or current.cancel_requested_at is not None
+            or current.external_ref != previous_ref
+        ):
+            raise store.StaleRun(f"job {job.job_id} changed before VM slot acquisition")
+        if slot.acquired_at is None:
+            running = await store.running_count(session, environments=sorted(VM_LANES))
+            running -= await store.quota_waiting_count(
+                session,
+                environments=sorted(VM_LANES),
+                include_runner_preparation=True,
+            )
+            if running >= self._settings.max_concurrent_vms:
+                await session.commit()
+                return False
+            current.external_ref = runner.claim_preparation_slot(
+                previous_ref, datetime.now(UTC)
+            )
+            await session.flush()
+        await session.commit()
+        # NO KEY UPDATE fences ownership writes while allowing observer FK reads.
+        current = await self._relock_owned(session, job.job_id, owner, key_share=True)
+        if (
+            current is None
+            or current.status is not RunStatus.RUNNING
+            or current.terminal_status is not None
+            or current.cancel_requested_at is not None
+            or current.external_ref is None
+        ):
+            raise store.StaleRun(f"job {job.job_id} lost ownership of its VM slot")
+        runner.restore_preparation_slot(current.external_ref)
+        return True
+
     async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
         """Ask Harbor how a job is doing, and finish it if it has.
 
@@ -3905,6 +3980,8 @@ class JobService:
                     except ValueError as exc:
                         raise RunnerPreparationFailed(str(exc)) from exc
                     if delay is not None:
+                        raise RunnerPreparationPending()
+                    if not await self._reacquire_prepared_vm_slot(session, job):
                         raise RunnerPreparationPending()
 
                 try:

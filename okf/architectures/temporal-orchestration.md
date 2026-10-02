@@ -98,6 +98,8 @@ Queued rows share an in-flight fresh readiness probe and retain transient regist
 
 RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
 
+An idle phase reacquires its VM slot under the same admission advisory lock before resumed placement. The worker commits `runner_preparation_slot_acquired_at` on the active phase before provider allocation; quota and preparation holds carrying that marker remain counted once. A post-checkpoint ownership lock prevents stale workflow creation and permits the placement observer’s foreign-key reads. Image waits and confirmed no-allocation quota waits release the marker without resetting the original placement, quota or preparation clocks. Uncertain provider creates retain the slot for accepted-job recovery and the existing bounded placement lifecycle. Terminal rows hold no capacity. Phase-capacity inspection and serialization belong to the provider adapter; an adapter lacking that optional capability fails preparation if its idle row was deducted from capacity, while ordinary allocated handles remain counted.
+
 A phase preparation failure is committed under the owning workflow fence before provider cancellation. The activity then re-locks ownership before that side effect; a replacement owner prevents cancellation. A later cancelled provider handle is classified as preparation failure only when the durable preparation cause exists.
 
 ## Waking and timers

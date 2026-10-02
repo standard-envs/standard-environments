@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ge_core.gcp_batch.registry import ImageResolver
@@ -75,6 +75,31 @@ REPAIRABLE_REASONS = (
     "runner_image_wrong_provider:",
     "runner_image_missing:",
 )
+
+
+@dataclass(frozen=True)
+class RunnerPreparationSlot:
+    """Provider-owned facts about an idle phase's durable VM slot."""
+
+    idle: bool
+    acquired_at: datetime | None
+
+
+@runtime_checkable
+class RunnerPhaseCapacity(Protocol):
+    """An adapter that can durably reacquire a phase's vacated VM slot."""
+
+    def inspect_preparation_slot(self, external_ref: str) -> RunnerPreparationSlot:
+        """Describe the active phase without changing its provider handle."""
+        ...
+
+    def claim_preparation_slot(self, external_ref: str, acquired_at: datetime) -> str:
+        """Serialize a slot claim without changing provider timing or allocation."""
+        ...
+
+    def restore_preparation_slot(self, external_ref: str) -> None:
+        """Carry the worker's committed claim through job-local placement copies."""
+        ...
 
 
 class RunnerPreparationFailed(ValueError):
