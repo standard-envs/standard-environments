@@ -49,6 +49,11 @@ CONFIG_ACCEPT = ", ".join(
 DEFAULT_TTL_SECONDS = 300.0
 
 
+#: Artifact Registry's Docker hosts (`<region>-docker.pkg.dev`), the only ones that
+#: may receive the worker's token.
+ARTIFACT_REGISTRY_SUFFIX = "-docker.pkg.dev"
+
+
 class ImageResolveError(RuntimeError):
     """The registry did not answer with a digest for the tag."""
 
@@ -152,9 +157,14 @@ class RegistryImageResolver:
                 self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
-    async def _bearer(self, what: str) -> str:
+    async def _bearer(self, host: str, what: str) -> str:
         """The registry token, or ImageResolveError: a refresh failure is a
         registry fault (unreadable), never an exception out of submit or status."""
+        if not host.endswith(ARTIFACT_REGISTRY_SUFFIX):
+            # The token is the worker's cloud-platform credential: Google's hosts only.
+            raise ImageResolveError(
+                f"{what}: {host} is not Artifact Registry, so no credential is sent"
+            )
         try:
             return await self._token()
         except TOKEN_FAILURES as exc:
@@ -164,10 +174,8 @@ class RegistryImageResolver:
 
     async def _head(self, host: str, path: str, tag: str) -> str:
         url = f"https://{host}/v2/{path}/manifests/{tag}"
-        headers = {
-            "Accept": MANIFEST_ACCEPT,
-            "Authorization": f"Bearer {await self._bearer(f'{host}/{path}:{tag}')}",
-        }
+        token = await self._bearer(host, f"{host}/{path}:{tag}")
+        headers = {"Accept": MANIFEST_ACCEPT, "Authorization": f"Bearer {token}"}
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
         try:
@@ -262,7 +270,7 @@ class RegistryImageResolver:
         http = self._http or httpx.AsyncClient(timeout=20.0)
         body = bytearray()
         try:
-            token = await self._bearer(f"{host}/{path}@{ref}")
+            token = await self._bearer(host, f"{host}/{path}@{ref}")
             headers = {"Accept": accept, "Authorization": f"Bearer {token}"}
             # Artifact Registry serves blobs via a 302 to a same-host download path.
             async with http.stream(
@@ -287,11 +295,15 @@ class RegistryImageResolver:
 
 
 def _split_digest_reference(reference: str) -> tuple[str, str, str]:
-    """`host/path@sha256:...` -> `(host, path, digest)`."""
+    """`host/path[:tag]@sha256:...` -> `(host, path, digest)`; a tag beside the
+    digest is decorative, so it is dropped from the repository path."""
     ref, _, digest = reference.partition("@")
     host, sep, path = ref.partition("/")
     if not sep or not digest:
         raise ValueError(f"reference {reference!r} is not host/path@digest")
+    repository, colon, tag = path.rpartition(":")
+    if colon and "/" not in tag:
+        path = repository
     return host, path, digest
 
 

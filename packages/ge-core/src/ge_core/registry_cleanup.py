@@ -6,8 +6,7 @@ from __future__ import annotations
 import json
 from importlib.resources import files
 
-RUNNER_PACKAGES: tuple[str, ...] = tuple(
-    json.loads(files("ge_core").joinpath("registry_cleanup.json").read_text())[
-        "runner_packages"
-    ]
-)
+_POLICY = json.loads(files("ge_core").joinpath("registry_cleanup.json").read_text())
+#: The Artifact Registry repository the policy lives on (`infra/gcpbatch`).
+REPOSITORY: str = _POLICY["repository"]
+RUNNER_PACKAGES: tuple[str, ...] = tuple(_POLICY["runner_packages"])

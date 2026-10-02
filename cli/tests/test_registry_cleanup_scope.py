@@ -27,16 +27,39 @@ def test_no_cleaned_package_is_pinned_by_digest_in_infra() -> None:
         and "tests" not in path.parts
         and ".terraform" not in path.parts
         for package in packages
-        if re.search(rf"/{re.escape(package)}@sha256:", path.read_text())
+        if _pins_a_cleaned_package(path.read_text(), [package])
     )
     assert pinned == []
+
+
+def _pins_a_cleaned_package(text: str, packages: list[str]) -> bool:
+    """A digest pin on any package the policy's prefixes match, as Terraform does."""
+    return any(
+        re.search(rf"/{re.escape(package)}[^/@\s\"']*@sha256:", text)
+        for package in packages
+    )
 
 
 def test_terraform_reads_the_cleaned_packages_from_the_shared_file() -> None:
     """Codex PR 616: Terraform and the publisher read one list, not two copies."""
     text = (ROOT / "infra/gcpbatch/main.tf").read_text()
     assert re.search(
-        r'runner_packages\s*=\s*jsondecode\(file\("\$\{path\.module\}/\.\./\.\./'
-        r'packages/ge-core/src/ge_core/registry_cleanup\.json"\)\)\.runner_packages',
+        r'registry_cleanup\s*=\s*jsondecode\(file\("\$\{path\.module\}/\.\./\.\./'
+        r'packages/ge-core/src/ge_core/registry_cleanup\.json"\)\)',
         text,
+    )
+    assert "local.registry_cleanup.runner_packages" in text
+    assert "repository_id = local.registry_cleanup.repository" in text
+
+
+def test_the_pin_scan_matches_packages_the_way_the_policy_does() -> None:
+    """Codex PR 616: the policy matches by prefix, so `batch-runner-env@sha256:` is
+    as much at risk as `batch-runner@sha256:`; the scan must see both."""
+    digest = "sha256:" + "a" * 64
+    for package in ("batch-runner", "batch-runner-env"):
+        text = f'image = "us-east1-docker.pkg.dev/p/ge/{package}@{digest}"'
+        assert _pins_a_cleaned_package(text, ["batch-runner"])
+    assert not _pins_a_cleaned_package(
+        f'image = "us-east1-docker.pkg.dev/p/ge/catalog-sync@{digest}"',
+        ["batch-runner"],
     )

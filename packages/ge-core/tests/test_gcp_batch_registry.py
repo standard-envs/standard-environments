@@ -391,3 +391,43 @@ async def test_confirm_heads_a_digest_every_time_and_names_a_404_not_found() -> 
     assert [(r.method, r.url.path) for r in seen] == [
         ("HEAD", f"/v2/proj/ge/batch-runner/manifests/{DIGEST}")
     ] * 3
+
+
+async def test_confirm_drops_a_decorative_tag_before_the_digest() -> None:
+    """Codex PR 616: `host/path:tag@sha256:...` is a valid pin; the HEAD must name the
+    repository path alone or a live pin reads as deleted."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+
+    await _resolver(handler).confirm(
+        f"us-east1-docker.pkg.dev/proj/ge/batch-runner:main@{DIGEST}"
+    )
+
+    assert seen[0].url.path == f"/v2/proj/ge/batch-runner/manifests/{DIGEST}"
+
+
+async def test_no_worker_token_goes_to_a_registry_outside_artifact_registry() -> None:
+    """Codex PR 616 security: the bearer is the worker's cloud-platform token, so a
+    pin on any other host is never read with it; the read fails open, not 404."""
+    from ge_core.gcp_batch.registry import ImageNotFound
+
+    minted: list[str] = []
+
+    async def token() -> str:
+        minted.append("token")
+        return "tok"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"no request may reach {request.url.host}")
+
+    resolver = RegistryImageResolver(
+        token=token, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    with pytest.raises(ImageResolveError) as refused:
+        await resolver.confirm(f"registry.example.com/x/sidecar@{DIGEST}")
+
+    assert not isinstance(refused.value, ImageNotFound)
+    assert minted == []

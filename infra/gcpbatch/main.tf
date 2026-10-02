@@ -180,12 +180,13 @@ resource "google_service_account_key" "worker" {
 locals {
   # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is, in
   # infra/litellm/gcp). The publisher refuses task images under these (registry_cleanup).
-  runner_packages = jsondecode(file("${path.module}/../../packages/ge-core/src/ge_core/registry_cleanup.json")).runner_packages
+  registry_cleanup = jsondecode(file("${path.module}/../../packages/ge-core/src/ge_core/registry_cleanup.json"))
+  runner_packages  = local.registry_cleanup.runner_packages
 }
 
 resource "google_artifact_registry_repository" "ge" {
   location      = var.region
-  repository_id = "ge"
+  repository_id = local.registry_cleanup.repository
   format        = "DOCKER"
   labels        = local.labels
   # Tags move: the worker resolves `:main` to a digest at every launch, so a

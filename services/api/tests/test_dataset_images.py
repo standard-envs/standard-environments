@@ -76,10 +76,12 @@ def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
 
 @pytest.fixture
 def cleaned_registry(monkeypatch: pytest.MonkeyPatch):
-    """The runner image lives in REGISTRY, so REGISTRY is the repo the policy cleans."""
+    """REGISTRY is this estate's `ge` repository (registry host + project), the one
+    the cleanup policy covers."""
     from ge_core.config import get_settings
 
-    monkeypatch.setenv("GE_GCPBATCH__RUNNER_IMAGE", f"{REGISTRY}/batch-runner:main")
+    monkeypatch.setenv("GE_GCPBATCH__REGISTRY_HOST", REGISTRY.split("/")[0])
+    monkeypatch.setenv("GE_GCPBATCH__PROJECT", REGISTRY.split("/")[1])
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -1176,3 +1178,22 @@ async def test_another_projects_ge_repository_is_not_the_cleaned_one(
     await di.record_registry_image(
         session, "batch-runner-env:1", f"{other}/batch-runner-env:1", DIGEST
     )
+
+
+async def test_the_managed_repository_is_reserved_wherever_the_runner_image_lives(
+    session, cleaned_registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex PR 616: GE_API_IMAGE_REGISTRY can publish into the managed `ge` repository
+    while the runner image lives elsewhere; the boundary follows the estate."""
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv(
+        "GE_GCPBATCH__RUNNER_IMAGE",
+        "europe-west1-docker.pkg.dev/other/runners/batch-runner:main",
+    )
+    get_settings.cache_clear()
+    with pytest.raises(di.ImagePublishError) as refused:
+        await di.record_registry_image(
+            session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
+        )
+    assert refused.value.code == "registry_path_reserved"

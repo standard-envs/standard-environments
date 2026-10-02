@@ -65,7 +65,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import EnvironmentImage
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-from ge_core.registry_cleanup import RUNNER_PACKAGES
+from ge_core.registry_cleanup import REPOSITORY, RUNNER_PACKAGES
 
 ImageCommandRunner = Callable[[Sequence[str], float], Awaitable[tuple[int, str, str]]]
 
@@ -128,10 +128,12 @@ class ImagePathReserved(ValueError):
 
 
 def cleaned_repository() -> str | None:
-    """The one repository the cleanup policy covers: this deployment's `ge`, where
-    its runner image lives (`GE_GCPBATCH__RUNNER_IMAGE`); None when it names none."""
-    runner = get_settings().gcpbatch.runner_image or ""
-    return runner.rsplit("/", 1)[0] if "/" in runner else None
+    """The one repository the cleanup policy covers: this estate's registry host and
+    project with `registry_cleanup.json`'s repository; None when the estate is unset."""
+    estate = get_settings().gcpbatch
+    if not estate.registry_host or not estate.project:
+        return None
+    return f"{estate.registry_host}/{estate.project}/{REPOSITORY}"
 
 
 def refuse_cleaned_package(repository: str) -> None:
