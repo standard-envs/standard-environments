@@ -45,6 +45,7 @@ from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_resources import task_resources
 from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+EC2 = RunnerEnvironment.EC2.value
 
 
 @asynccontextmanager
@@ -278,9 +280,50 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
     if host is None:
         return []
     return [
-        f"gateway address {host} is not reachable from GCP Batch VMs; set "
+        f"gateway address {host} is not reachable from {environment} VMs; set "
         f"GE_METER__LITELLM_RUNTIME_BASE_URLS for {environment}"
     ]
+
+
+async def _ec2_sandbox(
+    task: StoredRunSubject,
+    *,
+    settings: Settings,
+    storage: ObjectStorage | None,
+    session: AsyncSession | None,
+    gateway: str | None,
+) -> dict[str, Any]:
+    """An `ec2` job's frozen images, size and the smallest instance row that fits."""
+    reasons = [f"lane is not configured: set {name}" for name in settings.ec2.missing()]
+    if gateway == "litellm":
+        reasons.extend(gateway_reach_reasons(settings.meter, EC2))
+    if storage is None or task.archive_digest is None:
+        reasons.append("task has no stored bundle to run")
+    if session is None:
+        reasons.append("image freezing requires the catalog session")
+    if reasons:
+        raise JobSubmissionRefused(f"{EC2} refused at submit: " + "; ".join(reasons))
+    assert storage is not None and session is not None and task.archive_digest
+    async with admission_view(storage, task.archive_digest) as root:
+        kwargs = await _docker_images_from(root, task, session, lane=EC2)
+        image_bytes = (
+            await _recorded_image_bytes(
+                session, list(kwargs.get("images", {}).values()), task_id=task.task_id
+            )
+            if task.task_id is not None
+            else 0
+        )
+        try:
+            resources = task_resources(root, image_bytes=image_bytes)
+        except ValueError as exc:
+            raise JobSubmissionRefused(f"{EC2} refused at submit: {exc}") from exc
+    size = settings.ec2.size_for(resources.vcpus, resources.memory_mib)
+    if size is None:
+        raise JobSubmissionRefused(
+            f"{EC2} refused at submit: the task needs {resources.vcpus} vCPUs and "
+            f"{resources.memory_mib} MiB, more than any GE_EC2__INSTANCE_TYPES row"
+        )
+    return {**kwargs, "resources": resources.model_dump(), "instance_type": size.name}
 
 
 async def resolve_sandbox(
@@ -307,6 +350,10 @@ async def resolve_sandbox(
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
             task, storage=storage, session=session
+        )
+    if selection.provider == EC2:
+        return EC2, await _ec2_sandbox(
+            task, settings=settings, storage=storage, session=session, gateway=gateway
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -484,31 +531,35 @@ async def _docker_frozen_images(
 
 
 async def _docker_images_from(
-    root: TaskPath, task: StoredRunSubject, session: AsyncSession
+    root: TaskPath,
+    task: StoredRunSubject,
+    session: AsyncSession,
+    *,
+    lane: str = RunnerEnvironment.DOCKER.value,
 ) -> dict[str, Any]:
-    """The Docker lane's image map from the task's Compose files."""
+    """Freeze every image a host lane's Harbor pulls to its central-registry digest."""
     policies = _compose_pull_policies(root)
     if policies:
         raise JobSubmissionRefused(
-            "docker refused at submit: "
+            f"{lane} refused at submit: "
             + "; ".join(
                 f"compose service {service!r} sets pull_policy {policy!r}, which "
                 "re-pulls a frozen image from its registry at run time"
                 for service, policy in sorted(policies.items())
             )
         )
-    sources = _admission_sources(root, "docker")
+    sources = _admission_sources(root, lane)
     if sources is not None:
         # The local lane has no source builder (build_job_runner): Harbor builds
         # the Dockerfile itself, so its approved bases are staged like any image,
         # which means each approval must already be a central-registry digest.
-        approved = _approved_sources(root, sources, task, "docker")
+        approved = _approved_sources(root, sources, task, lane)
         for base, target in sorted(approved.items()):
             try:
                 require_registry_digest(target, CENTRAL_REPOSITORY)
             except ValueError as exc:
                 raise JobSubmissionRefused(
-                    f"docker refused at submit: approved source for {base!r} is "
+                    f"{lane} refused at submit: approved source for {base!r} is "
                     f"not stageable on this lane: {exc}; mirror it into the "
                     "central registry and re-approve"
                 ) from exc
@@ -523,11 +574,11 @@ async def _docker_images_from(
         try:  # already a digest: admitted as itself, central registry only
             require_registry_digest(pinned, CENTRAL_REPOSITORY)
         except ValueError as exc:
-            raise JobSubmissionRefused(f"docker refused at submit: {exc}") from exc
+            raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
         images[pinned] = pinned
     if ambiguous:
         raise JobSubmissionRefused(
-            "docker refused at submit: "
+            f"{lane} refused at submit: "
             + "; ".join(
                 f"image {ref!r} is bound to more than one central registry digest "
                 "for this task version"
@@ -540,7 +591,7 @@ async def _docker_images_from(
         bound = await bound_references(session, missing, task_id=task.task_id)
         if bound:
             raise JobSubmissionRefused(
-                "docker refused at submit: "
+                f"{lane} refused at submit: "
                 + "; ".join(
                     f"image {ref!r} is bound to this task version without a "
                     "central registry digest; publish and re-review the version"
@@ -551,7 +602,7 @@ async def _docker_images_from(
         images.update(fallback)
     if missing:
         raise JobSubmissionRefused(
-            "docker refused at submit: "
+            f"{lane} refused at submit: "
             + "; ".join(
                 f"image {ref!r} has no recorded central registry digest; "
                 "publish it with `ge-ingest dataset-images publish`"
@@ -585,6 +636,20 @@ async def resolve_run_group_sandboxes(
             (
                 RunnerEnvironment.DOCKER.value,
                 await _docker_frozen_images(task, storage=storage, session=session),
+            )
+            for task in tasks
+        ]
+    if selection.provider == EC2:
+        return [
+            (
+                EC2,
+                await _ec2_sandbox(
+                    task,
+                    settings=settings,
+                    storage=storage,
+                    session=session,
+                    gateway=gateway,
+                ),
             )
             for task in tasks
         ]

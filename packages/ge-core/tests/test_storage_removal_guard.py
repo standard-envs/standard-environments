@@ -89,9 +89,11 @@ def _aws_sdk_owner(path: Path) -> bool:
     return relative in {
         "packages/ge-core/pyproject.toml",
         "uv.lock",
-        # Its s3:// reader is dead since the AWS lane left, but any edit moves the GCP
-        # runner contract and forces a rebuild; it goes with the next Harbor pin bump.
-        "packages/ge-core/src/ge_core/runner_bootstrap.py",
+        # The EC2 lane (2026-10-02): keyless role session, VM probe, launch and reap.
+        "packages/ge-core/src/ge_core/aws_federation.py",
+        "packages/ge-core/src/ge_core/ec2_session_probe.py",
+        "packages/ge-core/src/ge_core/adapters/ec2_lane.py",
+        "packages/ge-core/src/ge_core/harbor/ec2_environment.py",
     }
 
 
@@ -138,7 +140,8 @@ def test_uv_cutoff_exemption_does_not_hide_forbidden_values() -> None:
 
 
 def test_aws_sdk_exception_does_not_restore_the_api_storage_backend() -> None:
-    assert _aws_sdk_owner(
+    # The GCP runner bootstrap reads only `gs://` since the S3 CAS was retired.
+    assert not _aws_sdk_owner(
         REPO_ROOT / "packages/ge-core/src/ge_core/runner_bootstrap.py"
     )
     assert not _aws_sdk_owner(REPO_ROOT / "services/api/src/ge_api/settings.py")

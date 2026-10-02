@@ -115,6 +115,30 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
     return reasons
 
 
+_EC2_READINESS_SECONDS = 10.0
+
+
+async def _ec2_reasons(services: Services, session: AsyncSession) -> list[str]:
+    del session
+    settings = services.settings.ec2
+    if missing := settings.missing():
+        return [f"EC2 lane is not configured: set {', '.join(missing)}"]
+    if services.runner_for(RunnerEnvironment.EC2.value) is None:
+        return ["no worker serves EC2 jobs"]
+    from ge_core.adapters.ec2_lane import ssh_admission_reasons
+    from ge_core.aws_federation import session as federated
+
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                ssh_admission_reasons, settings, lambda: federated(settings)
+            ),
+            timeout=_EC2_READINESS_SECONDS,
+        )
+    except TimeoutError:
+        return ["AWS did not answer the EC2 readiness check in time"]
+
+
 @dataclass(frozen=True, slots=True)
 class ExecutionLane:
     provider: str
@@ -143,6 +167,13 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
+    ),
+    ExecutionLane(
+        RunnerEnvironment.EC2.value,
+        "AWS EC2",
+        "AWS EC2 (a fresh VM per trial environment)",
+        readiness=_ec2_reasons,
+        images=ImagePullPolicy("environment_images", "registry_puller", "none"),
     ),
 )
 

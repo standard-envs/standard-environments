@@ -1,0 +1,187 @@
+"""`GeEc2Environment`: Compose is checked before any AWS call, and frozen images are
+pulled onto the VM with a token that only ever travels on stdin."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from harbor.environments.base import ExecResult
+from harbor.models.task.config import EnvironmentConfig
+from harbor.models.trial.paths import TrialPaths
+
+from ge_core import aws_federation
+from ge_core.config import Ec2Settings
+from ge_core.harbor import ec2_environment
+from ge_core.harbor.ec2_environment import GeEc2Environment
+
+IMAGE = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/x-env@sha256:" + "a" * 64
+TOKEN = "ya29.reader-only-token"
+PULLER = "ge-registry-puller@p.iam.gserviceaccount.com"
+
+
+def _environment(tmp_path: Path, compose: str | None = None, **kwargs: Any):
+    environment_dir = tmp_path / "environment"
+    environment_dir.mkdir()
+    (environment_dir / "Dockerfile").write_text("FROM ubuntu:24.04\n")
+    if compose is not None:
+        (environment_dir / "docker-compose.yaml").write_text(compose)
+    paths = TrialPaths(trial_dir=tmp_path / "trial")
+    paths.mkdir()
+    return GeEc2Environment(
+        environment_dir=environment_dir,
+        environment_name="x",
+        session_id="x__env",
+        trial_paths=paths,
+        task_env_config=EnvironmentConfig(cpus=2, memory_mb=4096, storage_mb=10240),
+        region="us-east-2",
+        ami_id="ami-0fa99aa8f97f9e30b",
+        aws_role_arn="arn:aws:iam::076463784618:role/ge-ec2-worker",
+        aws_web_identity_audience="104729000000000000001",
+        **kwargs,
+    )
+
+
+def _staging(tmp_path: Path) -> tuple[GeEc2Environment, list[tuple[str, Any]]]:
+    calls: list[tuple[str, Any]] = []
+    environment = _environment(
+        tmp_path,
+        frozen_images={"x-env:1": IMAGE},
+        registry_host="us-east1-docker.pkg.dev",
+        registry_puller=PULLER,
+        token_source=lambda puller: calls.append(("mint", puller)) or TOKEN,
+    )
+
+    async def ssh_raw(command: str, *, stdin: bytes | None = None, **_: Any):
+        calls.append(("raw", (command, stdin)))
+        return b"", b"", 0
+
+    async def ssh_exec(command: str, **_: Any) -> ExecResult:
+        calls.append(("exec", command))
+        failed = " pull " in command and "fail" in str(environment._frozen_images)
+        return ExecResult(stdout="", stderr="denied", return_code=1 if failed else 0)
+
+    environment._ssh_raw = ssh_raw  # type: ignore[method-assign]
+    environment._ssh_exec = ssh_exec  # type: ignore[method-assign]
+    return environment, calls
+
+
+async def test_frozen_images_are_pulled_with_the_token_on_stdin_only(
+    tmp_path: Path,
+) -> None:
+    environment, calls = _staging(tmp_path)
+
+    await environment._before_compose()  # noqa: SLF001
+
+    assert calls[0] == ("mint", PULLER)
+    command, stdin = calls[1][1]
+    assert stdin == TOKEN.encode() and TOKEN not in command
+    assert "login -u oauth2accesstoken --password-stdin" in command
+    assert calls[2] == (
+        "exec",
+        f"docker pull --quiet --platform linux/amd64 {IMAGE} && "
+        f"docker tag {IMAGE} x-env:1",
+    )
+    assert calls[3] == ("exec", "docker logout https://us-east1-docker.pkg.dev")
+    assert all(TOKEN not in str(call) for call in calls[2:])
+
+
+async def test_a_failed_pull_still_logs_out(tmp_path: Path) -> None:
+    environment, calls = _staging(tmp_path)
+    environment._frozen_images = {"x-env:1": IMAGE + "-fail"}  # noqa: SLF001
+
+    with pytest.raises(RuntimeError, match="pull of"):
+        await environment._before_compose()  # noqa: SLF001
+
+    assert calls[-1] == ("exec", "docker logout https://us-east1-docker.pkg.dev")
+
+
+def test_frozen_images_need_a_registry_and_a_puller(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="registry host and puller"):
+        _environment(tmp_path, frozen_images={"x-env:1": IMAGE})
+
+
+async def test_host_reaching_compose_is_refused_before_any_aws_call(
+    tmp_path: Path,
+) -> None:
+    environment = _environment(
+        tmp_path,
+        compose="services:\n  main:\n    image: x\n    network_mode: host\n",
+    )
+
+    def no_aws() -> Any:
+        raise AssertionError("EC2 was called for a refused Compose file")
+
+    environment._ec2 = no_aws  # type: ignore[method-assign]
+    with pytest.raises(ValueError):
+        await environment.start(force_build=False)
+
+
+def test_the_ec2_client_comes_from_the_keyless_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No AWS profile or key file: the client opens on the federated session."""
+    seen: list[Ec2Settings] = []
+
+    def session(settings: Ec2Settings) -> SimpleNamespace:
+        seen.append(settings)
+        return SimpleNamespace(client=lambda service, **_: f"{service}-client")
+
+    monkeypatch.setattr(ec2_environment, "federated_session", session)
+    environment = _environment(tmp_path)
+
+    assert environment._ec2() == "ec2-client"  # noqa: SLF001
+    assert environment._ec2() == "ec2-client"  # noqa: SLF001
+    assert len(seen) == 1 and seen[0].role_arn.endswith("role/ge-ec2-worker")
+
+
+class _Sts:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def assume_role_with_web_identity(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        return {
+            "Credentials": {
+                "AccessKeyId": "ASIA-test",
+                "SecretAccessKey": "secret-test",
+                "SessionToken": "session-test",
+                "Expiration": datetime(2026, 10, 2, 6, 0, tzinfo=UTC),
+            }
+        }
+
+
+def test_the_role_is_assumed_with_a_token_for_its_own_audience() -> None:
+    sts = _Sts()
+    audiences: list[str] = []
+    granted = aws_federation.assume(
+        Ec2Settings(
+            role_arn="arn:aws:iam::076463784618:role/ge-ec2-worker",
+            web_identity_audience="104729000000000000001",
+        ),
+        token_source=lambda audience: audiences.append(audience) or "google-jwt",
+        sts=sts,
+    )
+
+    assert audiences == ["104729000000000000001"]
+    assert sts.calls[0]["WebIdentityToken"] == "google-jwt"
+    assert sts.calls[0]["RoleArn"].endswith("role/ge-ec2-worker")
+    assert granted == {
+        "Version": 1,
+        "AccessKeyId": "ASIA-test",
+        "SecretAccessKey": "secret-test",
+        "SessionToken": "session-test",
+        "Expiration": "2026-10-02T06:00:00+00:00",
+    }
+
+
+def test_an_unconfigured_role_is_refused_before_any_token_is_minted() -> None:
+    with pytest.raises(RuntimeError, match="names no role"):
+        aws_federation.assume(
+            Ec2Settings(),
+            token_source=lambda _: pytest.fail("token minted"),
+            sts=_Sts(),
+        )

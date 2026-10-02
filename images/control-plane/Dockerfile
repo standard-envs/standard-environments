@@ -5,7 +5,7 @@ FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa4
 ARG GE_SOURCE_COMMIT
 
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates curl \
+    && apt-get install --no-install-recommends -y ca-certificates curl openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 # The pinned vendor CLIs the API's model lists run (ge_core/pinned_clis.toml), in

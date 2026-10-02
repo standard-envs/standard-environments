@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     field_validator,
     model_validator,
@@ -70,8 +71,7 @@ class RunnerEnvironment(StrEnum):
     """Harbor's `--env` provider.
 
     Named for Harbor's values rather than ours, so the setting is the flag.
-    Harbor ships 20+ providers; these are the two we wire. Adding `ec2` or
-    `modal` is a member here plus a factory branch (SPEC 8.7).
+    Adding `modal` is a member here, a lane row and a factory branch (SPEC 8.7).
     """
 
     DOCKER = "docker"
@@ -79,6 +79,8 @@ class RunnerEnvironment(StrEnum):
     #: Not a Harbor provider: the GE lane that runs the whole trial inside a
     #: GCP Batch VM (ticket 121). Selected per job, never the worker default.
     GCPBATCH = "gcpbatch"
+    #: Harbor's EC2 environment: a fresh AWS VM per trial environment, driven over SSH.
+    EC2 = "ec2"
 
 
 class QueueBackend(StrEnum):
@@ -678,6 +680,71 @@ class SecretsSettings(BaseModel):
 DEFAULT_MAX_CREDENTIALS_PER_USER = 20
 
 
+class Ec2InstanceType(BaseModel):
+    """One size the EC2 lane may launch: the next size is a row, never a code edit."""
+
+    model_config = ConfigDict(frozen=True)
+    name: str = Field(pattern=r"^[a-z0-9-]+\.[a-z0-9]+$")
+    vcpus: int = Field(ge=1)
+    memory_mib: int = Field(ge=512)
+
+
+#: Read from DescribeInstanceTypes in us-east-2 (probe 2026-10-02-ec2-lane).
+_M7I_FLEX = tuple(
+    Ec2InstanceType(name=f"m7i-flex.{size}", vcpus=vcpus, memory_mib=vcpus * 4096)
+    for size, vcpus in (
+        ("large", 2),
+        ("xlarge", 4),
+        ("2xlarge", 8),
+        ("4xlarge", 16),
+        ("8xlarge", 32),
+    )
+)
+
+
+class Ec2Settings(BaseModel):
+    """The EC2 lane's estate, from `infra/aws-ec2` outputs (`GE_EC2__*`)."""
+
+    region: str = "us-east-2"
+    security_group_id: str | None = None
+    #: The keyless worker role, assumed with this host's Google identity token.
+    role_arn: str | None = None
+    web_identity_audience: str | None = None
+    #: Impersonated for a reader-only registry token each trial VM logs in with.
+    registry_puller: str | None = None
+    ami_parameter: str = (
+        "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3"
+        "/ami-id"
+    )
+    #: A VM's own shutdown timer, so a dead worker never leaves it billing.
+    max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
+    instance_types: tuple[Ec2InstanceType, ...] = _M7I_FLEX
+
+    _REQUIRED = (
+        "security_group_id",
+        "role_arn",
+        "web_identity_audience",
+        "registry_puller",
+    )
+
+    def missing(self) -> list[str]:
+        """Setting names still unset, spelled as their environment variables."""
+        return [
+            f"GE_EC2__{name.upper()}"
+            for name in self._REQUIRED
+            if not (getattr(self, name) or "").strip()
+        ]
+
+    def size_for(self, vcpus: int, memory_mib: int) -> Ec2InstanceType | None:
+        """The smallest configured size that holds the frozen task, or None."""
+        fitting = [
+            row
+            for row in self.instance_types
+            if row.vcpus >= vcpus and row.memory_mib >= memory_mib
+        ]
+        return min(fitting, key=lambda row: (row.vcpus, row.memory_mib), default=None)
+
+
 def _is_loopback(host: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -717,6 +784,7 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
+    ec2: Ec2Settings = Field(default_factory=Ec2Settings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.

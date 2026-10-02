@@ -38,6 +38,8 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
         # The docker lane serves gke: Harbor runs on this worker either way.
         LaneSpec(RunnerEnvironment.GKE, QueueScope.HOST, False, False),
         LaneSpec(RunnerEnvironment.GCPBATCH, QueueScope.SHARED, True, True),
+        # Harbor runs on this worker and drives each trial's VM over SSH (KTD4).
+        LaneSpec(RunnerEnvironment.EC2, QueueScope.HOST, True, False),
     )
 }
 if _unregistered := set(RunnerEnvironment) - set(LANES):

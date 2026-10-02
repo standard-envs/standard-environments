@@ -45,7 +45,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from uuid import UUID, uuid4
 
 import yaml
@@ -126,7 +126,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "d669dc6d61b985e8d779f8d7663fcf7926bd33bdb03564eb8e5d4ab4c046bf09"
+    "0744caaf5099a61eb3c1312a8ee27766991ae6c0ef876bd333a5578814316a2c"
 )
 _PLUGIN_STATE_FILE = "hmac.key"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -321,6 +321,16 @@ def _flat_scalar_mapping(value: Any) -> bool:
     )
 
 
+class EnvironmentBinding(Protocol):
+    """A Harbor environment class plus the per-job kwargs it is launched with."""
+
+    import_path: str
+
+    def environment_kwargs(self, spec: JobSpec, secrets_dir: Path) -> dict[str, Any]:
+        """Kwargs for one job; credential files go under `secrets_dir` only."""
+        ...
+
+
 class LocalHarborRunner:
     """`JobRunner` backed by a local `harbor` CLI."""
 
@@ -338,6 +348,7 @@ class LocalHarborRunner:
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
+        environment_binding: EnvironmentBinding | None = None,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
@@ -366,6 +377,7 @@ class LocalHarborRunner:
         self._submission_gate = threading.Lock()
         self._rolled_back_submissions: set[UUID] = set()
         self._environment = environment
+        self._environment_binding = environment_binding
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
 
@@ -576,7 +588,16 @@ class LocalHarborRunner:
             if self._source_image_builds
             else None
         )
-        if self._source_image_builds:
+        bound = self._environment_binding
+        if bound is not None:
+            environment["import_path"] = bound.import_path
+            environment["kwargs"] = {
+                **(environment.get("kwargs") or {}),
+                **bound.environment_kwargs(
+                    spec, self.job_dir(spec.job_id) / _SECRETS_SUBDIR
+                ),
+            }
+        elif self._source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {
@@ -1130,7 +1151,8 @@ class LocalHarborRunner:
         """Docker lane: the daemon must hold every image the job froze at
         submit, staged from the central registry, never from Docker Hub."""
         images = frozen_images(spec.environment_kwargs)
-        if not images:
+        # A bound environment runs on its own host and stages them there.
+        if not images or self._environment_binding is not None:
             return
         staged = stage_local_images(
             images,
