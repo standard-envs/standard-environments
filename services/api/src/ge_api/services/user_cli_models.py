@@ -183,6 +183,7 @@ async def claim_listings(
             sa.select(UserCliModels)
             .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
             .order_by(UserCliModels.updated_at)
+            .limit(limit)
             .with_for_update(skip_locked=True)
             .execution_options(populate_existing=True)
         )

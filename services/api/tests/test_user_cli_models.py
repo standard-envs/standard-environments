@@ -331,6 +331,39 @@ async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
     assert skipped == []
 
 
+async def test_a_claim_locks_only_the_rows_it_can_lease(isolated_engine) -> None:
+    """PR 624 review: a sweep with `limit=1` leaves other waiting rows free for the
+    next sweep and for `request_listing` while its transaction is open."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        users = [await _user(setup, "lister"), await _user(setup, "lister-2")]
+        for user_id in users:
+            await request_listing(
+                setup,
+                user_id=user_id,
+                harness="codex",
+                credential_id=A,
+                version="0.159.3",
+            )
+
+    sweep = sessions()
+    await sweep.begin()
+    claimed = await claim_listings(sweep, lease=timedelta(minutes=5), limit=1)
+    async with sessions() as other, other.begin():
+        free = list(
+            await other.scalars(
+                sa.select(UserCliModels.user_id)
+                .where(UserCliModels.user_id.in_(users))
+                .with_for_update(skip_locked=True)
+            )
+        )
+    await sweep.rollback()
+    await sweep.close()
+
+    assert len(claimed) == 1
+    assert free == [user for user in users if user != claimed[0].user_id]
+
+
 async def test_dropping_a_credential_keeps_the_other_sign_ins(session) -> None:
     """Dropping a credential keeps the other sign-ins."""
     user_id = await _user(session)
