@@ -182,7 +182,11 @@ def task_gpu_requests(task_toml: str) -> dict[str, GpuRequest]:
     from harbor.models.task.config import TaskConfig
     from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 
-    config = TaskConfig.model_validate(tomllib.loads(task_toml))
+    raw = tomllib.loads(task_toml)
+    # Only the tables that decide GPUs: an unrelated field never refuses a task.
+    config = TaskConfig.model_validate(
+        {key: raw[key] for key in ("environment", "verifier") if key in raw}
+    )
     found = {
         BatchPhase.AGENT.value: _request(config.environment),
         BatchPhase.GRADER.value: _request(

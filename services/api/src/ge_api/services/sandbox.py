@@ -405,11 +405,13 @@ def _retain_runtime(
 
 def _task_gpus(task_toml: str) -> dict[str, Any]:
     """The `gpus` sandbox kwarg for a task's declared GPUs; empty when it needs none.
-    An unreadable task.toml declares none here: Harbor refuses it on the VM."""
+    A task.toml Harbor cannot read is refused here, never admitted as a CPU task."""
     try:
         requests = task_gpu_requests(task_toml)
-    except ValueError:
-        return {}
+    except ValueError as exc:
+        raise JobSubmissionRefused(
+            f"gcpbatch refused at submit: task.toml GPUs unreadable: {exc}"
+        ) from exc
     if not requests:
         return {}
     return {

@@ -109,6 +109,26 @@ async def test_gpus_no_registered_shape_holds_are_refused_at_submit(
         )
 
 
+async def test_a_gpu_declaration_harbor_cannot_read_is_refused_not_run_on_cpu(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """CodeRabbit PR 641: an invalid `gpus` must not read as "no GPUs"."""
+    toml = TASK_TOML.read_text().replace("gpus = 1\n", 'gpus = "one"\n')
+    _serve(monkeypatch, _bundle(tmp_path, toml))
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:a", org="wab")
+    with pytest.raises(JobSubmissionRefused, match="GPUs unreadable"):
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=AsyncMock(),
+        )
+
+
 async def test_run_group_children_carry_their_tasks_gpus(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
