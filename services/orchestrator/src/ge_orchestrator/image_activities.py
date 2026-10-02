@@ -42,6 +42,7 @@ _NON_RETRYABLE = frozenset(
         "image_build_failed",
         "registry_ref_invalid",
         "image_registry_unset",
+        "image_registry_runner_scope",
         "catalog_path_forbidden",
         "catalog_dataset_ambiguous",
     }
