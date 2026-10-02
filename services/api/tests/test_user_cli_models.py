@@ -173,25 +173,38 @@ async def test_concurrent_first_requests_make_one_row(isolated_engine) -> None:
     assert {r["credential_id"] for r in rows[0].requested} == {str(A), str(B)}
 
 
-async def test_recording_a_result_drops_only_its_own_request(session) -> None:
-    """Recording a result drops only its own request."""
+async def test_recording_a_result_drops_only_that_sign_ins_request(session) -> None:
+    """One listing of the baked CLI answers every version asked for that sign-in."""
     user_id = await _user(session)
-    for credential_id, version in ((A, "0.159.3"), (A, "0.157.1"), (B, "0.159.3")):
+    for credential_id in (A, B):
         await request_listing(
             session,
             user_id=user_id,
             harness="codex",
             credential_id=credential_id,
-            version=version,
+            version="0.157.1",
         )
 
     await _record(session, user_id=user_id, credential_id=A, version="0.159.3")
 
     row = await read_listing(session, user_id=user_id, harness="codex")
-    assert {(r["credential_id"], r["version"]) for r in row.requested} == {
-        (str(A), "0.157.1"),
-        (str(B), "0.159.3"),
-    }
+    assert [r["credential_id"] for r in row.requested] == [str(B)]
+
+
+async def test_a_second_version_for_a_queued_sign_in_adds_no_request(session) -> None:
+    """Plan revision 2026-10-02: the main VM lists only its baked CLI, so one queued
+    request per sign-in covers every version a card picks."""
+    user_id = await _user(session)
+    first = await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+    second = await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.157.1"
+    )
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert (first, second) == (True, False)
+    assert len(row.requested) == 1
 
 
 async def test_a_failed_listing_is_recorded_with_its_reason(session) -> None:
@@ -208,9 +221,13 @@ async def test_a_failed_listing_is_recorded_with_its_reason(session) -> None:
 async def test_a_claim_leases_each_request_once(session) -> None:
     """A claim leases each request once."""
     user_id = await _user(session)
-    for version in ("0.159.3", "0.157.1"):
+    for credential_id in (A, B):
         await request_listing(
-            session, user_id=user_id, harness="codex", credential_id=A, version=version
+            session,
+            user_id=user_id,
+            harness="codex",
+            credential_id=credential_id,
+            version="0.159.3",
         )
 
     claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
@@ -218,8 +235,8 @@ async def test_a_claim_leases_each_request_once(session) -> None:
     none_left = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
 
     assert len(claimed) == 1 and len(rest) == 1
-    assert {claimed[0].version, rest[0].version} == {"0.159.3", "0.157.1"}
-    assert claimed[0].user_id == user_id and claimed[0].credential_id == A
+    assert {claimed[0].credential_id, rest[0].credential_id} == {A, B}
+    assert claimed[0].user_id == user_id and claimed[0].version == "0.159.3"
     assert none_left == []
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert all(r["claimed_until"] and r["attempts"] == 1 for r in row.requested)

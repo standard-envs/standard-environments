@@ -76,11 +76,10 @@ def _keeps_last_list(previous: dict[str, Any] | None, reason: str | None) -> boo
     )
 
 
-def _serves(request: dict[str, Any], credential_id: UUID, version: str) -> bool:
-    """True when `request` asks for this sign-in at this version."""
-    return request["credential_id"] == str(credential_id) and (
-        request["version"] == version
-    )
+def _serves(request: dict[str, Any], credential_id: UUID) -> bool:
+    """True when `request` is this sign-in's; one listing of the CLI the main VM
+    baked answers every version a card asked for (plan revision 2026-10-02)."""
+    return request["credential_id"] == str(credential_id)
 
 
 async def _locked_row(
@@ -121,11 +120,11 @@ async def request_listing(
     credential_id: UUID,
     version: str,
 ) -> bool:
-    """Queue a listing of `version` for this sign-in; False when it is already
-    queued. Takes the row `FOR UPDATE`, creating it if absent."""
+    """Queue a listing for this sign-in, noting `version`; False when one is already
+    queued for it. Takes the row `FOR UPDATE`, creating it if absent."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
-    if any(_serves(r, credential_id, version) for r in row.requested):
+    if any(_serves(r, credential_id) for r in row.requested):
         return False
     now = await database_now(session)
     row.requested = [
@@ -155,7 +154,7 @@ async def record_listing(
     reported_version: str | None,
 ) -> None:
     """Store this sign-in's list at `version` (a failure keeps a good list) and drop
-    the request it served; takes the row `FOR UPDATE`, after any credential lock."""
+    its queued request; takes the row `FOR UPDATE`, after any credential lock."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
     now = await database_now(session)
@@ -165,7 +164,7 @@ async def record_listing(
     previous = row.versions.get(version, {}).get(str(credential_id))
     if not _keeps_last_list(previous, reason):
         row.versions = _with_entry(row.versions, version, str(credential_id), entry)
-    row.requested = [r for r in row.requested if not _serves(r, credential_id, version)]
+    row.requested = [r for r in row.requested if not _serves(r, credential_id)]
     row.updated_at = now
     await session.flush()
 
