@@ -276,19 +276,19 @@ async def drop_credential_listings(
 async def request_relisting(
     session: AsyncSession, *, user_id: str, credential_id: UUID
 ) -> list[tuple[str, str]]:
-    """Queue a fresh listing of every version this sign-in has a list for, across
-    the user's CLIs; returns the `(harness, version)` pairs queued."""
+    """Queue one fresh listing per CLI this sign-in has a list for, noting its newest
+    listed version; returns the `(harness, version)` pairs queued."""
     key = str(credential_id)
-    listed = [
-        (row.harness, version)
-        for row in await session.scalars(
-            sa.select(UserCliModels)
-            .where(UserCliModels.user_id == user_id)
-            .order_by(UserCliModels.harness)
-        )
-        for version, sign_ins in sorted(row.versions.items())
-        if key in sign_ins
-    ]
+    listed: list[tuple[str, str]] = []
+    for row in await session.scalars(
+        sa.select(UserCliModels)
+        .where(UserCliModels.user_id == user_id)
+        .order_by(UserCliModels.harness)
+    ):
+        mine = {v: s[key] for v, s in row.versions.items() if key in s}
+        if mine:
+            newest = max(mine, key=lambda version: mine[version]["listed_at"])
+            listed.append((row.harness, newest))
     for harness, version in listed:
         await request_listing(
             session,

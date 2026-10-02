@@ -146,8 +146,8 @@ async def user_listed_catalog(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """`credential`'s own list for a `USER_LISTED` row at `version` (default the
-    newest release); with no entry yet, asks the main VM and reads `listing`."""
+    """`credential`'s own list for a `USER_LISTED` row at `version` (default the newest
+    release), else its newest list; with none yet, asks the main VM: `listing`."""
     harness = provider.harness or ""
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
@@ -168,9 +168,18 @@ async def user_listed_catalog(
     if key is None:
         return unavailable(CatalogUnavailableReason.LISTING_UNSUPPORTED)
     row = await read_listing(session, user_id=credential.user_id, harness=harness)
-    entry = (row.versions.get(key, {}) if row is not None else {}).get(
-        str(credential.credential_id)
-    )
+    mine = str(credential.credential_id)
+    entries = {
+        listed: sign_ins[mine]
+        for listed, sign_ins in (row.versions.items() if row is not None else ())
+        if mine in sign_ins
+    }
+    listed_version, entry = key, entries.get(key)
+    if entry is None and entries:
+        # The main VM lists only its baked CLI; a past pick reads the newest list.
+        listed_version, entry = max(
+            entries.items(), key=lambda item: item[1]["listed_at"]
+        )
     if entry is None:
         await _request_listing_now(
             session,
@@ -182,9 +191,7 @@ async def user_listed_catalog(
         return unavailable(CatalogUnavailableReason.LISTING)
     if entry["reason"] is not None:
         retrying = row is not None and any(
-            pending["credential_id"] == str(credential.credential_id)
-            and pending["version"] == key
-            for pending in row.requested
+            pending["credential_id"] == mine for pending in row.requested
         )
         return unavailable(
             CatalogUnavailableReason.LISTING
@@ -195,7 +202,7 @@ async def user_listed_catalog(
     return ModelCatalog(
         provider=provider.credential_provider,
         credential_id=credential.credential_id,
-        endpoint=endpoint,
+        endpoint=f"{harness} {listed_version}",
         freshness=CatalogFreshness.FRESH,
         models=models,
         observed_at=datetime.fromisoformat(entry["listed_at"]),

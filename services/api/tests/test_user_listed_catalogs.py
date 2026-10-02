@@ -96,6 +96,52 @@ async def test_a_version_with_no_entry_is_requested_once_and_reads_listing(
     ]
 
 
+async def test_a_past_version_with_no_list_reads_the_newest_list(
+    session, secret_store, users
+) -> None:
+    """Plan revision 2026-10-02: the VM lists only its baked CLI, so a past pick reads
+    the sign-in's newest list, labelled with the version it was listed at."""
+    await _release(session, "codex", "0.157.1", age=5)
+    credential = await _codex_key(session, secret_store, users)
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="codex",
+        version="0.159.3",
+        slugs=[("gpt-6.1-sol", ["low", "high"])],
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
+
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert [m.provider_model_id for m in catalog.models] == ["gpt-6.1-sol"]
+    assert catalog.endpoint == "codex 0.159.3"
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def test_a_past_version_reads_a_failed_newest_list_by_its_reason(
+    session, secret_store, users
+) -> None:
+    """With no good list anywhere, the newest failure says why rather than waiting."""
+    await _release(session, "codex", "0.157.1", age=5)
+    credential = await _codex_key(session, secret_store, users)
+    await record_listing(
+        session,
+        user_id=credential.user_id,
+        harness="codex",
+        credential_id=credential.credential_id,
+        version="0.159.3",
+        models=[],
+        reason="credential_unusable",
+        reported_version="0.159.3",
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
+
+    assert catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
 @pytest.mark.parametrize("version", ["9.9.9", "../x", "0.157.1-alpha.1", ""])
 async def test_a_version_the_catalog_does_not_hold_is_refused_unrequested(
     session, secret_store, users, version: str
@@ -380,7 +426,7 @@ async def test_a_version_without_an_agent_is_refused(client, users) -> None:
     assert response.status_code == 422, response.text
 
 
-async def test_refresh_re_requests_every_listed_version_for_that_sign_in_only(
+async def test_refresh_re_requests_that_sign_ins_lists_only(
     client, session, users
 ) -> None:
     mine = await _codex_key_via_api(client, users)
@@ -413,17 +459,11 @@ async def test_refresh_re_requests_every_listed_version_for_that_sign_in_only(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {
-        "requested": [
-            {"harness": "codex", "version": "0.157.1"},
-            {"harness": "codex", "version": "0.159.3"},
-        ]
-    }
+    # One listing of the baked CLI re-lists every version this sign-in holds.
+    [requested] = response.json()["requested"]
+    assert requested["harness"] == "codex"
     pending = await _requests(session, users["contributor"], "codex")
-    assert sorted((r["credential_id"], r["version"]) for r in pending) == [
-        (mine, "0.157.1"),
-        (mine, "0.159.3"),
-    ]
+    assert [r["credential_id"] for r in pending] == [mine]
 
 
 async def test_refresh_of_another_users_sign_in_is_refused(client, users) -> None:
