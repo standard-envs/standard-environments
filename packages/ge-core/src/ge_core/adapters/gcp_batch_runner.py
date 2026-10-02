@@ -1322,6 +1322,7 @@ class GcpBatchRunner:
         try:
             runner_image = await self._prepare_launch_image()
         except RunnerPreparationPending:
+            await self._release_left_behind(typed)
             typed = self._apply_preparation_hold(typed, True)
             self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
