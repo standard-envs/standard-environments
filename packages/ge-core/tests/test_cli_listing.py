@@ -3,24 +3,19 @@ Fake CLIs replay the bodies recorded live on the main VM on 2026-10-01 (U1)."""
 
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import os
 import shlex
-import tarfile
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 import pytest
 
-from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.cli_listing import (
     LISTING_ROWS,
-    UnsupportedHost,
-    install_release,
+    baked_binary,
     list_anthropic_models,
     list_with_cli,
     model_from_json,
@@ -31,7 +26,7 @@ from ge_core.cli_listing import (
 )
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.pinned_clis import DigestMismatch, PinnedCli, pinned_cli
+from ge_core.pinned_clis import PinnedCli, pinned_cli
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cli_listing"
@@ -309,129 +304,18 @@ async def test_a_listing_that_is_not_json_is_an_invalid_response(tmp_path) -> No
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
 
 
-# -- the store --------------------------------------------------------------
+# -- the baked CLI ---------------------------------------------------------
 
 
-def _release_archive(tmp_path: Path, member: str, payload: bytes) -> tuple[Path, str]:
-    """A gzip tarball holding `payload` at `member`, and its sha512 digest."""
-    archive = tmp_path / "release.tgz"
-    with tarfile.open(archive, "w:gz") as tar:
-        info = tarfile.TarInfo(member)
-        info.size = len(payload)
-        info.mode = 0o755
-        tar.addfile(info, io.BytesIO(payload))
-    return archive, "sha512:" + hashlib.sha512(archive.read_bytes()).hexdigest()
+def test_listing_runs_the_cli_the_image_baked_on_path(tmp_path, monkeypatch) -> None:
+    """Plan revision 2026-10-02: no release is installed at listing time; the
+    sweep runs the image's own CLI and records the version it reports."""
+    binary = _fake_cli(tmp_path, "agy", "true", "1.2.14")
+    monkeypatch.setenv("PATH", str(binary.parent))
 
-
-def _copying_fetch(source: Path, calls: list[str]):
-    """A fetch that serves `source` for any URL and records each URL in `calls`."""
-
-    def fetch(url: str, dest: Path) -> None:
-        """Copy the recorded archive to `dest` and log the URL asked for."""
-        calls.append(url)
-        dest.write_bytes(source.read_bytes())
-
-    return fetch
-
-
-@pytest.fixture
-def linux_host(monkeypatch):
-    """Run the test as if on the linux-x86_64 listing host."""
-    monkeypatch.setattr(cli_listing, "current_platform", lambda: "linux-x86_64")
-
-
-def test_a_verified_release_installs_once_into_its_version_dir(
-    tmp_path, linux_host
-) -> None:
-    """A verified release installs once into its version dir."""
-    member = "package/vendor/x86_64-unknown-linux-musl/bin/codex"
-    archive, digest = _release_archive(tmp_path, member, b"#!/bin/sh\n")
-    artifact = {
-        "url": "https://registry.test/codex.tgz",
-        "digest": digest,
-        "member": member,
-    }
-    calls: list[str] = []
-    fetch = _copying_fetch(archive, calls)
-
-    first = install_release(
-        CODEX, version="0.159.3", artifact=artifact, data_dir=tmp_path, fetch=fetch
-    )
-    again = install_release(
-        CODEX, version="0.159.3", artifact=artifact, data_dir=tmp_path, fetch=fetch
-    )
-
-    assert first == again == tmp_path / "tools" / "clis" / "codex" / "0.159.3" / "codex"
-    assert first.read_bytes() == b"#!/bin/sh\n"
-    assert os.access(first, os.X_OK)
-    assert calls == ["https://registry.test/codex.tgz"]
-    assert not list(first.parent.glob("*.tgz")), "the archive is not kept"
-
-
-def test_a_wrong_digest_installs_nothing(tmp_path, linux_host) -> None:
-    """A wrong digest installs nothing."""
-    member = "antigravity"
-    archive, _ = _release_archive(tmp_path, member, b"#!/bin/sh\n")
-    artifact = {
-        "url": "https://github.test/agy.tar.gz",
-        "digest": "sha512:" + "0" * 128,
-        "member": member,
-    }
-
-    with pytest.raises(DigestMismatch):
-        install_release(
-            AGY,
-            version="1.2.14",
-            artifact=artifact,
-            data_dir=tmp_path,
-            fetch=_copying_fetch(archive, []),
-        )
-
-    assert not (
-        tmp_path / "tools" / "clis" / "antigravity-cli" / "1.2.14" / "agy"
-    ).exists()
-
-
-def test_a_host_the_artifact_does_not_run_on_refuses_before_fetching(
-    tmp_path, monkeypatch
-) -> None:
-    """A host the artifact does not run on refuses before fetching."""
-    monkeypatch.setattr(cli_listing, "current_platform", lambda: "darwin-arm64")
-    calls: list[str] = []
-
-    with pytest.raises(UnsupportedHost):
-        install_release(
-            AGY,
-            version="1.2.14",
-            artifact={
-                "url": "https://x.test/a",
-                "digest": "sha256:" + "a" * 64,
-                "member": "antigravity",
-            },
-            data_dir=tmp_path,
-            fetch=_copying_fetch(tmp_path, calls),
-        )
-
-    assert calls == []
-
-
-@pytest.mark.parametrize("version", ["../0.1.0", "0.1.0/x", "", "1.0;id"])
-def test_a_version_that_is_not_a_path_segment_is_refused(
-    tmp_path, linux_host, version: str
-) -> None:
-    """A version that is not a path segment is refused."""
-    with pytest.raises(ValueError, match="version"):
-        install_release(
-            AGY,
-            version=version,
-            artifact={
-                "url": "https://x.test/a",
-                "digest": "sha256:" + "a" * 64,
-                "member": "antigravity",
-            },
-            data_dir=tmp_path,
-            fetch=_copying_fetch(tmp_path, []),
-        )
+    assert baked_binary(AGY) == binary
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert baked_binary(AGY) is None
 
 
 # -- Claude over Anthropic's models API -------------------------------------

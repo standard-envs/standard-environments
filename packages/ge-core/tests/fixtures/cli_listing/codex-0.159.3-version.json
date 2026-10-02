@@ -1,9 +1,0 @@
-{
-  "argv": [
-    "--version"
-  ],
-  "exit": 0,
-  "seconds": 0.02,
-  "stdout": "codex-cli 0.159.3\n",
-  "stderr": ""
-}

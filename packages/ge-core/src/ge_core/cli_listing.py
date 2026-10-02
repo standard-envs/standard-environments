@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -28,31 +27,21 @@ from ge_core.adapters.provider_http_catalogs import (
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import ModelProvider
 from ge_core.pinned_clis import (
-    Artifact,
-    DigestMismatch,
-    Fetch,
     PinnedCli,
     child_env,
-    current_platform,
-    extract_binary,
-    https_fetch,
-    is_installed,
     make_home,
     pinned_cli,
-    verified_archive,
 )
 from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
 
 __all__ = [
-    "LISTING_HOST_PLATFORM",
     "LISTING_ROWS",
     "ListingFormat",
     "ListingKind",
     "ListingResult",
     "ListingRow",
-    "UnsupportedHost",
-    "install_release",
+    "baked_binary",
     "list_anthropic_models",
     "list_with_cli",
     "listing_row",
@@ -61,20 +50,11 @@ __all__ = [
     "parse_codex_models_json",
     "parse_tab_separated",
     "pinned_signin",
-    "store_dir",
 ]
 
-#: The `current_platform()` a release's recorded listing artifact runs on.
-LISTING_HOST_PLATFORM = "linux-x86_64"
 TIMEOUT_SECONDS = 30.0
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
-#: A store path segment: what release rows admit, and nothing that walks out.
-_VERSION_SEGMENT = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,63}")
 _TAB_LINE = re.compile(r"^([^\t]+)\t(.+)$")
-
-
-class UnsupportedHost(RuntimeError):
-    """This host cannot run the release's recorded listing artifact."""
 
 
 class ListingKind(StrEnum):
@@ -305,54 +285,14 @@ _PARSERS: Mapping[
 )
 
 
-# -- the store --------------------------------------------------------------
+# -- the baked CLI ---------------------------------------------------------
 
 
-def store_dir(data_dir: Path, harness: str, version: str) -> Path:
-    """Where one release of `harness` lives on the data disk."""
-    if not _VERSION_SEGMENT.fullmatch(version):
-        raise ValueError(f"{harness}: version {version!r} is not a store path segment")
-    return data_dir / "tools" / "clis" / harness / version
-
-
-def install_release(
-    row: ListingRow,
-    *,
-    version: str,
-    artifact: Mapping[str, Any],
-    data_dir: Path,
-    fetch: Fetch = https_fetch,
-) -> Path:
-    """`row`'s `version` installed once from its recorded `artifact`, digest-checked;
-    a host that cannot run that artifact is refused before anything is fetched."""
-    directory = store_dir(data_dir, row.harness, version)
-    if current_platform() != LISTING_HOST_PLATFORM:
-        raise UnsupportedHost(
-            f"{row.harness} {version} lists on {LISTING_HOST_PLATFORM}, "
-            f"not {current_platform()}"
-        )
-    recorded = Artifact(
-        url=str(artifact["url"]),
-        digest=str(artifact["digest"]),
-        member=str(artifact["member"]),
-    )
-    directory.mkdir(parents=True, exist_ok=True)
-    binary = directory / row.name
-    # Two sweeps on one VM may pick the same version; one installs, one waits.
-    with (directory / ".lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if is_installed(binary, recorded):
-            return binary
-        download = directory / ".download"
-        try:
-            archive = verified_archive(recorded, download, fetch)
-            extract_binary(archive, recorded, binary)
-        except DigestMismatch:
-            binary.unlink(missing_ok=True)
-            raise
-        finally:
-            shutil.rmtree(download, ignore_errors=True)
-    return binary
+def baked_binary(row: ListingRow) -> Path | None:
+    """The CLI the main VM's image baked for `row`, found on `PATH`; None when the
+    image carries none, as on a laptop, which never lists."""
+    found = shutil.which(row.name)
+    return Path(found) if found else None
 
 
 # -- the run ----------------------------------------------------------------

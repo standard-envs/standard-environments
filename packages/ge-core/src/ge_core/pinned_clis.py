@@ -184,7 +184,7 @@ def _matches(path: Path, digest: str) -> bool:
     return path.is_file() and _hexdigest(path, algo) == expected
 
 
-def https_fetch(url: str, dest: Path) -> None:
+def _https_fetch(url: str, dest: Path) -> None:
     """Download `url` to `dest`; only https is ever fetched."""
     if not url.startswith("https://"):
         raise ValueError("pinned CLI artifacts are fetched over https only")
@@ -192,7 +192,7 @@ def https_fetch(url: str, dest: Path) -> None:
         shutil.copyfileobj(response, out, 1024 * 1024)
 
 
-def verified_archive(artifact: Artifact, cache: Path, fetch: Fetch) -> Path:
+def _archive(artifact: Artifact, cache: Path, fetch: Fetch) -> Path:
     """The verified archive for `artifact` in `cache`, fetched when absent or bad."""
     cache.mkdir(parents=True, exist_ok=True)
     cached = cache / artifact.digest.replace(":", "-")
@@ -214,7 +214,7 @@ def install(
     *,
     cache: Path,
     target: str | None = None,
-    fetch: Fetch = https_fetch,
+    fetch: Fetch = _https_fetch,
 ) -> list[Path]:
     """Put every row's binary for `target` at `dest/<name>`, each from a verified
     archive; an install whose marker and binary still match is left alone."""
@@ -225,39 +225,26 @@ def install(
         artifact = row.artifacts.get(target)
         if artifact is None:
             raise KeyError(f"{row.name} pins no artifact for {target}")
-        binary = dest / row.name
-        if is_installed(binary, artifact):
+        binary, marker = dest / row.name, dest / f".{row.name}.digest"
+        recorded = marker.read_text().split() if marker.is_file() else []
+        current = recorded[:1] == [artifact.digest] and len(recorded) == 2
+        if current and _matches(binary, f"sha256:{recorded[1]}"):
             installed.append(binary)
             continue
-        archive = verified_archive(artifact, cache, fetch)
-        extract_binary(archive, artifact, binary)
+        archive = _archive(artifact, cache, fetch)
+        partial = dest / f".{row.name}.part"
+        with tarfile.open(archive, "r:gz") as tar:
+            member = tar.getmember(artifact.member)
+            source = tar.extractfile(member) if member.isfile() else None
+            if source is None:
+                raise DigestMismatch(f"{artifact.member} is not a file in the archive")
+            with source, partial.open("wb") as out:
+                shutil.copyfileobj(source, out, 1024 * 1024)
+        partial.chmod(0o755)
+        partial.replace(binary)
+        marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
         installed.append(binary)
     return installed
-
-
-def extract_binary(archive: Path, artifact: Artifact, binary: Path) -> None:
-    """Write `artifact.member` from the verified `archive` to `binary`, executable,
-    with a `.<name>.digest` marker beside it naming the archive and binary digests."""
-    partial = binary.with_name(f".{binary.name}.part")
-    with tarfile.open(archive, "r:gz") as tar:
-        member = tar.getmember(artifact.member)
-        source = tar.extractfile(member) if member.isfile() else None
-        if source is None:
-            raise DigestMismatch(f"{artifact.member} is not a file in the archive")
-        with source, partial.open("wb") as out:
-            shutil.copyfileobj(source, out, 1024 * 1024)
-    partial.chmod(0o755)
-    partial.replace(binary)
-    marker = binary.with_name(f".{binary.name}.digest")
-    marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
-
-
-def is_installed(binary: Path, artifact: Artifact) -> bool:
-    """Whether `binary` is the one extracted from `artifact` and still unaltered."""
-    marker = binary.with_name(f".{binary.name}.digest")
-    recorded = marker.read_text().split() if marker.is_file() else []
-    current = recorded[:1] == [artifact.digest] and len(recorded) == 2
-    return current and _matches(binary, f"sha256:{recorded[1]}")
 
 
 def _mkdir_private(path: Path) -> None:
@@ -340,12 +327,12 @@ def check(rows: Sequence[PinnedCli], bindir: Path, *, home_base: Path) -> None:
 
 
 def verify(
-    rows: Sequence[PinnedCli], *, cache: Path, fetch: Fetch = https_fetch
+    rows: Sequence[PinnedCli], *, cache: Path, fetch: Fetch = _https_fetch
 ) -> None:
     """Fetch every platform's artifact for every row and check each digest."""
     for row in rows:
         for artifact in row.artifacts.values():
-            verified_archive(artifact, cache, fetch)
+            _archive(artifact, cache, fetch)
 
 
 def main(argv: list[str] | None = None) -> int:
