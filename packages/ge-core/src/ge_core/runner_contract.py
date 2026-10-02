@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Mapping
 from functools import lru_cache
@@ -22,6 +23,7 @@ HARBOR_COMMIT_LABEL = "ge.harbor.commit"
 REQUIREMENTS_LABEL = "ge.requirements"
 #: OCI label baked at build: `bootstrap_ingredient()` of the entrypoint script.
 BOOTSTRAP_LABEL = "ge.bootstrap"
+#: OCI label for executable runner recipe inputs.
 RECIPE_LABEL = "ge.recipe"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
@@ -69,8 +71,32 @@ def recipe_ingredient() -> str:
     root = repo_root()
     if root is None:
         raise ValueError("runner recipe requires a checkout or hosted metadata")
-    recipe = (root / "images/batch-runner/Dockerfile").read_bytes()
-    return hashlib.sha256(recipe).hexdigest()[:16]
+    recipe = (root / "images/batch-runner/Dockerfile").read_text()
+    lines: list[str] = []
+    catalog = False
+    # Provider entrypoints affect runner bytes too; hashing only toolchain misses them.
+    for line in recipe.splitlines():
+        tokens = line.split()
+        if tokens and tokens[0].upper() == "FROM":
+            catalog = (
+                len(tokens) >= 3
+                and tokens[-2].upper() == "AS"
+                and tokens[-1].lower() == "catalogsync"
+            )
+        if not catalog:
+            lines.append(line)
+    # Preserve literal heredoc content conservatively if the recipe gains one.
+    if not any("<<" in line for line in lines):
+        lines = [
+            line
+            for line in lines
+            if line.strip()
+            and (
+                not line.lstrip().startswith("#")
+                or re.match(r"\s*#\s*(syntax|escape|check)\s*=", line, re.IGNORECASE)
+            )
+        ]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
 
 
 def hosted_metadata() -> dict[str, str]:
@@ -192,6 +218,9 @@ __all__ = [
     "READINESS_CACHE_TTL_SECONDS",
     "BOOTSTRAP_LABEL",
     "REQUIREMENTS_LABEL",
+    "RECIPE_LABEL",
+    "recipe_ingredient",
+    "hosted_metadata",
     "contract_digest",
     "contract_mismatch_reason",
     "bootstrap_ingredient",
