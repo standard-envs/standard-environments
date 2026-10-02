@@ -2659,6 +2659,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       whole just like the source `TrialResult` rather than reinterpreted here.
     * `harness_releases.artifact` is one release's linux build as its source
       lists it (url, digest, archive member, per-platform digests), written once.
+    * `user_cli_models.versions` and `.requested` are one user's model lists and
+      pending listings for one CLI, merged whole under a row lock (principal,
+      2026-10-01: one row per user per harness, versions and models as JSONB).
     """
     offenders = list(
         await session.execute(
@@ -2674,6 +2677,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
+        ("user_cli_models", "requested"),
+        ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"
 
 

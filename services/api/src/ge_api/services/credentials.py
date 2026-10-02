@@ -48,6 +48,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     UserCredential,
 )
+from ge_api.services.user_cli_models import drop_credential_listings
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER, Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
@@ -1393,6 +1394,11 @@ async def replace_credential_secret(
     if printed == credential.fingerprint:
         return credential, None
 
+    # A different login may see different models; the sweep re-lists on demand.
+    # Before `store.put`, so a failed flush here leaves no new material behind.
+    await drop_credential_listings(
+        session, user_id=user_id, credential_id=credential_id
+    )
     replaced = credential.secret_ref
     ref = await store.put(secret)
     credential.secret_ref = ref
@@ -1493,6 +1499,9 @@ async def revoke_credential(
     credential.revoked_at = revoked_at
     for job in active_jobs:
         job.cancel_requested_at = job.cancel_requested_at or revoked_at
+    await drop_credential_listings(
+        session, user_id=user_id, credential_id=credential_id
+    )
     await session.flush()
     return credential
 
