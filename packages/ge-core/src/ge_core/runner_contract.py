@@ -146,11 +146,11 @@ def runner_contract_digest() -> str | None:
     requirements = requirements_ingredient()
     if requirements is None:
         return None
-    # Activate the recipe with automatic preparation to preserve early rollout.
     return contract_digest(
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
         bootstrap=bootstrap_ingredient(),
+        recipe=recipe_ingredient(),
     )
 
 
@@ -168,6 +168,7 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
         harbor_commit=harbor_commit,
         requirements=requirements,
         bootstrap=bootstrap,
+        recipe=str(labels.get(RECIPE_LABEL) or ""),
     )
 
 
@@ -191,6 +192,7 @@ def contract_mismatch_reason(
     reference_setting: str | None = None,
 ) -> str | None:
     """Describe the toolchain refusal; launches prepare a replacement automatically."""
+    # Reference arguments stay accepted for callers that deploy independently.
     if worker_contract is None or image_contract == worker_contract:
         return None
     found = (
@@ -202,7 +204,7 @@ def contract_mismatch_reason(
         f"runner_image_behind_contract: {image_digest} {found} (commit "
         f"{source_commit or 'unknown'}, built {built_at or 'unknown'}), "
         f"worker wants {worker_contract}; "
-        "the launch will prepare a compatible runner image automatically"
+        "a compatible runner image is required"
     )
 
 

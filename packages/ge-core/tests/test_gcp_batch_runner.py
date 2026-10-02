@@ -4262,7 +4262,7 @@ async def test_a_stale_toolchain_refuses_the_submit(tmp_path: Path) -> None:
 
     message = str(excinfo.value)
     assert "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64 in message
-    assert "prepare a compatible runner image automatically" in message
+    assert "a compatible runner image is required" in message
     assert h.batch.requests == []
     for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
         assert not await h.named.exists(manifest_object(spec.job_id, phase))
@@ -4768,7 +4768,7 @@ async def test_a_digest_pinned_runner_image_hint_describes_automatic_preparation
     ) as excinfo:
         await h.runner.submit(h.spec())
 
-    assert "prepare a compatible runner image automatically" in str(excinfo.value)
+    assert "a compatible runner image is required" in str(excinfo.value)
 
 
 async def test_contract_reason_surfaces_a_behind_contract_mismatch(

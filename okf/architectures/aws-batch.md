@@ -448,6 +448,6 @@ Fresh estate setup supplies the planned runner image to the initial `global --ru
 
 ## Runner contract foundation (2026-10-02)
 
-The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.
+The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. The worker and image contract formulas include this ingredient when automatic preparation is enabled. A legacy runner is replaced through the publication workflow rather than a manual rebuild. Hosted workers read the baked descriptor and reject an invalid or missing contract.
 
 Prepared job definitions are selected from the paged ACTIVE revisions on each launch, so deregistration cannot leave a process using a stale cached ARN. An uncertain grader fleet acquisition remains nonterminal until reconciliation releases its journal; that proof makes the next allocation read refused.

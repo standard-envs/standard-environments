@@ -1077,3 +1077,5 @@ completed with continuation. The task and draft workbenches show a "Keep agent
 working until time budget" checkbox whose default is the workspace read's
 `continue_until_budget`; the request carries the field only after the user flips it.
 The benchmark launcher offers Task default, On for every task, or Off.
+
+Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.

@@ -115,4 +115,4 @@ Harbor wheels needs one line that copies the staged manifest to
 
 ## Runner preparation (2026-10-01)
 
-The batch toolchain contract now includes the Dockerfile recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor/dependency/bootstrap/recipe contract without a git checkout. A launch prepares missing Batch toolchains through Temporal instead of requiring a manual Batch image rebuild.
+The batch toolchain contract now includes the executable runner recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor/dependency/bootstrap/recipe contract without a git checkout. A launch prepares missing Batch toolchains through Temporal instead of requiring a manual Batch image rebuild.
