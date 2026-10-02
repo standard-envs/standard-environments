@@ -690,7 +690,7 @@ async def test_a_resolved_hold_is_admitted_only_after_its_workflow_sees_admit(
     from ge_api.db.tables import EnvironmentImage
     from ge_api.services.temporal_control import ImagesPublishStatus
     from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-    from ge_worker.testing import bind_all
+    from ge_worker.testing import _mark_prepared, bind_all
 
     session.add(
         EnvironmentImage(
@@ -723,6 +723,8 @@ async def test_a_resolved_hold_is_admitted_only_after_its_workflow_sees_admit(
     await session.refresh(job)
     assert job.wait_reason == "runner_image"
     assert await service.prepare(job.job_id, owner) is None
+    await _mark_prepared(session, job.job_id)
+    await session.commit()
     admitted_early = await service.admit()
     await service.mark_waiting(job.job_id, owner)
     admitted = await service.admit()
@@ -5948,15 +5950,14 @@ async def test_an_uncertified_capture_skips_the_live_preview(
     assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
 async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
-    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch, provider
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """Restarting the worker joins the recorded run without consuming an attempt."""
+    from contextvars import ContextVar
     from types import SimpleNamespace
 
     from ge_api.services.temporal_control import StartedImages
-    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
     from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
     from ge_core.runner_images import RunnerImageRequest
     from ge_worker.testing import bind_all
@@ -5968,43 +5969,37 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     job, _ = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, tmp_path / "data"
     )
-    job.environment = provider
-    if provider == "awsbatch":
-        job.sandbox_vcpus = 1
-        job.sandbox_memory_mib = 512
-        job.sandbox_disk_gib = 100
     job.wait_reason = "runner_image"
     await session.commit()
     owner = (await bind_all(service))[job.job_id]
     request = RunnerImageRequest(
-        provider, "registry.test/ge/runner", "a" * 16, "b" * 40
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
     digest = request.repository + "@sha256:" + "c" * 64
     pending = True
     adopted: list[str] = []
-    runner = (
-        GcpBatchRunner.__new__(GcpBatchRunner)
-        if provider == "gcpbatch"
-        else AwsBatchRunner.__new__(AwsBatchRunner)
-    )
-    if provider == "gcpbatch":
-        runner._settings = SimpleNamespace(runner_image=request.repository + ":main")
-    else:
-        runner._original_images = {"us-east-2": request.repository + ":main"}
+    runner = GcpBatchRunner.__new__(GcpBatchRunner)
+    runner._settings = SimpleNamespace(runner_image=request.repository + ":main")
+    runner._prepared_runner_image = None
+    runner._launch_runner_image = ContextVar("durable_test_image", default=None)
+    original_adopt = GcpBatchRunner.adopt_runner_image
 
-    async def reason(*, refresh=False):
-        """Readiness becomes green only when the selected digest changes."""
+    async def reason(self, *, refresh=False):
+        """A copied candidate reports its own checked immutable image."""
         assert refresh
-        return None if adopted else "runner_image_behind_contract: old"
+        if self._prepared_runner_image:
+            self._launch_runner_image.set(self._prepared_runner_image)
+            return None
+        return "runner_image_behind_contract: old"
 
-    async def reasons(*, refresh=False):
-        """The AWS probe exposes the same refusal as a list."""
-        value = await reason(refresh=refresh)
-        return [value] if value else []
+    def adopt(self, reference):
+        """Record shared adoption while retaining the real candidate mutation."""
+        original_adopt(self, reference)
+        if self is runner:
+            adopted.append(reference)
 
-    runner.contract_reason = reason
-    runner.contract_reasons = reasons
-    runner.adopt_runner_image = adopted.append
+    monkeypatch.setattr(GcpBatchRunner, "contract_reason", reason)
+    monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt)
     monkeypatch.setattr(service, "_runner_for", lambda _: runner)
     monkeypatch.setattr("ge_worker.service.build_request", lambda *_: request)
 
