@@ -25451,7 +25451,7 @@
     },
     "/trials/{trial_id}/artifacts/projected-transcript": {
       "get": {
-        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step, any size (181). Declared before the greedy `{name:path}` route.",
+        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step, any size (181), read from its stored row (SN-U7b) or, on the\nfirst view, projected once and stored. Declared before `{name:path}`.",
         "operationId": "getTrialProjectedTranscript",
         "parameters": [
           {

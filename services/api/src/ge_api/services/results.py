@@ -85,6 +85,12 @@ from ge_api.services.evaluation_config import (
     judge_model_exposed_to_agent,
 )
 from ge_api.services.evaluation_config_lineage import source_agent_quantization
+from ge_api.services.transcript_projection import record_projection
+from ge_api.services.trial_artifacts import (
+    ProjectedTranscriptRead,
+    project_oversized_transcript,
+    projection_eligible,
+)
 from ge_core.config import get_settings
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -280,6 +286,9 @@ class _TrialEvidence:
     #: Batch regrade trial's own window; the row carries the agent trial's.
     grader_window: Mapping[str, Any] | None = None
     agent_trial_name: str | None = None
+    #: SN-U7b: the transcript re-fold, decided from the tree ingest holds.
+    transcript_projection: ProjectedTranscriptRead | None = None
+    transcript_projection_decided: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +489,8 @@ def _read_trial_results(
         agent_model_calls = None
         agent_model_calls_digest = None
         verifier_stdout = None
+        transcript_projection = None
+        projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
@@ -514,6 +525,14 @@ def _read_trial_results(
                     collect_agent_model_call_evidence(model_call_trial)
                 )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
+            agent_info = payload.get("agent_info")
+            harness = agent_info.get("name") if isinstance(agent_info, dict) else None
+            if isinstance(harness, str) and projection_eligible(harness):
+                # Parsed once here so no page view of this trial parses it again.
+                transcript_projection = project_oversized_transcript(
+                    result_path.parent, harness
+                )
+                projection_decided = True
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
@@ -546,6 +565,8 @@ def _read_trial_results(
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
+                    transcript_projection=transcript_projection,
+                    transcript_projection_decided=projection_decided,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -604,6 +625,18 @@ def _collect_reward_details[P: TaskPath](
             logger.warning("invalid reward dimensions at %s", verifier)
             return {}
     return collected if found else None
+
+
+def _run_scrubbed_projection(
+    projected: ProjectedTranscriptRead | None, scrub: Callable[[str], str]
+) -> ProjectedTranscriptRead | None:
+    """The projection with this run's registered credentials masked too."""
+    if projected is None:
+        return None
+    scrubbed = _scrubbed(projected.model_dump(mode="json"), scrub)
+    if not isinstance(scrubbed, dict):
+        return None
+    return ProjectedTranscriptRead.model_validate(scrubbed)
 
 
 def collect_atif_final_metrics(trial_dir: Path) -> dict[str, Any] | None:
@@ -1874,6 +1907,12 @@ async def ingest_trial_result(
             attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )
+        if sidecars_allowed and evidence.transcript_projection_decided:
+            await record_projection(
+                session,
+                trial_id,
+                _run_scrubbed_projection(evidence.transcript_projection, scrub),
+            )
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)):

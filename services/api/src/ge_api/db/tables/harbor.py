@@ -316,6 +316,22 @@ class TrialAnalysis(Base):
     result_recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+class TrialTranscriptProjection(Base):
+    """A finished trial's transcript re-fold (181), computed once and kept, so a
+    page view reads this row and never re-parses the transcript (SN-U7b)."""
+
+    __tablename__ = "trial_transcript_projections"
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The scrubbed `ProjectedTranscriptRead`; None when the trial is not eligible.
+    document: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    projected_at: Mapped[datetime] = created_at()
+
+
 class TrialReward(Base):
     """One entry of `VerifierResult.rewards`, flattened into a row.
 

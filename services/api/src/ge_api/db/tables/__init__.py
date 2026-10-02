@@ -89,6 +89,7 @@ from ge_api.db.tables.harbor import (
     Trial,
     TrialAnalysis,
     TrialReward,
+    TrialTranscriptProjection,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
@@ -284,6 +285,7 @@ __all__ = [
     "TrialAnalysis",
     "TrialCriterionResult",
     "TrialReward",
+    "TrialTranscriptProjection",
     "User",
     "UserCredential",
     "UserCliModels",

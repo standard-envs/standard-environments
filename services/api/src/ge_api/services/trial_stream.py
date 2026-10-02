@@ -37,6 +37,7 @@ from ge_api.services.run_outputs import (
     job_output_reference,
     local_run_folder,
 )
+from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_artifacts import (
     MAX_OUTPUT_ARCHIVE_BYTES,
     MAX_SOURCE_BYTES,
@@ -340,26 +341,37 @@ async def relay_final_trajectory(
     if artifacts is None:
         return TrajectoryAvailability.ABSENT, None, None
 
-    def read() -> tuple[TrajectoryAvailability, dict[str, Any] | None, Any]:
+    def read() -> tuple[TrajectoryAvailability, dict[str, Any] | None]:
         """The final document and its availability. Blocking."""
         source = read_sealed_trajectory(
             artifacts, stream_ref=make_stream_ref(resolved.job_id, name)
         )
         if source is None:
-            return TrajectoryAvailability.ABSENT, None, None
+            return TrajectoryAvailability.ABSENT, None
         try:
             scrubbed = scrub_structure(source, scrubber)
         except Exception:  # noqa: BLE001 -- an unscrubbed document never leaves
-            return TrajectoryAvailability.REFUSED, None, None
+            return TrajectoryAvailability.REFUSED, None
         if not isinstance(scrubbed, dict):
-            return TrajectoryAvailability.REFUSED, None, None
-        projected = project_oversized_transcript(
-            artifacts.trial_dir, resolved.meta.agent_name, artifacts.tree
-        )
-        return TrajectoryAvailability.PRESENT, scrubbed, projected
+            return TrajectoryAvailability.REFUSED, None
+        return TrajectoryAvailability.PRESENT, scrubbed
 
+    agent_name = resolved.meta.agent_name
     try:
-        return await asyncio.to_thread(read)
+        availability, scrubbed = await asyncio.to_thread(read)
+        if scrubbed is None:
+            return availability, None, None
+        # 181: the stored row once the trial has one; projected and kept otherwise.
+        projected = await projected_transcript(
+            session,
+            ingested.trial_id if ingested is not None else None,
+            agent_name,
+            lambda: project_oversized_transcript(
+                artifacts.trial_dir, agent_name, artifacts.tree
+            ),
+        )
+        await session.commit()
+        return availability, scrubbed, projected
     finally:
         await artifacts.aclose()
 

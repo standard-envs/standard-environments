@@ -1076,14 +1076,21 @@ def read_artifact(
     )
 
 
+def projection_eligible(agent_name: str | None) -> bool:
+    """Whether the agent folds its whole run into one trajectory step (181)."""
+    return (
+        agent_name is not None
+        and _AGENT_NAME.fullmatch(agent_name) is not None
+        and agent_name in SAME_FILE_PROJECTED_AGENTS
+    )
+
+
 def project_oversized_transcript(
     trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
 ) -> ProjectedTranscriptRead | None:
     """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
     any size (181; goose folds every run that way); ``None`` = not eligible."""
-    if not _AGENT_NAME.fullmatch(agent_name):
-        return None
-    if agent_name not in SAME_FILE_PROJECTED_AGENTS:
+    if not projection_eligible(agent_name):
         return None
     projector = incremental_projector_for(agent_name)
     if projector is None:
