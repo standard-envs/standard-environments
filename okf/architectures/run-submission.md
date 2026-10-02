@@ -842,16 +842,15 @@ preparation cannot finish. Running jobs check preparation before a status call
 can create another phase; permanent build failure first requires confirmed
 provider cancellation before terminalization.
 
-Automatic GCP and AWS image adoption requires a versioned receipt from the
+Automatic GCP image adoption requires a versioned receipt from the
 trusted build activity as well as compatible OCI metadata. The receipt binds the
 digest, provider, configured repository, contract and source revision.
 `RunnerPublicationWorkflow` retains it across worker restarts and completed
 build-history expiry, so an unchanged image can be reused without rebuilding.
 An old string result or a registry writer's matching labels cannot authorize
-replacement. AWS adopts the digest through a matching job-definition revision;
-the operator does not need to repoint each region's `GE_AWSBATCH` entry.
+replacement.
 Before registry inspection, the build activity authorizes only the provider's
-configured runner repositories; AWS requires both the estate and region enabled.
+configured GCP runner repository.
 It also requires the actual activity workflow ID to equal the exact
 request-derived workflow ID. The activity rejects foreign destinations and
 mismatched workflow IDs before inspection, as specified in the

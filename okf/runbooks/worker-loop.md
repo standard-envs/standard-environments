@@ -628,19 +628,8 @@ a later provider cancellation acknowledgement into a preparation failure.
 Fresh GCP launch probes HEAD the selected tag or digest without registry caches. Each placement pass keeps its freshly checked immutable image through Batch creation; TTL expiry or another task's probe cannot change that selection. The next preparation still checks the configured reference.
 Replacement contract tags and digests receive the same availability check;
 immutable metadata remains cached only after availability is proven.
-Fresh AWS probes hold on unreadable labels or provider metadata and check the
-selected immutable manifest without caches. Missing images remain repairable;
-ordinary readiness retains its existing cached policy. A new preparation hold
-clears the prior completed workflow, run and digest once. Registry recovery and
-workflow assignment preserve that boundary's original 45-minute deadline;
-transient retries of an active build retain its exact run identity.
-AWS records staged-phase preparation holds and credits their elapsed time once
-to the startup deadline, including submission recovery. Expired startup budgets
-cannot be revived by preparation.
-The build worker accepts only its deployed checkout HEAD as the requested
-source revision before cloning or executing requested source. An existing
-trusted receipt for the same contract remains reusable across code revisions;
-new builds require coordinated worker and orchestrator revisions.
+Missing images remain repairable; ordinary readiness retains its cached policy. Matching persisted verified digests and exact publication runs survive registry holds. Current-request identity changes clear prior preparation results; a terminal error for the same request cannot be erased by fresh readiness. Registry recovery and workflow assignment preserve the original 45-minute deadline.
+The signer accepts its deployed revision or trusted-main ancestry before transferring selected Git objects to the separate keyless build host. An existing trusted receipt for the same contract remains reusable across code revisions.
 
 Live GCP acceptance on source `fc1b6581f` rebuilt the configured stale `c68304dd`
 runner into `ad3148c3`, retained the preparation hold across a worker restart,
@@ -651,7 +640,7 @@ test-only image was corrected before this trial. This is GCP evidence; no AWS
 VM trial was run. This acceptance predates signed v2 receipts.
 
 
-Launches prepare missing or incompatible GCP/AWS toolchain images automatically.
+Launches prepare missing or incompatible GCP toolchain images automatically.
 Readiness requests do not start builds. The evaluation worker waits on
 `RunnerImageWorkflow`, served by the dedicated `ge_orchestrator.runner_main`
 worker on `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage remains on the
@@ -667,8 +656,7 @@ the worker retries that same run within the original preparation deadline.
 Probe faults retain that hold; proven incompatibility fails preparation.
 VM rows already waiting on capacity or concurrency pass through preparation
 again before admission. Launch guards refresh image probes independently of
-the readiness cache. A completed hold clears its deadline and error, so a later
-phase starts a fresh bounded wait. Phase preparation configuration errors
+the readiness cache. A successful hold clears its deadline, so a later phase starts a fresh bounded wait; an existing terminal preparation error remains terminal. Phase preparation configuration errors
 cancel and terminalize the job after its runtime confirms that it stopped.
 GCP recovers an already-accepted intended Batch job before guarding new creates.
 Runner holds retain the durable handle's agent or grader phase in progress.
@@ -679,15 +667,10 @@ immutable image's linux/amd64 platform, toolchain labels, and provider bootstrap
 entrypoint. A registry outage or permission error retries inspection; it does
 not count as a missing image. A compatible publication is reused.
 Only manifest-specific absence diagnostics trigger a build; unrelated HTTP 404s
-remain registry faults. AWS preparation considers only enabled regions and
-retains their original configured repository after adopting a digest.
+remain registry faults.
 
-When the publication is absent, the activity clones a temporary clean source
-snapshot of the requester's committed revision under
-`GE_RUNNER_PUBLICATION__BUILD_WORK_DIR` (default `.ge-data/runner-builds`)
-and confirms its contract before calling `build_batch_runner_image.py`.
-Docker uses the independent `GE_RUNNER_PUBLICATION__DOCKER_HOST` setting;
-unset selects the dedicated builder's local daemon. The resulting
+When publication is absent, the signer transfers a Git bundle of the authorized committed revision to the separate keyless SSH build host. That host checks out the exact revision in clean scratch, probes its contract and runs `build_batch_runner_image.py`.
+Signing requires an explicit remote `GE_RUNNER_PUBLICATION__DOCKER_HOST`; local targets refuse. The remote host uses `/var/cache/ge-runner-builds`, and scratch is removed after the attempt. The resulting
 contract-specific tag does not overwrite another
 branch's toolchain. The activity verifies the pushed digest before returning it.
 Uncommitted toolchain changes cannot be published under a commit's identity.
@@ -719,9 +702,7 @@ one already exists. Manual `make build-batch-runner` remains an operator tool,
 not a required launch step.
 
 Apply migration `c81a9e20f601` and deploy API, evaluation worker, catalog orchestrator, dedicated runner builder
-and web together. Deploy the AWS worker IAM additions before using an adopted AWS
-image, including PassRole for the estate's agent, grader and registry execution
-roles. Downgrade clears preparation holds on finished jobs and refuses while
+and web together. The signer and keyless build host require separate permissions and verified key-read denial before enabling signing. Downgrade clears preparation holds on finished jobs and refuses while
 unfinished jobs still hold them. An orchestrator still running the old code cannot serve the new workflow.
 
 

@@ -246,10 +246,7 @@ queue so existing retained receipts remain queryable. Its v2 structured result a
 query both require an Ed25519 builder signature verified against a public PEM
 outside Temporal. A namespace client cannot authenticate a forged receipt.
 Before inspecting a tag, the build activity checks the provider's configured
-repository and its actual request-derived workflow ID. Disabled AWS regions
-cannot authorize a destination. Before source execution, the builder accepts its deployed revision or a revision merged into `main` fetched from its trusted origin into writable scratch; it never advances the read-only release checkout. A new phase preparation hold discards a prior
-completed build identity; assigning its replacement run preserves the hold's
-original deadline. Active-run transport retries retain their exact identity.
+repository and its actual request-derived workflow ID. Before source execution, the builder accepts its deployed revision or a revision merged into `main` fetched from its trusted origin into writable scratch; it never advances the read-only release checkout. A matching verified digest and exact publication run survive a new registry hold; assigning a replacement run preserves the hold's original deadline. Active-run transport retries retain their exact identity.
 Workflow IDs include the public key fingerprint; legacy v1 results and another
 signing authority cannot satisfy a new build. The publication workflow remains
 running to retain receipts beyond completed-history expiry.

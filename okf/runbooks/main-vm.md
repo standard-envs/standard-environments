@@ -451,12 +451,11 @@ orchestrator.
 
 The control-plane image sets `GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json`.
 Before remote launches can prepare their toolchain, deploy the dedicated runner
-builder on a trusted host with its own Docker daemon. Run
+signer on a trusted host and source execution on a separate keyless Docker host. Run
 `ge_orchestrator.runner_main` there to serve `RunnerImageWorkflow` on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`. For runner preparation, the dataset/catalog
 queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
-`c81a9e20f601` before starting the updated API and worker; apply the AWS worker
-definition-registration policy before AWS adopts a new digest.
+`c81a9e20f601`, which follows AWS retirement `3b8d5e2f7a10`, before starting the updated API and worker.
 
 ## Runner publication verification key (2026-10-01)
 
