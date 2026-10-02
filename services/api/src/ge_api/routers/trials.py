@@ -107,7 +107,6 @@ from ge_api.services.trial_artifacts import (
     bound_trajectory,
     list_artifacts,
     list_run_files,
-    list_run_files_from_manifest,
     open_artifact_download,
     open_output_member_download,
     open_run_file_download,
@@ -328,12 +327,7 @@ async def stream_trial(
     it holds them and, once shipped (457), from the database like a batch lane."""
     output_lease: dict[str, Any] = {
         "storage": artifact_storage,
-        "artifact_cache_root": services.settings.bundle_root / "trial-artifacts",
         "lane_output_storage": lane_outputs,
-        "max_snapshot_bytes": settings.trial_artifact_snapshot_max_bytes,
-        "max_cache_bytes": settings.trial_artifact_cache_max_bytes,
-        "max_snapshot_files": settings.trial_artifact_snapshot_max_files,
-        "max_cache_files": settings.trial_artifact_cache_max_files,
     }
     try:
         resolved = await resolve_trial_stream(
@@ -581,9 +575,8 @@ async def stream_trial(
                 yield event
             return
         assert resolved.trial_dir is not None
-        with resolved.cache_lease():
-            async for event in unleased_events(resolved.trial_dir):
-                yield event
+        async for event in unleased_events(resolved.trial_dir):
+            yield event
 
     return EventStreamResponse(
         events(),
@@ -1135,15 +1128,16 @@ async def get_trial_projected_transcript(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
     try:
+        # A wait cancelled before a slot frees still releases the bucket client.
         async with _PROJECTION_SLOTS:
-            projected = await _read_resolved_artifact(
+            projected = await _run_reader(
                 resolved,
                 lambda artifacts: project_oversized_transcript(
-                    artifacts.trial_dir, artifacts.agent_name
+                    artifacts.trial_dir, artifacts.agent_name, artifacts.tree
                 ),
             )
     finally:
-        resolved.close()
+        await resolved.aclose()
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1183,7 +1177,7 @@ async def download_trial_output(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await _read_resolved_artifact(
+    download = await _open_resolved_download(
         resolved, open_output_member_download, archive, member
     )
     if download is None:
@@ -1192,11 +1186,7 @@ async def download_trial_output(
             detail=f"no output {member!r} for trial {trial_id}",
         )
     await session.close()
-    return StreamingResponse(
-        download.chunks,
-        media_type=download.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
-    )
+    return _attachment(download, resolved)
 
 
 @router.get(
@@ -1276,7 +1266,7 @@ async def download_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await _read_resolved_artifact(resolved, open_artifact_download, name)
+    download = await _open_resolved_download(resolved, open_artifact_download, name)
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1285,11 +1275,7 @@ async def download_trial_artifact(
     # Authorization done, only file reads remain: release the pooled
     # connection before a long download, as stream_trial does (Devin, PR 103).
     await session.close()
-    return StreamingResponse(
-        download.chunks,
-        media_type=download.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
-    )
+    return _attachment(download, resolved)
 
 
 @router.get(
@@ -1381,11 +1367,15 @@ async def _run_folder_of(
     return resolved
 
 
-def _attachment(download: ArtifactDownload) -> StreamingResponse:
+def _attachment(
+    download: ArtifactDownload, resolved: ResolvedTrialArtifacts
+) -> StreamingResponse:
+    """The download as an attachment; the trial's bucket client closes after it."""
     return StreamingResponse(
         download.chunks,
         media_type=download.media_type,
         headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+        background=BackgroundTask(resolved.aclose),
     )
 
 
@@ -1410,22 +1400,6 @@ async def list_trial_files(
     With *directory*, one directory's files and child names (452); a shipped
     tree is listed from its manifest and never fetched.
     """
-    trial = await _owned_run_folder_trial(principal, session, trial_id)
-    try:
-        listing = await list_run_files_from_manifest(
-            session,
-            trial,
-            storage=artifact_storage,
-            artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
-            lane_output_storage=lane_outputs,
-            directory=directory,
-        )
-    except LaneOutputUnavailable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    if listing is not None:
-        return listing
     resolved = await _run_folder_of(
         principal,
         session,
@@ -1500,14 +1474,14 @@ async def download_trial_file(
         settings,
         trial_id,
     )
-    download = await _read_resolved_artifact(resolved, open_run_file_download, path)
+    download = await _open_resolved_download(resolved, open_run_file_download, path)
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no file {path!r} for trial {trial_id}",
         )
     await session.close()
-    return _attachment(download)
+    return _attachment(download, resolved)
 
 
 @router.get(
@@ -1538,22 +1512,18 @@ async def download_trial_run_folder(
     # Packing reads files only: release the pooled connection first.
     await session.close()
     try:
-        download = await _read_resolved_artifact(resolved, open_run_folder_archive)
+        download = await _open_resolved_download(resolved, open_run_folder_archive)
     except RunFolderTooLarge as refusal:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(refusal)
         ) from refusal
-    return _attachment(download)
+    assert download is not None
+    return _attachment(download, resolved)
 
 
-async def _read_resolved_artifact(
-    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
-) -> Any:
-    def read() -> Any:
-        with resolved.cache_lease():
-            return reader(resolved, *args)
-
-    worker = asyncio.create_task(asyncio.to_thread(read))
+async def _run_reader(resolved: ResolvedTrialArtifacts, reader: Any, *args: Any) -> Any:
+    """Run a blocking reader in a thread; a cancelled request waits for it."""
+    worker = asyncio.create_task(asyncio.to_thread(reader, resolved, *args))
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError as cancelled:
@@ -1567,8 +1537,31 @@ async def _read_resolved_artifact(
         with suppress(BaseException):
             worker.result()
         raise cancelled
+
+
+async def _read_resolved_artifact(
+    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
+) -> Any:
+    """One bounded read of the trial; its bucket client is released after."""
+    try:
+        return await _run_reader(resolved, reader, *args)
     finally:
-        resolved.close()
+        await resolved.aclose()
+
+
+async def _open_resolved_download(
+    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
+) -> ArtifactDownload | None:
+    """A download whose chunks still read the trial: `_attachment` releases the
+    bucket client after the response, and a refusal releases it now."""
+    try:
+        download = await _run_reader(resolved, reader, *args)
+    except BaseException:
+        await resolved.aclose()
+        raise
+    if download is None:
+        await resolved.aclose()
+    return download
 
 
 async def _resolve_trial_artifacts(
@@ -1616,12 +1609,7 @@ async def _resolve_trial_artifacts_or_raise(
         trial_id,
         storage=artifact_storage,
         original_storage=original_artifact_storage,
-        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
         lane_output_storage=lane_outputs,
-        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
-        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
-        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
-        max_cache_files=settings.trial_artifact_cache_max_files,
     )
 
 

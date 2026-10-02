@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ge_core.task_tree import TaskPath
+
 logger = logging.getLogger(__name__)
 
 MAX_DETAILS_BYTES = 8 * 1024 * 1024
@@ -221,7 +223,7 @@ def _inside(task_dir: Path, relative: str) -> Path | None:
         return None
 
 
-def _read_json(path: Path | None, limit: int) -> object | None:
+def _read_json(path: TaskPath | None, limit: int) -> object | None:
     if path is None:
         return None
     try:
@@ -234,12 +236,12 @@ def _read_json(path: Path | None, limit: int) -> object | None:
         return None
 
 
-def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
+def _read_object(path: TaskPath | None, limit: int) -> Mapping[str, Any] | None:
     document = _read_json(path, limit)
     return document if isinstance(document, Mapping) else None
 
 
-def detail_format(verifier_dir: Path) -> VerifierDetailFormat | None:
+def detail_format(verifier_dir: TaskPath) -> VerifierDetailFormat | None:
     return next(
         (
             row
@@ -251,7 +253,7 @@ def detail_format(verifier_dir: Path) -> VerifierDetailFormat | None:
 
 
 def collect_verifier_details(
-    verifier_dir: Path, *, task_dir: Path | None
+    verifier_dir: TaskPath, *, task_dir: Path | None
 ) -> dict[str, Any] | None:
     """RewardKit-shaped details, or None when the grader wrote no details file."""
     row = detail_format(verifier_dir)

@@ -305,7 +305,6 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
             CONTRIBUTOR,
             str(trial_id),
             storage=bundle_storage,
-            artifact_cache_root=tmp_path / "trial-cache",
             lane_output_storage=lane_output_storage,
         )
         assert resolved is not None

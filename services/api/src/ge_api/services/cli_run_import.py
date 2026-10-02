@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import tarfile
 from collections.abc import Callable, Iterable, Mapping
@@ -39,8 +40,6 @@ from ge_api.services.cli_evidence_policy import (
 )
 from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
-    _is_historical_aggregate_details,
-    historical_aggregate_payload,
     store_cli_trial_artifacts,
 )
 from ge_api.services.cli_run_artifacts import (
@@ -53,20 +52,20 @@ from ge_api.services.results import ingest_job_result, prelock_trial_identities
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.services.trial_artifacts import (
-    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    resolve_retained_output_lease,
 )
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
+
+logger = logging.getLogger(__name__)
 
 IMPORTER_VERSION = "ge.cli-run-import/v1"
 CLI_IMPORT_NAMESPACE = uuid5(NAMESPACE_URL, "general-environments/ge.cli-run-import/v1")
@@ -1039,15 +1038,10 @@ def attach_stored_cli_artifacts(
         legacy_outer_digest = trial.artifacts_digest == stored.snapshot_digest
         new_files = getattr(stored, "snapshot_files", None)
         aggregate_upgrade = _aggregate_details_only_upgrade(
-            Path(job.output_dir) if job.output_dir else None,
-            stored.output_dir,
-            old_files=previous_snapshot_files,
-            new_files=new_files,
-            historical_aggregate_details=(
-                getattr(stored, "historical_aggregate_details", frozenset())
-                if new_files is not None
-                else None
-            ),
+            previous_snapshot_files,
+            new_files,
+            historical_aggregate_details=stored.historical_aggregate_details,
+            historical_aggregate_payloads=stored.historical_aggregate_payloads or {},
         )
         if not legacy_outer_digest and not aggregate_upgrade:
             raise CliRunImportConflict("historical artifact snapshot changed")
@@ -1062,43 +1056,21 @@ def attach_stored_cli_artifacts(
     return changed
 
 
-def _snapshot_files(root: Path | None) -> dict[str, str] | None:
-    if root is None or root.is_symlink() or not root.is_dir():
-        return None
-    files: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink():
-            return None
-        if path.is_dir():
-            continue
-        if not path.is_file():
-            return None
-        with path.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        files[path.relative_to(root).as_posix()] = digest
-    return files
-
-
 def _aggregate_details_only_upgrade(
-    old_root: Path | None,
-    new_root: Path,
+    old_files: dict[str, str] | None,
+    new_files: dict[str, str] | None,
     *,
-    old_files: dict[str, str] | None = None,
-    new_files: dict[str, str] | None = None,
-    historical_aggregate_details: frozenset[str] | None = None,
+    historical_aggregate_details: frozenset[str],
+    historical_aggregate_payloads: dict[str, str],
 ) -> bool:
     """Permit the one declared v1 snapshot repair and no other byte drift."""
-    if old_files is None:
-        old_files = _snapshot_files(old_root)
-    if new_files is None:
-        new_files = _snapshot_files(new_root)
     if old_files is None or new_files is None:
         return False
     added = set(new_files) - set(old_files)
     removed = set(old_files) - set(new_files)
     if removed:
         return _synthetic_sidecar_replaced(
-            old_files, new_files, new_root, added, removed
+            old_files, new_files, historical_aggregate_payloads, added, removed
         )
     if len(added) != 1:
         return False
@@ -1107,15 +1079,13 @@ def _aggregate_details_only_upgrade(
     [details_name] = added
     if not details_name.endswith("/verifier/reward-details.json"):
         return False
-    if historical_aggregate_details is not None:
-        return details_name in historical_aggregate_details
-    return _is_historical_aggregate_details(new_root / details_name)
+    return details_name in historical_aggregate_details
 
 
 def _synthetic_sidecar_replaced(
     old_files: dict[str, str],
     new_files: dict[str, str],
-    new_root: Path,
+    new_payloads: dict[str, str],
     added: set[str],
     removed: set[str],
 ) -> bool:
@@ -1143,41 +1113,31 @@ def _synthetic_sidecar_replaced(
         if name != sidecar
     ):
         return False
-    try:
-        payload = historical_aggregate_payload(new_root / prefix)
-    except ValueError:
-        return False
+    payload = new_payloads.get(prefix)
     if payload is None:
         return False
     return hashlib.sha256(payload.encode()).hexdigest() == old_files[sidecar]
 
 
 async def _recover_snapshot_files(
-    output_dir: str | None,
-    *,
-    storage: ObjectStorage,
-    artifact_cache_root: Path,
-    max_snapshot_bytes: int,
-    max_cache_bytes: int,
-    max_snapshot_files: int,
-    max_cache_files: int,
+    output_dir: str | None, *, storage: ObjectStorage
 ) -> dict[str, str] | None:
-    if output_dir is None:
+    """The previous snapshot's files and their sha256 hex digests, read from its
+    stored manifest alone; None when there is none or it cannot be read."""
+    digest = digest_from_bundle_path(output_dir) if output_dir else None
+    if digest is None:
         return None
-    resolved, _cache_root, _digest, lease = await resolve_retained_output_lease(
-        output_dir,
-        storage=storage,
-        artifact_cache_root=artifact_cache_root,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_cache_bytes=max_cache_bytes,
-        max_snapshot_files=max_snapshot_files,
-        max_cache_files=max_cache_files,
-    )
     try:
-        return await asyncio.to_thread(_snapshot_files, resolved)
-    finally:
-        if lease is not None:
-            lease.close()
+        raw = await read_layer_manifest(storage, digest)
+        entries = await asyncio.to_thread(decode_layer_manifest, raw)
+    except Exception:  # noqa: BLE001 -- an unreadable snapshot only blocks a change
+        logger.warning("previous CLI snapshot manifest unreadable", exc_info=True)
+        return None
+    return {
+        entry.path: entry.digest.removeprefix("sha256:")
+        for entry in entries
+        if not entry.directory and entry.digest is not None
+    }
 
 
 async def _preserve_artifacts(
@@ -1200,11 +1160,9 @@ async def _preserve_artifacts(
     expected_trajectory_digest: str | None = None,
     before_upload: Callable[[], None] | None = None,
     storage: ObjectStorage,
-    artifact_cache_root: Path,
+    snapshot_root: Path,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> bool:
     job = await session.get(JobSubmission, job_id)
     trial = await session.get(Trial, trial_id)
@@ -1212,17 +1170,11 @@ async def _preserve_artifacts(
         raise CliRunImportConflict("projected artifact owner is incomplete")
     try:
         previous_snapshot_files = await _recover_snapshot_files(
-            job.output_dir,
-            storage=storage,
-            artifact_cache_root=artifact_cache_root,
-            max_snapshot_bytes=max_snapshot_bytes,
-            max_cache_bytes=max_cache_bytes,
-            max_snapshot_files=max_snapshot_files,
-            max_cache_files=max_cache_files,
+            job.output_dir, storage=storage
         )
         stored = await store_cli_trial_artifacts(
             storage,
-            artifact_cache_root,
+            snapshot_root,
             projected_job_id=job_id,
             trial_name=trial_name,
             source_job_dir=source_job_dir,
@@ -1242,9 +1194,7 @@ async def _preserve_artifacts(
             if evidence_policy != "full"
             else None,
             max_snapshot_bytes=max_snapshot_bytes,
-            max_cache_bytes=max_cache_bytes,
             max_snapshot_files=max_snapshot_files,
-            max_cache_files=max_cache_files,
         )
         if evidence_policy != "full":
             metadata = {
@@ -1293,13 +1243,11 @@ async def apply_cli_run_import(
     principal: Principal,
     *,
     storage: ObjectStorage,
-    artifact_cache_root: Path,
+    snapshot_root: Path,
     evidence_policy: EvidencePolicy | None = None,
     private_storage: ObjectStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
     evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
@@ -1347,11 +1295,9 @@ async def apply_cli_run_import(
                         "agents"
                     ][0]["name"],
                     storage=storage,
-                    artifact_cache_root=artifact_cache_root,
+                    snapshot_root=snapshot_root,
                     max_snapshot_bytes=max_snapshot_bytes,
-                    max_cache_bytes=max_cache_bytes,
                     max_snapshot_files=max_snapshot_files,
-                    max_cache_files=max_cache_files,
                 )
             )
             if not item.analysis_exists:
@@ -1383,11 +1329,9 @@ async def apply_cli_run_import(
                     source_analysis_report_path=item.artifact.analysis.source_report_path,
                     expected_analysis_report_digest=item.artifact.analysis.report_digest,
                     storage=storage,
-                    artifact_cache_root=artifact_cache_root,
+                    snapshot_root=snapshot_root,
                     max_snapshot_bytes=max_snapshot_bytes,
-                    max_cache_bytes=max_cache_bytes,
                     max_snapshot_files=max_snapshot_files,
-                    max_cache_files=max_cache_files,
                 )
             )
     observed = (

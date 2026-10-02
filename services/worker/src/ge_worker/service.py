@@ -1360,7 +1360,6 @@ class JobService:
                 # against bytes it did not grade -- so it keeps its own path.
                 await prepare_gate_run(session, job, storage=self._services.storage)
             elif job.kind == TRIAL_ANALYZE_KIND:
-                api_settings = get_api_settings()
 
                 async def commit_analysis_claim() -> None:
                     try:
@@ -1374,14 +1373,7 @@ class JobService:
                     session,
                     job,
                     storage=self._services.storage,
-                    artifact_cache_root=(
-                        self._services.settings.bundle_root / "trial-artifacts"
-                    ),
                     lane_output_storage=self._lane_output_storage,
-                    max_snapshot_bytes=api_settings.trial_artifact_snapshot_max_bytes,
-                    max_cache_bytes=api_settings.trial_artifact_cache_max_bytes,
-                    max_snapshot_files=api_settings.trial_artifact_snapshot_max_files,
-                    max_cache_files=api_settings.trial_artifact_cache_max_files,
                     before_recovery=commit_analysis_claim,
                 )
             else:

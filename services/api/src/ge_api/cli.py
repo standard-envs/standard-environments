@@ -3392,7 +3392,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
             except (OSError, ValueError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
-        artifact_cache_root = settings.bundle_root / "trial-artifacts"
+        snapshot_root = settings.bundle_root / "trial-artifacts"
 
         async def apply_one(
             dataset: DatasetRunInventory,
@@ -3419,20 +3419,14 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             dataset,
                             persisted,
                             storage=artifact_storage,
-                            artifact_cache_root=artifact_cache_root,
+                            snapshot_root=snapshot_root,
                             **policy_kwargs,
                             **private_storage_kwargs,
                             max_snapshot_bytes=(
                                 api_settings.trial_artifact_snapshot_max_bytes
                             ),
-                            max_cache_bytes=(
-                                api_settings.trial_artifact_cache_max_bytes
-                            ),
                             max_snapshot_files=(
                                 api_settings.trial_artifact_snapshot_max_files
-                            ),
-                            max_cache_files=(
-                                api_settings.trial_artifact_cache_max_files
                             ),
                         )
                     return report, None
@@ -3610,7 +3604,6 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
                 trial_id,
                 storage=storage,
                 original_storage=original,
-                artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
                 lane_output_storage=lane_outputs,
             )
 

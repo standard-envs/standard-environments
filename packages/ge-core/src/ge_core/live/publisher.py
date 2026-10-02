@@ -50,7 +50,8 @@ from ge_core.scrubber import scrub_structure
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024
-_MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
+#: The largest sealed `agent/trajectory.json` any reader parses.
+MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
 _MAX_VERIFIER_DETAILS_BYTES = 2 * 1024 * 1024
 _MAX_INSTRUCTION_BYTES = 256 * 1024
 _MAX_FINAL_DRAIN_POLLS = 2 * math.ceil(MAX_SOURCE_BYTES / MAX_RAW_BYTES_PER_POLL) + 3
@@ -956,7 +957,7 @@ def read_trajectory_source(trial: Path) -> dict[str, Any] | None:
             or stat.S_IMODE(before.st_mode) & 0o022
             or before.st_nlink != 1
             or before.st_size < 0
-            or before.st_size > _MAX_AUTHORITATIVE_BYTES
+            or before.st_size > MAX_AUTHORITATIVE_BYTES
         ):
             return None
         payload = bytearray()

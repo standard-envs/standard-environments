@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -37,14 +38,10 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trial_artifacts import (
-    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
-    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    ResolvedTrialArtifacts,
-    SnapshotLease,
+    TrialArtifactContent,
     read_artifact,
-    resolve_job_output_lease,
+    resolve_job_trial,
+    trial_present,
 )
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.live_trajectory import safe_trial_directory
@@ -417,37 +414,15 @@ async def trial_analysis_readiness(
     )
 
 
-def _resolved_source(
-    *,
-    trial_id: UUID,
-    trial_name: str,
-    agent_name: str,
-    output_dir: Path,
-    cache_root: Path | None = None,
-    snapshot_digest: str | None = None,
-    snapshot_lease: SnapshotLease | None = None,
-) -> ResolvedTrialArtifacts:
+def _local_trial_dir(output_dir: Path, trial_name: str) -> Path:
+    """The analysis job's own trial directory on this host, or a refusal."""
     try:
         trial_dir = safe_trial_directory(output_dir, trial_name)
     except ValueError as exc:
         raise TrialAnalysisRefused("source trial artifacts are unavailable") from exc
     if not trial_dir.is_dir():
         raise TrialAnalysisRefused("source trial artifacts are unavailable")
-    resolved_output = output_dir.resolve()
-    job_dir = (
-        resolved_output
-        if (resolved_output / "harbor.log").is_file()
-        else resolved_output.parent.parent
-    )
-    return ResolvedTrialArtifacts(
-        trial_id=trial_id,
-        trial_dir=trial_dir,
-        job_dir=job_dir,
-        agent_name=agent_name,
-        cache_root=cache_root,
-        snapshot_digest=snapshot_digest,
-        snapshot_lease=snapshot_lease,
-    )
+    return trial_dir
 
 
 def read_trial_analysis_report(
@@ -472,12 +447,7 @@ async def prepare_trial_analysis(
     job: JobSubmission,
     *,
     storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
 ) -> Path:
     """Build Harbor's wrapper from a bounded, scrubbed trial snapshot."""
@@ -500,53 +470,43 @@ async def prepare_trial_analysis(
     trial_name = trial.trial_name
     agent_name = trial.agent_name
     harbor_payload = trial.harbor_payload
-    (
-        output_dir,
-        cache_root,
-        snapshot_digest,
-        snapshot_lease,
-    ) = await resolve_job_output_lease(
+    resolved = await resolve_job_trial(
         session,
         source_job,
-        storage=storage,
-        artifact_cache_root=artifact_cache_root,
-        lane_output_storage=lane_output_storage,
+        trial_id=trial_id,
         trial_name=trial_name,
-        before_recovery=before_recovery,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_cache_bytes=max_cache_bytes,
-        max_snapshot_files=max_snapshot_files,
-        max_cache_files=max_cache_files,
+        agent_name=agent_name,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        before_io=before_recovery,
     )
-    try:
-        resolved = _resolved_source(
-            trial_id=trial_id,
-            trial_name=trial_name,
-            agent_name=agent_name,
-            output_dir=output_dir,
-            cache_root=cache_root,
-            snapshot_digest=snapshot_digest,
-            snapshot_lease=snapshot_lease,
-        )
-    except Exception:
-        if snapshot_lease is not None:
-            snapshot_lease.close()
-        raise
+    if resolved is None:
+        raise TrialAnalysisRefused("source trial artifacts are unavailable")
+    names = ("agent/trajectory.json", "verifier/reward-details.json")
 
-    with resolved.cache_lease():
-        snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
-        snapshot.mkdir(parents=True, exist_ok=True)
-        (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
-        (snapshot / "result.json").write_text(
-            scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
-        )
-        for name in ("agent/trajectory.json", "verifier/reward-details.json"):
-            artifact = read_artifact(resolved, name)
-            if artifact is None:
-                continue
-            target = snapshot / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(scrub(artifact.text))
+    def read_sources() -> dict[str, TrialArtifactContent | None] | None:
+        if not trial_present(resolved):
+            return None
+        return {name: read_artifact(resolved, name) for name in names}
+
+    try:
+        sources = await asyncio.to_thread(read_sources)
+    finally:
+        await resolved.aclose()
+    if sources is None:
+        raise TrialAnalysisRefused("source trial artifacts are unavailable")
+    snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
+    snapshot.mkdir(parents=True, exist_ok=True)
+    (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
+    (snapshot / "result.json").write_text(
+        scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
+    )
+    for name, artifact in sources.items():
+        if artifact is None:
+            continue
+        target = snapshot / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(scrub(artifact.text))
 
     from harbor.analyze.analyzer import (
         DEFAULT_RUBRIC_PATH,
@@ -607,12 +567,9 @@ async def record_trial_analysis(
     if result_job is None or result_job.output_dir is None:
         raise TrialAnalysisRefused("analysis job disappeared")
     try:
-        trial_dir = _resolved_source(
-            trial_id=result_trial.trial_id,
-            trial_name=result_trial.trial_name,
-            agent_name=result_trial.agent_name,
-            output_dir=Path(result_job.output_dir),
-        ).trial_dir
+        trial_dir = _local_trial_dir(
+            Path(result_job.output_dir), result_trial.trial_name
+        )
     except TrialAnalysisRefused:
         analysis.error = "analysis result invalid: result artifact is missing"
         analysis.result_recorded_at = datetime.now(UTC)

@@ -14848,9 +14848,16 @@
             "type": "array"
           },
           "modified_at": {
-            "format": "date-time",
-            "title": "Modified At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
           },
           "name": {
             "title": "Name",
@@ -14874,7 +14881,6 @@
           "kind",
           "media_type",
           "size_bytes",
-          "modified_at",
           "truncated",
           "text"
         ],
@@ -14924,9 +14930,16 @@
             "type": "array"
           },
           "modified_at": {
-            "format": "date-time",
-            "title": "Modified At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
           },
           "name": {
             "title": "Name",
@@ -14946,7 +14959,6 @@
           "kind",
           "media_type",
           "size_bytes",
-          "modified_at",
           "truncated"
         ],
         "title": "TrialArtifactRead",

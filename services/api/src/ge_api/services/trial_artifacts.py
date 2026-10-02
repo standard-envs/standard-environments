@@ -21,6 +21,11 @@ mounted trial trees are deliberately ``0777``, so directories are checked for
 ownership and not for mode -- the same compromise, and the same reason, as
 ``_prepare_native_directory``.
 
+**A stored tree is read by digest.** A finished job's tree lives in the object
+store; its manifest names every file, each read is bounded by the size the
+manifest records and checked against the content address, and nothing is
+written to this host's disk (store-nothing, SN-4).
+
 **Every byte served passes ``ge_core.scrubber.scrub``.** The raw transcript is
 whatever the agent printed, which routinely includes its own environment.
 Publication without the scrubber would widen the secret-leak surface that the
@@ -32,28 +37,22 @@ one shared public-task clause; see :func:`trial_traces_visible_to`.
 
 from __future__ import annotations
 
-import asyncio
 import codecs
-import fcntl
-import hashlib
+import io
 import json
 import logging
 import mimetypes
 import os
 import re
-import shutil
 import stat
 import tarfile
-import tempfile
-import threading
-from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
-from dataclasses import dataclass, field
+import zlib
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import wraps
-from pathlib import Path, PurePosixPath
-from typing import Any
+from pathlib import Path, PurePath, PurePosixPath
+from typing import IO, Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -62,24 +61,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.run_outputs import (
+    JobOutputReference,
     LaneOutputStorage,
     LaneOutputUnavailable,
+    StoredTree,
     job_output_reference,
+    load_stored_tree,
 )
 from ge_api.services.visibility import public_task_trial_clause
-from ge_core.bundle import bundle_path, digest_from_bundle_path, materialise_bundle
 from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
-from ge_core.layer_manifest import (
-    LayerEntry,
-    LayerManifestError,
-    decode_layer_manifest,
-    digest_bytes,
-    selected_entries,
+from ge_core.layer_manifest import LayerEntry
+from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
+from ge_core.live_trajectory import (
+    LIVE_CONTROL_CAPS,
+    LIVE_DIR,
+    parse_authoritative,
+    safe_trial_directory,
+    validate_trial_name,
 )
-from ge_core.live_trajectory import safe_trial_directory
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
     agent_log_name,
@@ -88,14 +90,12 @@ from ge_core.native_projection_registry import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
+from ge_core.storage_stream import read_exactly
 
 logger = logging.getLogger(__name__)
 
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-
-# A layered manifest is metadata; reject pathological objects before decoding.
-_MAX_ARTIFACT_MANIFEST_BYTES = 32 * 1024 * 1024
 
 #: What one fetch may return. A long run's transcript is larger than this
 #: (210 KiB after four minutes of antigravity, so hours are plausible), which
@@ -108,14 +108,9 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
 
+#: A CLI import's snapshot budget (`store_cli_trial_artifacts`).
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES = 2 * 1024**3
-DEFAULT_ARTIFACT_CACHE_MAX_BYTES = 8 * 1024**3
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
-DEFAULT_ARTIFACT_CACHE_MAX_FILES = 250_000
-_ARTIFACT_RECOVERY_LOCK = asyncio.Lock()
-_ARTIFACT_CACHE_RESERVATIONS: dict[Path, tuple[int, int, str | None]] = {}
-_ARTIFACT_CACHE_RESERVATIONS_LOCK = threading.Lock()
-_MATERIALISATION_LOCK_SHARDS = 256
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
 #: this, a retained trial keeps its existing tail-and-download-link view.
@@ -178,7 +173,8 @@ class TrialArtifactRead(BaseModel):
     kind: str
     media_type: str
     size_bytes: int
-    modified_at: datetime
+    #: None for a stored tree's file: a layer manifest records no modification time.
+    modified_at: datetime | None = None
     #: True when ``size_bytes`` exceeds what one fetch returns, so a client can
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
@@ -226,9 +222,16 @@ class _Entry:
     kind: str
     #: Directory the file lives in, and the directory chain from the trial dir
     #: (or the job dir) used to reach it with descriptor-relative opens.
-    root: Path
+    root: PurePath
     segments: tuple[str, ...]
     filename: str
+    #: The stored tree the entry is read from; None for this host's tree.
+    tree: StoredTree | None = None
+
+    @property
+    def stored_path(self) -> str:
+        """The entry's path inside its stored tree."""
+        return PurePosixPath(self.root, *self.segments, self.filename).as_posix()
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,731 +247,150 @@ class ArtifactDownload:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedTrialArtifacts:
+    """Where one trial's files are read: this host's tree, or (`tree` set) its
+    stored tree, whose `trial_dir` and `job_dir` are paths inside it."""
+
     trial_id: UUID
-    trial_dir: Path
-    job_dir: Path
+    trial_dir: PurePath
+    job_dir: PurePath
     agent_name: str
-    cache_root: Path | None = None
-    snapshot_digest: str | None = None
-    snapshot_lease: SnapshotLease | None = None
+    tree: StoredTree | None = None
+    #: The lane bucket client the resolve opened; `aclose` releases it.
+    reference: JobOutputReference | None = None
+
+    async def aclose(self) -> None:
+        """Release the bucket client once every read of this trial is done."""
+        if self.reference is not None:
+            await self.reference.close()
+
+
+class _LocalFile:
+    """A descriptor-safe open file of this host's tree (see `_open_local`)."""
+
+    def __init__(self, descriptor: int, file_stat: os.stat_result) -> None:
+        self.descriptor = descriptor
+        self.stat = file_stat
+        self.size = file_stat.st_size
+        self.modified_at: datetime | None = datetime.fromtimestamp(
+            file_stat.st_mtime, tz=UTC
+        )
+
+    def __enter__(self) -> _LocalFile:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def close(self) -> None:
-        if self.snapshot_lease is not None:
-            self.snapshot_lease.close()
+        """Close the descriptor; a second close is a no-op."""
+        if self.descriptor >= 0:
+            os.close(self.descriptor)
+            self.descriptor = -1
 
-    @contextmanager
-    def cache_lease(self) -> Iterator[None]:
-        if self.snapshot_lease is not None:
-            with self.snapshot_lease.hold():
-                yield
-            return
-        with _retained_snapshot_lease(self):
-            yield
+    def read_exact(self) -> bytes | None:
+        """The whole file, or None when it changed while being read."""
+        return _read_exact(self.descriptor, self.stat)
+
+    def read_tail(self) -> tuple[bytes | None, bool]:
+        """At most `MAX_ARTIFACT_BYTES` from the end, and whether it was cut."""
+        return _read_tail(self.descriptor, self.stat)
+
+    def head(self, size: int) -> bytes:
+        """The first *size* bytes, for sniffing."""
+        return os.pread(self.descriptor, size, 0)
+
+    def chunks(self) -> Iterator[bytes]:
+        """The file forwards, up to the size it had when opened."""
+        offset = 0
+        while offset < self.size:
+            chunk = os.pread(
+                self.descriptor, min(_DOWNLOAD_READ_BYTES, self.size - offset), offset
+            )
+            if not chunk:
+                return
+            offset += len(chunk)
+            yield chunk
+
+    def reader(self) -> IO[bytes]:
+        """A forward stream of the file that the caller closes."""
+        return os.fdopen(os.dup(self.descriptor), "rb")
+
+    def unchanged(self) -> bool:
+        """Whether the file is still the one that was opened, and still safe."""
+        verified = os.fstat(self.descriptor)
+        if (verified.st_dev, verified.st_ino, verified.st_size) != (
+            self.stat.st_dev,
+            self.stat.st_ino,
+            self.stat.st_size,
+        ):
+            return False
+        _safe_file(verified)
+        return True
 
 
-@dataclass(slots=True)
-class SnapshotLease:
-    handle: Any = field(repr=False)
-    depth: int = field(default=0, init=False, repr=False)
+class _StoredFile:
+    """A stored tree's file, read by digest: bounded by the manifest's size and
+    checked against the content address whenever it is read to the end."""
 
-    @contextmanager
-    def hold(self) -> Iterator[None]:
-        if self.handle.closed:
-            raise RuntimeError("snapshot lease is already released")
-        self.depth += 1
-        try:
-            yield
-        finally:
-            self.depth -= 1
-            if self.depth == 0:
-                self.close()
+    modified_at: datetime | None = None
+
+    def __init__(self, storage: ObjectStorage, entry: LayerEntry) -> None:
+        assert entry.digest is not None
+        self.storage = storage
+        self.digest = entry.digest
+        self.size = entry.size or 0
+
+    def __enter__(self) -> _StoredFile:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def close(self) -> None:
-        if self.handle.closed or self.depth > 0:
-            return
-        fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-        self.handle.close()
+        """Nothing is held between reads."""
 
+    def reader(self) -> IO[bytes]:
+        """A verifying forward stream: `CorruptObject` at end of a bad object."""
+        raw = self.storage.open_reader(self.digest, expected_size=self.size)
+        return io.BufferedReader(raw, buffer_size=_DOWNLOAD_READ_BYTES)  # type: ignore[type-var]
 
-async def resolve_retained_output_dir(
-    output_dir: Path | str,
-    *,
-    storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
-    before_recovery: Callable[[], Awaitable[None]] | None = None,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
-) -> Path:
-    """Use local output or rebuild a retained CLI snapshot in this host's cache."""
-    path = Path(output_dir)
-    digest = digest_from_bundle_path(path)
-    target = (
-        bundle_path(artifact_cache_root, digest)
-        if artifact_cache_root is not None and digest is not None
-        else None
-    )
-    try:
-        if path != target and path.is_dir() and (digest is None or any(path.iterdir())):
-            return path
-    except OSError:
-        pass
-    if storage is None or artifact_cache_root is None or digest is None:
-        return path
-    if before_recovery is not None:
-        await before_recovery()
+    def read_exact(self) -> bytes:
+        """The whole object, verified."""
+        with self.reader() as source:
+            return read_exactly(source, self.size)
 
-    async def snapshot_requirements() -> tuple[int, int] | None:
-        raw_manifest = await storage.get_prefix(
-            digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
-        )
-        if (
-            len(raw_manifest) > _MAX_ARTIFACT_MANIFEST_BYTES
-            or await asyncio.to_thread(digest_bytes, raw_manifest) != digest
-        ):
-            return None
-        entries = await asyncio.to_thread(decode_layer_manifest, raw_manifest)
-        logical_bytes = sum(entry.size or 0 for entry in entries)
-        entry_count = len(entries)
-        if (
-            logical_bytes > max_snapshot_bytes
-            or logical_bytes > max_cache_bytes
-            or entry_count > max_snapshot_files
-            or entry_count > max_cache_files
-        ):
-            return None
-        return logical_bytes, entry_count
+    def read_tail(self) -> tuple[bytes, bool]:
+        """The verified object's last `MAX_ARTIFACT_BYTES`, held as a window."""
+        if self.size <= MAX_ARTIFACT_BYTES:
+            return self.read_exact(), False
+        window = bytearray()
+        for chunk in self.chunks():
+            window += chunk
+            del window[: max(len(window) - MAX_ARTIFACT_BYTES, 0)]
+        return _drop_partial_prefix(bytes(window)), True
 
-    try:
-        recovered = await materialise_retained_bundle(
-            storage,
-            digest,
-            artifact_cache_root,
-            requirements=snapshot_requirements,
-            max_cache_bytes=max_cache_bytes,
-            max_cache_files=max_cache_files,
-            max_snapshot_bytes=max_snapshot_bytes,
-            max_snapshot_files=max_snapshot_files,
-        )
-        return recovered or path
-    except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
-        logger.warning("retained snapshot recovery failed", exc_info=True)
-        return path
+    def head(self, size: int) -> bytes:
+        """The first *size* bytes, for sniffing; one ranged read, not verified."""
+        count = min(size, self.size)
+        if count == 0:
+            return b""
+        with self.storage.open_reader(
+            self.digest, expected_size=self.size, chunk_bytes=count
+        ) as source:
+            return source.read(count)
 
+    def chunks(self) -> Iterator[bytes]:
+        """The object forwards, verified once the last chunk is read."""
+        with self.reader() as source:
+            while chunk := source.read(_DOWNLOAD_READ_BYTES):
+                yield chunk
 
-async def materialise_retained_bundle(
-    storage: ObjectStorage,
-    digest: str,
-    artifact_cache_root: Path,
-    *,
-    requirements: Callable[[], Awaitable[tuple[int, int] | None]],
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-) -> Path | None:
-    """Admit and materialise one snapshot without locking unrelated downloads."""
-    recovered, _lease = await _materialise_retained_bundle(
-        storage,
-        digest,
-        artifact_cache_root,
-        requirements=requirements,
-        max_cache_bytes=max_cache_bytes,
-        max_cache_files=max_cache_files,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_snapshot_files=max_snapshot_files,
-        acquire_lease=False,
-    )
-    return recovered
-
-
-async def _materialise_retained_bundle(
-    storage: ObjectStorage,
-    digest: str,
-    artifact_cache_root: Path,
-    *,
-    requirements: Callable[[], Awaitable[tuple[int, int] | None]],
-    max_cache_bytes: int,
-    max_cache_files: int,
-    max_snapshot_bytes: int,
-    max_snapshot_files: int,
-    acquire_lease: bool,
-    source_digest: str | None = None,
-    select: Callable[[LayerEntry], bool] | None = None,
-) -> tuple[Path | None, SnapshotLease | None]:
-    """*digest* keys the cache directory and lease; a slice (445) is rebuilt from
-    *source_digest* with *select*, a whole snapshot from *digest* itself."""
-    artifact_cache_root = Path(artifact_cache_root)
-    target = bundle_path(artifact_cache_root, digest)
-    async with _exclusive_snapshot_materialisation(
-        artifact_cache_root, digest
-    ) as reservation_handle:
-        async with (
-            _ARTIFACT_RECOVERY_LOCK,
-            _exclusive_artifact_cache(artifact_cache_root),
-        ):
-            if _populated_directory(target):
-                if not _warm_snapshot_is_admissible(
-                    artifact_cache_root,
-                    target,
-                    digest,
-                    max_snapshot_bytes=max_snapshot_bytes,
-                    max_cache_bytes=max_cache_bytes,
-                    max_snapshot_files=max_snapshot_files,
-                    max_cache_files=max_cache_files,
-                ):
-                    return None, None
-                lease = (
-                    _acquire_snapshot_lease(artifact_cache_root, digest)
-                    if acquire_lease
-                    else None
-                )
-                return target, lease
-
-        required = await requirements()
-        if required is None:
-            return None, None
-        required_bytes, required_files = required
-        download_root: Path | None = None
-        try:
-            async with (
-                _ARTIFACT_RECOVERY_LOCK,
-                _exclusive_artifact_cache(artifact_cache_root),
-            ):
-                if _populated_directory(target):
-                    if not _warm_snapshot_is_admissible(
-                        artifact_cache_root,
-                        target,
-                        digest,
-                        max_snapshot_bytes=max_snapshot_bytes,
-                        max_cache_bytes=max_cache_bytes,
-                        max_snapshot_files=max_snapshot_files,
-                        max_cache_files=max_cache_files,
-                    ):
-                        return None, None
-                    lease = (
-                        _acquire_snapshot_lease(artifact_cache_root, digest)
-                        if acquire_lease
-                        else None
-                    )
-                    return target, lease
-                has_capacity = await asyncio.to_thread(
-                    _artifact_cache_has_capacity,
-                    artifact_cache_root,
-                    required_bytes=required_bytes,
-                    max_bytes=max_cache_bytes,
-                    required_files=required_files,
-                    max_files=max_cache_files,
-                )
-                if not has_capacity:
-                    has_capacity = await asyncio.to_thread(
-                        _evict_unleased_snapshots,
-                        artifact_cache_root,
-                        protected=target,
-                        required_bytes=required_bytes,
-                        max_bytes=max_cache_bytes,
-                        required_files=required_files,
-                        max_files=max_cache_files,
-                    )
-                if not has_capacity:
-                    return None, None
-                downloads = artifact_cache_root / ".downloads"
-                downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
-                download_root = Path(
-                    tempfile.mkdtemp(prefix="snapshot-", dir=downloads)
-                )
-                _set_artifact_cache_reservation(
-                    reservation_handle,
-                    required_bytes=required_bytes,
-                    required_files=required_files,
-                    download_name=download_root.name,
-                )
-
-            if source_digest is None:
-                downloaded = await materialise_bundle(storage, digest, download_root)
-            else:
-                downloaded = download_root / "slice"
-                await storage.materialise_dir(source_digest, downloaded, select=select)
-
-            async with (
-                _ARTIFACT_RECOVERY_LOCK,
-                _exclusive_artifact_cache(artifact_cache_root),
-            ):
-                if not _populated_directory(target):
-                    downloaded.replace(target)
-                lease = (
-                    _acquire_snapshot_lease(artifact_cache_root, digest)
-                    if acquire_lease
-                    else None
-                )
-                _set_artifact_cache_reservation(reservation_handle)
-                return target, lease
-        finally:
-            if download_root is not None:
-                shutil.rmtree(download_root, ignore_errors=True)
-
-
-async def resolve_retained_output_lease(
-    output_dir: Path | str,
-    *,
-    storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
-    before_recovery: Callable[[], Awaitable[None]] | None = None,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
-    source_digest: str | None = None,
-    select: Callable[[LayerEntry], bool] | None = None,
-    surface_outage: bool = False,
-) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
-    """Resolve output and transfer a held cache lease to its reader. With
-    *surface_outage*, only "not there" is a miss; an outage raises (445 B7)."""
-    path = Path(output_dir)
-    digest = digest_from_bundle_path(path)
-    if storage is None or artifact_cache_root is None or digest is None:
-        return path, None, None, None
-    target = bundle_path(artifact_cache_root, digest)
-    try:
-        if path != target and path.is_dir() and any(path.iterdir()):
-            return path, None, None, None
-    except OSError:
-        pass
-
-    async def requirements() -> tuple[int, int] | None:
-        manifest = source_digest or digest
-        raw = await storage.get_prefix(manifest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
-        if len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES:
-            return None
-        if await asyncio.to_thread(digest_bytes, raw) != manifest:
-            # A prefix read cannot verify itself: corrupt is an outage, not a miss.
-            raise ValueError("object content does not match digest")
-        # A slice reserves room for what it fetches, not for the tree it skips.
-        entries = selected_entries(
-            await asyncio.to_thread(decode_layer_manifest, raw), select
-        )
-        logical_bytes = sum(entry.size or 0 for entry in entries)
-        if (
-            logical_bytes > max_snapshot_bytes
-            or logical_bytes > max_cache_bytes
-            or len(entries) > max_snapshot_files
-            or len(entries) > max_cache_files
-        ):
-            return None
-        return logical_bytes, len(entries)
-
-    if before_recovery is not None:
-        await before_recovery()
-    try:
-        recovered, lease = await _materialise_retained_bundle(
-            storage,
-            digest,
-            artifact_cache_root,
-            requirements=requirements,
-            max_cache_bytes=max_cache_bytes,
-            max_cache_files=max_cache_files,
-            max_snapshot_bytes=max_snapshot_bytes,
-            max_snapshot_files=max_snapshot_files,
-            acquire_lease=True,
-            source_digest=source_digest,
-            select=select,
-        )
-        if recovered is None:
-            return path, None, None, None
-        return recovered, artifact_cache_root, digest, lease
-    except Exception as exc:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
-        logger.warning("leased retained snapshot recovery failed", exc_info=True)
-        # Adapters raise FileNotFoundError for an absent object; a corrupt one or an
-        # outage is the bucket failing, never "no such trial" (review finding 2).
-        if surface_outage and not isinstance(exc, FileNotFoundError):
-            raise LaneOutputUnavailable(
-                f"the job's bucket could not be read: {type(exc).__name__}"
-            ) from exc
-        return path, None, None, None
-
-
-def _populated_directory(path: Path) -> bool:
-    try:
-        return path.is_dir() and any(path.iterdir())
-    except OSError:
-        return False
-
-
-def _retained_snapshot_usage(path: Path) -> tuple[int, int] | None:
-    """Measure one warm cache entry using layered-manifest entry semantics."""
-    logical_bytes = 0
-    entries = 0
-    try:
-        for child in path.rglob("*"):
-            child_stat = child.lstat()
-            if stat.S_ISLNK(child_stat.st_mode):
-                return None
-            if stat.S_ISREG(child_stat.st_mode):
-                logical_bytes += child_stat.st_size
-            elif not stat.S_ISDIR(child_stat.st_mode):
-                return None
-            entries += 1
-    except OSError:
-        return None
-    return logical_bytes, entries
-
-
-def _remove_unleased_snapshot(root: Path, target: Path, digest: str) -> bool:
-    lease_path = _lease_path(root, digest)
-    handle = lease_path.open("a+b")
-    try:
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False
-        shutil.rmtree(target, ignore_errors=False)
-        lease_path.unlink(missing_ok=True)
+    def unchanged(self) -> bool:
+        """A stored object cannot change; reading it to the end verified it."""
         return True
-    except OSError:
-        return False
-    finally:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
 
 
-def _warm_snapshot_is_admissible(
-    root: Path,
-    target: Path,
-    digest: str,
-    *,
-    max_snapshot_bytes: int,
-    max_cache_bytes: int,
-    max_snapshot_files: int,
-    max_cache_files: int,
-) -> bool:
-    usage = _retained_snapshot_usage(target)
-    if usage is None or (
-        usage[0] > max_snapshot_bytes
-        or usage[0] > max_cache_bytes
-        or usage[1] > max_snapshot_files
-        or usage[1] > max_cache_files
-    ):
-        _remove_unleased_snapshot(root, target, digest)
-        return False
-    if _artifact_cache_has_capacity(
-        root,
-        required_bytes=0,
-        max_bytes=max_cache_bytes,
-        required_files=0,
-        max_files=max_cache_files,
-    ) or _evict_unleased_snapshots(
-        root,
-        protected=target,
-        required_bytes=0,
-        max_bytes=max_cache_bytes,
-        required_files=0,
-        max_files=max_cache_files,
-    ):
-        return True
-    _remove_unleased_snapshot(root, target, digest)
-    return False
-
-
-def _set_artifact_cache_reservation(
-    handle: Any,
-    *,
-    required_bytes: int | None = None,
-    required_files: int | None = None,
-    download_name: str | None = None,
-) -> None:
-    path = Path(handle.name)
-    handle.seek(0)
-    handle.truncate()
-    if required_bytes is not None and required_files is not None:
-        with _ARTIFACT_CACHE_RESERVATIONS_LOCK:
-            _ARTIFACT_CACHE_RESERVATIONS[path] = (
-                required_bytes,
-                required_files,
-                download_name,
-            )
-        handle.write(
-            json.dumps(
-                {
-                    "bytes": required_bytes,
-                    "files": required_files,
-                    "download": download_name,
-                },
-                separators=(",", ":"),
-            ).encode()
-        )
-    else:
-        with _ARTIFACT_CACHE_RESERVATIONS_LOCK:
-            _ARTIFACT_CACHE_RESERVATIONS.pop(path, None)
-    handle.flush()
-
-
-def _active_artifact_cache_reservations(
-    root: Path,
-) -> tuple[int, int, frozenset[str] | None]:
-    with _ARTIFACT_CACHE_RESERVATIONS_LOCK:
-        reservation_items = tuple(_ARTIFACT_CACHE_RESERVATIONS.items())
-    local = {
-        path: required
-        for path, required in reservation_items
-        if path.parent == Path(root) / ".materialisation-locks"
-    }
-    total_bytes = sum(required[0] for required in local.values())
-    total_files = sum(required[1] for required in local.values())
-    active_downloads = {required[2] for required in local.values() if required[2]}
-    reservations = Path(root) / ".materialisation-locks"
-    try:
-        paths = tuple(reservations.iterdir())
-    except OSError:
-        return 0, 0, frozenset()
-    for path in paths:
-        if path in local:
-            continue
-        try:
-            handle = path.open("r+b")
-        except OSError:
-            continue
-        try:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                handle.seek(0)
-                raw = handle.read()
-                if not raw:
-                    continue
-                value = json.loads(raw)
-                required_bytes = value.get("bytes")
-                required_files = value.get("files")
-                download_name = value.get("download")
-                if not isinstance(required_bytes, int) or not isinstance(
-                    required_files, int
-                ):
-                    raise ValueError("invalid artifact cache reservation") from None
-                if download_name is not None and (
-                    not isinstance(download_name, str)
-                    or not download_name.startswith("snapshot-")
-                    or Path(download_name).name != download_name
-                ):
-                    raise ValueError("invalid artifact cache reservation") from None
-                total_bytes += required_bytes
-                total_files += required_files
-                if download_name is not None:
-                    active_downloads.add(download_name)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        except (OSError, ValueError, json.JSONDecodeError):
-            return 2**63 - 1, 2**63 - 1, None
-        finally:
-            handle.close()
-    return total_bytes, total_files, frozenset(active_downloads)
-
-
-def _reclaim_abandoned_downloads(root: Path, active_downloads: frozenset[str]) -> bool:
-    downloads = Path(root) / ".downloads"
-    try:
-        candidates = tuple(downloads.iterdir())
-    except OSError:
-        return not downloads.exists()
-    for candidate in candidates:
-        if candidate.name in active_downloads:
-            continue
-        if (
-            not candidate.name.startswith("snapshot-")
-            or candidate.is_symlink()
-            or not candidate.is_dir()
-        ):
-            return False
-        shutil.rmtree(candidate, ignore_errors=True)
-        if candidate.exists():
-            return False
-    return True
-
-
-@asynccontextmanager
-async def _exclusive_snapshot_materialisation(
-    root: Path, digest: str
-) -> AsyncIterator[Any]:
-    """Singleflight a digest through a bounded cross-process lock registry."""
-    locks = Path(root) / ".materialisation-locks"
-    locks.mkdir(mode=0o700, parents=True, exist_ok=True)
-    digest_hash = hashlib.sha256(digest.encode()).digest()
-    shard = int.from_bytes(digest_hash[:4], "big") % _MATERIALISATION_LOCK_SHARDS
-    handle = (locks / f"{shard:04x}").open("a+b")
-    try:
-        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX)
-        yield handle
-    finally:
-        _set_artifact_cache_reservation(handle)
-        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
-
-
-@asynccontextmanager
-async def _exclusive_artifact_cache(root: Path) -> AsyncIterator[None]:
-    """Serialize cache admission across API and worker processes."""
-    root = Path(root)
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    handle = (root / ".recovery.lock").open("a+b")
-    try:
-        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX)
-        yield
-    finally:
-        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
-
-
-def _artifact_cache_has_capacity(
-    root: Path,
-    *,
-    required_bytes: int,
-    max_bytes: int,
-    required_files: int,
-    max_files: int,
-) -> bool:
-    """Return whether a restore fits without deleting a snapshot being read."""
-    root = Path(root)
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    total = 0
-    total_files = 0
-    for candidate in root.iterdir():
-        if candidate.name in {
-            ".downloads",
-            ".leases",
-            ".materialisation-locks",
-        }:
-            continue
-        if candidate.is_symlink() or not candidate.is_dir():
-            continue
-        try:
-            entries = [
-                item
-                for item in candidate.rglob("*")
-                if not item.is_symlink() and (item.is_file() or item.is_dir())
-            ]
-            size = sum(
-                item.stat(follow_symlinks=False).st_size
-                for item in entries
-                if item.is_file()
-            )
-        except OSError:
-            return False
-        total += size
-        total_files += len(entries)
-    reserved_bytes, reserved_files, active_downloads = (
-        _active_artifact_cache_reservations(root)
-    )
-    if active_downloads is None or not _reclaim_abandoned_downloads(
-        root, active_downloads
-    ):
-        return False
-    total += reserved_bytes
-    total_files += reserved_files
-    return (
-        total + required_bytes <= max_bytes
-        and total_files + required_files <= max_files
-    )
-
-
-def _lease_path(root: Path, digest: str) -> Path:
-    leases = Path(root) / ".leases"
-    leases.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return leases / digest.replace(":", "-")
-
-
-def _acquire_snapshot_lease(root: Path, digest: str) -> SnapshotLease:
-    handle = _lease_path(root, digest).open("a+b")
-    fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
-    target = bundle_path(root, digest)
-    with suppress(OSError):
-        os.utime(target)
-    return SnapshotLease(handle)
-
-
-@contextmanager
-def _exclusive_artifact_cache_sync(root: Path) -> Iterator[None]:
-    root = Path(root)
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    handle = (root / ".recovery.lock").open("a+b")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        yield
-    finally:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
-
-
-@contextmanager
-def _retained_snapshot_lease(resolved: ResolvedTrialArtifacts) -> Iterator[None]:
-    if resolved.cache_root is None or resolved.snapshot_digest is None:
-        yield
-        return
-    with _exclusive_artifact_cache_sync(resolved.cache_root):
-        lease = _acquire_snapshot_lease(resolved.cache_root, resolved.snapshot_digest)
-    with lease.hold():
-        yield
-
-
-def _lease_snapshot(function: Callable[..., Any]) -> Callable[..., Any]:
-    @wraps(function)
-    def wrapped(
-        resolved: ResolvedTrialArtifacts,
-        *args: Any,
-        **kwargs: Any,
-    ) -> Any:
-        with resolved.cache_lease():
-            return function(resolved, *args, **kwargs)
-
-    return wrapped
-
-
-def _evict_unleased_snapshots(
-    root: Path,
-    *,
-    protected: Path,
-    required_bytes: int,
-    max_bytes: int,
-    required_files: int,
-    max_files: int,
-) -> bool:
-    candidates: list[tuple[int, Path, str]] = []
-    try:
-        for candidate in Path(root).iterdir():
-            digest = digest_from_bundle_path(candidate)
-            if candidate == protected or digest is None or not candidate.is_dir():
-                continue
-            candidates.append((candidate.stat().st_mtime_ns, candidate, digest))
-    except OSError:
-        return False
-    for _accessed_at, candidate, digest in sorted(candidates):
-        lease_path = _lease_path(root, digest)
-        handle = lease_path.open("a+b")
-        try:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                continue
-            shutil.rmtree(candidate, ignore_errors=False)
-            lease_path.unlink(missing_ok=True)
-        except OSError:
-            return False
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            handle.close()
-        if _artifact_cache_has_capacity(
-            root,
-            required_bytes=required_bytes,
-            max_bytes=max_bytes,
-            required_files=required_files,
-            max_files=max_files,
-        ):
-            return True
-    return _artifact_cache_has_capacity(
-        root,
-        required_bytes=required_bytes,
-        max_bytes=max_bytes,
-        required_files=required_files,
-        max_files=max_files,
-    )
+_Opened = _LocalFile | _StoredFile
 
 
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
@@ -980,28 +402,90 @@ def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     return sa.or_(own, public_task_trial_clause())
 
 
-async def resolve_job_output_lease(
+async def open_job_trial(
+    located: JobOutputReference,
+    *,
+    trial_id: UUID,
+    trial_name: str,
+    agent_name: str,
+    before_io: Callable[[], Awaitable[None]] | None = None,
+    absent: Path | None = None,
+) -> ResolvedTrialArtifacts | None:
+    """Open *trial_name* in *located*: this host's tree, or the stored tree read
+    from its manifest alone. A stored tree that is absent reads *absent* instead
+    (a miss, never an outage); an owned lane's outage raises (445 B7)."""
+    try:
+        validate_trial_name(trial_name)
+    except ValueError:
+        await located.close()
+        return None
+    if located.local is not None:
+        try:
+            trial_dir = safe_trial_directory(located.local, trial_name)
+            output = located.local.resolve()
+            # CLI snapshots store Harbor logs at the output root; runner outputs
+            # use the ordinary `<job>/jobs/<id>` shape.
+            job_dir = (
+                output if (output / "harbor.log").is_file() else output.parent.parent
+            )
+        except (OSError, ValueError):
+            return None
+        return ResolvedTrialArtifacts(trial_id, trial_dir, job_dir, agent_name)
+    if before_io is not None:
+        # Object I/O only from here: the pooled connection is not held across it.
+        await before_io()
+    try:
+        tree = await load_stored_tree(located)
+    except FileNotFoundError:
+        await located.close()
+        if absent is None:
+            return None
+        return await open_job_trial(
+            JobOutputReference(absent, None),
+            trial_id=trial_id,
+            trial_name=trial_name,
+            agent_name=agent_name,
+        )
+    except Exception as exc:  # noqa: BLE001 -- a lane bucket is the only copy
+        await located.close()
+        if located.owned:
+            raise LaneOutputUnavailable(
+                f"the job's bucket could not be read: {type(exc).__name__}"
+            ) from exc
+        logger.warning("stored trial tree could not be read", exc_info=True)
+        return None
+    if tree is None:
+        return None  # a stored tree with no store configured to read it from
+    output_path = PurePosixPath(located.subpath or ".")
+    has_log = tree.file((output_path / "harbor.log").as_posix()) is not None
+    return ResolvedTrialArtifacts(
+        trial_id=trial_id,
+        trial_dir=output_path / trial_name,
+        job_dir=output_path if has_log else output_path.parent.parent,
+        agent_name=agent_name,
+        tree=tree,
+        reference=located,
+    )
+
+
+async def resolve_job_trial(
     session: AsyncSession,
     job: JobSubmission,
     *,
+    trial_id: UUID,
+    trial_name: str,
+    agent_name: str,
     storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
-    trial_name: str | None = None,
     phases: tuple[str, ...] | None = None,
-    before_recovery: Callable[[], Awaitable[None]] | None = None,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
-) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
-    """445: `resolve_retained_output_lease` for a job, local tree or lane bucket;
-    with *trial_name*, only that trial's slice of the bucket tree is fetched."""
+    before_io: Callable[[], Awaitable[None]] | None = None,
+) -> ResolvedTrialArtifacts | None:
+    """445: one trial of *job*, local tree or lane bucket; a lane tree serves
+    only that trial's slice, and nothing is fetched until a file is read."""
     located = await job_output_reference(
         session,
         job,
         default_storage=storage,
-        artifact_cache_root=artifact_cache_root,
         lane_output_storage=lane_output_storage,
         trial_name=trial_name,
         trace_file_cap=MAX_SOURCE_BYTES,
@@ -1009,29 +493,14 @@ async def resolve_job_output_lease(
         **({"phases": phases} if phases is not None else {}),
     )
     if located is None:
-        raise ValueError("job has no output directory")
-    try:
-        path, cache_root, digest, lease = await resolve_retained_output_lease(
-            located.reference,
-            storage=located.storage,
-            artifact_cache_root=artifact_cache_root,
-            before_recovery=before_recovery,
-            max_snapshot_bytes=max_snapshot_bytes,
-            max_cache_bytes=max_cache_bytes,
-            max_snapshot_files=max_snapshot_files,
-            max_cache_files=max_cache_files,
-            source_digest=located.source_digest,
-            select=located.select,
-            # A lane bucket is the only copy: its outage is never "no such trial".
-            surface_outage=located.owned,
-        )
-    finally:
-        await located.close()
-    return (
-        (located.locate(path) if digest is not None else path),
-        cache_root,
-        digest,
-        lease,
+        return None
+    return await open_job_trial(
+        located,
+        trial_id=trial_id,
+        trial_name=trial_name,
+        agent_name=agent_name,
+        before_io=before_io,
+        absent=Path(job.output_dir) if job.output_dir else None,
     )
 
 
@@ -1042,14 +511,9 @@ async def resolve_trial_artifacts(
     *,
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* and locate the directories its traces live in.
+    """Authorize *trial_id* and locate the tree its traces live in.
 
     ``None`` for "no such trial" and for "not yours" alike -- one code path and
     one status code, the same choice ``_get_visible_trial`` makes, so a
@@ -1065,24 +529,8 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
-    # 445: a batch lane's bucket is the record; this host's disk is a cache.
-    located = await job_output_reference(
-        session,
-        job,
-        default_storage=storage,
-        artifact_cache_root=artifact_cache_root,
-        lane_output_storage=lane_output_storage,
-        trial_name=trial.trial_name,
-        trace_file_cap=MAX_SOURCE_BYTES,
-        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
-    )
-    assert located is not None  # output_dir was checked above
-    projection_reference = located.reference
     trial_name = trial.trial_name
     agent_name = trial.agent_name
-    output_reference = projection_reference
-    output_storage = located.storage
-    selected_original = False
     # Previously imported numeric projections retain the complete original.
     # Serve it under the same trial authorization, without rewriting provenance.
     projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
@@ -1090,7 +538,6 @@ async def resolve_trial_artifacts(
         isinstance(projection, dict)
         and projection.get("policy") == "numeric-grading-v1"
         and storage is not None
-        and artifact_cache_root is not None
     ):
         from ge_api.services.cli_evidence_storage import private_storage_scope
 
@@ -1115,91 +562,35 @@ async def resolve_trial_artifacts(
                     logger.warning("retained original lookup failed")
                     continue
                 if original_exists:
-                    output_reference = str(bundle_path(artifact_cache_root, original))
-                    output_storage = candidate
-                    selected_original = True
+                    # A retained CLI original is a whole snapshot, never a slice;
+                    # one that cannot be read falls back to the projection.
+                    opened = await open_job_trial(
+                        JobOutputReference(None, candidate, original),
+                        trial_id=trial_id,
+                        trial_name=trial_name,
+                        agent_name=agent_name,
+                    )
+                    if opened is not None:
+                        return opened
                     break
-    try:
-        (
-            output_path,
-            retained_cache_root,
-            retained_digest,
-            snapshot_lease,
-        ) = await resolve_retained_output_lease(
-            output_reference,
-            storage=output_storage,
-            artifact_cache_root=artifact_cache_root,
-            before_recovery=session.close,
-            max_snapshot_bytes=max_snapshot_bytes,
-            max_cache_bytes=max_cache_bytes,
-            max_snapshot_files=max_snapshot_files,
-            max_cache_files=max_cache_files,
-            # A retained CLI original is a whole snapshot; only a lane tree is sliced.
-            source_digest=None if selected_original else located.source_digest,
-            select=None if selected_original else located.select,
-            # 445 B7: an owned lane's outage is "unavailable", never "no artifacts".
-            surface_outage=located.owned and not selected_original,
-        )
-        if selected_original and (
-            retained_digest is None or not _populated_directory(output_path)
-        ):
-            # Presence does not guarantee materialization: transport/cache limits may
-            # refuse the original. Release its lease before recovering the projection.
-            if snapshot_lease is not None:
-                snapshot_lease.close()
-            selected_original = (
-                False  # what follows is the projection, not the original
-            )
-            (
-                output_path,
-                retained_cache_root,
-                retained_digest,
-                snapshot_lease,
-            ) = await resolve_retained_output_lease(
-                projection_reference,
-                storage=located.storage,
-                artifact_cache_root=artifact_cache_root,
-                before_recovery=session.close,
-                max_snapshot_bytes=max_snapshot_bytes,
-                max_cache_bytes=max_cache_bytes,
-                max_snapshot_files=max_snapshot_files,
-                max_cache_files=max_cache_files,
-                source_digest=located.source_digest,
-                select=located.select,
-                surface_outage=located.owned,
-            )
-    finally:
-        await located.close()
-    if not selected_original and retained_digest is not None:
-        output_path = located.locate(output_path)
-    try:
-        trial_dir = safe_trial_directory(output_path, trial_name)
-    except (OSError, ValueError):
-        if snapshot_lease is not None:
-            snapshot_lease.close()
-        return None
-    # CLI snapshots store Harbor logs at the output root; runner outputs use
-    # the ordinary `<job>/jobs/<id>` shape.
-    try:
-        output_dir = output_path.resolve()
-        job_dir = (
-            output_dir
-            if (output_dir / "harbor.log").is_file()
-            else output_dir.parent.parent
-        )
-    except OSError:
-        if snapshot_lease is not None:
-            snapshot_lease.close()
-        return None
-    return ResolvedTrialArtifacts(
+    return await resolve_job_trial(
+        session,
+        job,
         trial_id=trial_id,
-        trial_dir=trial_dir,
-        job_dir=job_dir,
+        trial_name=trial_name,
         agent_name=agent_name,
-        cache_root=retained_cache_root,
-        snapshot_digest=retained_digest,
-        snapshot_lease=snapshot_lease,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        before_io=session.close,
     )
+
+
+def trial_present(resolved: ResolvedTrialArtifacts) -> bool:
+    """Whether the trial's directory exists in its tree. Blocking."""
+    if resolved.tree is None:
+        return Path(resolved.trial_dir).is_dir()
+    prefix = f"{resolved.trial_dir.as_posix()}/"
+    return any(path.startswith(prefix) for path in resolved.tree.entries)
 
 
 def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
@@ -1211,6 +602,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             root=resolved.trial_dir,
             segments=("agent",),
             filename="trajectory.json",
+            tree=resolved.tree,
         ),
         _Entry(
             name="harbor.log",
@@ -1218,6 +610,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             root=resolved.job_dir,
             segments=(),
             filename="harbor.log",
+            tree=resolved.tree,
         ),
         _Entry(
             name="verifier/reward-details.json",
@@ -1225,6 +618,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             root=resolved.trial_dir,
             segments=("verifier",),
             filename="reward-details.json",
+            tree=resolved.tree,
         ),
     ]
     entries.extend(
@@ -1235,6 +629,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                 root=resolved.trial_dir,
                 segments=(),
                 filename="analysis.json",
+                tree=resolved.tree,
             ),
             _Entry(
                 name="source-analysis-report.json",
@@ -1242,6 +637,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                 root=resolved.trial_dir.parent,
                 segments=(),
                 filename="source-analysis-report.json",
+                tree=resolved.tree,
             ),
         ]
     )
@@ -1254,6 +650,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                 root=resolved.trial_dir,
                 segments=("agent",),
                 filename=f"{resolved.agent_name}.txt",
+                tree=resolved.tree,
             ),
         )
     return entries
@@ -1266,6 +663,7 @@ def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
         root=resolved.trial_dir,
         segments=("artifacts",),
         filename="manifest.json",
+        tree=resolved.tree,
     )
 
 
@@ -1273,13 +671,13 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
-    descriptor, file_stat = opened
-    try:
-        if file_stat.st_size > MAX_OUTPUT_MANIFEST_BYTES:
+    with opened:
+        if opened.size > MAX_OUTPUT_MANIFEST_BYTES:
             return []
-        payload = _read_exact(descriptor, file_stat)
-    finally:
-        os.close(descriptor)
+        try:
+            payload = opened.read_exact()
+        except OSError:
+            return []
     if payload is None:
         return []
     try:
@@ -1319,6 +717,7 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                 root=resolved.trial_dir,
                 segments=tuple(path.parts[:-1]),
                 filename=path.name,
+                tree=resolved.tree,
             )
         )
     return entries
@@ -1341,67 +740,83 @@ def _media_type(name: str, kind: str) -> str:
     return guessed or "application/octet-stream"
 
 
-def _archive_members(entry: _Entry) -> tuple[TrialArtifactMemberRead, ...] | None:
+def _scan_archive(
+    entry: _Entry, wanted: str | None = None
+) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
+    """One streamed pass over a retained archive: its listable members under
+    today's caps, plus *wanted*'s bytes when it is one; None when refused."""
     opened = _open_entry(entry)
     if opened is None:
         return None
-    descriptor, file_stat = opened
-    try:
-        if file_stat.st_size > MAX_OUTPUT_ARCHIVE_BYTES:
+    with opened:
+        if opened.size > MAX_OUTPUT_ARCHIVE_BYTES:
             return None
-        members: list[TrialArtifactMemberRead] = []
-        names: set[str] = set()
-        expanded = 0
-        member_count = 0
-        header_bytes = 0
-        with (
-            os.fdopen(os.dup(descriptor), "rb") as source,
-            tarfile.open(fileobj=source, mode="r:*") as archive,
-        ):
-            for member in archive:
-                member_count += 1
-                member_header_bytes = member.offset_data - member.offset
-                if (
-                    member.size < 0
-                    or member_header_bytes < 0
-                    or member_count > MAX_OUTPUT_MEMBERS
-                ):
+        try:
+            with opened.reader() as source:
+                scanned = _archive_pass(source, wanted)
+                if scanned is None:
                     return None
-                header_bytes += member_header_bytes
-                if header_bytes > MAX_OUTPUT_ARCHIVE_HEADER_BYTES:
-                    return None
-                if not member.isfile():
-                    continue
-                expanded += member.size
-                if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
-                    return None
-                names.add(member.name)
-                if (
-                    member.size > MAX_OUTPUT_MEMBER_BYTES
-                    or not _safe_member_name(member.name)
-                    or _is_nested_archive(member.name)
-                ):
-                    continue
-                members.append(
-                    TrialArtifactMemberRead(
-                        name=member.name,
-                        media_type=_media_type(member.name, "output-member"),
-                        size_bytes=member.size,
-                    )
+                # Read to the end, so a stored archive is checked against its digest.
+                while source.read(_DOWNLOAD_READ_BYTES):
+                    pass
+            return scanned if opened.unchanged() else None
+        except (OSError, tarfile.TarError):
+            return None
+
+
+def _archive_pass(
+    source: IO[bytes], wanted: str | None
+) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
+    members: list[TrialArtifactMemberRead] = []
+    names: set[str] = set()
+    expanded = 0
+    member_count = 0
+    header_bytes = 0
+    payload: bytes | None = None
+    with tarfile.open(fileobj=source, mode="r|*") as archive:
+        for member in archive:
+            member_count += 1
+            member_header_bytes = member.offset_data - member.offset
+            if (
+                member.size < 0
+                or member_header_bytes < 0
+                or member_count > MAX_OUTPUT_MEMBERS
+            ):
+                return None
+            header_bytes += member_header_bytes
+            if header_bytes > MAX_OUTPUT_ARCHIVE_HEADER_BYTES:
+                return None
+            if not member.isfile():
+                continue
+            expanded += member.size
+            if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
+                return None
+            names.add(member.name)
+            if (
+                member.size > MAX_OUTPUT_MEMBER_BYTES
+                or not _safe_member_name(member.name)
+                or _is_nested_archive(member.name)
+            ):
+                continue
+            members.append(
+                TrialArtifactMemberRead(
+                    name=member.name,
+                    media_type=_media_type(member.name, "output-member"),
+                    size_bytes=member.size,
                 )
-        verified = os.fstat(descriptor)
-        if (verified.st_dev, verified.st_ino, verified.st_size) != (
-            file_stat.st_dev,
-            file_stat.st_ino,
-            file_stat.st_size,
-        ):
-            return None
-        _safe_file(verified)
-        return tuple(members)
-    except (OSError, tarfile.TarError):
-        return None
-    finally:
-        os.close(descriptor)
+            )
+            if member.name == wanted:
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    return None
+                with extracted:
+                    payload = extracted.read(member.size + 1)
+    return tuple(members), payload
+
+
+def _archive_members(entry: _Entry) -> tuple[TrialArtifactMemberRead, ...] | None:
+    scanned = _scan_archive(entry)
+    return None if scanned is None else scanned[0]
 
 
 def _safe_member_name(name: str) -> bool:
@@ -1446,42 +861,14 @@ def _read_output_member_bytes(
     entry = _output_archive(resolved, archive_name)
     if entry is None:
         return None
-    members = _archive_members(entry)
-    if members is None:
+    scanned = _scan_archive(entry, member_name)
+    if scanned is None:
         return None
+    members, payload = scanned
     metadata = next((item for item in members if item.name == member_name), None)
-    if metadata is None:
+    if metadata is None or payload is None or len(payload) != metadata.size_bytes:
         return None
-    opened = _open_entry(entry)
-    if opened is None:
-        return None
-    descriptor, file_stat = opened
-    try:
-        with (
-            os.fdopen(os.dup(descriptor), "rb") as source,
-            tarfile.open(fileobj=source, mode="r:*") as archive,
-        ):
-            member = archive.getmember(member_name)
-            extracted = archive.extractfile(member)
-            if extracted is None:
-                return None
-            with extracted:
-                payload = extracted.read(metadata.size_bytes + 1)
-        verified = os.fstat(descriptor)
-        if (verified.st_dev, verified.st_ino, verified.st_size) != (
-            file_stat.st_dev,
-            file_stat.st_ino,
-            file_stat.st_size,
-        ):
-            return None
-        _safe_file(verified)
-        if len(payload) != metadata.size_bytes:
-            return None
-        return metadata, payload
-    except (KeyError, OSError, tarfile.TarError):
-        return None
-    finally:
-        os.close(descriptor)
+    return metadata, payload
 
 
 def _readable_output(media_type: str) -> bool:
@@ -1491,7 +878,6 @@ def _readable_output(media_type: str) -> bool:
     }
 
 
-@_lease_snapshot
 def read_output_member(
     resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
 ) -> TrialOutputMemberContent | None:
@@ -1529,7 +915,6 @@ def _scrubbed_output_head(payload: bytes) -> str:
     return text
 
 
-@_lease_snapshot
 def open_output_member_download(
     resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
 ) -> ArtifactDownload | None:
@@ -1550,31 +935,31 @@ def open_output_member_download(
     )
 
 
-@_lease_snapshot
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
     for entry in _catalog(resolved):
-        stat_result = _stat_entry(entry)
-        if stat_result is None:
+        found = _stat_entry(entry)
+        if found is None:
             continue
+        size, modified_at = found
         rows.append(
             TrialArtifactRead(
                 name=entry.name,
                 kind=entry.kind,
                 media_type=_media_type(entry.name, entry.kind),
-                size_bytes=stat_result.st_size,
-                modified_at=datetime.fromtimestamp(stat_result.st_mtime, tz=UTC),
-                truncated=stat_result.st_size > MAX_ARTIFACT_BYTES,
+                size_bytes=size,
+                modified_at=modified_at,
+                truncated=size > MAX_ARTIFACT_BYTES,
             )
         )
     for entry in _output_catalog(resolved):
-        stat_result = _stat_entry(entry)
-        if stat_result is None or (
-            entry.kind == "output-file"
-            and stat_result.st_size > MAX_OUTPUT_MEMBER_BYTES
+        found = _stat_entry(entry)
+        if found is None or (
+            entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
         ):
             continue
+        size, modified_at = found
         members: tuple[TrialArtifactMemberRead, ...] = ()
         if entry.kind == "output-archive":
             discovered = _archive_members(entry)
@@ -1586,19 +971,15 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
                 name=entry.name,
                 kind=entry.kind,
                 media_type=_media_type(entry.name, entry.kind),
-                size_bytes=stat_result.st_size,
-                modified_at=datetime.fromtimestamp(stat_result.st_mtime, tz=UTC),
-                truncated=(
-                    entry.kind == "output-file"
-                    and stat_result.st_size > MAX_ARTIFACT_BYTES
-                ),
+                size_bytes=size,
+                modified_at=modified_at,
+                truncated=(entry.kind == "output-file" and size > MAX_ARTIFACT_BYTES),
                 members=members,
             )
         )
     return rows
 
 
-@_lease_snapshot
 def read_artifact(
     resolved: ResolvedTrialArtifacts, name: str
 ) -> TrialArtifactContent | None:
@@ -1614,28 +995,25 @@ def read_artifact(
     opened = _open_entry(entry)
     if opened is None:
         return None
-    descriptor, file_stat = opened
-    if entry.kind == "output-file" and file_stat.st_size > MAX_OUTPUT_MEMBER_BYTES:
-        os.close(descriptor)
-        return None
-    try:
-        if entry.kind == "output-file":
-            payload = _read_exact(descriptor, file_stat)
-            truncated = file_stat.st_size > MAX_ARTIFACT_BYTES
-        else:
-            payload, truncated = _read_tail(descriptor, file_stat)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
+    with opened:
+        if entry.kind == "output-file" and opened.size > MAX_OUTPUT_MEMBER_BYTES:
+            return None
+        try:
+            if entry.kind == "output-file":
+                payload = opened.read_exact()
+                truncated = opened.size > MAX_ARTIFACT_BYTES
+            else:
+                payload, truncated = opened.read_tail()
+        except OSError:
+            return None
     if payload is None:
         return None
     return TrialArtifactContent(
         name=entry.name,
         kind=entry.kind,
         media_type=_media_type(entry.name, entry.kind),
-        size_bytes=file_stat.st_size,
-        modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
+        size_bytes=opened.size,
+        modified_at=opened.modified_at,
         truncated=truncated,
         # Every byte, without exception. The raw transcript is whatever the
         # agent printed, and agents print their environment.
@@ -1648,7 +1026,7 @@ def read_artifact(
 
 
 def project_oversized_transcript(
-    trial_dir: Path, agent_name: str
+    trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
 ) -> ProjectedTranscriptRead | None:
     """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
     any size (181; goose folds every run that way); ``None`` = not eligible."""
@@ -1666,34 +1044,21 @@ def project_oversized_transcript(
         root=trial_dir,
         segments=("agent",),
         filename=log_name,
+        tree=tree,
     )
-    trajectory_identity = _entry_identity(_TRAJECTORY_ENTRY(trial_dir))
-    if trajectory_identity is None:
-        return None
     opened = _open_entry(transcript)
     if opened is None:
         return None
-    descriptor, file_stat = opened
-    cache_key = (
-        str(trial_dir),
-        trajectory_identity,
-        (file_stat.st_size, file_stat.st_mtime_ns),
-    )
-    try:
-        cached = _PROJECTION_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
-        # Cache miss only: the sealed document is read and parsed once per identity.
-        sealed = _single_agent_step_trajectory(trial_dir)
+    with opened:
+        if opened.size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+            return None
+        sealed = _single_agent_step_trajectory(trial_dir, tree)
         if sealed is None:
             return None
-        if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+        try:
+            payload = opened.read_exact()
+        except OSError:
             return None
-        payload = _read_exact(descriptor, file_stat)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
     if payload is None:
         return None
     try:
@@ -1711,7 +1076,7 @@ def project_oversized_transcript(
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
     session_id = sealed.get("session_id")
     final_metrics = sealed.get("final_metrics")
-    projected = ProjectedTranscriptRead(
+    return ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
         steps=[_scrub_step(step) for step in projection.steps],
@@ -1720,28 +1085,60 @@ def project_oversized_transcript(
             _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
         ),
     )
-    _PROJECTION_CACHE.put(cache_key, projected)
-    return projected
 
 
-def _TRAJECTORY_ENTRY(trial_dir: Path) -> _Entry:
+def _trajectory_entry(trial_dir: PurePath, tree: StoredTree | None) -> _Entry:
     return _Entry(
         name="agent/trajectory.json",
         kind="agent-trajectory",
         root=trial_dir,
         segments=("agent",),
         filename="trajectory.json",
+        tree=tree,
     )
 
 
-def _entry_identity(entry: _Entry) -> tuple[int, int] | None:
-    """(size, mtime_ns) of an artifact without reading it; None when absent."""
-    opened = _open_entry(entry)
-    if opened is None:
+def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | None:
+    """One `.ge-live` control file of a stored trial, under its cap; None when
+    absent, too large or corrupt. Blocking."""
+    entry = _Entry(
+        name=f"{LIVE_DIR}/{name}",
+        kind="live-control",
+        root=resolved.trial_dir,
+        segments=(LIVE_DIR,),
+        filename=name,
+        tree=resolved.tree,
+    )
+    opened = _open_entry(entry) if resolved.tree is not None else None
+    if not isinstance(opened, _StoredFile) or opened.size > LIVE_CONTROL_CAPS[name]:
         return None
-    descriptor, file_stat = opened
-    os.close(descriptor)
-    return (file_stat.st_size, file_stat.st_mtime_ns)
+    try:
+        return opened.read_exact()
+    except ValueError:  # CorruptObject
+        return None
+
+
+def read_sealed_trajectory(
+    resolved: ResolvedTrialArtifacts, *, stream_ref: str | None = None
+) -> dict[str, Any] | None:
+    """The trial's final document, unscrubbed: a stored tree's authoritative
+    `.ge-live` trajectory for *stream_ref* when it has one, else the sealed
+    `agent/trajectory.json`; None when absent or unreadable. Blocking."""
+    if resolved.tree is None:
+        return read_trajectory_source(Path(resolved.trial_dir))
+    raw = read_live_control(resolved, "trajectory.json") if stream_ref else None
+    if raw is not None and stream_ref is not None:
+        authoritative = parse_authoritative(raw, stream_ref=stream_ref)
+        if authoritative is not None:
+            return authoritative
+    opened = _open_entry(_trajectory_entry(resolved.trial_dir, resolved.tree))
+    if not isinstance(opened, _StoredFile) or opened.size > MAX_AUTHORITATIVE_BYTES:
+        return None
+    try:
+        value = json.loads(opened.read_exact())
+    except (ValueError, RecursionError):  # CorruptObject is a ValueError
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
@@ -1754,84 +1151,21 @@ def _scrub_document(document: dict[str, Any]) -> dict[str, Any]:
     return scrubbed if isinstance(scrubbed, dict) else document
 
 
-_CacheKey = tuple[str, tuple[int, int], tuple[int, int]]
-
-
-#: Process-local projection cache budget, by serialized size (PR 243, Macroscope).
-MAX_PROJECTION_CACHE_BYTES = 64 * 1024 * 1024
-
-
-class _ProjectionCache:
-    """Small process-local LRU keyed by artifact identity and bounded by bytes."""
-
-    def __init__(
-        self, capacity: int = 16, max_bytes: int = MAX_PROJECTION_CACHE_BYTES
-    ) -> None:
-        self._capacity = capacity
-        self._max_bytes = max_bytes
-        self._bytes = 0
-        self._lock = threading.Lock()
-        self._items: OrderedDict[_CacheKey, tuple[ProjectedTranscriptRead, int]] = (
-            OrderedDict()
-        )
-
-    def get(self, key: _CacheKey) -> ProjectedTranscriptRead | None:
-        with self._lock:
-            hit = self._items.get(key)
-            if hit is None:
-                return None
-            self._items.move_to_end(key)
-            return hit[0]
-
-    def put(self, key: _CacheKey, value: ProjectedTranscriptRead) -> None:
-        size = len(value.model_dump_json())
-        if size > self._max_bytes:
-            return  # too large to be worth pinning in memory
-        with self._lock:
-            previous = self._items.pop(key, None)
-            if previous is not None:
-                self._bytes -= previous[1]
-            self._items[key] = (value, size)
-            self._bytes += size
-            while len(self._items) > self._capacity or self._bytes > self._max_bytes:
-                _, (_, evicted) = self._items.popitem(last=False)
-                self._bytes -= evicted
-
-    @property
-    def size_bytes(self) -> int:
-        return self._bytes
-
-    def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-            self._bytes = 0
-
-
-_PROJECTION_CACHE = _ProjectionCache()
-
-
-def _single_agent_step_trajectory(trial_dir: Path) -> dict[str, Any] | None:
+def _single_agent_step_trajectory(
+    trial_dir: PurePath, tree: StoredTree | None
+) -> dict[str, Any] | None:
     """The sealed document's top-level metadata when it is one agent step (goose's
     shape at every size); None otherwise. The parsed step itself is not retained."""
-    entry = _Entry(
-        name="agent/trajectory.json",
-        kind="agent-trajectory",
-        root=trial_dir,
-        segments=("agent",),
-        filename="trajectory.json",
-    )
-    opened = _open_entry(entry)
+    opened = _open_entry(_trajectory_entry(trial_dir, tree))
     if opened is None:
         return None
-    descriptor, file_stat = opened
-    try:
-        if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+    with opened:
+        if opened.size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return None  # fail closed: the shape cannot be established cheaply
-        payload = _read_exact(descriptor, file_stat)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
+        try:
+            payload = opened.read_exact()
+        except OSError:
+            return None
     if payload is None:
         return None
     try:
@@ -1921,7 +1255,6 @@ def download_filename(trial_id: UUID, name: str) -> str:
     return f"{trial_id}-{safe_name.strip('-') or 'artifact'}"
 
 
-@_lease_snapshot
 def open_artifact_download(
     resolved: ResolvedTrialArtifacts, name: str
 ) -> ArtifactDownload | None:
@@ -1936,14 +1269,11 @@ def open_artifact_download(
     opened = _open_entry(entry)
     if opened is None:
         return None
-    descriptor, file_stat = opened
     if entry.kind == "output-file":
-        try:
-            if file_stat.st_size > MAX_OUTPUT_MEMBER_BYTES:
+        with opened:
+            if opened.size > MAX_OUTPUT_MEMBER_BYTES:
                 return None
-            payload = _read_exact(descriptor, file_stat)
-        finally:
-            os.close(descriptor)
+            payload = opened.read_exact()
         if payload is None:
             return None
         media_type = _media_type(entry.name, entry.kind)
@@ -1963,7 +1293,7 @@ def open_artifact_download(
         kind=entry.kind,
         media_type=_media_type(entry.name, entry.kind),
         filename=download_filename(resolved.trial_id, entry.name),
-        chunks=_scrubbed_chunks(descriptor, file_stat),
+        chunks=_scrubbed_chunks(opened),
     )
 
 
@@ -2030,6 +1360,20 @@ def _listable(part: str) -> bool:
     )
 
 
+#: A listed file's size and modification time (None for a stored tree's file).
+_Stat = tuple[int, datetime | None]
+
+
+def _local_stat(file_stat: os.stat_result) -> _Stat:
+    return file_stat.st_size, datetime.fromtimestamp(file_stat.st_mtime, tz=UTC)
+
+
+def _has_file(resolved: ResolvedTrialArtifacts, path: PurePath) -> bool:
+    if resolved.tree is not None:
+        return resolved.tree.file(PurePosixPath(path).as_posix()) is not None
+    return Path(path).is_file()
+
+
 def _run_entry_at(
     resolved: ResolvedTrialArtifacts, parts: tuple[str, ...]
 ) -> _Entry | None:
@@ -2039,7 +1383,9 @@ def _run_entry_at(
         return None
     root = harbor_job
     if len(parts) == 1:
-        if parts[0] == "harbor.log" and not (harbor_job / "harbor.log").is_file():
+        if parts[0] == "harbor.log" and not _has_file(
+            resolved, harbor_job / "harbor.log"
+        ):
             root = resolved.job_dir
     elif parts[0] != resolved.trial_dir.name:
         return None
@@ -2049,18 +1395,28 @@ def _run_entry_at(
         root=root,
         segments=parts[:-1],
         filename=parts[-1],
+        tree=resolved.tree,
     )
 
 
 def _run_folder(
     resolved: ResolvedTrialArtifacts,
-) -> tuple[list[tuple[_Entry, os.stat_result]], bool]:
+) -> tuple[list[tuple[_Entry, _Stat]], bool]:
     """Harbor's job folder for this trial, and whether a cap cut it short.
 
     Never the storage root above it (handle, attestation keys) and no dotfiles.
     """
-    harbor_job = resolved.trial_dir.parent
-    names: dict[tuple[str, ...], os.stat_result] = {}
+    if resolved.tree is not None:
+        rows, cuts = _manifest_run_rows(resolved)
+        stored: list[tuple[_Entry, _Stat]] = [
+            (entry, (row.size_bytes, None))
+            for row in rows
+            if (entry := _run_entry_at(resolved, tuple(row.path.split("/"))))
+            is not None
+        ]
+        return stored[:MAX_RUN_FILES], bool(cuts) or len(stored) > MAX_RUN_FILES
+    harbor_job = Path(resolved.trial_dir.parent)
+    names: dict[tuple[str, ...], _Stat] = {}
     cut = False
     visited = 0
 
@@ -2082,7 +1438,9 @@ def _run_folder(
                     if not _listable(item.name):
                         continue
                     if item.is_file(follow_symlinks=False):
-                        names[(*prefix, item.name)] = item.stat(follow_symlinks=False)
+                        names[(*prefix, item.name)] = _local_stat(
+                            item.stat(follow_symlinks=False)
+                        )
                         if len(names) > MAX_RUN_FILES:
                             return False
                     elif depth is not None and item.is_dir(follow_symlinks=False):
@@ -2106,7 +1464,7 @@ def _run_folder(
         if root_log is not None:
             names[("harbor.log",)] = root_log
     if more:
-        scan(resolved.trial_dir, (resolved.trial_dir.name,), 0)
+        scan(Path(resolved.trial_dir), (resolved.trial_dir.name,), 0)
     entries = [
         (entry, file_stat)
         for parts, file_stat in sorted(names.items())
@@ -2117,10 +1475,10 @@ def _run_folder(
 
 def _run_directory(
     resolved: ResolvedTrialArtifacts, directory: str
-) -> tuple[list[tuple[_Entry, os.stat_result]], list[str], bool]:
-    """452: one directory of the run folder -- its files, its child directory
-    names, and whether a cap cut it. One scan, never the rest of the tree."""
-    harbor_job = resolved.trial_dir.parent
+) -> tuple[list[tuple[_Entry, _Stat]], list[str], bool]:
+    """452: one directory of this host's run folder -- its files, its child
+    directory names, and whether a cap cut it. One scan, never the rest."""
+    harbor_job = Path(resolved.trial_dir.parent)
     trial_name = resolved.trial_dir.name
     parts = tuple(directory.split("/")) if directory else ()
     if parts and (
@@ -2134,7 +1492,7 @@ def _run_directory(
         target = target / part
         if target.is_symlink():
             return [], [], False
-    files: dict[str, os.stat_result] = {}
+    files: dict[str, _Stat] = {}
     children: list[str] = []
     cut = False
     try:
@@ -2148,7 +1506,7 @@ def _run_directory(
                 elif not _listable(item.name):
                     continue
                 elif item.is_file(follow_symlinks=False):
-                    files[item.name] = item.stat(follow_symlinks=False)
+                    files[item.name] = _local_stat(item.stat(follow_symlinks=False))
                 elif item.is_dir(follow_symlinks=False) and (
                     parts or item.name == trial_name
                 ):
@@ -2214,43 +1572,42 @@ def _previewable(head: bytes, media_type: str) -> bool:
     return True
 
 
-def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] | None:
+def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
     opened = _open_entry(entry)
     if opened is None:
         return None
-    descriptor, file_stat = opened
     try:
         media_type = _media_type(entry.name, entry.kind)
-        head = os.pread(descriptor, _SNIFF_BYTES, 0)
+        head = opened.head(_SNIFF_BYTES)
         compressed = _compressed(entry.name, head)
         previewable = not compressed and _previewable(head, media_type)
         row = TrialFileRead(
             path=entry.name,
             media_type=media_type,
-            size_bytes=file_stat.st_size,
-            modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
+            size_bytes=opened.size,
+            modified_at=opened.modified_at,
             previewable=previewable,
             # A compressed container hides its contents from the scrubber (PR 445 T10).
             downloadable=not compressed
-            and (previewable or file_stat.st_size <= MAX_OUTPUT_MEMBER_BYTES),
+            and (previewable or opened.size <= MAX_OUTPUT_MEMBER_BYTES),
         )
     except OSError:
-        os.close(descriptor)
+        opened.close()
         return None
-    return descriptor, file_stat, row
+    return opened, row
 
 
 def _run_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     return _run_entry_at(resolved, tuple(path.split("/")))
 
 
-def _unservable_row(name: str, file_stat: os.stat_result) -> TrialFileRead:
+def _unservable_row(name: str, file_stat: _Stat) -> TrialFileRead:
     """452: a file the reader refuses is still named, marked not downloadable."""
     return TrialFileRead(
         path=name,
         media_type=_media_type(name, _RUN_FILE),
-        size_bytes=file_stat.st_size,
-        modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
+        size_bytes=file_stat[0],
+        modified_at=file_stat[1],
         previewable=False,
         downloadable=False,
     )
@@ -2279,25 +1636,34 @@ def _scoped_listing(
     )
 
 
-@_lease_snapshot
 def list_run_files(
     resolved: ResolvedTrialArtifacts, directory: str | None = None
 ) -> TrialFileListing:
-    """Every retained file of this trial's run folder that is safe to open. Blocking."""
+    """Every retained file of this trial's run folder that is safe to open; a
+    stored tree is listed from its manifest, never fetched (452). Blocking."""
+    if resolved.tree is not None:
+        rows, cuts = _manifest_run_rows(resolved)
+        # A directory is cut only by what was cut somewhere under it.
+        under = f"{directory}/" if directory else ""
+        truncated = any(path.startswith(under) for path in cuts)
+        if directory is None and len(rows) > MAX_RUN_FILES:
+            # One answer stays bounded; a directory request is as big as its directory.
+            rows, truncated = rows[:MAX_RUN_FILES], True
+        return _scoped_listing(rows, truncated, directory)
     children: list[str] = []
     if directory is None:
         entries, truncated = _run_folder(resolved)
     else:
         entries, children, truncated = _run_directory(resolved, directory)
-    rows: list[TrialFileRead] = []
+    listed: list[TrialFileRead] = []
     for entry, file_stat in entries:
         read = _run_file_read(entry)
         if read is None:
-            rows.append(_unservable_row(entry.name, file_stat))
+            listed.append(_unservable_row(entry.name, file_stat))
             continue
-        os.close(read[0])
-        rows.append(read[2])
-    return TrialFileListing(files=rows, truncated=truncated, directories=children)
+        read[0].close()
+        listed.append(read[1])
+    return TrialFileListing(files=listed, truncated=truncated, directories=children)
 
 
 #: 452: suffixes the manifest listing calls text without opening the file. The
@@ -2331,28 +1697,28 @@ def _manifest_row(
 
 
 def _manifest_run_rows(
-    entries: tuple[LayerEntry, ...],
-    *,
-    job_id: object,
-    trial_name: str,
-    select: Callable[[LayerEntry], bool] | None,
+    resolved: ResolvedTrialArtifacts,
 ) -> tuple[list[TrialFileRead], list[str]]:
-    """The run folder `_run_folder` would walk, read from the tree's manifest,
-    and the paths of this trial's entries that were cut from it."""
-    job_prefix = ("jobs", str(job_id))
+    """The run folder `_run_folder` would walk, read from the stored tree's
+    manifest, and the paths of this trial's entries that were cut from it."""
+    tree = resolved.tree
+    assert tree is not None
+    base = resolved.trial_dir.parent
+    job_prefix = () if base.as_posix() == "." else base.parts
+    trial_name = resolved.trial_dir.name
     rows: dict[str, TrialFileRead] = {}
     root_log: LayerEntry | None = None
     cuts: list[str] = []
-    for entry in entries:
+    for entry in tree.entries.values():
         if entry.directory:
             continue
         parts = tuple(entry.path.split("/"))
-        if parts == ("harbor.log",):
+        if job_prefix and parts == ("harbor.log",):
             root_log = entry
             continue
-        if parts[:2] != job_prefix or len(parts) < 3:
+        if parts[: len(job_prefix)] != job_prefix or len(parts) <= len(job_prefix):
             continue
-        listed = parts[2:]
+        listed = parts[len(job_prefix) :]
         # Job-level files, then this trial's tree: a sibling trial's is not ours to cut.
         if len(listed) > 1 and listed[0] != trial_name:
             continue
@@ -2362,83 +1728,12 @@ def _manifest_run_rows(
         if not all(map(_listable, listed)):
             continue
         path = "/".join(listed)
-        rows[path] = _manifest_row(entry, path, select)
+        rows[path] = _manifest_row(entry, path, tree.select)
     if "harbor.log" not in rows and root_log is not None:
-        rows["harbor.log"] = _manifest_row(root_log, "harbor.log", select)
+        rows["harbor.log"] = _manifest_row(root_log, "harbor.log", tree.select)
     return [rows[path] for path in sorted(rows)], cuts
 
 
-async def list_run_files_from_manifest(
-    session: AsyncSession,
-    trial: Trial,
-    *,
-    storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
-    lane_output_storage: LaneOutputStorage | None = None,
-    directory: str | None = None,
-) -> TrialFileListing | None:
-    """452: the run folder listed from the shipped tree's manifest -- one small
-    object read, no walk. ``None`` when the tree has no manifest."""
-    job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
-    if job is None or job.output_dir is None:
-        return None
-    located = await job_output_reference(
-        session,
-        job,
-        default_storage=storage,
-        artifact_cache_root=artifact_cache_root,
-        lane_output_storage=lane_output_storage,
-        trial_name=trial.trial_name,
-        trace_file_cap=MAX_SOURCE_BYTES,
-        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
-    )
-    if located is None or located.source_digest is None or located.storage is None:
-        if located is not None:
-            await located.close()
-        return None
-    digest = located.source_digest
-    try:
-        # Object I/O only from here: the pooled connection is not held across it.
-        await session.close()
-        raw = await located.storage.get_prefix(digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
-        if len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES:
-            raise ValueError("run manifest exceeds 32 MiB")
-        entries = await asyncio.to_thread(_decode_run_manifest, raw, digest)
-    except FileNotFoundError:
-        # An absent object is a miss, as the retained-output resolver rules.
-        return None
-    except Exception as exc:  # noqa: BLE001 -- a lane bucket is the only copy
-        raise LaneOutputUnavailable(
-            f"the job's bucket could not be read: {type(exc).__name__}"
-        ) from exc
-    finally:
-        await located.close()
-    rows, cuts = await asyncio.to_thread(
-        _manifest_run_rows,
-        entries,
-        job_id=job.job_id,
-        trial_name=trial.trial_name,
-        select=located.select,
-    )
-    # A directory is cut only by what was cut somewhere under it.
-    under = f"{directory}/" if directory else ""
-    truncated = any(path.startswith(under) for path in cuts)
-    if directory is None and len(rows) > MAX_RUN_FILES:
-        # One answer stays bounded; a directory request is as big as its directory.
-        rows, truncated = rows[:MAX_RUN_FILES], True
-    return _scoped_listing(rows, truncated, directory)
-
-
-def _decode_run_manifest(raw: bytes, digest: str) -> tuple[LayerEntry, ...]:
-    if digest_bytes(raw) != digest:
-        raise ValueError("run manifest does not match its content address")
-    try:
-        return decode_layer_manifest(raw)
-    except LayerManifestError as exc:
-        raise ValueError(f"run tree is not stored as a layer manifest ({exc})") from exc
-
-
-@_lease_snapshot
 def read_run_file(
     resolved: ResolvedTrialArtifacts, path: str
 ) -> TrialFileContent | None:
@@ -2447,15 +1742,14 @@ def read_run_file(
     read = _run_file_read(entry) if entry is not None else None
     if read is None:
         return None
-    descriptor, file_stat, row = read
-    try:
+    opened, row = read
+    with opened:
         if not row.previewable:
             return None
-        payload, truncated = _read_tail(descriptor, file_stat)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
+        try:
+            payload, truncated = opened.read_tail()
+        except OSError:
+            return None
     if payload is None:
         return None
     return TrialFileContent(
@@ -2466,26 +1760,24 @@ def read_run_file(
 
 
 def _scrubbed_run_file(
-    descriptor: int, file_stat: os.stat_result, row: TrialFileRead
+    opened: _Opened, row: TrialFileRead
 ) -> Iterator[str | bytes] | None:
-    """Scrubbed chunks that own *descriptor*; None for a file that is not served."""
+    """Scrubbed chunks that own *opened*; None for a file that is not served."""
     if not row.downloadable:
-        os.close(descriptor)
+        opened.close()
         return None
     if row.previewable:
-        return _scrubbed_chunks(descriptor, file_stat)
-    try:
-        payload = _read_exact(descriptor, file_stat)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
+        return _scrubbed_chunks(opened)
+    with opened:
+        try:
+            payload = opened.read_exact()
+        except OSError:
+            return None
     if payload is None:
         return None
     return iter((scrub(payload.decode("latin-1")).encode("latin-1"),))
 
 
-@_lease_snapshot
 def open_run_file_download(
     resolved: ResolvedTrialArtifacts, path: str
 ) -> ArtifactDownload | None:
@@ -2493,8 +1785,8 @@ def open_run_file_download(
     read = _run_file_read(entry) if entry is not None else None
     if read is None:
         return None
-    descriptor, file_stat, row = read
-    chunks = _scrubbed_run_file(descriptor, file_stat, row)
+    opened, row = read
+    chunks = _scrubbed_run_file(opened, row)
     if chunks is None:
         return None
     return ArtifactDownload(
@@ -2504,15 +1796,6 @@ def open_run_file_download(
         filename=download_filename(resolved.trial_id, row.path),
         chunks=chunks,
     )
-
-
-def _archive_chunks(packed: Any) -> Iterator[bytes]:
-    try:
-        packed.seek(0)
-        while chunk := packed.read(_DOWNLOAD_READ_BYTES):
-            yield chunk
-    finally:
-        packed.close()
 
 
 def _omission_note(omitted: list[str], truncated: bool) -> str:
@@ -2527,98 +1810,130 @@ def _omission_note(omitted: list[str], truncated: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _pack_member(
-    bundle: tarfile.TarFile,
-    name: str,
-    mtime: float,
-    chunks: Iterator[str | bytes],
-    budget: int,
-) -> int:
-    """Add one scrubbed member and return its size; refuse past *budget*."""
-    size = 0
+def _encoded(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
+    """Scrubbed chunks as bytes, closing the source however iteration ends."""
     try:
-        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as member:
-            for chunk in chunks:
-                data = chunk.encode("utf-8") if isinstance(chunk, str) else chunk
-                size += len(data)
-                if size > budget:
-                    raise RunFolderTooLarge("run folder exceeds the archive cap")
-                member.write(data)
-            info = tarfile.TarInfo(name)
-            info.size, info.mtime, info.mode = size, int(mtime), 0o644
-            member.seek(0)
-            bundle.addfile(info, member)
+        for chunk in chunks:
+            yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
     finally:
         # A generator abandoned mid-file still owns an open descriptor.
         getattr(chunks, "close", lambda: None)()
-    return size
 
 
-@_lease_snapshot
+def _scrubbed_size(entry: _Entry, budget: int) -> tuple[str, int, float] | None:
+    """A member's path, scrubbed size and mtime, from one pass that discards the
+    output; None for a file that is not packed. Refuses past *budget*."""
+    read = _run_file_read(entry)
+    if read is None:
+        return None
+    opened, row = read
+    chunks = _scrubbed_run_file(opened, row)
+    if chunks is None:
+        return None
+    size = 0
+    for data in _encoded(chunks):
+        size += len(data)
+        if size > budget:
+            raise RunFolderTooLarge("run folder exceeds the archive cap")
+    mtime = row.modified_at or datetime.now(tz=UTC)
+    return row.path, size, mtime.timestamp()
+
+
+class _Packed:
+    """A member planned by the sizing pass: written by the second, which must
+    produce exactly the bytes the first counted (the scrubber is deterministic)."""
+
+    def __init__(self, info: tarfile.TarInfo, entry: _Entry | None, note: bytes = b""):
+        self.info = info
+        self.entry = entry
+        self.note = note
+
+    def chunks(self) -> Iterator[bytes]:
+        """The member's scrubbed bytes, read again from the tree."""
+        if self.entry is None:
+            yield self.note
+            return
+        read = _run_file_read(self.entry)
+        chunks = None if read is None else _scrubbed_run_file(*read)
+        if chunks is None:
+            raise OSError("run folder changed while it was packed")
+        yield from _encoded(chunks)
+
+
+def _tar_gz(members: list[_Packed]) -> Iterator[bytes]:
+    """A gzipped tar written as it is read: each member's header, its bytes and
+    its block padding in turn, so memory holds one chunk at a time."""
+    compressor = zlib.compressobj(9, zlib.DEFLATED, 31)
+    written = 0
+    for member in members:
+        header = member.info.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape")
+        written += len(header)
+        if packed := compressor.compress(header):
+            yield packed
+        size = 0
+        for data in member.chunks():
+            size += len(data)
+            if size > member.info.size:
+                raise OSError("run folder changed while it was packed")
+            if packed := compressor.compress(data):
+                yield packed
+        if size != member.info.size:
+            raise OSError("run folder changed while it was packed")
+        padding = -size % tarfile.BLOCKSIZE
+        written += size + padding
+        if packed := compressor.compress(tarfile.NUL * padding):
+            yield packed
+    # Two zero blocks end the archive; `tarfile` pads the stream to a record.
+    end = 2 * tarfile.BLOCKSIZE
+    end += -(written + end) % tarfile.RECORDSIZE
+    yield compressor.compress(tarfile.NUL * end) + compressor.flush()
+
+
 def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownload:
-    """The whole run folder as one scrubbed tar.gz, built on disk. Blocking."""
+    """The whole run folder as one scrubbed tar.gz, streamed: a sizing pass now
+    (so the cap refuses before a byte is sent), a writing pass as it is read."""
     folder = re.sub(r"[^A-Za-z0-9_.-]+", "-", resolved.trial_dir.parent.name) or "run"
     entries, truncated = _run_folder(resolved)
     total = 0
     omitted: list[str] = []
-    packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
-    try:
-        with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
-            for entry, _file_stat in entries:
-                read = _run_file_read(entry)
-                if read is None:
-                    omitted.append(entry.name)
-                    continue
-                descriptor, file_stat, row = read
-                chunks = _scrubbed_run_file(descriptor, file_stat, row)
-                if chunks is None:
-                    omitted.append(row.path)
-                    continue
-                total += _pack_member(
-                    bundle,
-                    f"{folder}/{row.path}",
-                    file_stat.st_mtime,
-                    chunks,
-                    MAX_RUN_ARCHIVE_BYTES - total,
-                )
-            if omitted or truncated:
-                # Never a silent gap: the archive says what it does not hold.
-                _pack_member(
-                    bundle,
-                    f"{folder}/OMITTED.txt",
-                    datetime.now(tz=UTC).timestamp(),
-                    iter((_omission_note(omitted, truncated),)),
-                    MAX_RUN_ARCHIVE_BYTES - total,
-                )
-    except BaseException:
-        packed.close()
-        raise
+    members: list[_Packed] = []
+    for entry, _file_stat in entries:
+        sized = _scrubbed_size(entry, MAX_RUN_ARCHIVE_BYTES - total)
+        if sized is None:
+            omitted.append(entry.name)
+            continue
+        path, size, mtime = sized
+        total += size
+        info = tarfile.TarInfo(f"{folder}/{path}")
+        info.size, info.mtime, info.mode = size, int(mtime), 0o644
+        members.append(_Packed(info, entry))
+    if omitted or truncated:
+        # Never a silent gap: the archive says what it does not hold.
+        note = _omission_note(omitted, truncated).encode("utf-8")
+        if len(note) > MAX_RUN_ARCHIVE_BYTES - total:
+            raise RunFolderTooLarge("run folder exceeds the archive cap")
+        info = tarfile.TarInfo(f"{folder}/OMITTED.txt")
+        info.size = len(note)
+        info.mtime, info.mode = int(datetime.now(tz=UTC).timestamp()), 0o644
+        members.append(_Packed(info, None, note))
     return ArtifactDownload(
         name=folder,
         kind="run-folder",
         media_type="application/gzip",
         filename=f"{folder}-run-folder.tar.gz",
-        chunks=_archive_chunks(packed),
+        chunks=_tar_gz(members),
     )
 
 
-def _scrubbed_chunks(descriptor: int, file_stat: os.stat_result) -> Iterator[str]:
+def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
     """Read the file forwards, scrubbing each buffered window before it leaves.
 
     Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
     """
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    size = file_stat.st_size
     buffer = ""
-    offset = 0
     try:
-        while offset < size:
-            chunk = os.pread(
-                descriptor, min(_DOWNLOAD_READ_BYTES, size - offset), offset
-            )
-            if not chunk:
-                break
-            offset += len(chunk)
+        for chunk in opened.chunks():
             buffer += decoder.decode(chunk)
             if len(buffer) < _FLUSH_CHARS:
                 continue
@@ -2633,7 +1948,7 @@ def _scrubbed_chunks(descriptor: int, file_stat: os.stat_result) -> Iterator[str
         if buffer:
             yield scrub(buffer)
     finally:
-        os.close(descriptor)
+        opened.close()
 
 
 def _safe_cut(buffer: str) -> int | None:
@@ -2698,8 +2013,19 @@ def _safe_file(file_stat: os.stat_result) -> None:
         raise OSError("trial artifact is not a safe regular file")
 
 
-def _open_entry(entry: _Entry) -> tuple[int, os.stat_result] | None:
+def _open_entry(entry: _Entry) -> _Opened | None:
     """Open one catalog entry, or ``None`` when it is absent or unsafe."""
+    if entry.tree is not None:
+        found = entry.tree.file(entry.stored_path)
+        if found is None or (found.size or 0) > MAX_SOURCE_BYTES:
+            return None
+        return _StoredFile(entry.tree.storage, found)
+    opened = _open_local(entry)
+    return None if opened is None else _LocalFile(*opened)
+
+
+def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
+    """Descriptor-relative open of a file on this host, or None if unsafe."""
     try:
         _require_descriptor_traversal()
     except OSError:
@@ -2737,13 +2063,12 @@ def _open_entry(entry: _Entry) -> tuple[int, os.stat_result] | None:
             os.close(root)
 
 
-def _stat_entry(entry: _Entry) -> os.stat_result | None:
+def _stat_entry(entry: _Entry) -> _Stat | None:
     opened = _open_entry(entry)
     if opened is None:
         return None
-    descriptor, file_stat = opened
-    os.close(descriptor)
-    return file_stat
+    opened.close()
+    return opened.size, opened.modified_at
 
 
 def _read_tail(descriptor: int, file_stat: os.stat_result) -> tuple[bytes | None, bool]:
@@ -2807,13 +2132,14 @@ def _drop_partial_prefix(payload: bytes) -> bytes:
     return payload
 
 
-@_lease_snapshot
 def read_retained_reward_details(
     resolved: ResolvedTrialArtifacts,
     *,
     validate: Callable[[], bool] | None = None,
 ) -> dict[str, Any] | None:
     """Read bounded root/step evidence; refuse incomplete or unsafe collections."""
+    if resolved.tree is not None:
+        return _stored_reward_details(resolved, resolved.tree, validate)
     collected: dict[str, Any] = {}
     remaining = MAX_ARTIFACT_BYTES
     identities: dict[tuple[str, ...], tuple[int, ...]] = {}
@@ -2887,7 +2213,7 @@ def read_retained_reward_details(
 
     try:
         _require_descriptor_traversal()
-        with open_directory(None, resolved.trial_dir) as root:
+        with open_directory(None, Path(resolved.trial_dir)) as root:
             read_detail(root, None, optional=True)
             try:
                 steps = os.open("steps", _directory_flags(), dir_fd=root)
@@ -2911,3 +2237,52 @@ def read_retained_reward_details(
             return finish(root)
     except (OSError, ValueError, RecursionError):
         return None
+
+
+def _stored_reward_details(
+    resolved: ResolvedTrialArtifacts,
+    tree: StoredTree,
+    validate: Callable[[], bool] | None,
+) -> dict[str, Any] | None:
+    """`read_retained_reward_details` over a stored tree: the same root and step
+    files and limits, each read verified against its content address."""
+    trial = resolved.trial_dir.as_posix()
+    collected: dict[str, Any] = {}
+    remaining = MAX_ARTIFACT_BYTES
+
+    def read_detail(directory: str, prefix: str | None, *, optional: bool) -> None:
+        nonlocal remaining
+        entry = tree.file(f"{directory}/verifier/reward-details.json")
+        if entry is None:
+            if optional:
+                return
+            raise ValueError("a step's reward details are missing")
+        if (entry.size or 0) > remaining:
+            raise ValueError("reward details exceed the collection limit")
+        payload = _StoredFile(tree.storage, entry).read_exact()
+        remaining -= len(payload)
+        document = json.loads(scrub(payload.decode("utf-8")))
+        if not isinstance(document, dict):
+            raise ValueError("reward details must be an object")
+        merge_reward_detail_document(collected, document, prefix)
+
+    steps_dir = f"{trial}/steps/"
+    names: set[str] = set()
+    for path, entry in tree.entries.items():
+        if not path.startswith(steps_dir):
+            continue
+        name, _, rest = path[len(steps_dir) :].partition("/")
+        if not rest and not entry.directory:
+            raise ValueError("unsafe or oversized step directory")
+        names.add(name)
+        if len(names) > 1_000:
+            raise ValueError("unsafe or oversized step directory")
+    try:
+        read_detail(trial, None, optional=True)
+        for name in sorted(names):
+            read_detail(f"{steps_dir}{name}", name, optional=False)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if validate is not None and not validate():
+        return None
+    return collected or None

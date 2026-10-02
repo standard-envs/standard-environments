@@ -146,6 +146,7 @@ from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
+from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
 
@@ -557,7 +558,7 @@ def _read_trial_results(
     return _TrialReadBatch(candidates, unreadable)
 
 
-def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
+def _task_dir(trial_dir: TaskPath, task_bundle_root: Path | None) -> Path | None:
     """The trial's task bundle under our own root; its recorded path is not trusted."""
     root = task_bundle_root or get_settings().bundle_root
     try:
@@ -576,8 +577,8 @@ def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
     return bundle if contained else None
 
 
-def _collect_reward_details(
-    trial_dir: Path, *, task_bundle_root: Path | None = None
+def _collect_reward_details[P: TaskPath](
+    trial_dir: P, *, task_bundle_root: Path | None = None
 ) -> dict[str, Any] | None:
     """Read root and step details, in any registered format, by TrialReward's names."""
     verifiers = [

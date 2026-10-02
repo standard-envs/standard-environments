@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -182,12 +183,18 @@ def _stored_no_answer_clause(
 def retained_evidence_validator(
     trial: Trial, job: Job, resolved: ResolvedTrialArtifacts
 ) -> Callable[[], bool]:
-    """Re-attest a retained tree under the authority its ingest recorded. Blocking."""
+    """Re-attest a retained tree under the authority its ingest recorded. Blocking.
+
+    A stored tree is bound to its recorded digest, which is what a batch
+    attestation rests on; a host attestation re-runs only on this host's tree."""
     job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
     authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
+    if resolved.tree is not None:
+        stored_attests = authority == "batch_attested"
+        return lambda: stored_attests
 
     def revalidate() -> bool:
-        output = resolved.trial_dir.parent
+        output = Path(resolved.trial_dir.parent)
         if authority == "batch_attested":
             evidence = inspect_batch_runs(
                 output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
@@ -218,14 +225,17 @@ async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] |
     )
     if resolved is None:
         return None
-    job = await session.get(Job, trial.job_id)
-    if job is None:
-        return None
-    details = await asyncio.to_thread(
-        read_retained_reward_details,
-        resolved,
-        validate=retained_evidence_validator(trial, job, resolved),
-    )
+    try:
+        job = await session.get(Job, trial.job_id)
+        if job is None:
+            return None
+        details = await asyncio.to_thread(
+            read_retained_reward_details,
+            resolved,
+            validate=retained_evidence_validator(trial, job, resolved),
+        )
+    finally:
+        await resolved.aclose()
     return (
         set(details)
         if details and classify_score_reason(details) == NO_ANSWER

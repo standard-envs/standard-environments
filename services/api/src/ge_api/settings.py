@@ -154,14 +154,12 @@ class ApiSettings(BaseSettings):
     )
     #: Bound on concurrent OpenRouter classification requests across both routes.
     taxonomy_openrouter_max_in_flight: int = Field(default=4, ge=1, le=16, exclude=True)
-    #: Bound each cold imported-trial restore and the host-local shared cache.
     #: Optional override for retained CLI originals; defaults to existing storage.
     #: Agent access is determined by sandbox mounts and injected credentials.
     protected_evidence_storage: StorageSettings | None = None
+    #: Bound each CLI-imported trial snapshot staged for upload.
     trial_artifact_snapshot_max_bytes: int = Field(default=2 * 1024**3, gt=0)
-    trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)
     trial_artifact_snapshot_max_files: int = Field(default=100_000, gt=0)
-    trial_artifact_cache_max_files: int = Field(default=250_000, gt=0)
     #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
     bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
     bundle_cache_max_files: int = Field(default=500_000, gt=0)

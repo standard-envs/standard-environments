@@ -17,7 +17,6 @@ from ge_api.services.cli_run_import import (
     _validate_projection_policy,
 )
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
-from ge_api.services.trial_artifacts import materialise_retained_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     decode_layer_manifest,
@@ -61,6 +60,18 @@ def _source(root):
         '{"id": "original-job", "private": "REFERENCE_DIAGNOSTICS"}'
     )
     return job, trial
+
+
+async def _tree_files(store: LocalFileStorage, digest: str) -> dict[str, bytes]:
+    """Every file of a stored snapshot by path, each checked against its digest."""
+    from ge_core.storage_stream import read_entry
+
+    entries = decode_layer_manifest(await store.get_prefix(digest, 32 * 1024 * 1024))
+    return {
+        entry.path: await read_entry(store, entry, cap=32 * 1024 * 1024)
+        for entry in entries
+        if not entry.directory
+    }
 
 
 @pytest.mark.parametrize("role", ["real_agent", "analysis"])
@@ -119,45 +130,24 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
         await storage.get_prefix(
             digest_bytes(b"REFERENCE_DIAGNOSTICS"), 32 * 1024 * 1024
         )
-    entries = decode_layer_manifest(
-        await _private(tmp_path).get_prefix(
-            stored.private_snapshot_digest, 32 * 1024 * 1024
-        )
-    )
-
-    async def requirements():
-        return sum(entry.size or 0 for entry in entries), len(entries)
-
-    private = await materialise_retained_bundle(
-        _private(tmp_path),
-        stored.private_snapshot_digest,
-        tmp_path / "private-cache",
-        requirements=requirements,
-    )
+    private = await _tree_files(_private(tmp_path), stored.private_snapshot_digest)
+    assert private["trial/verifier/grades_detail.json"] == b"REFERENCE_DIAGNOSTICS"
     assert (
-        private / "trial/verifier/grades_detail.json"
-    ).read_text() == "REFERENCE_DIAGNOSTICS"
-    assert (private / "source-job-result.json").read_bytes() == originals[
-        next(path for path in originals if str(path) == "result.json")
-    ]
-    if role == "analysis":
-        assert (private / "source-analysis-report.json").read_bytes() == originals[
-            Path("analysis.json")
-        ]
-    public = stored.output_dir / "trial"
-    assert all(
-        b"REFERENCE_DIAGNOSTICS" not in path.read_bytes()
-        for path in stored.output_dir.rglob("*")
-        if path.is_file()
+        private["source-job-result.json"]
+        == originals[next(path for path in originals if str(path) == "result.json")]
     )
-    assert not (stored.output_dir / "harbor.log").exists()
-    assert not (public / "lock.json").exists()
-    assert (public / "agent/trajectory.json").exists() == (role == "real_agent")
-    assert (public / "agent/codex.txt").exists() == (role == "real_agent")
-    assert json.loads((public / "verifier/reward.json").read_text()) == {
-        "reward": 0.286
-    }
-    assert "withheld" in (public / "verifier/reward-details.json").read_text()
+    if role == "analysis":
+        assert (
+            private["source-analysis-report.json"] == originals[Path("analysis.json")]
+        )
+    public = await _tree_files(storage, stored.snapshot_digest)
+    assert all(b"REFERENCE_DIAGNOSTICS" not in data for data in public.values())
+    assert "harbor.log" not in public
+    assert "trial/lock.json" not in public
+    assert ("trial/agent/trajectory.json" in public) == (role == "real_agent")
+    assert ("trial/agent/codex.txt" in public) == (role == "real_agent")
+    assert json.loads(public["trial/verifier/reward.json"]) == {"reward": 0.286}
+    assert b"withheld" in public["trial/verifier/reward-details.json"]
     assert {
         path.relative_to(job): path.read_bytes()
         for path in job.rglob("*")
@@ -395,8 +385,9 @@ def test_malformed_agent_metadata_normalized_without_changing_full_default(
 async def test_protected_native_transcript_ascii_names_retained(tmp_path, name):
     job, trial = _source(tmp_path)
     (trial / "agent" / f"{name}.txt").write_text("genuine native transcript")
+    objects = LocalFileStorage(tmp_path / "objects")
     stored = await store_cli_trial_artifacts(
-        LocalFileStorage(tmp_path / "objects"),
+        objects,
         tmp_path / "cache",
         projected_job_id=uuid4(),
         trial_name="trial",
@@ -411,9 +402,8 @@ async def test_protected_native_transcript_ascii_names_retained(tmp_path, name):
         ),
         expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
     )
-    assert (
-        stored.output_dir / "trial/agent" / f"{name}.txt"
-    ).read_text() == "genuine native transcript"
+    public = await _tree_files(objects, stored.snapshot_digest)
+    assert public[f"trial/agent/{name}.txt"] == b"genuine native transcript"
 
 
 @pytest.mark.parametrize("name", ["../codex", ".", "..", "é", "a/b", "a" * 65, ""])
@@ -569,30 +559,12 @@ async def test_existing_storage_retains_originals_and_filtered_projection(
         expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
     )
     assert stored.private_snapshot_digest != stored.snapshot_digest
-    assert (
-        "REFERENCE_DIAGNOSTICS"
-        not in (stored.output_dir / "trial/result.json").read_text()
-    )
-    assert (
-        stored.output_dir / "trial/agent/codex.txt"
-    ).read_text() == "genuine agent transcript"
+    projected = await _tree_files(public, stored.snapshot_digest)
+    assert b"REFERENCE_DIAGNOSTICS" not in projected["trial/result.json"]
+    assert projected["trial/agent/codex.txt"] == b"genuine agent transcript"
     original_store = public if private is None else private
-    entries = decode_layer_manifest(
-        await original_store.get_prefix(stored.private_snapshot_digest, 32 * 1024**2)
-    )
-
-    async def requirements():
-        return sum(entry.size or 0 for entry in entries), len(entries)
-
-    original = await materialise_retained_bundle(
-        original_store,
-        stored.private_snapshot_digest,
-        tmp_path / "original-cache",
-        requirements=requirements,
-    )
-    assert (
-        original / "trial/verifier/judge_raw_response.txt"
-    ).read_text() == "REFERENCE_DIAGNOSTICS"
+    original = await _tree_files(original_store, stored.private_snapshot_digest)
+    assert original["trial/verifier/judge_raw_response.txt"] == b"REFERENCE_DIAGNOSTICS"
 
 
 @pytest.mark.parametrize("change", ["oversize", "symlink", "fifo"])

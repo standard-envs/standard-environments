@@ -48,6 +48,8 @@ from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import digest_from_bundle_path
+from ge_core.layer_manifest import decode_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -204,7 +206,7 @@ async def test_preserve_artifacts_translates_expected_io_failure(
             source_job_dir=tmp_path / "job",
             source_trial_dir=tmp_path / "job/task-a__trial",
             storage=object(),  # type: ignore[arg-type]
-            artifact_cache_root=tmp_path / "cache",
+            snapshot_root=tmp_path / "cache",
         )
 
 
@@ -232,7 +234,7 @@ async def test_preserve_artifacts_does_not_translate_programmer_errors(
             source_job_dir=tmp_path / "job",
             source_trial_dir=tmp_path / "job/task-a__trial",
             storage=object(),  # type: ignore[arg-type]
-            artifact_cache_root=tmp_path / "cache",
+            snapshot_root=tmp_path / "cache",
         )
 
 
@@ -500,7 +502,7 @@ async def _apply(session, inventory: DatasetRunInventory, root: Path):
         inventory,
         ADMIN,
         storage=LocalFileStorage(root / "objects"),
-        artifact_cache_root=root / "artifact-cache",
+        snapshot_root=root / "artifact-cache",
     )
 
 
@@ -1425,7 +1427,7 @@ async def test_replay_preserves_projection_owner_and_analysis_timestamp(
         inventory,
         replay_principal,
         storage=LocalFileStorage(tmp_path / "objects"),
-        artifact_cache_root=tmp_path / "artifact-cache",
+        snapshot_root=tmp_path / "artifact-cache",
     )
 
     run_submission = await session.get(JobSubmission, run_job_id)
@@ -1573,7 +1575,7 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
     (tmp_path / "private-objects").mkdir(mode=0o700)
     kwargs = dict(
         storage=LocalFileStorage(tmp_path / "objects"),
-        artifact_cache_root=tmp_path / "cache",
+        snapshot_root=tmp_path / "cache",
         evidence_policy="numeric-grading-v1",
     )
     if separate_storage:
@@ -1592,20 +1594,29 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
         metadata = job.harbor_job_config[PROJECTION_KEY]
         assert metadata["role"] == "analysis"
         assert metadata["private_snapshot_digest"] != metadata["public_snapshot_digest"]
-        assert not (
-            Path(job.output_dir)
-            / next(
-                a.analysis.trial_candidate.result["trial_name"]
-                for a in inventory.trials
-                if cli_run_import.projected_job_id(
-                    CLI_TRIAL_ANALYSIS,
-                    a.analysis.source_harbor_job_id,
-                    a.analysis.source_analysis_trial_id,
-                )
-                == analysis.job_id
+        analysis_trial = next(
+            a.analysis.trial_candidate.result["trial_name"]
+            for a in inventory.trials
+            if cli_run_import.projected_job_id(
+                CLI_TRIAL_ANALYSIS,
+                a.analysis.source_harbor_job_id,
+                a.analysis.source_analysis_trial_id,
             )
-            / "agent"
-        ).exists()
+            == analysis.job_id
+        )
+        public = decode_layer_manifest(
+            await kwargs["storage"].get_prefix(
+                metadata["public_snapshot_digest"], 32 * 1024 * 1024
+            )
+        )
+        # The public projection of an analysis keeps no agent evidence at all.
+        assert not any(
+            entry.path.startswith(f"{analysis_trial}/agent/") for entry in public
+        )
+        assert (
+            digest_from_bundle_path(job.output_dir)
+            == metadata["public_snapshot_digest"]
+        )
     # Older projections did not bind the storage namespace. Replay must preserve
     # their provenance without imposing an isolated-store migration.
     for imported in (await session.scalars(sa.select(JobSubmission))).all():
@@ -1682,23 +1693,25 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
         ).all()
     )
     if not separate_storage:
-        from ge_api.services.trial_artifacts import resolve_trial_artifacts
+        from ge_api.services.trial_artifacts import (
+            read_artifact,
+            resolve_trial_artifacts,
+        )
 
         resolved = await resolve_trial_artifacts(
             session,
             ADMIN,
             inventory.trials[0].analysis.source_analysis_trial_id,
             storage=kwargs["storage"],
-            artifact_cache_root=tmp_path / "cache",
         )
         assert resolved is not None
         try:
-            assert (
-                "REFERENCE_DIAGNOSTICS"
-                in (resolved.trial_dir / "analysis.json").read_text()
-            )
+            # The retained original is read from its stored tree, file by file.
+            assert resolved.tree is not None
+            report = await asyncio.to_thread(read_artifact, resolved, "analysis.json")
+            assert report is not None and "REFERENCE_DIAGNOSTICS" in report.text
         finally:
-            resolved.close()
+            await resolved.aclose()
 
 
 @pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
@@ -1785,7 +1798,7 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
         ADMIN,
         evidence_policy=policy,
         storage=LocalFileStorage(tmp_path / "objects"),
-        artifact_cache_root=tmp_path / "cache",
+        snapshot_root=tmp_path / "cache",
     )
     for artifact in inventory.trials:
         analysis_trial = await session.get(
@@ -1859,7 +1872,7 @@ async def test_typed_call_drift_refuses_before_any_storage_write(
             replace(inventory, trials=(first, *inventory.trials[1:])),
             ADMIN,
             storage=storage,
-            artifact_cache_root=tmp_path / "cache",
+            snapshot_root=tmp_path / "cache",
         )
     assert writes == []
 

@@ -197,7 +197,7 @@ async def test_follow_up_applies_candidate_datasets_concurrently(
         actor,
         *,
         storage,
-        artifact_cache_root: Path,
+        snapshot_root: Path,
         **limits: int,
     ):
         assert limits
@@ -446,12 +446,12 @@ async def test_apply_uses_one_transaction_per_dataset(
         actor,
         *,
         storage,
-        artifact_cache_root: Path,
+        snapshot_root: Path,
         **limits: int,
     ):
         assert limits
         assert storage is not None
-        assert artifact_cache_root.name == "trial-artifacts"
+        assert snapshot_root.name == "trial-artifacts"
         return _report(selected.catalog_dataset_id, dry_run=False)
 
     monkeypatch.setattr(cli, "session_scope", scope)
@@ -497,7 +497,7 @@ async def test_apply_reports_one_artifact_failure_without_aborting_other_dataset
         actor,
         *,
         storage,
-        artifact_cache_root: Path,
+        snapshot_root: Path,
         **limits: int,
     ):
         assert limits
