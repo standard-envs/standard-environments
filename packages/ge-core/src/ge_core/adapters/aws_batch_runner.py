@@ -148,7 +148,6 @@ class AwsBatchRunner:
         self._original_images = {
             name: config.runner_image for name, config in self.regions.items()
         }
-        self._prepared_definitions: dict[tuple[str, str, str], str] = {}
         self.publication_verifier: PublicationVerifier | None = None
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
@@ -409,9 +408,6 @@ class AwsBatchRunner:
         )
         if config.runner_image == self._original_images[config.region]:
             return original
-        key = (config.region, original, config.runner_image)
-        if key in self._prepared_definitions:
-            return self._prepared_definitions[key]
         response = await self.clients.call(
             "batch",
             config.region,
@@ -453,7 +449,6 @@ class AwsBatchRunner:
             for existing in response.get("jobDefinitions", []):
                 if all(existing.get(key) == value for key, value in desired.items()):
                     arn = existing["jobDefinitionArn"]
-                    self._prepared_definitions[key] = arn
                     return arn
             token = response.get("nextToken")
             if not token:
@@ -465,7 +460,6 @@ class AwsBatchRunner:
             jobDefinitionName=name,
             **desired,
         )
-        self._prepared_definitions[key] = registered["jobDefinitionArn"]
         return registered["jobDefinitionArn"]
 
     async def _surface_runner_image_provenance(
@@ -1117,6 +1111,9 @@ class AwsBatchRunner:
                 await self._delete_secrets(typed)
             return self._handle(typed)
         record = typed.live()
+        # Uncertain grader acquisitions wait for reconciliation to release them.
+        # _advance then reads the released journal as refused; a startup timeout risks
+        # declaring failure while the original request can still allocate capacity.
         if (
             typed.phase is BatchPhase.AGENT
             and record.harbor_status == RunStatus.SUCCEEDED.value
