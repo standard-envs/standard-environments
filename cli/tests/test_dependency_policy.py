@@ -517,6 +517,35 @@ def test_a_prerelease_terraform_pin_matches_its_own_urls(tmp_path: Path) -> None
     assert result.returncode == 0, result.stderr
 
 
+def test_a_locked_terraform_url_naming_no_version_fails(tmp_path: Path) -> None:
+    """Codex PR 613: a URL with no version at all cannot prove it is the pin."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.16.4", required=["= 1.16.4"])
+    lock = _lock("1.16.4").replace(
+        "terraform/1.16.4/terraform_1.16.4_linux_amd64.zip",
+        "terraform/latest/terraform_linux_amd64.zip",
+    )
+    (tmp_path / "mise.lock").write_text(lock)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert 'terraform "1.16.4" linux-x64 url names no version, not the pin' in (
+        result.stderr
+    )
+
+
+def test_a_hyphenated_prerelease_pin_matches_its_own_urls(tmp_path: Path) -> None:
+    """Codex PR 613: a prerelease identifier may itself contain hyphens."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.17.0-rc-1", required=["= 1.17.0-rc-1"])
+    (tmp_path / "mise.lock").write_text(_lock("1.17.0-rc-1"))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_a_mise_lock_with_no_platform_entries_fails(tmp_path: Path) -> None:
     """With no platform tables at all, locked mode can install nothing anywhere."""
     _write_valid_repository(tmp_path)
