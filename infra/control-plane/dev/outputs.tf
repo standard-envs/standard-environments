@@ -65,3 +65,8 @@ output "deployer_service_account" {
 output "deploy_workload_identity_provider" {
   value = one([for provider in google_iam_workload_identity_pool_provider.github_deploy : provider.name])
 }
+
+output "main_vm_egress_ip" {
+  description = "The main VM's fixed egress address, the /32 the EC2 lane admits SSH from."
+  value       = one([for address in google_compute_address.main_vm_egress : address.address])
+}

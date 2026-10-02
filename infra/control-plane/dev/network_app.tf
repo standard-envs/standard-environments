@@ -1,5 +1,5 @@
-# The application VPC (KTD2): the main VM has no external IP, reaches Temporal
-# over peering, reaches the internet through Cloud NAT, and admits only IAP SSH.
+# The application VPC (KTD2): the main VM reaches Temporal over peering, egresses from its
+# own reserved address (main_vm.tf), and admits only IAP SSH.
 
 locals {
   app_network_name = "ge-dev-app"
@@ -35,22 +35,6 @@ resource "google_compute_network_peering" "temporal_to_app" {
   network      = module.temporal_server.network_self_link
   peer_network = google_compute_network.app.self_link
   depends_on   = [google_compute_network_peering.app_to_temporal]
-}
-
-resource "google_compute_router" "app" {
-  name    = local.app_network_name
-  project = var.project_id
-  region  = var.region
-  network = google_compute_network.app.id
-}
-
-resource "google_compute_router_nat" "app" {
-  name                               = local.app_network_name
-  project                            = var.project_id
-  region                             = var.region
-  router                             = google_compute_router.app.name
-  nat_ip_allocate_option             = "AUTO_ONLY"
-  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
 }
 
 resource "google_compute_firewall" "app_iap_ssh" {

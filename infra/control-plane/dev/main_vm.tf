@@ -138,6 +138,17 @@ resource "google_compute_disk" "main_vm_scratch" {
   size     = var.main_vm_scratch_disk_gb
 }
 
+# One fixed egress address (ADR-0011, 2026-10-02): the EC2 lane's security group admits
+# SSH from this /32 alone. A static address costs about what the Cloud NAT IP did.
+resource "google_compute_address" "main_vm_egress" {
+  for_each     = local.main_vm
+  name         = "${each.key}-egress"
+  project      = var.project_id
+  region       = var.region
+  address_type = "EXTERNAL"
+  depends_on   = [google_project_service.required]
+}
+
 resource "google_compute_instance" "main_vm" {
   for_each     = local.main_vm
   name         = each.value
@@ -164,6 +175,10 @@ resource "google_compute_instance" "main_vm" {
   # No access_config: no external IP. Egress is Cloud NAT, ingress IAP only.
   network_interface {
     subnetwork = google_compute_subnetwork.app.id
+    # Egress only: the VPC admits nothing but IAP SSH (`app_iap_ssh`).
+    access_config {
+      nat_ip = google_compute_address.main_vm_egress[each.key].address
+    }
   }
 
   service_account {
@@ -196,7 +211,6 @@ resource "google_compute_instance" "main_vm" {
   depends_on = [
     google_secret_manager_secret_iam_member.main_vm_reads,
     google_artifact_registry_repository_iam_member.main_vm_pull,
-    google_compute_router_nat.app,
   ]
 }
 
