@@ -229,6 +229,38 @@ def _legacy_heredoc_analysis_write(
     }
 
 
+def _legacy_view_file_read(
+    report: dict[str, object], *, shown: int | None = None, call_id: str = "call_1"
+) -> dict[str, object]:
+    """A trajectory in which the analyzer only read the report back with `view_file`."""
+    lines = json.dumps(report, indent=2).split("\n")
+    total = len(lines)
+    numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(lines, start=1))
+    content = (
+        "Created At: 2026-08-29T13:01:31Z\nFile Path: `file:///app/analysis.json`\n"
+        f"Total Lines: {total}\nTotal Bytes: 99\nShowing lines 1 to {shown or total}\n"
+        "The following code has been modified to include a line number before every "
+        f"line, in the format: <line_number>: <original_line>.\n{numbered}\n"
+    )
+    return {
+        "steps": [
+            {
+                "source": "agent",
+                "tool_calls": [
+                    {
+                        "tool_call_id": "call_1",
+                        "function_name": "view_file",
+                        "arguments": {"AbsolutePath": "/app/analysis.json"},
+                    }
+                ],
+                "observation": {
+                    "results": [{"source_call_id": call_id, "content": content}]
+                },
+            }
+        ]
+    }
+
+
 def _accepted_evidence(root: Path) -> tuple[Path, Path, list[UUID], str]:
     catalog_root = _catalog(root)
     jobs_root = root / "jobs"
@@ -473,6 +505,57 @@ def test_heredoc_that_does_not_prove_the_file_is_quarantined(
             )
         )
     )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+
+
+def test_inventory_links_a_complete_view_file_readback_to_the_aggregate(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps(
+            _legacy_view_file_read(
+                {key: value for key, value in report.items() if key != "trial_name"}
+            )
+        )
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
+    assert inventory.issues == ()
+
+
+@pytest.mark.parametrize("variant", ["partial", "other_call", "renumbered"])
+def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
+    tmp_path: Path, variant: str
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    body = {key: value for key, value in report.items() if key != "trial_name"}
+    trajectory = _legacy_view_file_read(
+        body,
+        shown=3 if variant == "partial" else None,
+        call_id="call_2" if variant == "other_call" else "call_1",
+    )
+    if variant == "renumbered":
+        result = trajectory["steps"][0]["observation"]["results"][0]
+        result["content"] = result["content"].replace("\n2: ", "\n3: ", 1)
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps(trajectory))
 
     inventory = inventory_cli_runs(catalog_root, jobs_root)
 

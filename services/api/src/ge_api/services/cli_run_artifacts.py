@@ -492,6 +492,42 @@ def _heredoc_analysis_content(command: object) -> str | None:
     return None
 
 
+_VIEWED_HEADER = re.compile(
+    r"Total Lines: (?P<total>\d+)\n(?:Total Bytes: \d+\n)?"
+    r"Showing lines 1 to (?P=total)\n(?:[^\n]*\n)??(?=1: )"
+)
+
+
+def _viewed_analysis_content(
+    call: Mapping[str, Any], step: Mapping[str, Any]
+) -> str | None:
+    """The whole file a `view_file` call of the analysis path returned, if shown."""
+    observation = step.get("observation")
+    results = observation.get("results") if isinstance(observation, Mapping) else None
+    call_id = call.get("tool_call_id")
+    if not isinstance(results, list) or not isinstance(call_id, str):
+        return None
+    for result in results:
+        if not isinstance(result, Mapping) or result.get("source_call_id") != call_id:
+            continue
+        text = result.get("content")
+        header = _VIEWED_HEADER.search(text) if isinstance(text, str) else None
+        if header is None or not isinstance(text, str):
+            return None
+        lines = text[header.end() :].split("\n")
+        total = int(header["total"])
+        if total < 1 or len(lines) < total:
+            return None
+        body = []
+        for number, line in enumerate(lines[:total], start=1):
+            prefix = f"{number}: "
+            if not line.startswith(prefix):
+                return None
+            body.append(line[len(prefix) :])
+        return "\n".join(body)
+    return None
+
+
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
     """Find exact reports the analyzer wrote to its declared output path."""
     try:
@@ -523,6 +559,9 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
             elif call.get("function_name") == "run_command":
                 content = _heredoc_analysis_content(arguments.get("CommandLine"))
                 target = "/app/analysis.json"
+            elif call.get("function_name") == "view_file":
+                content = _viewed_analysis_content(call, step)
+                target = arguments.get("AbsolutePath")
             else:
                 continue
             if target != "/app/analysis.json":
