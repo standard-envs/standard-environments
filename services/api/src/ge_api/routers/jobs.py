@@ -72,6 +72,7 @@ from ge_api.services.job_logs import (
     read_job_logs,
 )
 from ge_api.services.jobs import (
+    ZERO_COST_NATIVE_AGENTS,
     ActiveJobInvariantError,
     DraftRunSubject,
     JobSubmissionRefused,
@@ -87,6 +88,7 @@ from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.visibility import visible_to
+from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -298,6 +300,17 @@ async def create_job(
             environment_kwargs = exc.environment_kwargs
         if refusal := services.settings.runner.lane_refusal(environment):
             raise JobSubmissionRefused(refusal)
+        harnesses = [t.harness for t in body.targets or ()] or list(body.agents)
+        if (
+            environment in VM_LANES
+            and body.n_attempts > 1
+            and any(h in ZERO_COST_NATIVE_AGENTS for h in harnesses)
+        ):
+            # Unbounded here (run groups cap rounds at 8): a $0 estimate would leave
+            # every extra attempt's trial VM unmetered.
+            raise JobSubmissionRefused(
+                f"zero-cost agents run with n_attempts=1 on {environment}"
+            )
         if reasons := await remote_lane_reasons(environment, services, session):
             raise JobSubmissionRefused("; ".join(reasons))
         try:

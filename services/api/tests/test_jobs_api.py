@@ -8693,3 +8693,30 @@ async def test_a_single_job_on_a_lane_without_readiness_is_accepted(
     )
 
     assert response.status_code == 202, response.text
+
+
+async def test_a_zero_cost_agent_cannot_fan_out_attempts(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618: `nop` is estimated at $0, so extra attempts would buy unmetered
+    trial VMs; only the form stopped it, now the server does too."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def resolved(*_a, **_k):
+        """An EC2 admission: each attempt would start a trial VM."""
+        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "n_attempts": 50},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "n_attempts" in response.json()["detail"]
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
