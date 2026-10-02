@@ -554,3 +554,7 @@ Every app page and bridged call needs a WorkOS session, so no API route, `/docs`
 The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.
 
 Each completed fresh registry probe seeds the mutable tag cache, including overlapping probes that return different digests. Explicit cache invalidation prevents earlier probes from repopulating it; a fresh completion also prevents older ordinary lookups from overwriting its digest.
+
+## Signed runner publication format (2026-10-02)
+
+`RunnerImagePublication` v2 binds the provider, repository, contract, committed source, external key authority and immutable digest in an Ed25519 signature. Verification rejects altered or unsigned receipts. The key-generation helper refuses replacement and prints paths and the public fingerprint; private material is written with mode 0600.
