@@ -313,6 +313,8 @@ class DatasetImagePublisher:
     ) -> ImagePlan:
         """`mapped`: reference -> repo@digest; a mapping the registry lost is redone.
         A live mapping is kept before the local target and its reservation are named."""
+        # A pre-reservation mapping into a cleaned package is kept as it stands; prod's
+        # environment_images held no `batch-runner*` repository (checked 2026-10-02).
         current = None if force else (mapped or {}).get(reference)
         if current and await self.registry_digest(current) is not None:
             return ImagePlan(reference, "mapped", current)

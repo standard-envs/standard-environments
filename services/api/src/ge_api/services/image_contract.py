@@ -84,6 +84,7 @@ from ge_api.db.tables import EnvironmentImageContractCheck
 from ge_api.services.images import (
     ImageOriginConflict,
     ImageOriginRequired,
+    ImagePathReserved,
     ResolvedImage,
     parse_reference,
     record_image,
@@ -987,6 +988,8 @@ async def record_contract_check(
             "without stating where the image came from. Pass an origin "
             "(`--origin imported|platform|composed`), or `--no-record`."
         ) from None
+    except ImagePathReserved as exc:
+        raise ContractCheckError(str(exc)) from None
     except ImageOriginConflict as conflict:
         assert origin is not None
         raise ContractCheckError(

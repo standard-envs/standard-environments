@@ -643,3 +643,34 @@ async def test_ingest_attributes_its_images_to_the_corpus_after_the_fact(
     # records the manifest version that *introduced* the image.
     later = await _corpus(session, "later/later")
     assert await cache.attribute_to_dataset(later.dataset_id) == 0
+
+
+async def test_certifying_an_image_under_a_cleaned_package_is_a_refusal(
+    session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex PR 616: a reserved path reached `record_contract_check` as a raw
+    `ImagePathReserved`, so the CLI printed a traceback instead of `not recorded`."""
+    from dataclasses import replace
+
+    from ge_api.services.image_contract import (
+        ContractCheckError,
+        ContractReport,
+        record_contract_check,
+    )
+    from ge_core.config import get_settings
+
+    monkeypatch.setenv("GE_GCPBATCH__REGISTRY_HOST", "us-east1-docker.pkg.dev")
+    monkeypatch.setenv("GE_GCPBATCH__PROJECT", "p")
+    get_settings.cache_clear()
+    resolved = replace(
+        _registry_resolution("sha256:" + "c" * 64),
+        reference="batch-runner-env:1",
+        repository="us-east1-docker.pkg.dev/p/ge/batch-runner-env",
+    )
+    report = ContractReport(reference="batch-runner-env:1", resolved=resolved)
+
+    try:
+        with pytest.raises(ContractCheckError, match="cleaned"):
+            await record_contract_check(session, report, origin=ImageOrigin.IMPORTED)
+    finally:
+        get_settings.cache_clear()

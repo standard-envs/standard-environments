@@ -132,6 +132,8 @@ def cleaned_repository() -> str | None:
     project with `registry_cleanup.json`'s repository; None when the estate is unset."""
     estate = get_settings().gcpbatch
     if not estate.registry_host or not estate.project:
+        # An estate without these names publishes nowhere managed (the resolver needs
+        # them too); every deployment sets both, so this is not derived from region.
         return None
     return f"{estate.registry_host}/{estate.project}/{REPOSITORY}"
 
