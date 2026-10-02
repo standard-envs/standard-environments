@@ -465,15 +465,15 @@ def _selected_analysis_directories(
     return frozenset(included)
 
 
-_HEREDOC_OPEN = r"<<\s*'(?P<delimiter>\w+)'"
-_WRITE_TARGET = r">\s*/app/analysis\.json"
+_HEREDOC_OPEN = r"<<[ \t]*'(?P<delimiter>\w+)'"
+_WRITE_TARGET = r">[ \t]*/app/analysis\.json"
 _ANALYSIS_HEREDOCS = tuple(
     re.compile(
-        rf"\A\s*cat\s*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\s*\Z", re.DOTALL
+        rf"\A\s*cat[ \t]*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\s*\Z", re.DOTALL
     )
     for head in (
-        f"{_HEREDOC_OPEN}\\s*{_WRITE_TARGET}",
-        f"{_WRITE_TARGET}\\s*{_HEREDOC_OPEN}",
+        f"{_HEREDOC_OPEN}[ \\t]*{_WRITE_TARGET}",
+        f"{_WRITE_TARGET}[ \\t]*{_HEREDOC_OPEN}",
     )
 )
 

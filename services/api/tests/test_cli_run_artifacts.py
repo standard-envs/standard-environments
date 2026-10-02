@@ -443,6 +443,11 @@ def test_inventory_links_quoted_heredoc_write_to_exact_analyzer_trajectory(
         "cat << 'EOF' > /app/analysis.json\n{body}\nEOF\nrm /app/analysis.json\nEOF",
         # Another target is not the analyzer's declared output.
         "cat << 'EOF' > /tmp/analysis.json\n{body}\nEOF",
+        # A newline ends the command, so the redirect is body text or a later command.
+        "cat << 'EOF'\n> /app/analysis.json\n{body}\nEOF",
+        "cat > /app/analysis.json\n<< 'EOF'\n{body}\nEOF",
+        # A similar-looking path is not the declared output.
+        "cat << 'EOF' > /app/analysis_json\n{body}\nEOF",
         # Appending does not replace the file.
         "cat << 'EOF' >> /app/analysis.json\n{body}\nEOF",
     ],
