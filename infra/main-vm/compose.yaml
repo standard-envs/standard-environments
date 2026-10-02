@@ -34,6 +34,7 @@ x-temporal: &temporal
 x-aws: &aws
   <<: *temporal
   AWS_SHARED_CREDENTIALS_FILE: /etc/ge/aws/credentials
+  GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE: /etc/ge/runner-publications/runner-publication-public.pem
 
 services:
   api:
@@ -43,6 +44,12 @@ services:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
       - /etc/ge/aws:/etc/ge/aws:ro
+      - type: bind
+        source: /etc/ge/runner-publications/runner-publication-public.pem
+        target: /etc/ge/runner-publications/runner-publication-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
     command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
 
   worker:
@@ -52,6 +59,12 @@ services:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - /etc/ge/aws:/etc/ge/aws:ro
+      - type: bind
+        source: /etc/ge/runner-publications/runner-publication-public.pem
+        target: /etc/ge/runner-publications/runner-publication-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
     command: [python, -m, ge_worker.main]
 
   # A failed pass logs and waits for the next; People shows the sync as stale.

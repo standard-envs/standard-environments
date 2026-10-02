@@ -172,6 +172,7 @@ async def read_run_group_lane_readiness(
                 accepts_drafts=status.lane.accepts_drafts,
                 sizes_boot_disk=status.lane.sizes_boot_disk,
                 ready=status.ready,
+                can_prepare=status.can_prepare,
                 reason="; ".join(status.reasons) or None,
             )
             for status in await lane_readiness(services, session)
@@ -254,7 +255,9 @@ async def _preflight_lane(
             lane.provider,
             round((time.monotonic() - contract_check_started) * 1000),
         )
-        if reasons:
+        from ge_core.runner_images import repairable
+
+        if reasons and not repairable(reasons):
             raise RunGroupRefused("; ".join(reasons))
 
 

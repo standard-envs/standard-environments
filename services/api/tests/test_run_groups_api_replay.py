@@ -1384,6 +1384,7 @@ async def test_phase_counts_include_every_current_execution_of_a_task(
     assert len(jobs) == 2
     agent_job, grader_job = jobs
     for job in jobs:
+        job.wait_reason = None  # admission cleared the preparation hold
         job.status = RunStatus.RUNNING
         job.environment = "gcpbatch"
     agent_job.external_ref = GcpBatchHandle(

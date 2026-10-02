@@ -140,6 +140,7 @@ async def _read(
             job.external_ref,
             preflight_pending=job.wait_reason == "sandbox_preflight",
             publish_pending=job.wait_reason == "image_publish",
+            runner_pending=job.wait_reason == "runner_image",
         ),
         environment=job.environment,
         cancel_requested_at=job.cancel_requested_at,

@@ -906,6 +906,7 @@ class RunGroupLaneRead(BaseModel):
     accepts_drafts: bool
     sizes_boot_disk: bool = False
     ready: bool
+    can_prepare: bool = False
     reason: str | None = None
 
 

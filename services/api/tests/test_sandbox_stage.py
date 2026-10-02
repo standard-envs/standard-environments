@@ -320,3 +320,45 @@ def test_a_held_job_reports_its_hold_through_the_phase_aware_stage_too() -> None
             "gcpbatch", status, None, publish_pending=True
         ) == ("agent", SandboxStage.PUBLISHING)
     assert run_group_phase_stage("gcpbatch", RunStatus.PENDING, None) is None
+
+
+@pytest.mark.parametrize("status", [RunStatus.PENDING, RunStatus.RUNNING])
+def test_runner_preparation_precedes_capacity_and_has_a_visible_stage(status) -> None:
+    """A build wait cannot look like placement or a running VM."""
+    assert (
+        sandbox_stage("gcpbatch", status, None, runner_pending=True)
+        is SandboxStage.PREPARING_RUNNER
+    )
+    assert run_group_phase_stage("awsbatch", status, None, runner_pending=True) == (
+        "agent",
+        SandboxStage.PREPARING_RUNNER,
+    )
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.FAILED, None, runner_pending=True) is None
+    )
+
+
+@pytest.mark.parametrize("environment", ["gcpbatch", "awsbatch"])
+def test_runner_preparation_preserves_the_grader_phase(environment) -> None:
+    """Preparing a grader image retains the phase of the durable handle."""
+    ref = _handle(phase=BatchPhase.GRADER, grader=None)
+    if environment == "awsbatch":
+        from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
+        from ge_core.aws_batch.models import Resources
+
+        ref = AwsBatchHandle(
+            job_id=uuid4(),
+            resources=Resources(vcpus=4, memory_mib=8192, disk_gib=100),
+            phase=BatchPhase.GRADER,
+            agent=AwsPhaseRecord(
+                region="us-east-1",
+                bucket="b",
+                job_name="agent",
+                state="SUCCEEDED",
+                instance_id="i-agent",
+                allocation_id=uuid4(),
+            ),
+        ).model_dump_json()
+    assert run_group_phase_stage(
+        environment, RunStatus.RUNNING, ref, runner_pending=True
+    ) == ("grader", SandboxStage.PREPARING_RUNNER)

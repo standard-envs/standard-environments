@@ -21,6 +21,7 @@ from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
+from ge_core.runner_images import repairable
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +199,11 @@ class LaneStatus:
     @property
     def ready(self) -> bool:
         return not self.reasons
+
+    @property
+    def can_prepare(self) -> bool:
+        """Only runner-image refusals allow the worker's preparation hold."""
+        return repairable(self.reasons)
 
 
 async def lane_readiness(services: Services, session: AsyncSession) -> list[LaneStatus]:

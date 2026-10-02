@@ -497,7 +497,7 @@ The shared API schemas exposed `rebuild_required` on execution-lane readiness
 from 2026-09-10 until 2026-09-23, when runner code began shipping per job and the
 field was removed with the rebuild queue. Dataset publication and taxonomy fields
 retain their existing meaning; see
-[run submission](../architectures/run-submission.md#runner-image-readiness-2026-09-23).
+[run submission](../architectures/run-submission.md#runner-image-readiness-2026-10-01).
 
 The same shared schema now exposes server-authoritative credential options and
 credential-bound agent model routes for CheaperInference. These fields affect

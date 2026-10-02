@@ -104,7 +104,11 @@ def get_services(request: Request) -> Services:
     would be both slow and a second place backends get chosen.
     """
     services = getattr(request.app.state, "services", None)
-    return services or build_services()
+    services = services or build_services()
+    from ge_api.services.temporal_control import configure_runner_publications
+
+    configure_runner_publications(services)
+    return services
 
 
 def get_object_storage(request: Request) -> ObjectStorage:

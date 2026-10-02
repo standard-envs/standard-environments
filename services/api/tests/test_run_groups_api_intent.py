@@ -887,6 +887,10 @@ async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
     # Each job's workflow marks it waiting for capacity before admission.
     from ge_worker.testing import make_admissible
 
+    for job in jobs:
+        assert job.wait_reason == "runner_image"
+        job.wait_reason = None  # the stubbed toolchain has completed PREPARE
+    await session.flush()
     await make_admissible(session)
     first_wave = await service._aws_claimable_ids(session)
     assert len(first_wave) == 2
@@ -1986,7 +1990,7 @@ async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
         assert job.last_error is None
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
     stages = {child["task_id"]: child["stage"] for child in response.json()["children"]}
-    assert stages[str(tasks[0].task_id)] is None
+    assert stages[str(tasks[0].task_id)] == "preparing_runner"
     assert stages[str(tasks[1].task_id)] == "checking_images"
 
 

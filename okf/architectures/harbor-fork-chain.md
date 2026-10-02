@@ -103,8 +103,8 @@ To change the pin:
    `harbor-rewardkit` line in `packages/ge-criteria/pyproject.toml`, then run
    `uv lock`; `uv lock --check` must pass. (The 2026-10-02 move to `b881e89d`
    changed only those three lines and the five lock entries.)
-2. Rebuild the control-plane and batch-runner images. Staging records the new
-   commit and hashes itself.
+2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
+   when needed; staging records the new commit and wheel hashes.
 3. Nothing else: retained proofs stay admitted, and discovery re-derives each
    harness's facts from the new Harbor, failing only on real provider drift.
 
@@ -112,6 +112,7 @@ No code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to
 `/opt/ge/harbor-wheels.json`.
 
-## Runner contract recipe and hosted metadata (2026-10-02)
 
-The batch image now carries the executable Dockerfile recipe hash (`ge.recipe`). The contract formulas retain Harbor, dependency and bootstrap inputs until automatic preparation is enabled, so this foundation does not invalidate existing images. Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving that expected contract without a git checkout.
+## Runner preparation (2026-10-01)
+
+The batch toolchain contract now includes the Dockerfile recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor/dependency/bootstrap/recipe contract without a git checkout. A launch prepares missing Batch toolchains through Temporal instead of requiring a manual Batch image rebuild.

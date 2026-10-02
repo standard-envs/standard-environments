@@ -163,3 +163,22 @@ def test_neither_the_image_nor_startup_carries_the_proxy() -> None:
     startup = (ROOT / "infra" / "main-vm" / "startup.sh").read_text()
     assert "cloud-sql-proxy" not in dockerfile.lower()
     assert "/run/ge-cloudsql" not in startup
+
+
+def test_publication_trust_mount_is_public_only_and_read_only() -> None:
+    """Runtime verification trust cannot be replaced through container writes."""
+    public = "/etc/ge/runner-publications/runner-publication-public.pem"
+    for name in ("api", "worker"):
+        service = _services()[name]
+        assert (
+            service["environment"]["GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE"] == public
+        )
+        assert {
+            "type": "bind",
+            "source": public,
+            "target": public,
+            "read_only": True,
+            "bind": {"create_host_path": False},
+        } in service["volumes"]
+        assert "GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE" not in service["environment"]
+        assert all("private.pem" not in str(volume) for volume in service["volumes"])

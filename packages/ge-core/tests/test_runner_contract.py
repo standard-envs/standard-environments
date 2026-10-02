@@ -135,7 +135,7 @@ def test_an_image_that_predates_per_job_code_is_refused() -> None:
     assert reason is not None
     assert reason.startswith("runner_image_behind_contract:")
     assert "predates per-job runner code" in reason
-    assert "make build-batch-runner" in reason
+    assert "prepare a compatible runner image automatically" in reason
 
 
 def test_contract_mismatch_reason_is_none_when_the_worker_digest_is_unknown() -> None:
@@ -165,10 +165,11 @@ def test_contract_mismatch_reason_names_both_digests_commit_and_built_at() -> No
     assert "new-contract" in reason
     assert "abc1234" in reason
     assert "2026-09-01T00:00:00Z" in reason
-    assert "make build-batch-runner" in reason
+    assert "prepare a compatible runner image automatically" in reason
 
 
-def test_contract_mismatch_reason_tells_a_digest_pinned_setting_to_repoint() -> None:
+def test_contract_mismatch_reason_prepares_pinned_and_tagged_references() -> None:
+    """Pinned and mutable references both request compatible publications."""
     common = dict(
         image_digest="repo@sha256:" + "e" * 64,
         image_contract="old-contract",
@@ -182,5 +183,5 @@ def test_contract_mismatch_reason_tells_a_digest_pinned_setting_to_repoint() -> 
     )
     tagged = contract_mismatch_reason(configured_reference="repo:main", **common)
     assert pinned is not None and tagged is not None
-    assert "then point GE_GCPBATCH__RUNNER_IMAGE at the newly pushed image" in pinned
-    assert "then point" not in tagged
+    assert "prepare a compatible runner image automatically" in pinned
+    assert pinned == tagged

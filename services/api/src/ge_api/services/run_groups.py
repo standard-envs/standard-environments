@@ -1670,6 +1670,7 @@ async def _run_group_reads(
             external_ref,
             preflight_pending=wait_reason == "sandbox_preflight",
             publish_pending=wait_reason == "image_publish",
+            runner_pending=wait_reason == "runner_image",
         )
         child_phase_stages.setdefault((group_id, task_id), []).append(execution_stage)
         if execution_stage is not None:

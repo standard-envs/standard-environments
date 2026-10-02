@@ -1049,6 +1049,7 @@ export interface ExecutionLaneOption {
   readonly provider: string;
   readonly description: string;
   readonly ready: boolean;
+  readonly canPrepare?: boolean;
   readonly reason?: string | null;
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
@@ -1172,7 +1173,7 @@ export function EmptyRun({
   const lanesUnknown = Boolean(lanesLoading) || Boolean(lanesError) || lanes.length === 0;
   // A failed refetch must block Run even if a cached lane still reads ready
   // (229d): `lanesUnknown` alone was computed but never gated the button.
-  const selectedLaneBlocked = lanesUnknown || !(selectedLane?.ready ?? false);
+  const selectedLaneBlocked = lanesUnknown || !(selectedLane?.ready || selectedLane?.canPrepare);
   const diskRefusal = selectedLane?.sizesBootDisk
     ? bootDiskRefusal(sandboxDiskGb)
     : null;
@@ -1261,8 +1262,8 @@ export function EmptyRun({
                     ...lanes,
                   ]
               ).map((lane) => (
-                <option key={lane.provider} value={lane.provider} disabled={!lane.ready && lane.provider !== sandboxProvider}>
-                  {lane.ready ? lane.description : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
+                <option key={lane.provider} value={lane.provider} disabled={!lane.ready && !lane.canPrepare && lane.provider !== sandboxProvider}>
+                  {lane.ready ? lane.description : lane.canPrepare ? `${lane.description} — prepares automatically` : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
                 </option>
               ))}
             </select>

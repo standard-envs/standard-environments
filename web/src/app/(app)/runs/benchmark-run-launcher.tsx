@@ -223,6 +223,7 @@ function BenchmarkRunLauncherIntent({
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
+    refetchInterval: 5_000,
   });
   const controlledSelectionKey = taskSelection
     ? JSON.stringify(
@@ -342,7 +343,7 @@ function BenchmarkRunLauncherIntent({
         ? "Checking execution lane readiness…"
         : laneReadiness.error
           ? laneReadiness.error.message
-          : selectedLaneStatus?.ready
+          : (selectedLaneStatus?.ready || selectedLaneStatus?.canPrepare)
             ? null
             : (selectedLaneStatus?.reason ?? "Selected execution lane is unavailable.");
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
@@ -871,7 +872,7 @@ function BenchmarkRunLauncherIntent({
                   aria-hidden="true"
                   className={lane.ready ? "text-ok" : "text-warn"}
                 >
-                  {lane.ready ? "ready" : "unavailable"}
+                  {lane.ready ? "ready" : lane.canPrepare ? "prepares automatically" : "unavailable"}
                 </span>
               </label>
             ))}

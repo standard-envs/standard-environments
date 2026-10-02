@@ -149,3 +149,17 @@ async def test_awsbatch_reasons_tolerates_no_runner_registered() -> None:
     services = SimpleNamespace(settings=settings, runner_for=lambda env: None)
 
     assert await _awsbatch_reasons(services, _FAKE_SESSION) == []
+
+
+def test_readiness_is_prepareable_only_for_runner_image_refusals() -> None:
+    """Readiness stays false but offers preparation without dispatching a build."""
+    from ge_api.services.run_group_lanes import LaneStatus, lane_for
+
+    lane = lane_for("gcpbatch")
+    status = LaneStatus(lane, ["runner_image_behind_contract: old"])
+    assert not status.ready
+    assert status.can_prepare
+    assert not LaneStatus(
+        lane, ["runner_image_behind_contract: old", "missing bucket"]
+    ).can_prepare
+    assert not LaneStatus(lane, []).can_prepare

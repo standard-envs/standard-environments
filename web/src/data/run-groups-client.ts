@@ -191,6 +191,7 @@ const laneWireSchema = z.object({
   accepts_drafts: z.boolean(),
   sizes_boot_disk: z.boolean().default(false),
   ready: z.boolean(),
+  can_prepare: z.boolean().optional().default(false),
   reason: z.string().nullable(),
 });
 
@@ -451,6 +452,7 @@ export interface RunGroupLane {
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
   readonly ready: boolean;
+  readonly canPrepare?: boolean;
   readonly reason: string | null;
 }
 
@@ -696,6 +698,7 @@ export async function fetchRunGroupLaneReadiness(
       acceptsDrafts: lane.accepts_drafts,
       sizesBootDisk: lane.sizes_boot_disk,
       ready: lane.ready,
+      canPrepare: lane.can_prepare,
       reason: lane.reason,
     })),
   };

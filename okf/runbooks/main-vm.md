@@ -9,7 +9,7 @@ tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/u8-main-vm-static-ip"
   at: "2026-10-02T03:31:45Z"
-  details: "Runner key helper source review: generate() uses exclusive key-file creation with private mode 0600, public mode 0644, and returns the public authority fingerprint; no live key installation. Earlier: Main VM static egress (2026-10-02): the opening paragraph names the reserved egress address and drops the no-external-IP claim."
+  details: "Runner preparation source reconciliation: dedicated runner queue, public verification-key mount and migration prerequisites retained; no live provisioning or deployment. Earlier: Runner key helper source review: generate() uses exclusive key-file creation with private mode 0600, public mode 0644, and returns the public authority fingerprint; no live key installation. Main VM static egress (2026-10-02): the opening paragraph names the reserved egress address and drops the no-external-IP claim."
   method: "Main VM static egress (2026-10-02, U8): read against main_vm.tf (google_compute_address.main_vm_egress, access_config nat_ip on the VM), network_app.tf (router and NAT removed; iap-ssh the only ingress rule), outputs.tf main_vm_egress_ip; control-plane terraform test 16 passed; a read-only plan against live state shows 1 add, 1 in-place update (access_config only), 2 destroys (router, NAT). Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): tls.sh's commands and client-secret behaviour this note cites are unchanged; only the certificates' extensions gained key identifiers (temporal-server.md says why)."
   status: pass
 sources:
@@ -437,3 +437,26 @@ contains no key installation or deployment step.
 The VM has no docker worker, so task and draft gates and draft image builds answer 409
 there; run them on a local stack. Dataset pipelines and image builds run on beast's
 orchestrator.
+
+## Runner preparation (2026-10-01)
+
+The control-plane image sets `GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json`.
+Before remote launches can prepare their toolchain, deploy the dedicated runner
+builder on a trusted host with its own Docker daemon. Run
+`ge_orchestrator.runner_main` there to serve `RunnerImageWorkflow` on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`. For runner preparation, the dataset/catalog
+queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
+`c81a9e20f601` before starting the updated API and worker; apply the AWS worker
+definition-registration policy before AWS adopts a new digest.
+
+## Runner publication verification key (2026-10-01)
+
+API and worker mount only
+`/etc/ge/runner-publications/runner-publication-public.pem` read-only. Compose
+requires that host file to exist and sets the runtime verification path.
+The file and directory belong to root; container writes cannot replace trust.
+The builder's private key stays on the dedicated trusted runner host and never
+reaches this VM.
+Install the public key before release using the
+[signing setup](../../infra/beast/runner-publications.md). This source change
+contains no live key provisioning or deployment.

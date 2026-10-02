@@ -3625,3 +3625,21 @@ describe("BenchmarkRunLauncher", () => {
     );
   });
 });
+
+it("allows a launch that will prepare its runner automatically", async () => {
+  const readiness = laneReadiness();
+  vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({
+    lanes: readiness.lanes.map((lane) => lane.provider === "gcpbatch"
+      ? { ...lane, ready: false, canPrepare: true, reason: "runner_image_behind_contract: old" }
+      : lane),
+  });
+  vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+  stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+  const user = userEvent.setup();
+  await renderLauncher(DATASET_ID, "dev-contributor", false);
+  await screen.findByRole("option", { name: /aider/ });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+  await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+  expect(screen.getByText("prepares automatically")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+});

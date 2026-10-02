@@ -10609,6 +10609,11 @@
             "title": "Accepts Drafts",
             "type": "boolean"
           },
+          "can_prepare": {
+            "default": false,
+            "title": "Can Prepare",
+            "type": "boolean"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -12808,6 +12813,7 @@
         "enum": [
           "checking_images",
           "publishing",
+          "preparing_runner",
           "placing",
           "acquiring_capacity",
           "booting",
