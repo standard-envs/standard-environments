@@ -35,7 +35,6 @@ from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
-from ge_core.models.sandbox_images import RUNNER_PACKAGES
 from ge_core.ports.storage import ObjectStorage
 
 AMD64 = "amd64"
@@ -177,6 +176,11 @@ class ImageOutcome:
     reference: str
     action: Action
     mapped: str
+
+
+#: Platform builds the repository's cleanup policy deletes by age (infra/gcpbatch);
+#: it matches name prefixes, so no task image path may start with one.
+RUNNER_PACKAGES = ("batch-runner",)
 
 
 def registry_ref_for(registry: str, reference: str) -> str:

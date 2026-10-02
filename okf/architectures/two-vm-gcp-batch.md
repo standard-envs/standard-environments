@@ -318,7 +318,7 @@ image supplies the wheels from `GE_RUNNER__CODE_WHEELS_DIR` (checked against its
 repository's cleanup policy (2026-10-02, `infra/gcpbatch/main.tf`) deletes untagged
 `batch-runner` builds older than 30 days and keeps the ten newest, so any tag a deployment
 names stays. `catalog-sync` (pinned by digest in `infra/litellm/gcp`) is never matched, and a
-task image path starting with a cleaned package is refused at publish (`RUNNER_PACKAGES`,
+task image path starting with a cleaned package is refused at publish (`dataset_images.RUNNER_PACKAGES`,
 `registry_ref_for`); `test_registry_cleanup_scope.py` holds both lists equal.
 
 ## Live publication from the agent VM (414)

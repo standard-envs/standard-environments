@@ -179,7 +179,7 @@ resource "google_service_account_key" "worker" {
 
 locals {
   # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is, in
-  # infra/litellm/gcp). Equal to RUNNER_PACKAGES, which task image publishes refuse.
+  # infra/litellm/gcp). Equal to dataset_images.RUNNER_PACKAGES, refused for task images.
   runner_packages = ["batch-runner"]
 }
 

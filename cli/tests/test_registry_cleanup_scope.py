@@ -35,6 +35,6 @@ def test_no_cleaned_package_is_pinned_by_digest_in_infra() -> None:
 
 def test_the_cleaned_packages_are_the_ones_task_publishes_refuse() -> None:
     """Codex PR 616: Terraform's list and the publish guard's list are one fact."""
-    from ge_core.models.sandbox_images import RUNNER_PACKAGES
+    from ge_api.services.dataset_images import RUNNER_PACKAGES
 
     assert _cleaned_packages() == list(RUNNER_PACKAGES)
