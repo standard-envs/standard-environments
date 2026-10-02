@@ -154,7 +154,9 @@ class RegistryImageResolver:
         return resolved
 
     async def fresh_digest_for(self, reference: str) -> str:
-        """Verify availability uncached and seed the ordinary tag cache for launch."""
+        """Return this probe's immutable digest and update the shared tag cache."""
+        # Launches retain the returned digest; another fresh probe may update
+        # the shared tag cache before launch. Re-reading the tag is a new lookup.
         if "@sha256:" in reference:
             host, path, expected = _split_digest_reference(reference)
             digest = await self._head(host, path, expected)
