@@ -1,6 +1,5 @@
-"""How each harness lists the models a sign-in can run at a picked version: one
-row per harness, a named parser per output format, a per-version CLI store on the
-main VM's data disk, and one bounded run in a private home per listing."""
+"""How each CLI lists the models a sign-in can run at a picked version: a row per
+CLI, a parser per output format, a per-version store, one bounded run per listing."""
 
 from __future__ import annotations
 
@@ -32,12 +31,14 @@ from ge_core.pinned_clis import (
     Artifact,
     DigestMismatch,
     Fetch,
+    PinnedCli,
     child_env,
     current_platform,
     extract_binary,
     https_fetch,
     is_installed,
     make_home,
+    pinned_cli,
     verified_archive,
 )
 from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
@@ -59,6 +60,7 @@ __all__ = [
     "model_to_json",
     "parse_codex_models_json",
     "parse_tab_separated",
+    "pinned_signin",
     "store_dir",
 ]
 
@@ -76,11 +78,15 @@ class UnsupportedHost(RuntimeError):
 
 
 class ListingKind(StrEnum):
+    """Whether a row lists by running its CLI or by asking the provider's API."""
+
     CLI = "cli"
     ANTHROPIC_MODELS_API = "anthropic_models_api"
 
 
 class ListingFormat(StrEnum):
+    """The output grammar a CLI listing prints, each with one parser."""
+
     CODEX_MODELS_JSON = "codex_models_json"
     TAB_SEPARATED = "tab_separated"
 
@@ -117,10 +123,24 @@ class ListingRow:
     per_version: bool = True
 
     def __post_init__(self) -> None:
+        """Refuse a CLI row missing the name, argv or output format it runs with."""
         if self.kind is ListingKind.CLI and (
             not self.name or not self.argv or self.output is None
         ):
             raise ValueError(f"{self.harness}: a CLI row needs a name, argv and output")
+
+
+def pinned_signin(pinned: PinnedCli | None) -> dict[str, Any]:
+    """The home facts `pinned_clis.toml` states for a CLI, so a listing row never
+    restates them: its name, env, sign-in path and refusal text."""
+    if pinned is None:
+        raise LookupError("a listing row names a CLI pinned_clis.toml does not pin")
+    return {
+        "name": pinned.name,
+        "env": pinned.env,
+        "signin_file": pinned.signin_file,
+        "signin_refusal": pinned.signin_refusal,
+    }
 
 
 LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
@@ -144,12 +164,9 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 harness="antigravity-cli",
                 provider_id="agy",
                 kind=ListingKind.CLI,
-                name="agy",
                 argv=("models",),
                 output=ListingFormat.TAB_SEPARATED,
-                signin_file=".gemini/antigravity-cli/antigravity-oauth-token",
-                env=MappingProxyType({"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}),
-                signin_refusal="Please sign in",
+                **pinned_signin(pinned_cli("agy")),
             ),
             ListingRow(
                 harness="claude-code",
@@ -306,9 +323,8 @@ def install_release(
     data_dir: Path,
     fetch: Fetch = https_fetch,
 ) -> Path:
-    """The binary of `row`'s `version`, installed once from the release catalog's
-    recorded `artifact` and checked against its digest; refuses a host that
-    cannot run that artifact before fetching anything."""
+    """`row`'s `version` installed once from its recorded `artifact`, digest-checked;
+    a host that cannot run that artifact is refused before anything is fetched."""
     directory = store_dir(data_dir, row.harness, version)
     if current_platform() != LISTING_HOST_PLATFORM:
         raise UnsupportedHost(
@@ -348,6 +364,8 @@ class _TooLarge(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class _Exit:
+    """A finished bounded run: exit status and the capped stdout and stderr."""
+
     returncode: int
     stdout: bytes
     stderr: bytes
@@ -465,8 +483,20 @@ async def list_with_cli(
     home = make_home(home_root, row, seeded)
     env = child_env(row, home)
 
+    def rotation() -> str | None:
+        """The sign-in the CLI rotated during this run, whatever the run's outcome."""
+        if seeded is None or kind is not CredentialKind.OAUTH_SUBSCRIPTION:
+            return None
+        try:
+            return _rotated(row, home, seeded)
+        except (OSError, UnicodeDecodeError):
+            return None
+
     def failed(reason: CatalogUnavailableReason) -> ListingResult:
-        return ListingResult(reason=reason, reported_version=reported)
+        """A failed result that still hands back a sign-in the CLI rotated."""
+        return ListingResult(
+            reason=reason, reported_version=reported, rotated_signin=rotation()
+        )
 
     reported: str | None = None
     try:
@@ -513,13 +543,8 @@ async def list_with_cli(
             return failed(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         except (ValueError, UnicodeDecodeError, KeyError):
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
-        rotated = (
-            _rotated(row, home, seeded)
-            if seeded is not None and kind is CredentialKind.OAUTH_SUBSCRIPTION
-            else None
-        )
         return ListingResult(
-            models=models, reported_version=reported, rotated_signin=rotated
+            models=models, reported_version=reported, rotated_signin=rotation()
         )
     finally:
         shutil.rmtree(home, ignore_errors=True)

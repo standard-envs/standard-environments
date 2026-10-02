@@ -59,13 +59,19 @@ class RunsInHome(Protocol):
     """What a per-call home needs from a CLI: its name, sign-in path and env."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """The command name, which also names the home."""
+        ...
 
     @property
-    def signin_file(self) -> str | None: ...
+    def signin_file(self) -> str | None:
+        """Where the CLI reads its sign-in under HOME, if it needs one."""
+        ...
 
     @property
-    def env(self) -> Mapping[str, str]: ...
+    def env(self) -> Mapping[str, str]:
+        """Extra environment the CLI runs with."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
