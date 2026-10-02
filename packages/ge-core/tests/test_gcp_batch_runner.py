@@ -6476,3 +6476,76 @@ async def test_gcp_fresh_probe_cannot_tolerate_ordinary_resolution_failure(
     else:
         assert reason is None
         h.images.digest_for.assert_awaited_once_with(tag)
+
+
+async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
+    tmp_path, monkeypatch
+):
+    """Shared serialized holds and credited clocks outlive both local hosts."""
+    from inspect import signature
+
+    from ge_core.runner_images import runner_launch_preparation
+
+    class HostLost(BaseException):
+        """Stop the first poll during its external preparation await."""
+
+    first = Harness(tmp_path / "first")
+    handle = await first.runner.submit(first.spec())
+    initial = _typed(handle)
+    shared = LocalNamedObjectStore(tmp_path / "shared-checkpoint")
+    key = f"jobs/{handle.job_id}/phase.json"
+
+    async def checkpoint(external_ref, preparing):
+        """Persist the provider handle in the shared store before callback return."""
+        typed = GcpBatchHandle.model_validate_json(external_ref)
+        assert (typed.live().runner_preparation_held_at is not None) == preparing
+        await shared.write(key, external_ref.encode())
+
+    async def external_wait():
+        """The build wait observes a shared hold before the original host disappears."""
+        assert await shared.exists(key)
+        saved = GcpBatchHandle.model_validate_json(await shared.read(key))
+        assert saved.live().runner_preparation_held_at == first.now
+        await asyncio.sleep(0)
+        raise HostLost()
+
+    # Both public signatures drive the same durability assertions on baseline/fix.
+    kwargs = (
+        {"checkpoint": checkpoint}
+        if "checkpoint" in signature(runner_launch_preparation).parameters
+        else {}
+    )
+    with runner_launch_preparation(external_wait, **kwargs), pytest.raises(HostLost):
+        await first.runner.status(handle)
+    assert first.batch.requests == []
+    recovered = handle.model_copy(
+        update={"external_ref": (await shared.read(key)).decode()}
+    )
+    second = Harness(tmp_path / "second")
+    second.now = first.now + timedelta(
+        seconds=first.settings.placement_total_seconds + 60
+    )
+    seen = []
+    create = second.batch.create_job
+
+    async def create_with_committed_clock(request):
+        """Observe the shared resumed clock before actual Batch creation."""
+        saved = GcpBatchHandle.model_validate_json(await shared.read(key))
+        seen.append(saved)
+        assert saved.live().runner_preparation_held_at is None
+        assert saved.placement_started_at == initial.placement_started_at + (
+            second.now - first.now
+        )
+        return await create(request)
+
+    async def ready():
+        """The restarted callback sees the original hold before completing."""
+        saved = GcpBatchHandle.model_validate_json(await shared.read(key))
+        assert saved.live().runner_preparation_held_at == first.now
+
+    monkeypatch.setattr(second.batch, "create_job", create_with_committed_clock)
+    with runner_launch_preparation(ready, **kwargs):
+        resumed = await second.runner.status(recovered)
+    assert resumed.status is RunStatus.RUNNING
+    assert len(second.batch.requests) == 1 and len(seen) == 1
+    assert not second.runner._budget_expired(seen[0])

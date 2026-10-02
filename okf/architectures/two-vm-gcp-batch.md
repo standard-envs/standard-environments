@@ -538,3 +538,5 @@ The Batch job sets `install_gpu_drivers`, and a host script runs before the meta
 The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The caller binds its callback through `runner_launch_preparation`. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
 
 A preparation wait releases an unrecorded deterministic reservation recovered after a crash between reserve and create, before persisting the phase pause.
+
+Runner preparation checkpoints its phase hold before a probe or build wait, and checkpoints the resumed placement clock before allocating capacity. The checkpoint is task-local and optional; stack layer 6 binds it to the owning SQL job row, alongside production preparation, publication verification and permanent-failure settlement. Layer 4 alone does not activate those worker policies.

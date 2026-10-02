@@ -122,6 +122,7 @@ from ge_core.runner_contract import (
 from ge_core.runner_images import (
     PublicationVerifier,
     RunnerPreparationPending,
+    checkpoint_runner_preparation,
     compatible_publication,
     prepare_before_launch,
     provider_reason,
@@ -377,6 +378,8 @@ class GcpBatchRunner:
             "gcp_launch_runner_image", default=None
         )
         self._prepared_runner_image: str | None = None
+        # Stack layer 6 configures this verifier in JobService's constructor.
+        # Layer 4 supplies the adapter capability without activating worker policy.
         self.publication_verifier: PublicationVerifier | None = None
 
     @property
@@ -655,6 +658,8 @@ class GcpBatchRunner:
         """Capture the fresh immutable image for this task's placement pass."""
         token = self._launch_runner_image.set(None)
         try:
+            # Stack layer 6 binds production preparation in JobService.poll;
+            # layer 4 supplies the phase-boundary hook.
             await prepare_before_launch()
             return self._launch_runner_image.get()
         finally:
@@ -1396,14 +1401,29 @@ class GcpBatchRunner:
             )
             if adopted is not None:
                 return adopted
+        typed = self._apply_preparation_hold(typed, True)
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
         try:
             runner_image = await self._prepare_launch_image()
+        # Stack layer 6 JobService.poll settles RunnerPreparationFailed;
+        # this adapter returns only recoverable holds as RUNNING.
         except RunnerPreparationPending:
             await self._release_left_behind(typed)
             typed = self._apply_preparation_hold(typed, True)
+            await checkpoint_runner_preparation(
+                typed.model_dump_json(),
+                preparing=typed.live().runner_preparation_held_at is not None,
+            )
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         typed = self._apply_preparation_hold(typed, False)
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
         await self._write_handle(typed)
         record = typed.live()
         if target is not None and target.skip_quota_check:

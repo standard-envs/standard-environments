@@ -34,6 +34,10 @@ _LAUNCH_PREPARATION: ContextVar[Callable[[], Awaitable[None]] | None] = ContextV
     "runner_launch_preparation", default=None
 )
 
+_PREPARATION_CHECKPOINT: ContextVar[Callable[[str, bool], Awaitable[None]] | None] = (
+    ContextVar("runner_preparation_checkpoint", default=None)
+)
+
 REPAIRABLE_REASONS = (
     "runner_image_behind_contract:",
     "runner_image_wrong_provider:",
@@ -50,13 +54,19 @@ class RunnerPreparationPending(Exception):
 
 
 @contextmanager
-def runner_launch_preparation(prepare: Callable[[], Awaitable[None]]) -> Iterator[None]:
+def runner_launch_preparation(
+    prepare: Callable[[], Awaitable[None]],
+    *,
+    checkpoint: Callable[[str, bool], Awaitable[None]] | None = None,
+) -> Iterator[None]:
     """Bind preparation only to new phase launches in this status invocation."""
     token = _LAUNCH_PREPARATION.set(prepare)
+    checkpoint_token = _PREPARATION_CHECKPOINT.set(checkpoint)
     try:
         yield
     finally:
         _LAUNCH_PREPARATION.reset(token)
+        _PREPARATION_CHECKPOINT.reset(checkpoint_token)
 
 
 async def prepare_before_launch() -> None:
@@ -64,6 +74,13 @@ async def prepare_before_launch() -> None:
     prepare = _LAUNCH_PREPARATION.get()
     if prepare is not None:
         await prepare()
+
+
+async def checkpoint_runner_preparation(external_ref: str, *, preparing: bool) -> None:
+    """Commit a phase hold or resumed clock before local persistence and allocation."""
+    checkpoint = _PREPARATION_CHECKPOINT.get()
+    if checkpoint is not None:
+        await checkpoint(external_ref, preparing)
 
 
 def expected_entrypoint(provider: str) -> list[str]:
