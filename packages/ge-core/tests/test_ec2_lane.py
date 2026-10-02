@@ -404,3 +404,16 @@ def test_an_image_canonical_does_not_own_is_refused_before_launch(
     with pytest.raises(RuntimeError, match="099720109477"):
         lane.environment_kwargs(_spec(), tmp_path)
     assert not list(tmp_path.iterdir()), "no job key is written for a refused image"
+
+
+def test_an_override_cannot_inflate_an_approved_instance_size() -> None:
+    """Codex PR 618: a known name with a larger vCPU or memory figure would size
+    tasks onto an instance that cannot hold them; each row must match the file."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="ec2_lane.json"):
+        Ec2Settings(
+            instance_types=[
+                {"name": "m7i-flex.large", "vcpus": 32, "memory_mib": 131072}
+            ]
+        )

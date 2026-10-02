@@ -220,7 +220,8 @@ async def _preflight_lane(
         raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
-    if run.sandbox.provider == RunnerEnvironment.GCPBATCH.value:
+    else:
+        # Every other registered lane refuses here on its own readiness (gcpbatch, ec2).
         lane = lane_for(run.sandbox.provider)
         contract_check_started = time.monotonic()
         reasons = await lane.readiness(services, session)

@@ -97,14 +97,16 @@ class GeEc2Environment(EC2Environment):
         host = shlex.quote(f"https://{self._registry_host}")
         for local, remote in sorted(self._frozen_images.items()):
             await self._login(host)
+            pull = (
+                f"{self._docker_cmd} pull --quiet --platform "
+                f"{CENTRAL_REGISTRY_PLATFORM} {shlex.quote(remote)}"
+            )
+            # A task naming the digest itself needs no local name; a digest is no tag.
+            if local != remote:
+                tag = f"{shlex.quote(remote)} {shlex.quote(local)}"
+                pull += f" && {self._docker_cmd} tag {tag}"
             try:
-                result = await self._ssh_exec(
-                    f"{self._docker_cmd} pull --quiet --platform "
-                    f"{CENTRAL_REGISTRY_PLATFORM} {shlex.quote(remote)} && "
-                    f"{self._docker_cmd} tag "
-                    f"{shlex.quote(remote)} {shlex.quote(local)}",
-                    timeout_sec=1800,
-                )
+                result = await self._ssh_exec(pull, timeout_sec=1800)
                 if result.return_code != 0:
                     raise RuntimeError(
                         f"{local}: pull of {remote} on EC2 failed: "

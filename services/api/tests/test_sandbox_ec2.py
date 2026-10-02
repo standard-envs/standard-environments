@@ -328,3 +328,22 @@ async def test_readiness_bounds_every_aws_call_below_its_timeout(
     for config in (seen["sts"], seen["ec2"]):
         assert config.connect_timeout + config.read_timeout <= 4
         assert config.retries == {"total_max_attempts": 1}
+
+
+async def test_a_run_group_on_an_unready_ec2_lane_is_refused_before_any_job() -> None:
+    """Codex PR 618: run-group preflight ran readiness only for gcpbatch, so an EC2
+    group persisted jobs on a lane that would refuse them at launch."""
+    from ge_api.routers.run_groups import _preflight_lane
+    from ge_api.services.run_groups import RunGroupRefused
+
+    services = SimpleNamespace(
+        settings=SimpleNamespace(
+            runner=SimpleNamespace(lane_refusal=lambda _provider: None),
+            ec2=Ec2Settings(),
+        ),
+        runner_for=lambda _: object(),
+    )
+    run = SimpleNamespace(sandbox=SimpleNamespace(provider="ec2"))
+
+    with pytest.raises(RunGroupRefused, match="EC2 lane is not configured"):
+        await _preflight_lane(object(), services, run)

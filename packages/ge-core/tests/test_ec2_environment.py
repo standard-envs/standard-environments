@@ -216,3 +216,19 @@ async def test_an_unconfirmed_logout_refuses_the_trial(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="logout"):
         await environment._before_compose()  # noqa: SLF001
+
+
+async def test_an_image_named_by_its_own_digest_is_pulled_not_tagged(
+    tmp_path: Path,
+) -> None:
+    """Codex PR 618: admission freezes a task that names a central digest as
+    `{digest: digest}`, and `docker tag` cannot target a digest reference."""
+    environment, calls = _staging(tmp_path)
+    environment._frozen_images = {IMAGE: IMAGE}  # noqa: SLF001
+
+    await environment._before_compose()  # noqa: SLF001
+
+    pulls = [
+        command for kind, command in calls if kind == "exec" and " pull " in command
+    ]
+    assert pulls == [f"docker pull --quiet --platform linux/amd64 {IMAGE}"]
