@@ -289,7 +289,7 @@ class RunnerImageActivities:
                     ):
                         return receipt
                 signer = signing_key(request)
-                build_root = get_settings().runner_publication.build_work_dir
+                build_root = get_settings().runner_build_work_dir
                 if not build_root.is_absolute():
                     build_root = root / build_root
                 build_root.mkdir(parents=True, exist_ok=True)

@@ -578,3 +578,5 @@ Keep private-key and registry write access on the isolated builder identity, sep
 For suspected compromise, stop the signer and new phase admission, replace the key pair and distribute the new public key to every verifier, then restart those processes to clear retained trust and re-publish approved toolchains. The authority fingerprint changes workflow/publication identities, so receipts from the revoked authority cannot satisfy new requests; old public keys must be removed from every runtime. Already launched VMs require a separate incident decision because rotation does not replace running workloads.
 
 Owner: Build/security. Required deployment proof: private-key access boundaries, registry writer IAM, complete public-key replacement and rejection of an old-authority receipt. This note records the response procedure, not an executed rotation or deployed IAM verification.
+
+Configured runner Docker targets require the catalog SSH host setting before the signing worker connects to Temporal; absent comparison input and an explicitly shared catalog daemon both refuse startup. The unset local-daemon default remains available without that setting.

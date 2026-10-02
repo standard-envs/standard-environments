@@ -25,6 +25,10 @@ async def run() -> None:
     signing_key()
     host = configured.runner_publication.docker_host
     catalog_host = get_api_settings().image_build_host
+    if host and not catalog_host:
+        raise RunnerPublicationConfigurationError(
+            "GE_API_IMAGE_BUILD_HOST is required when runner Docker host is configured"
+        )
     if (
         host
         and catalog_host
