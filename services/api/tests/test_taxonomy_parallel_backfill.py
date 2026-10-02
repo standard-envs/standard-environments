@@ -17,6 +17,7 @@ from ge_api.services.application_taxonomy_budget import (
 )
 from ge_core.task_taxonomy import (
     AxisDecision,
+    ClassificationError,
     ClassifierResponse,
     ClassifierUsage,
     PrimaryChoice,
@@ -222,3 +223,70 @@ async def test_exhaustion_drains_inflight_fallback_and_keeps_completed_results(
     assert report.selected == report.classified == 2
     assert report.cost_usd == budget.spent == Decimal("0.02")
     assert not budget.pending
+
+
+@pytest.mark.parametrize("credits_exhausted", [False, True])
+async def test_retryable_provider_error_drains_paid_siblings(
+    monkeypatch, tmp_path, credits_exhausted
+):
+    """Provider limits stop queued calls and retain the charges of in-flight calls."""
+    entered = asyncio.Event()
+    limit_seen = asyncio.Event()
+    release = asyncio.Event()
+
+    class Provider:
+        """Reject one call after its paid sibling has entered the provider."""
+
+        def __init__(self):
+            """Initialize the provider invocation count."""
+            self.calls = 0
+
+        async def classify(self, request):
+            """Keep the sibling in flight after a rate limit or exhausted credit."""
+            self.calls += 1
+            if self.calls == 1:
+                await entered.wait()
+                limit_seen.set()
+                return ClassifierResponse(
+                    error=None if credits_exhausted else ClassificationError.RATE_LIMIT,
+                    credits_exhausted=credits_exhausted,
+                )
+            entered.set()
+            await release.wait()
+            return response()
+
+    provider = Provider()
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    primary = BudgetedTaxonomyClassifier(provider, budget, route="jev", paid=True)
+    run = asyncio.create_task(
+        backfill.backfill_controlled_taxonomy(
+            selected_session(monkeypatch, 3),
+            storage=object(),
+            bundle_root=tmp_path,
+            primary=primary,
+            fallback=provider,
+            apply=False,
+            limit=3,
+            concurrency=2,
+            max_cost_usd=Decimal(1),
+            include_remaining=False,
+        )
+    )
+    try:
+        await asyncio.wait_for(limit_seen.wait(), timeout=2)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(run), timeout=0.05)
+    finally:
+        release.set()
+        outcomes = await asyncio.gather(run, return_exceptions=True)
+    assert provider.calls == 2
+    error = outcomes[0]
+    assert isinstance(error, backfill.ControlledBackfillRetryableError)
+    assert any(task.cost_usd == Decimal("0.01") for task in error.tasks)
+    assert budget.spent == Decimal("0.01")
+    assert not budget.pending
+    assert (
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={}).spent
+        == budget.spent
+    )

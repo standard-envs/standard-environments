@@ -53,7 +53,9 @@ resume. After establishing the exact request charge, rerun the same stage with
 `--reconciliation-evidence <receipt-reference>`. The CLI appends the evidence and
 charge before resuming; it refuses changes to already-known costs. Shared-key usage cannot establish that
 request's charge. Budget exhaustion stops new paid calls and lets in-flight
-classifications finish. Report the final charges, including any overshoot.
+classifications finish. Retryable provider limits also stop queued work and drain
+in-flight calls before returning retryable status. Report the final charges,
+including any overshoot.
 
 `--concurrency 100` admits up to 100 classifications at once. The ledger lock
 covers intent and completion writes, not provider waits. Identical in-flight

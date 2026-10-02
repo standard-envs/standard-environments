@@ -917,16 +917,22 @@ async def backfill_controlled_taxonomy(
         )
 
     scheduled_cost = Decimal(0)
+    scheduling_stopped = False
 
     async def classify(candidate: _Candidate) -> _ResolvedDecision | None:
-        nonlocal scheduled_cost
+        nonlocal scheduled_cost, scheduling_stopped
         async with semaphore:
-            if max_cost_usd is not None and scheduled_cost >= max_cost_usd:
+            if scheduling_stopped or (
+                max_cost_usd is not None and scheduled_cost >= max_cost_usd
+            ):
                 return None
             try:
                 decision = await classify_one(candidate)
             except TaxonomyBudgetExhausted:
                 return None
+            except ControlledBackfillRetryableError:
+                scheduling_stopped = True
+                raise
             if not decision.cost_complete and max_cost_usd is not None:
                 scheduled_cost = max_cost_usd
             else:
@@ -993,8 +999,6 @@ async def backfill_controlled_taxonomy(
         try:
             decisions = await asyncio.gather(*pending.values())
         except ControlledBackfillRetryableError as exc:
-            for task in pending.values():
-                task.cancel()
             outcomes = await asyncio.gather(*pending.values(), return_exceptions=True)
             completed = {
                 digest: outcome
