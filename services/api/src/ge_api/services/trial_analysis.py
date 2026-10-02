@@ -46,6 +46,7 @@ from ge_api.services.trial_artifacts import (
     read_artifact,
     resolve_job_output_lease,
 )
+from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
 from ge_core.ports.runner import RunStatus
@@ -480,6 +481,10 @@ async def prepare_trial_analysis(
     before_recovery: Callable[[], Awaitable[None]] | None = None,
 ) -> Path:
     """Build Harbor's wrapper from a bounded, scrubbed trial snapshot."""
+    if job.environment in REMOTE_PHASE_LANES:
+        raise TrialAnalysisRefused(
+            f"trial analysis runs on a local lane, not {job.environment}"
+        )
     analysis_job_id = job.job_id
     analysis = await session.get(TrialAnalysis, analysis_job_id)
     if analysis is None:
