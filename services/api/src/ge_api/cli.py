@@ -97,6 +97,7 @@ from ge_api.services.content_store_sweep import (
     configured_content_stores,
     sweep_content_store,
 )
+from ge_api.services.continuation import read_task_continuation
 from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillInvalidSelection,
     ControlledBackfillReport,
@@ -4189,6 +4190,9 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 ),
                 harness_versions=harness_versions,
                 picked_harnesses=frozenset(),
+                task_continuation=await read_task_continuation(
+                    build_object_storage(settings), task.archive_digest
+                ),
             )
         except (
             ValueError,

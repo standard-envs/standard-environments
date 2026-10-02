@@ -192,6 +192,8 @@ function BenchmarkRunLauncherIntent({
   const [parallelism, setParallelism] = useState("");
   // `null` until the user edits the cap; a cleared field stays uncapped.
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
+  // "" keeps each task's own default; "on"/"off" applies to every task.
+  const [continuation, setContinuation] = useState<"" | "on" | "off">("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -449,6 +451,7 @@ function BenchmarkRunLauncherIntent({
       ...(maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
+      ...(continuation ? { continueUntilBudget: continuation === "on" } : {}),
       ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
         ? { harnessVersions: harnessVersionsFor(roster, group) }
         : {}),
@@ -789,6 +792,24 @@ function BenchmarkRunLauncherIntent({
           {comparedVersions > 1 ? (
             <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
           ) : null}
+        </label>
+        <label className="grid gap-1 font-mono text-[11px] text-faint">
+          Keep agent working until time budget
+          <select
+            aria-label="Keep agent working until time budget"
+            value={continuation}
+            disabled={isSubmitting}
+            className="input w-56"
+            onChange={(event) =>
+              changeIntent(() =>
+                setContinuation(event.target.value as "" | "on" | "off"),
+              )
+            }
+          >
+            <option value="">Task default (long tasks on)</option>
+            <option value="on">On for every task</option>
+            <option value="off">Off (single turn)</option>
+          </select>
         </label>
         <div
           data-launch-step="automatic-retries"

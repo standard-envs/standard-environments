@@ -134,6 +134,13 @@ const runWireSchema = z.object({
     })
     .nullable()
     .default(null),
+  continuation: z
+    .object({
+      applied: z.array(z.string()).default([]),
+      unsupported: z.array(z.string()).default([]),
+    })
+    .nullable()
+    .default(null),
   status: runStatusSchema,
   stage: sandboxStageSchema.nullable().optional().default(null),
   cancel_requested_at: z
@@ -198,6 +205,11 @@ export interface Run {
   /** A self-hosted run's build and stated reasoning, frozen at submission. */
   readonly modelQuantization?: string;
   readonly modelReasoning?: SelfHostedReasoning;
+  /** Set when the run continued until budget; absent is a single-turn run. */
+  readonly continuation?: {
+    readonly applied: readonly string[];
+    readonly unsupported: readonly string[];
+  };
   readonly status: RunStatus;
   /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?: SandboxStage | null;
@@ -386,6 +398,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
           defaultEffort: wire.model_reasoning.default_effort,
         }
       : undefined,
+    continuation: wire.continuation ?? undefined,
     status: wire.status,
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,

@@ -32,6 +32,10 @@ from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.harbor.continuation import (
+    TASK_CONTINUATION_KEY,
+    split_continuation_kwargs,
+)
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import (
     CredentialKind,
@@ -223,7 +227,9 @@ async def _replayed_launch(
     harness, harness_version = configuration.harness, configuration.harness_version
     snapshot = execution_snapshot(job)
     entries = job.harbor_job_config.get("agents") or []
-    kwargs = dict(entries[0].get("kwargs") or {})
+    # The round's identity decides continuation; its kwargs are re-derived per task.
+    kwargs, _ = split_continuation_kwargs(harness, entries[0].get("kwargs") or {})
+    continues = configuration.agent_options.get(TASK_CONTINUATION_KEY) is True
     release = harness_release(harness)
     if release is not None:
         for name in release.pin_kwargs:
@@ -259,6 +265,7 @@ async def _replayed_launch(
         models=None if targets or not models else models,
         targets=targets,
         agent_options=kwargs,
+        continue_until_budget=continues,
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,
         credential_id=await _own_credential(

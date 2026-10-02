@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { Run } from "@/data/runs-client";
 
-import { runModelLabel, runReasoningLabel } from "./completed-runs-table";
+import {
+  runContinuationLabel,
+  runModelLabel,
+  runReasoningLabel,
+} from "./completed-runs-table";
 
 const LEGACY = "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66";
 
@@ -86,5 +90,19 @@ describe("runReasoningLabel", () => {
         }),
       ),
     ).toBe("model default: high");
+  });
+});
+
+describe("runContinuationLabel", () => {
+  it("labels continuation runs and names harnesses that could not continue", () => {
+    expect(runContinuationLabel(run())).toBeNull();
+    expect(
+      runContinuationLabel(run({ continuation: { applied: ["codex"], unsupported: [] } })),
+    ).toBe("continuation");
+    expect(
+      runContinuationLabel(
+        run({ continuation: { applied: [], unsupported: ["opencode"] } }),
+      ),
+    ).toBe("continuation unsupported: opencode");
   });
 });

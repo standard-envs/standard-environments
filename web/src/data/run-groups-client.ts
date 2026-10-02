@@ -537,6 +537,8 @@ export interface SubmitRunGroupInput {
     /** User-set cap on concurrent trials for a run riding a subscription
      *  CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`. */
     readonly maxConcurrency?: number;
+    /** Continue until budget on every task; absent keeps each task's default. */
+    readonly continueUntilBudget?: boolean;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
     readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;
@@ -840,6 +842,9 @@ function runBody(run: SubmitRunGroupInput["run"]) {
     ...(run.parallelism !== undefined ? { parallelism: run.parallelism } : {}),
     ...(run.maxConcurrency !== undefined
       ? { max_concurrency: run.maxConcurrency }
+      : {}),
+    ...(run.continueUntilBudget !== undefined
+      ? { continue_until_budget: run.continueUntilBudget }
       : {}),
     automatic_retry: {
       max_retries: run.automaticRetryMaxRetries ?? 1,

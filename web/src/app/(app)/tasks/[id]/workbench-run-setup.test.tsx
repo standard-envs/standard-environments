@@ -1120,3 +1120,64 @@ describe("gcpbatch boot disk (ticket 415)", () => {
   });
 
 });
+
+describe("keep agent working until time budget", () => {
+  /** Renders the task workbench over a task whose workspace names *onByDefault*. */
+  function renderWithDefault(onByDefault: boolean | null) {
+    const task: Task = {
+      id: "6e1d2f30-0000-4000-8000-00000000c0de",
+      org: "proximal-evals",
+      name: "flash-fs",
+      version: "1",
+      digest: `sha256:${"b".repeat(64)}`,
+      title: "Crash-proof flash filesystem",
+      instruction: "Complete the task.",
+      domain: "systems",
+      state: "accepted",
+      harborVersion: "1.3",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-10-02T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+      continueUntilBudget: onByDefault,
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Workbench taskId={task.id} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("starts checked on a long-horizon task and the user can turn it off", async () => {
+    renderWithDefault(true);
+    const toggle = await screen.findByRole("checkbox", {
+      name: "Keep agent working until time budget",
+    });
+
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+  });
+
+  it.each([false, null])("starts unchecked when the task default is %s", async (onByDefault) => {
+    renderWithDefault(onByDefault);
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Keep agent working until time budget" }),
+    ).not.toBeChecked();
+  });
+});

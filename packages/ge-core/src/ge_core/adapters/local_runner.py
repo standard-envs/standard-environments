@@ -51,6 +51,10 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor.continuation import (
+    admit_continuation_kwargs,
+    split_continuation_kwargs,
+)
 from ge_core.harbor.evidence import (
     LOCAL_EVIDENCE_SUBDIR,
     LOCAL_HANDOFF_FILE,
@@ -298,6 +302,15 @@ def _admit_harness_version(harness: str, kwargs: dict[str, Any]) -> dict[str, st
     return pins
 
 
+def _continuation_applied(config: dict[str, Any]) -> frozenset[str]:
+    """Harnesses the job's GE-owned ``continuation`` record says were given kwargs."""
+    record = config.get("continuation")
+    applied = record.get("applied") if isinstance(record, dict) else None
+    if not isinstance(applied, list):
+        return frozenset()
+    return frozenset(name for name in applied if isinstance(name, str))
+
+
 def _flat_scalar_mapping(value: Any) -> bool:
     """Absent, or a str-keyed mapping of scalars: nothing nested reaches Harbor."""
     if value is None:
@@ -530,12 +543,21 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute("Harbor agent kwargs must be flat scalars")
             if agent.get("kwargs"):
                 version = _admit_harness_version(agent["name"], agent["kwargs"])
-                # Only options the pinned agent declares and the policy admits
-                # reach Harbor (launch options, 2026-09-14).
+                other, continuation = split_continuation_kwargs(
+                    agent["name"], agent["kwargs"]
+                )
+                # Declared, policy-admitted options reach Harbor (2026-09-14), plus
+                # the continuation row's exact shape when the job recorded it.
                 try:
-                    agent["kwargs"] = admit_launch_options(
-                        agent["name"], agent["kwargs"]
-                    )
+                    agent["kwargs"] = admit_launch_options(agent["name"], other)
+                    if continuation:
+                        if agent["name"] not in _continuation_applied(config):
+                            raise LaunchOptionRefused(
+                                f"{agent['name']} continuation is not recorded"
+                            )
+                        agent["kwargs"].update(
+                            admit_continuation_kwargs(agent["name"], continuation)
+                        )
                 except LaunchOptionRefused as exc:
                     raise UnsafeModelRoute(str(exc)) from exc
                 agent["kwargs"].update(version)
