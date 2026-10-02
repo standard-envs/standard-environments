@@ -189,7 +189,6 @@ function BenchmarkRunLauncherIntent({
     [roster, rawTargets],
   );
   const [rounds, setRounds] = useState(1);
-  const [parallelism, setParallelism] = useState("");
   // `null` until the user edits the cap; a cleared field stays uncapped.
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
   // "" keeps each task's own default; "on"/"off" applies to every task.
@@ -288,11 +287,6 @@ function BenchmarkRunLauncherIntent({
   const lanes = laneReadiness.data?.lanes ?? [];
   const selectedLaneStatus =
     lanes.find((lane) => lane.provider === runLane) ?? null;
-  const parallelismRefusal =
-    selectedLaneStatus?.supportsParallelism && parallelism &&
-    (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
-      ? "Enter a positive whole number for simultaneous executions."
-      : null;
   // 429: a subscription target or judge pre-fills the cap; every route shows it.
   const subscriptionTargets = targets.filter(
     (target) => target.credentialSource === "byo_oauth",
@@ -399,7 +393,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   async function launch() {
-    if (!runLane || laneRefusal || parallelismRefusal || maxConcurrencyRefusal) return;
+    if (!runLane || laneRefusal || maxConcurrencyRefusal) return;
     const groups = siblingRunGroups(targets);
     const configuredGroups = groups.map((group) =>
       configuredRunRequest({
@@ -445,9 +439,6 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
-      ...(selectedLaneStatus?.supportsParallelism && parallelism
-        ? { parallelism: Number(parallelism) }
-        : {}),
       ...(maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
@@ -745,27 +736,6 @@ function BenchmarkRunLauncherIntent({
             {plannedTrials} planned trials
           </span>
         </div>
-        {selectedLaneStatus?.supportsParallelism ? (
-          <label className="grid gap-1 font-mono text-[11px] text-faint">
-            Max simultaneous executions
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={parallelism}
-              placeholder="All requested executions"
-              disabled={isSubmitting}
-              className="input w-56"
-              aria-label="Max simultaneous executions"
-              onChange={(event) => changeIntent(() => setParallelism(event.target.value))}
-            />
-            {parallelismRefusal ? <span role="alert">{parallelismRefusal}</span> : null}
-            <span>Leave blank for all executions. A lower limit runs them in waves.</span>
-            {comparedVersions > 1 ? (
-              <span>{`The limit is shared across the ${comparedVersions} compared versions.`}</span>
-            ) : null}
-          </label>
-        ) : null}
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Max concurrent trials
           <input
@@ -885,7 +855,6 @@ function BenchmarkRunLauncherIntent({
               isSubmitting ||
               Boolean(refusal) ||
               Boolean(laneRefusal) ||
-              Boolean(parallelismRefusal) ||
               Boolean(maxConcurrencyRefusal) ||
               selectedCount === 0
             }

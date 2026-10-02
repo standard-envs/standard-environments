@@ -14,10 +14,9 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
-from ge_core.config import RunnerEnvironment, Settings, StorageBackend
+from ge_core.config import RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
@@ -116,31 +115,15 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
     return reasons
 
 
-async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
-    reasons = services.settings.awsbatch.missing()
-    runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
-    if not reasons and isinstance(runner, AwsBatchRunner):
-        reasons.extend(await runner.contract_reasons())
-    return reasons
-
-
 @dataclass(frozen=True, slots=True)
 class ExecutionLane:
     provider: str
     label: str
     description: str
-    #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
-    supports_parallelism: bool
     readiness: Callable[[Services, AsyncSession], Awaitable[list[str]]]
     images: ImagePullPolicy
-    #: Most physical executions one group may create; None leaves it to the worker caps.
-    slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
-    #: False when the lane structurally refuses an unreviewed draft subject
-    #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
+    #: False when the lane structurally refuses an unreviewed draft subject (229d).
     accepts_drafts: bool = True
-    #: False while the lane's runner has no grader-only path over a retained
-    #: `cas:` output (AwsBatchRunner.submit always starts an agent phase).
-    grader_only_regrade: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
 
@@ -150,7 +133,6 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         RunnerEnvironment.DOCKER.value,
         "Local Docker",
         "this worker (docker or gke)",
-        supports_parallelism=False,
         readiness=_docker_reasons,
         images=ImagePullPolicy("environment_images", "docker_config", "none"),
     ),
@@ -158,23 +140,9 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         RunnerEnvironment.GCPBATCH.value,
         "GCP Batch",
         "GCP Batch (private VM pair)",
-        supports_parallelism=False,
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
-    ),
-    ExecutionLane(
-        RunnerEnvironment.AWSBATCH.value,
-        "AWS Batch",
-        "AWS Batch (private host pair)",
-        supports_parallelism=True,
-        readiness=_awsbatch_reasons,
-        images=ImagePullPolicy(
-            "environment_images", "aws_phase_wif", "registry_secret"
-        ),
-        slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
-        accepts_drafts=False,
-        grader_only_regrade=False,
     ),
 )
 

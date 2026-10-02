@@ -168,7 +168,6 @@ async def read_run_group_lane_readiness(
                 provider=status.lane.provider,
                 label=status.lane.label,
                 description=status.lane.description,
-                supports_parallelism=status.lane.supports_parallelism,
                 accepts_drafts=status.lane.accepts_drafts,
                 sizes_boot_disk=status.lane.sizes_boot_disk,
                 ready=status.ready,
@@ -213,27 +212,6 @@ def _http_refusals(prefix: str = "") -> Iterator[None]:
         ) from exc
 
 
-def _slot_count(run: RunGroupLaunchRequest, task_count: int) -> int:
-    """Physical executions a launch fans out to, which the lane ceiling bounds."""
-    if run.sandbox.provider != "awsbatch":
-        return task_count
-    models = len(run.models or ()) or 1
-    launches = len(run.targets) if run.targets else len(run.agents) * models
-    return task_count * launches * run.n_attempts
-
-
-def _refuse_slots(services: Services, run: RunGroupLaunchRequest, slots: int) -> None:
-    """Refuse a fan-out past the lane ceiling before anything is expanded (229d)."""
-    lane = lane_for(run.sandbox.provider)
-    ceiling = lane.slot_ceiling(services.settings)
-    if ceiling is not None and slots > ceiling:
-        raise RunGroupRefused(
-            f"{slots} physical executions exceed the {lane.provider} lane "
-            f"ceiling of {ceiling} (max_group_slots); lower n_attempts, agents, "
-            "models or the task selection"
-        )
-
-
 async def _preflight_lane(
     session: AsyncSession, services: Services, run: RunGroupLaunchRequest
 ) -> None:
@@ -242,10 +220,7 @@ async def _preflight_lane(
         raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
-    if run.sandbox.provider in (
-        RunnerEnvironment.GCPBATCH.value,
-        RunnerEnvironment.AWSBATCH.value,
-    ):
+    if run.sandbox.provider == RunnerEnvironment.GCPBATCH.value:
         lane = lane_for(run.sandbox.provider)
         contract_check_started = time.monotonic()
         reasons = await lane.readiness(services, session)
@@ -336,31 +311,8 @@ async def _fan_out_group(
     credential_preflight: CredentialPreflight,
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
-    is_aws = body.run.sandbox.provider == "awsbatch"
-    model_choices: list[str | None] = list(body.run.models or ()) or [None]
-    samples = body.run.n_attempts if is_aws else 1
-    slots_per_task = _slot_count(body.run, 1)
+    launch = body.run
     jobs = []
-    job_slots: list[tuple[int, int]] = []
-    launches = [body.run]
-    if is_aws:
-        if body.run.targets:
-            launches = [
-                body.run.model_copy(update={"targets": [target], "n_attempts": 1})
-                for target in body.run.targets
-            ]
-        else:
-            launches = [
-                body.run.model_copy(
-                    update={
-                        "agents": [agent],
-                        "models": [model] if model else None,
-                        "n_attempts": 1,
-                    }
-                )
-                for agent in body.run.agents
-                for model in model_choices
-            ]
     try:
         continuations = await read_task_continuations(
             services.storage,
@@ -381,74 +333,65 @@ async def _fan_out_group(
             child_kwargs = resolved.environment_kwargs
         else:
             child_environment, child_kwargs = resolved
-        for target_ordinal, launch in enumerate(launches):
-            for sample_ordinal in range(samples):
-                job = await submit_task_job(
-                    session,
-                    selected.task,
-                    meter=services.meter,
-                    bundle_root=services.settings.bundle_root,
-                    agents=launch.agents,
-                    targets=(
-                        [
-                            ModelTarget(target.harness, target.provider_model_id)
-                            for target in launch.targets
-                        ]
-                        if launch.targets
-                        else None
-                    ),
-                    model_gateway=services.model_gateway,
-                    platform_gateway=(
-                        services.gateway_route_lifecycle
-                        if launch.gateway == "litellm"
-                        else None
-                    ),
-                    harness_registry=harness_registry,
-                    catalogs=catalogs,
-                    credential_id=launch.credential_id,
-                    judge_credential_id=launch.judge_credential_id,
-                    credential_preflight=credential_preflight,
-                    env=launch.env.as_mapping(),
-                    models=launch.models,
-                    model_effort=launch.model_effort,
-                    agent_options=launch.agent_options,
-                    model_catalogs=settings.credential_model_catalogs,
-                    n_attempts=launch.n_attempts,
-                    submitted_by=principal.user_id,
-                    may_spend_platform=may_spend_platform(principal, services.settings),
-                    # One logical per-task estimate, shared by its physical slots.
-                    estimated_usd=(
-                        launch.estimated_usd / slots_per_task
-                        if launch.estimated_usd is not None
-                        else None
-                    ),
-                    estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
-                    blended_usd_per_million_tokens=(
-                        settings.job_blended_usd_per_million_tokens
-                    ),
-                    environment=child_environment,
-                    environment_kwargs=child_kwargs,
-                    run_group_id=prepared.group_id,
-                    cheaperinference_byok_enabled=(
-                        services.settings.cheaperinference_byok_enabled
-                    ),
-                    image_publish_workflow_id=(
-                        pending.workflow_id if pending is not None else None
-                    ),
-                    sandbox_preflight_pending=preflight_pending,
-                    harness_versions=frozen_versions,
-                    task_continuation=continuations[selected.task.archive_digest],
-                    continue_until_budget=launch.continue_until_budget,
-                )
-                jobs.append(job)
-                job_slots.append((target_ordinal, sample_ordinal))
+        job = await submit_task_job(
+            session,
+            selected.task,
+            meter=services.meter,
+            bundle_root=services.settings.bundle_root,
+            agents=launch.agents,
+            targets=(
+                [
+                    ModelTarget(target.harness, target.provider_model_id)
+                    for target in launch.targets
+                ]
+                if launch.targets
+                else None
+            ),
+            model_gateway=services.model_gateway,
+            platform_gateway=(
+                services.gateway_route_lifecycle
+                if launch.gateway == "litellm"
+                else None
+            ),
+            harness_registry=harness_registry,
+            catalogs=catalogs,
+            credential_id=launch.credential_id,
+            judge_credential_id=launch.judge_credential_id,
+            credential_preflight=credential_preflight,
+            env=launch.env.as_mapping(),
+            models=launch.models,
+            model_effort=launch.model_effort,
+            agent_options=launch.agent_options,
+            model_catalogs=settings.credential_model_catalogs,
+            n_attempts=launch.n_attempts,
+            submitted_by=principal.user_id,
+            may_spend_platform=may_spend_platform(principal, services.settings),
+            estimated_usd=launch.estimated_usd,
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=(
+                settings.job_blended_usd_per_million_tokens
+            ),
+            environment=child_environment,
+            environment_kwargs=child_kwargs,
+            run_group_id=prepared.group_id,
+            cheaperinference_byok_enabled=(
+                services.settings.cheaperinference_byok_enabled
+            ),
+            image_publish_workflow_id=(
+                pending.workflow_id if pending is not None else None
+            ),
+            sandbox_preflight_pending=preflight_pending,
+            harness_versions=frozen_versions,
+            task_continuation=continuations[selected.task.archive_digest],
+            continue_until_budget=launch.continue_until_budget,
+        )
+        jobs.append(job)
     group = await finalize_run_group(
         session,
         principal,
         body,
         prepared,
         jobs,
-        job_slots=job_slots if is_aws else None,
         comparison_id=comparison_id,
     )
     return group, jobs
@@ -485,7 +428,6 @@ async def create_run_group(
             enabled=services.settings.harness_versions_enabled,
             refusal=RunGroupRefused,
         )
-        _refuse_slots(services, body.run, _slot_count(body.run, len(prepared.tasks)))
         await _check_launch(session, principal, services, body.run)
         await _preflight_lane(session, services, body.run)
         credential_preflight = CredentialPreflight(
@@ -533,14 +475,14 @@ def _comparison_siblings(
 ) -> list[RunGroupSubmitRequest]:
     """One single-group request per compared version; the caps are the total."""
     count = len(body.runs)
-    for field in ("parallelism", "max_concurrency"):
+    for field in ("max_concurrency",):
         # The total is the comparison's, so every version must state the same one.
         if len({getattr(run, field) for run in body.runs}) > 1:
             raise RunGroupRefused(f"compared versions must share one {field} total")
     siblings = []
     for index, run in enumerate(body.runs):
         split = {}
-        for field in ("parallelism", "max_concurrency"):
+        for field in ("max_concurrency",):
             if (value := getattr(run, field)) is None:
                 continue
             # Every version runs at least one at a time, so a smaller total cannot hold.
@@ -603,14 +545,6 @@ async def create_run_group_comparison(
         # One sandbox for all, so it is resolved once and a publish starts at most once.
         if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
             raise RunGroupRefused("compared versions must run on one lane and sandbox")
-        _refuse_slots(
-            services,
-            siblings[0].run,
-            sum(
-                _slot_count(sibling.run, len(entry.tasks))
-                for sibling, entry in zip(siblings, prepared, strict=True)
-            ),
-        )
         enabled = services.settings.harness_versions_enabled
         # "Newest" resolves once, so a sync mid-request cannot split the siblings.
         # Both launch forms, since a version may name targets and another agents.

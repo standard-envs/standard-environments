@@ -238,22 +238,20 @@ async function renderLauncher(
 
 /** Mirrors the API's `RunGroupLaneReadinessRead` (services/api/.../routers/run_groups.py). */
 function laneReadiness(
-  overrides: Partial<Record<"docker" | "gcpbatch" | "awsbatch", string | null>> = {},
+  overrides: Partial<Record<"docker" | "gcpbatch", string | null>> = {},
 ) {
   const rows = [
-    ["docker", "Local Docker", "this worker (docker or gke)", false],
-    ["gcpbatch", "GCP Batch", "GCP Batch (private VM pair)", false],
-    ["awsbatch", "AWS Batch", "AWS Batch (private host pair)", true],
+    ["docker", "Local Docker", "this worker (docker or gke)"],
+    ["gcpbatch", "GCP Batch", "GCP Batch (private VM pair)"],
   ] as const;
   return {
-    lanes: rows.map(([provider, label, description, supportsParallelism]) => {
+    lanes: rows.map(([provider, label, description]) => {
       const reason = overrides[provider] ?? null;
       return {
         provider,
         label,
         description,
-        supportsParallelism,
-        acceptsDrafts: provider !== "awsbatch",
+        acceptsDrafts: true,
         ready: reason === null,
         reason,
       };
@@ -1224,7 +1222,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(again?.idempotencyKey).not.toBe(once?.idempotencyKey);
   });
 
-  it.each([["GCP Batch", "gcpbatch"], ["AWS Batch", "awsbatch"]] as const)("requires an explicit ready lane and retains %s", async (label, provider) => {
+  it.each([["GCP Batch", "gcpbatch"]] as const)("requires an explicit ready lane and retains %s", async (label, provider) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -1249,7 +1247,7 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
-    expect(await screen.findAllByText("ready")).toHaveLength(3);
+    expect(await screen.findAllByText("ready")).toHaveLength(2);
     expect(screen.getByRole("radio", { name: label })).toHaveAccessibleDescription("ready");
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
@@ -1306,7 +1304,7 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() =>
       expect(runGroupsApi.fetchRunGroupLaneReadiness).toHaveBeenCalledTimes(2),
     );
-    expect(await screen.findAllByText("ready")).toHaveLength(3);
+    expect(await screen.findAllByText("ready")).toHaveLength(2);
     expect(screen.queryByText("Start Docker")).not.toBeInTheDocument();
   });
 

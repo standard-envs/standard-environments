@@ -1,5 +1,10 @@
 # Central sandbox image registry (ticket 232)
 
+> Historical for AWS: the AWS Batch lane, its ECS puller token, the `ge-aws-registry`
+> federation and the `aws-batch-runner` images were retired on 2026-10-02. The central
+> registry itself, and the `ge-registry-puller` account (`infra/gcpbatch/registry_puller.tf`),
+> stay.
+
 ## Credential design checkpoint
 
 Every workload image, including the AWS runner and Harbor egress sidecar, comes

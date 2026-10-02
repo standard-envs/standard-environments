@@ -437,7 +437,7 @@ async def fork_for_user(
                 ).task
             except (CorruptBundleObject, LegacyTarballBundle) as exc:
                 raise ForkRefused(f"cannot fork task {parent.task_id}: {exc}") from exc
-            # Only `accepted` carries over, since it opens AWS Batch and source
+            # Only `accepted` carries over, since it opens source
             # builds; a mid-review state has no submission or gate row behind it.
             fork.state = (
                 ReviewState.ACCEPTED

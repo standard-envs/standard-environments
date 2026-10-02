@@ -65,23 +65,24 @@ No task image is pushed, shared between VMs, or exported to a cloud cache.
 A phase manifest must contain either source tasks or shared-image tasks. Mixed
 manifests fail before staging so shared-task aliases cannot accidentally reintroduce
 unrestricted source pulls. API run groups retain their separate per-task manifests.
-GCP admission requires a configured helper; AWS estate readiness already requires
-its pinned regional helper. The runner checks that source manifests include it.
+GCP admission requires a configured helper. The runner checks that source manifests
+include it.
 
 Registry authentication follows the same boundary. The private buildx client
 configuration forces `BUILDKIT_NO_CLIENT_TOKEN=true`, so registry token realms are
 fetched by the isolated daemon. It retains credentials only for approved dependency
 hosts that also match the trusted provider registry origin: the configured GCP
-registry host, or the bootstrap registry for AWS/local builds. A public GCP
+registry host, or the bootstrap registry for local builds. A public GCP
 bootstrap may therefore live outside the private dependency registry. Global
 credential stores become host-specific helpers; unrelated credentials and proxy
 settings are excluded. Before every recipe or image-only import, GCP source builds
 refresh the VM access token for the exact registry already authorized by the runner
 when that host is also an approved platform dependency. Refresh uses the fixed
 metadata endpoint without environment proxies or redirects; cleanup needs no token.
-AWS phases keep their ECS/WIF identity in the trusted phase process. When an
-approved dependency uses the bootstrap registry origin, that process maintains an
-owner-private expiring pull-token file outside uploaded artifacts. Each recipe or
+A phase outside GCP (only the retired AWS Batch lane, until 2026-10-02) keeps its
+cloud identity in the trusted phase process. When an approved dependency uses the
+bootstrap registry origin, that process maintains an owner-private expiring
+pull-token file outside uploaded artifacts. Each recipe or
 image-only import reads a fresh, exact-host token into its private Docker config.
 Renewal failure retires the file and cancels Harbor with a failed phase receipt;
 submit failure, cancellation, and normal completion remove the channel. Refresh
@@ -131,7 +132,7 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
   uv run pytest -c pyproject.toml packages/ge-core/tests/test_source_network.py -m docker
 ```
 
-Local Docker proof does not establish GCP/AWS VM acceptance. Keep source-build
+Local Docker proof does not establish GCP VM acceptance. Keep source-build
 rollout pending provider-specific agent/grader metadata-token and private-service
 probes, exact deployed image/config revisions, cancellation evidence, and the
 TB2/TB4 dataset handoff. This change does not enable or deploy either provider.

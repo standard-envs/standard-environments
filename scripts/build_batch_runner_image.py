@@ -49,7 +49,6 @@ DEFAULT_IMAGE_VERSION = "main"
 #: Where each provider's build is published; a provider never lands on another's name.
 PROVIDER_REPOSITORIES = {
     "gcpbatch": "batch-runner",
-    "awsbatch": "aws-batch-runner",
     "catalogsync": "catalog-sync",
 }
 DEFAULT_REPOSITORY = PROVIDER_REPOSITORIES["gcpbatch"]

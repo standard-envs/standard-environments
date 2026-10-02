@@ -142,11 +142,3 @@ def undeclared(names: list[str]) -> list[str]:
 def test_every_hidden_core_control_declares_where_it_is_on() -> None:
     """Every core bool defaulting off has a row, so the next switch costs one."""
     assert undeclared(hidden_controls(Settings, "GE_")) == []
-
-
-def test_the_aws_switch_reads_on_only_for_a_complete_estate() -> None:
-    """An unset AWS estate reads as off, not as a truthy settings object."""
-    row = next(row for row in DEPLOYMENT_SWITCHES if row.env == "GE_AWSBATCH")
-    assert row.on is not None
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert row.on(row.value(settings)) is False

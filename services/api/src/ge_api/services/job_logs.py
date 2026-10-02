@@ -34,9 +34,6 @@ from ge_api.services.run_outputs import (
 from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import build_object_storage, load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
-from ge_core.adapters.s3_storage import S3Storage
-from ge_core.aws_batch.client import AwsClients
-from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.config import Settings
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
@@ -258,11 +255,10 @@ def log_tail(data: bytes, phase: str, scrub_log: Callable[[str], str]) -> JobLog
 class _PhaseBucket:
     """One phase's bucket in the configured estate, and an authenticated client."""
 
-    lane: str
     bucket: str
     client: Any
-    project: str | None = None
-    credentials: Any = None
+    project: str
+    credentials: Any
 
 
 async def _phase_bucket(
@@ -286,41 +282,21 @@ async def _phase_bucket(
         client = await asyncio.to_thread(
             gcs.Client, project=estate.project, credentials=credentials
         )
-        return _PhaseBucket(
-            "gcpbatch", estate.bucket, client, estate.project, credentials
-        )
-    if job.environment == "awsbatch":
-        ref = reference.get(phase) or {}
-        region = next(
-            (
-                r
-                for r in settings.awsbatch.regions
-                if r.region == ref.get("region") and r.bucket == ref.get("bucket")
-            ),
-            None,
-        )
-        if region is None:
-            raise ValueError("phase storage does not match configured estate")
-        client = await asyncio.to_thread(
-            AwsClients(settings.awsbatch).get, "s3", region.region
-        )
-        return _PhaseBucket("awsbatch", region.bucket, client)
+        return _PhaseBucket(estate.bucket, client, estate.project, credentials)
     raise ValueError("no remote phase storage for this lane")
 
 
 async def phase_storage(
     settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
-) -> GcsStorage | S3Storage:
+) -> GcsStorage:
+    """The GCP Batch phase bucket as object storage, checked against this estate."""
     located = await _phase_bucket(settings, secrets, job, phase)
-    if located.lane == "gcpbatch":
-        assert located.project is not None
-        return GcsStorage(
-            located.bucket,
-            project=located.project,
-            client=located.client,
-            credentials=located.credentials,
-        )
-    return S3Storage(located.bucket, client=located.client, prefix=phase)
+    return GcsStorage(
+        located.bucket,
+        project=located.project,
+        client=located.client,
+        credentials=located.credentials,
+    )
 
 
 async def phase_named_store(
@@ -328,12 +304,9 @@ async def phase_named_store(
 ) -> NamedObjectStore:
     """445: the store a phase's VM pushes its live stream to (`live_prefix`)."""
     located = await _phase_bucket(settings, secrets, job, phase)
-    if located.lane == "gcpbatch":
-        assert located.project is not None
-        return GcsNamedObjectStore(
-            located.bucket, project=located.project, client=located.client
-        )
-    return S3NamedObjectStore(located.bucket, client=located.client, prefix=phase)
+    return GcsNamedObjectStore(
+        located.bucket, project=located.project, client=located.client
+    )
 
 
 class _Lent:
@@ -583,10 +556,7 @@ async def read_job_logs(
             continue
         key = None
         if cache_scope is not None and isinstance(reference, dict):
-            location = (
-                reference.get(phase) if job.environment == "awsbatch" else reference
-            )
-            location = location if isinstance(location, dict) else {}
+            location = reference
             storage_identity = json.dumps(
                 {name: location.get(name) for name in ("project", "region", "bucket")}
             )

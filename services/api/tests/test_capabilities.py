@@ -160,20 +160,13 @@ def statuses(core: Settings) -> list[LaneStatus]:
 
 
 def test_a_lane_the_prod_allowlist_excludes_is_off_by_design() -> None:
-    """Docker is off by design on the VM; a refused AWS lane is off."""
+    """Docker is off by design on the VM; the retired AWS lane is no row at all."""
     core = hosted("gcpbatch")
     by_name = {item.name: item for item in lane_capabilities(core, statuses(core))}
 
-    assert by_name["lane:awsbatch"].state == "off"
-    assert by_name["lane:awsbatch"].reason == (
-        "this deployment launches trials only on gcpbatch, not awsbatch"
-    )
     assert by_name["lane:docker"].state == "off_by_design"
     assert by_name["lane:gcpbatch"].state == "on"
-
-    core = hosted("gcpbatch", "awsbatch")
-    by_name = {item.name: item for item in lane_capabilities(core, statuses(core))}
-    assert by_name["lane:awsbatch"].state == "on"
+    assert "lane:awsbatch" not in by_name
 
 
 class FailingCatalogs:

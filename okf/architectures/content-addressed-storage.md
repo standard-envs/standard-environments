@@ -20,6 +20,7 @@ verified:
   by: "publish-transient-storage-retry"
   at: "2026-10-02T06:40:44Z"
   method: "Transient storage retry (2026-10-02): new paragraph under Physical CAS keys says requests timeouts, connection errors and truncated bodies join provider 5xx/429 in the bounded retry, and a lost upload reply settles by metadata; re-read against gcs_storage._TRANSIENT, _call, _upload_bytes and _upload_file; test_gcs_storage transport tests red then green. Earlier: PR 551 review (2026-09-29): restore_layered_bundles records a read or write failure per archive and goes on; re-read against bundle_restore.py; test_one_unreadable_tarball_stops_no_other_restore red then green. Earlier: No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
+  details: "Earlier: AWS Batch retired (2026-10-02): read against content_store_sweep.configured_content_stores (CAS + gcpbatch) and the deleted adapters/s3_storage.py; storage-sync and runner-code suites green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -103,8 +104,8 @@ retired local store into the configured one digest by digest, streaming each
 file through `put_file`, which refuses bytes that do not hash to their name; a
 `--dry-run` hashes each file too, so it reports the same corrupt digests. It
 exits 1 while any digest is corrupt or, with `--referenced-only`, referenced but
-held by no store; a remote lane's tree counts as held when its gcpbatch or
-awsbatch bucket has it. A target copy whose size differs from the source's is
+held by no store; a remote lane's tree counts as held when its gcpbatch
+bucket has it. A target copy whose size differs from the source's is
 reported `mismatched` (a truncated object), also a nonzero exit. A clean run is what lets the laptop's legacy CAS go.
 
 Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
@@ -125,8 +126,8 @@ performed for this edit.
 `ObjectStorage.materialise_dir(digest, target, *, select=None)` rebuilds a layered
 tree. With `select`, a predicate over `LayerEntry`, only the chosen entries are
 rebuilt and no other entry's blob is read (`selected_entries` in
-`layer_manifest.py`; the local, GCS and S3 adapters and the AWS `PhaseStorage`
-wrapper all honour it). The manifest is still read and verified whole, and the
+`layer_manifest.py`; the local and GCS adapters honour it; the S3 adapter left with
+the AWS Batch lane on 2026-10-02). The manifest is still read and verified whole, and the
 logical-size refusal applies to the selection. The contract test deletes the
 unselected blob before materialising, on the local and GCS adapters
 (`test_materialise_select_fetches_only_the_chosen_entries`). The API uses it to

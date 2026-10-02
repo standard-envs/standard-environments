@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, TypeIs, cast
@@ -230,8 +230,6 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     sandbox = run.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("disk_gb") is None:
         sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
-    if body.run.parallelism is None:
-        run.pop("parallelism", None)
     if body.run.max_concurrency is None:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
     if not body.run.harness_versions:
@@ -604,7 +602,6 @@ async def finalize_run_group(
     prepared: PreparedRunGroup,
     jobs: list[JobSubmission],
     *,
-    job_slots: list[tuple[int, int]] | None = None,
     comparison_id: UUID | None = None,
 ) -> RunGroup:
     """Persist one group only after every child agrees on resolved identity."""
@@ -615,75 +612,18 @@ async def finalize_run_group(
     snapshots = tuple(execution_snapshot(job) for job in jobs)
     snapshot = snapshots[0]
     selected_by_id = {row.task.task_id: row for row in prepared.tasks}
-    if job_slots is None:
-        if len(jobs) != len(prepared.tasks):
-            raise RunGroupRefused("run-group fan-out did not create every child job")
-        if any(candidate != snapshot for candidate in snapshots[1:]):
-            raise RunGroupRefused("child jobs resolved to different execution plans")
-        if tuple(job.task_id for job in jobs) != tuple(selected_by_id):
-            raise RunGroupRefused("child jobs do not match the frozen task selection")
-        assignments = [
-            (selected, job, target, sample)
-            for selected, job in zip(prepared.tasks, jobs, strict=True)
-            for target in range(len(snapshot.targets))
-            for sample in range(snapshot.n_attempts)
-        ]
-    else:
-        if body.run.sandbox.provider != "awsbatch" or len(job_slots) != len(jobs):
-            raise RunGroupRefused("invalid per-execution AWS fan-out")
-        first_task = prepared.tasks[0].task.task_id
-        target_rows = sorted(
-            (target, candidate.targets)
-            for job, candidate, (target, sample) in zip(
-                jobs, snapshots, job_slots, strict=True
-            )
-            if job.task_id == first_task and sample == 0
-        )
-        if (
-            not target_rows
-            or [ordinal for ordinal, _ in target_rows] != list(range(len(target_rows)))
-            or any(len(targets) != 1 for _, targets in target_rows)
-        ):
-            raise RunGroupRefused("AWS target matrix is incomplete")
-        snapshot = replace(
-            snapshot,
-            targets=tuple(targets[0] for _, targets in target_rows),
-            n_attempts=body.run.n_attempts,
-            harness_versions=tuple(
-                sorted({item for c in snapshots for item in c.harness_versions})
-            ),
-        )
-        expected = {
-            (task_id, target, sample)
-            for task_id in selected_by_id
-            for target in range(len(snapshot.targets))
-            for sample in range(snapshot.n_attempts)
-        }
-        actual = [
-            (job.task_id, target, sample)
-            for job, (target, sample) in zip(jobs, job_slots, strict=True)
-        ]
-        if len(actual) != len(expected) or set(actual) != expected:
-            raise RunGroupRefused(
-                "AWS executions do not cover the frozen attempt matrix"
-            )
-        for candidate, (target, _) in zip(snapshots, job_slots, strict=True):
-            harness = snapshot.targets[target][0]
-            if candidate != replace(
-                snapshot,
-                targets=(snapshot.targets[target],),
-                n_attempts=1,
-                harness_versions=tuple(
-                    item for item in snapshot.harness_versions if item[0] == harness
-                ),
-            ):
-                raise RunGroupRefused(
-                    "AWS child resolved to a different execution plan"
-                )
-        assignments = [
-            (selected_by_id[cast(UUID, job.task_id)], job, target, sample)
-            for job, (target, sample) in zip(jobs, job_slots, strict=True)
-        ]
+    if len(jobs) != len(prepared.tasks):
+        raise RunGroupRefused("run-group fan-out did not create every child job")
+    if any(candidate != snapshot for candidate in snapshots[1:]):
+        raise RunGroupRefused("child jobs resolved to different execution plans")
+    if tuple(job.task_id for job in jobs) != tuple(selected_by_id):
+        raise RunGroupRefused("child jobs do not match the frozen task selection")
+    assignments = [
+        (selected, job, target, sample)
+        for selected, job in zip(prepared.tasks, jobs, strict=True)
+        for target in range(len(snapshot.targets))
+        for sample in range(snapshot.n_attempts)
+    ]
 
     task_set_digest = canonical_run_group_digest(
         [prepared.source_digest]
@@ -774,7 +714,6 @@ async def finalize_run_group(
         comparison_fingerprint_version=fingerprint.version,
         comparison_fingerprint_digest=fingerprint.digest,
         n_attempts=snapshot.n_attempts,
-        parallelism=body.run.parallelism,
         max_concurrency=body.run.max_concurrency,
         comparison_id=comparison_id,
         selected_task_count=len(prepared.tasks),
@@ -800,7 +739,7 @@ async def finalize_run_group(
         sandbox_machine_type=snapshot.sandbox_machine_type,
         sandbox_provisioning_model=snapshot.sandbox_provisioning_model,
     )
-    # A one-target child (AWS) carries only its own harness's version.
+    # A one-target child carries only its own harness's version.
     frozen_versions = {
         harness: version
         for candidate in snapshots
@@ -1426,8 +1365,8 @@ async def _run_group_reads(
         .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
         .subquery()
     )
-    # 430: each target reads an initial child job of its own slots -- an AWS
-    # group launches one target per child, so a group-wide pick misreads the rest.
+    # 430: each target reads an initial child job of its own slots -- a retry
+    # child carries one target, so a group-wide pick misreads the rest.
     target_representative_job = (
         sa.select(
             RunGroupAttemptSlot.group_id,
@@ -1774,7 +1713,6 @@ async def _run_group_reads(
             created_at=group.created_at,
             cancel_requested_at=group.cancel_requested_at,
             environment=group.environment,
-            parallelism=group.parallelism,
             max_concurrency=group.max_concurrency,
             root_error=next(
                 (
@@ -1883,8 +1821,8 @@ def _harbor_aggregates(
 def _target_reasoning_effort(
     harbor_job_config: dict[str, Any], ordinal: int, harness: str
 ) -> str | None:
-    """The target's own child job's effort kwarg (430); a one-agent child
-    (AWS) carries only this target, a matrix child carries every target in order."""
+    """The target's own child job's effort kwarg (430); a one-agent child (a retry)
+    carries only this target, a matrix child carries every target in order."""
     entries = harbor_job_config.get("agents") or []
     index = 0 if len(entries) == 1 else ordinal
     if index >= len(entries) or not isinstance(entries[index], dict):
