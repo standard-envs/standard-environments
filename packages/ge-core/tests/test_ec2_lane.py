@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,7 +13,9 @@ import pytest
 import yaml
 
 from ge_core.adapters.ec2_lane import (
+    DEPLOYMENT_TAG,
     IMPORT_PATH,
+    JOB_TAG,
     Ec2HarborRunner,
     Ec2Lane,
     cloud_init,
@@ -417,3 +420,37 @@ def test_an_override_cannot_inflate_an_approved_instance_size() -> None:
                 {"name": "m7i-flex.large", "vcpus": 32, "memory_mib": 131072}
             ]
         )
+
+
+def test_a_jobs_leftover_vms_are_terminated_before_it_launches_again() -> None:
+    """Codex PR 618: a worker restart mid-job requeues it while its VM keeps running;
+    the next launch terminates that orphan first, matched by this job's own tag."""
+    ec2 = _Ec2()
+
+    terminated = _lane(_Session(ec2)).terminate_job_instances(PROBE_JOB)
+
+    assert terminated == ["i-08deb19dd3532ff93"] == ec2.terminated
+    names = {f["Name"]: f["Values"] for f in ec2.filters}
+    assert names[f"tag:{JOB_TAG}"] == [str(PROBE_JOB)]
+    assert names[f"tag:{DEPLOYMENT_TAG}"] == ["probe"]
+
+
+def test_the_ec2_runner_clears_orphans_before_harbor_launches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex PR 618: the orphan sweep runs inside submit, ahead of the Harbor launch."""
+    order: list[str] = []
+    lane = _lane()
+    monkeypatch.setattr(
+        Ec2Lane,
+        "terminate_job_instances",
+        lambda self, job_id: order.append("sweep") or [],
+    )
+    monkeypatch.setattr(
+        LocalHarborRunner, "_submit_sync", lambda self, spec: order.append("launch")
+    )
+    runner = Ec2HarborRunner(tmp_path, lane=lane)
+
+    runner._submit_sync(SimpleNamespace(job_id=PROBE_JOB))
+
+    assert order == ["sweep", "launch"]

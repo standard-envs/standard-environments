@@ -4,6 +4,7 @@ sweep that terminates any lane VM whose job has finished (KTD3, KTD6, KTD7)."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import urllib.request
 from collections.abc import Callable, Iterable
@@ -19,7 +20,9 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import EC2_LANE, Ec2Settings, RunnerEnvironment
 from ge_core.harbor.local_image_staging import frozen_images
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
-from ge_core.ports.runner import JobSpec
+from ge_core.ports.runner import JobSpec, RunHandle
+
+logger = logging.getLogger(__name__)
 
 IMPORT_PATH = "ge_core.harbor.ec2_environment:GeEc2Environment"
 #: The tag IAM lets the worker launch and terminate under (`ec2_lane.json`).
@@ -190,6 +193,28 @@ class Ec2Lane:
             )
         return ami_id
 
+    def terminate_job_instances(self, job_id: UUID) -> list[str]:
+        """Terminate this deployment's live VMs tagged with *job_id*: before a job
+        launches, any such VM is an orphan of an attempt the worker lost."""
+        ec2 = self.session().client("ec2", region_name=self.settings.region)
+        filters = [
+            {"Name": f"tag:{MANAGED_TAG}", "Values": [MANAGED_VALUE]},
+            {"Name": f"tag:{DEPLOYMENT_TAG}", "Values": [self.deployment]},
+            {"Name": f"tag:{JOB_TAG}", "Values": [str(job_id)]},
+            {"Name": "instance-state-name", "Values": _LIVE_STATES},
+        ]
+        orphans = [
+            instance["InstanceId"]
+            for page in ec2.get_paginator("describe_instances").paginate(
+                Filters=filters
+            )
+            for reservation in page.get("Reservations", [])
+            for instance in reservation.get("Instances", [])
+        ]
+        if orphans:
+            ec2.terminate_instances(InstanceIds=orphans)
+        return orphans
+
     async def reconcile(
         self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]
     ) -> Ec2ReconcileReport:
@@ -237,6 +262,14 @@ class Ec2HarborRunner(LocalHarborRunner):
             **kwargs,
         )
         self._lane = lane
+
+    def _submit_sync(self, spec: JobSpec) -> RunHandle:
+        """Clear the job's orphaned VMs (a requeue after a lost worker), then launch."""
+        if orphans := self._lane.terminate_job_instances(spec.job_id):
+            logger.warning(
+                "ec2 job %s: terminated orphaned VMs %s", spec.job_id, orphans
+            )
+        return super()._submit_sync(spec)
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
         """The base job config with one trial at a time: each trial is its own VM, and
