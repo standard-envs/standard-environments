@@ -111,3 +111,7 @@ To change the pin:
 No code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to
 `/opt/ge/harbor-wheels.json`.
+
+## Runner contract recipe and hosted metadata (2026-10-02)
+
+The batch toolchain contract includes the Dockerfile recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor, dependency, bootstrap and recipe contract without a git checkout. Batch rebuild and digest-pinned reference updates still use the existing operator flow at this stack layer.

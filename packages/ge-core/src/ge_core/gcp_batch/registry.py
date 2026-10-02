@@ -62,6 +62,10 @@ class ImageNotFound(ImageResolveError):
     """The registry answered 404: the manifest is gone, not merely unreadable."""
 
 
+class ImageMissingError(ImageNotFound):
+    """An authenticated registry lookup returned a missing manifest."""
+
+
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
@@ -157,6 +161,24 @@ class RegistryImageResolver:
                 self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
+    async def fresh_digest_for(self, reference: str) -> str:
+        """Verify availability uncached and seed the ordinary tag cache for launch."""
+        if "@sha256:" in reference:
+            host, path, expected = _split_digest_reference(reference)
+            digest = await self._head(host, path, expected)
+            if digest != expected:
+                raise ImageResolveError(f"{reference}: manifest digest mismatch")
+            return reference
+        host, path, tag = split_reference(reference)
+        async with self._lock:
+            generation = self._generation.get(reference, 0)
+        resolved = f"{host}/{path}@{await self._head(host, path, tag)}"
+        async with self._lock:
+            if self._generation.get(reference, 0) == generation:
+                self._generation[reference] = generation + 1
+                self._cache[reference] = (self._clock() + self._ttl, resolved)
+        return resolved
+
     async def _bearer(self, host: str, what: str) -> str:
         """The registry token, or ImageResolveError: a refresh failure is a
         registry fault (unreadable), never an exception out of submit or status."""
@@ -191,7 +213,7 @@ class RegistryImageResolver:
             if owned:
                 await http.aclose()
         if response.status_code == 404:
-            raise ImageNotFound(f"{host}/{path}:{tag}: registry answered 404")
+            raise ImageMissingError(f"{host}/{path}:{tag}: manifest missing")
         if response.status_code != 200:
             raise ImageResolveError(
                 f"{host}/{path}:{tag}: registry answered {response.status_code}"
@@ -261,6 +283,11 @@ class RegistryImageResolver:
         blob = await self._get_json(host, path, "blobs", config_digest, CONFIG_ACCEPT)
         if blob is None:
             return None
+        if blob.get("architecture") not in (None, "amd64") or blob.get("os") not in (
+            None,
+            "linux",
+        ):
+            return {}
         blob_config = blob.get("config") if isinstance(blob, dict) else None
         return blob_config if isinstance(blob_config, dict) else {}
 
@@ -279,12 +306,16 @@ class RegistryImageResolver:
             async with http.stream(
                 "GET", url, headers=headers, follow_redirects=True
             ) as response:
+                if response.status_code == 404 and kind == "manifests":
+                    raise ImageMissingError(f"{host}/{path}@{ref}: manifest missing")
                 if response.status_code != 200:
                     return None
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
                     if len(body) > MAX_METADATA_BYTES:
                         return None  # a repointed tag must not exhaust the worker
+        except ImageMissingError:
+            raise
         except (ImageResolveError, httpx.HTTPError):
             return None
         finally:

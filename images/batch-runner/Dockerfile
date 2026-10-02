@@ -25,6 +25,7 @@ ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
 ARG HARBOR_COMMIT
 ARG GE_REQUIREMENTS
+ARG GE_RECIPE
 ARG GE_BOOTSTRAP
 ARG GE_SOURCE_COMMIT
 ARG GE_SOURCE_BRANCH
@@ -76,6 +77,7 @@ LABEL org.opencontainers.image.title="ge-batch-runner" \
       ge.harbor.commit="${HARBOR_COMMIT}" \
       ge.requirements="${GE_REQUIREMENTS}" \
       ge.bootstrap="${GE_BOOTSTRAP}" \
+      ge.recipe="${GE_RECIPE}" \
       ge.source_commit="${GE_SOURCE_COMMIT}" \
       ge.source_branch="${GE_SOURCE_BRANCH}" \
       ge.built_at="${GE_BUILT_AT}"

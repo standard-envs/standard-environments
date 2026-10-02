@@ -27,6 +27,7 @@ RUN set -eux; \
 
 COPY runner-code /opt/ge/runner-code
 ENV GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code
+ENV GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json
 
 COPY app /app
 WORKDIR /app

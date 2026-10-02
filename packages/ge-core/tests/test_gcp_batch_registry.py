@@ -431,3 +431,134 @@ async def test_no_worker_token_goes_to_a_registry_outside_artifact_registry() ->
 
     assert not isinstance(refused.value, ImageNotFound)
     assert minted == []
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+async def test_fresh_resolution_checks_missing_manifests_despite_cached_metadata(
+    pinned,
+):
+    """A fresh availability probe ignores tag and immutable config caches."""
+    from ge_core.gcp_batch.registry import ImageMissingError
+
+    calls: list[httpx.Request] = []
+    available = [True]
+    original = _label_handler({LABEL: "abc123"}, calls=calls)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve config once, then report that its manifest was deleted."""
+        if not available[0] and request.method == "HEAD":
+            calls.append(request)
+            return httpx.Response(404)
+        return original(request)
+
+    resolver = _resolver(handler)
+    digest_ref = await resolver.digest_for(REF)
+    assert await resolver.labels_for(digest_ref) == {LABEL: "abc123"}
+    available[0] = False
+    with pytest.raises(ImageMissingError):
+        await resolver.fresh_digest_for(digest_ref if pinned else REF)
+    assert calls[-1].method == "HEAD"
+    assert calls[-1].url.path.endswith(DIGEST if pinned else "main")
+    assert await resolver.labels_for(digest_ref) == {LABEL: "abc123"}
+
+
+async def test_fresh_resolution_seeds_cache_but_pinned_checks_stay_uncached():
+    """A fresh tag seeds launch cache while fresh digest HEADs remain uncached."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record manifest HEADs without serving config."""
+        calls.append(request)
+        return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+
+    resolver = _resolver(handler)
+    digest_ref = await resolver.fresh_digest_for(REF)
+    assert await resolver.fresh_digest_for(digest_ref) == digest_ref
+    assert await resolver.digest_for(REF) == digest_ref
+    assert await resolver.digest_for(REF) == digest_ref
+    assert len(calls) == 2
+    assert calls[0].url.path.endswith("main")
+    assert calls[1].url.path.endswith(DIGEST)
+    assert all(request.method == "HEAD" for request in calls)
+
+
+async def test_fresh_pinned_resolution_rejects_a_different_manifest_digest():
+    """A registry response cannot replace the requested immutable digest."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer with a digest other than the requested digest."""
+        return httpx.Response(
+            200, headers={"Docker-Content-Digest": "sha256:" + "e" * 64}
+        )
+
+    resolver = _resolver(handler)
+    with pytest.raises(ImageResolveError, match="digest mismatch"):
+        await resolver.fresh_digest_for(REF.rsplit(":", 1)[0] + "@" + DIGEST)
+
+
+async def test_fresh_resolution_replaces_an_existing_cached_tag_for_launch():
+    """The ordinary launch lookup uses the digest proven by its fresh gate."""
+    digest = [DIGEST]
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Return the tag's current immutable digest."""
+        calls.append(request)
+        return httpx.Response(200, headers={"Docker-Content-Digest": digest[0]})
+
+    resolver = _resolver(handler)
+    old = await resolver.digest_for(REF)
+    digest[0] = "sha256:" + "e" * 64
+    fresh = await resolver.fresh_digest_for(REF)
+    assert fresh != old
+    assert await resolver.digest_for(REF) == fresh
+    assert len(calls) == 2
+
+
+async def test_fresh_resolution_fences_an_older_inflight_tag_lookup():
+    """An earlier ordinary lookup cannot overwrite the fresh gate's result."""
+    import asyncio
+
+    now = [0.0]
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Delay the older cache refresh until the fresh probe has completed."""
+        nonlocal calls
+        calls += 1
+        ordinal = calls
+        if ordinal == 2:
+            started.set()
+            await finish.wait()
+        digest = "sha256:" + "e" * 64 if ordinal == 3 else DIGEST
+        return httpx.Response(200, headers={"Docker-Content-Digest": digest})
+
+    resolver = _resolver(handler, clock=lambda: now[0])
+    await resolver.digest_for(REF)
+    now[0] = 301.0
+    older = asyncio.create_task(resolver.digest_for(REF))
+    await started.wait()
+    fresh = await resolver.fresh_digest_for(REF)
+    finish.set()
+    assert await older != fresh
+    assert await resolver.digest_for(REF) == fresh
+    assert calls == 3
+
+
+async def test_first_fresh_tag_resolution_seeds_the_launch_cache():
+    """A cold fresh probe prevents launch from resolving a repointed tag."""
+    digest = [DIGEST]
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Return the tag's current digest for every manifest HEAD."""
+        calls.append(request)
+        return httpx.Response(200, headers={"Docker-Content-Digest": digest[0]})
+
+    resolver = _resolver(handler)
+    fresh = await resolver.fresh_digest_for(REF)
+    digest[0] = "sha256:" + "e" * 64
+    assert await resolver.digest_for(REF) == fresh
+    assert len(calls) == 1
