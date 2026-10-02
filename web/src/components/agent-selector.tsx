@@ -1390,10 +1390,18 @@ export function AgentSelector({
             listedCatalog !== undefined &&
             listedCatalog.freshness !== "fresh" &&
             (listingStalled || listedCatalog.reason !== "listing");
-          const cardVersion = resolvedHarnessVersion(targetRows, target);
+          // The main VM lists only its baked CLI: the wait is the sign-in's, and a
+          // pick with no list of its own shows the newest list, named by its release.
           const shownReason = listingStalled
-            ? `The main VM has not listed ${target.harness}${cardVersion ? ` ${cardVersion}` : ""} yet.`
+            ? `The main VM has not listed this sign-in's ${target.harness} models yet.`
             : unavailableReason;
+          const cardVersion = resolvedHarnessVersion(targetRows, target);
+          const listedElsewhere =
+            listedCatalog?.freshness === "fresh" &&
+            listedCatalog.listedRelease !== undefined &&
+            listedCatalog.listedRelease !== cardVersion
+              ? listedCatalog.listedRelease
+              : undefined;
           const nothingSelectable =
             !liveSearchAvailable &&
             agent.modelCatalog.freshness !== "fresh" &&
@@ -1918,6 +1926,11 @@ export function AgentSelector({
               {shownReason ? (
                 <span role="status" className="font-mono text-[10px] text-warn">
                   {shownReason}
+                </span>
+              ) : null}
+              {listedElsewhere ? (
+                <span className="font-mono text-[10px] text-faint">
+                  {`models listed at ${target.harness} ${listedElsewhere}`}
                 </span>
               ) : null}
               {relistable ? (

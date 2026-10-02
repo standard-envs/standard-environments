@@ -2522,6 +2522,8 @@ class AgentModelCatalogRead(BaseModel):
     truncated: bool = False
     #: A sign-in's list the main VM stored; Settings' refresh re-lists it.
     user_listed: bool = False
+    #: The CLI release that stored list was taken at, which may predate the pick.
+    listed_release: str | None = None
 
 
 class OpenRouterModelSearchRead(BaseModel):

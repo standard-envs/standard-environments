@@ -373,6 +373,11 @@ async def _native_catalog_for(
         )
         return _live_catalog(listed, list(listed.models)).model_copy(
             update={"user_listed": True}
+            | (
+                {"listed_release": listed.listed_release}
+                if listed.listed_release is not None
+                else {}
+            )
         )
     served_row = served.get(row.id) if row is not None else None
     if served_row is None:

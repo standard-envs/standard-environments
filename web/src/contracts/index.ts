@@ -430,6 +430,8 @@ export interface AgentModelCatalog {
   readonly truncated?: boolean;
   /** A sign-in's list the main VM stored; Settings' refresh re-lists it. */
   readonly userListed?: boolean;
+  /** The CLI release that stored list was taken at, which may predate the pick. */
+  readonly listedRelease?: string;
 }
 
 /** A launch option value as Harbor's flag kinds take it (str, int, bool, enum). */

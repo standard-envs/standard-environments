@@ -692,6 +692,38 @@ describe("fetchAgentModels", () => {
     });
   });
 
+  it("keeps the release a stored list was taken at when the pick has none", async () => {
+    const row = {
+      ...agentRosterWire("codex"),
+      // `user_listed_catalog`'s fallback: picked 0.157.1, newest list from 0.159.3.
+      model_catalog: {
+        state: "credential_derived",
+        choices: ["openai/gpt-6.1-sol"],
+        freshness: "fresh",
+        reason: null,
+        models: [],
+        observed_at: "2026-10-02T06:00:00Z",
+        fresh_until: null,
+        stale_until: null,
+        provider_total: 1,
+        truncated: false,
+        user_listed: true,
+        listed_release: "0.159.3",
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({ items: [row], total: 1, limit: 50, offset: 0 }),
+      ),
+    );
+
+    const item = await client.fetchAgentModels("codex", undefined, "0.157.1");
+
+    expect(item.listedVersion).toBe("0.157.1");
+    expect(item.modelCatalog).toMatchObject({ userListed: true, listedRelease: "0.159.3" });
+  });
+
   it("asks the main VM to re-list a sign-in and returns what it queued", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(

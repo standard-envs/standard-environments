@@ -4496,7 +4496,7 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.queryByRole("button", { name: "Refresh codex models" })).toBeNull();
   });
 
-  it("says the main VM has not listed the release once polling gives up, and refreshes that sign-in", async () => {
+  it("says the main VM has not listed the sign-in once polling gives up, and refreshes it", async () => {
     const view = renderCard(
       codex(
         { freshness: "unavailable", reason: "listing", models: [] },
@@ -4504,7 +4504,10 @@ describe("stored CLI lists (main VM)", () => {
       ),
     );
 
-    expect(screen.getByText("The main VM has not listed codex 0.159.3 yet.")).toBeVisible();
+    // The VM lists only its baked CLI, so the wait is the sign-in's, not a release's.
+    expect(
+      screen.getByText("The main VM has not listed this sign-in's codex models yet."),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
     expect(view.onRelist).toHaveBeenCalledWith(
       expect.objectContaining({ harness: "codex" }),
@@ -4520,6 +4523,37 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.getByText(/could not list this sign-in's models/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
     expect(view.onRelist).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the release a past pick's models were listed at", () => {
+    const target = { ...card, harnessVersion: "0.158.0" };
+    renderCard(
+      codex(
+        {
+          freshness: "fresh",
+          models: [listed("gpt-6.1-sol")],
+          choices: ["gpt-6.1-sol"],
+          listedRelease: "0.159.3",
+        },
+        { listedVersion: "0.158.0" },
+      ),
+      target,
+    );
+
+    expect(screen.getByText("models listed at codex 0.159.3")).toBeVisible();
+  });
+
+  it("names no release when the list is the pick's own", () => {
+    renderCard(
+      codex({
+        freshness: "fresh",
+        models: [listed("gpt-6.1-sol")],
+        choices: ["gpt-6.1-sol"],
+        listedRelease: "0.159.3",
+      }),
+    );
+
+    expect(screen.queryByText(/models listed at/)).toBeNull();
   });
 
   it("offers no refresh for a catalog the main VM does not store", () => {
