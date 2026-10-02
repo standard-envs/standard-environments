@@ -2028,7 +2028,8 @@ def _safe_cut(buffer: str) -> int | None:
     """The largest newline no scrubber pattern can straddle, or ``None``.
 
     Only `bearer` (whitespace-separated) and PEM blocks (`[\\s\\S]*?`) span
-    lines, so a newline outside both is a cut point a secret cannot cross.
+    lines among the shapes; the keyed-value pass also skips newlines between a
+    key, its `:` and its value, so a cut never falls inside that gap either.
     """
     end = len(buffer)
     for _ in range(4):
@@ -2038,10 +2039,29 @@ def _safe_cut(buffer: str) -> int | None:
         head = buffer[: index + 1]
         if head.count("-----BEGIN ") != head.count("-----END "):
             return None
-        if not _DANGLING_BEARER.search(head[-16:]):
+        if not _DANGLING_BEARER.search(head[-16:]) and not _splits_keyed_value(
+            buffer, index + 1
+        ):
             return index + 1
         end = index
     return None
+
+
+def _splits_keyed_value(buffer: str, cut: int) -> bool:
+    """Whether *cut* falls between a JSON key, its `:` and its value, which the
+    keyed-value pass joins across whitespace (newlines included)."""
+    before = cut - 1
+    while before >= 0 and buffer[before].isspace():
+        before -= 1
+    after = cut
+    while after < len(buffer) and buffer[after].isspace():
+        after += 1
+    previous = buffer[before] if before >= 0 else ""
+    if previous == ":":
+        return True
+    # A key closed before the newline whose `:` follows after it; past the
+    # buffer's end the next character is unknown, so that is unsafe too.
+    return previous == '"' and (after == len(buffer) or buffer[after] == ":")
 
 
 # -- the hardened reader ----------------------------------------------------

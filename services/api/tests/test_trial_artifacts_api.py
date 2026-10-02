@@ -3533,3 +3533,38 @@ async def test_the_run_folder_archive_sniffs_each_file_once(
 
     assert body
     assert len(heads) == len(set(heads))
+
+
+def test_a_download_never_cuts_between_a_json_key_and_its_value(tmp_path) -> None:
+    """The keyed-value pass masks `"api_key":` followed, after a newline, by its
+    value; a streamed download that cut at that newline served the value raw."""
+    from ge_api.services.trial_artifacts import (
+        _DOWNLOAD_READ_BYTES,
+        open_artifact_download,
+    )
+
+    opaque = "opaque-value-" + "q7" * 20
+    tail = '"api_key":\n"' + opaque + '" and then more text with no newline'
+    filler = ("filler line\n" * (_DOWNLOAD_READ_BYTES // 12))[
+        : _DOWNLOAD_READ_BYTES - len(tail) + 20
+    ]
+    trial_dir = tmp_path / "jobs" / "j1" / "widget__abc1234"
+    (trial_dir / "agent").mkdir(parents=True)
+    transcript = trial_dir / "agent" / f"{AGENT}.txt"
+    transcript.write_text(filler + tail + "\nend\n")
+    _private(transcript)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=trial_dir,
+        job_dir=tmp_path,
+        agent_name=AGENT,
+    )
+
+    download = open_artifact_download(resolved, f"agent/{AGENT}.txt")
+    assert download is not None
+    served = "".join(
+        chunk if isinstance(chunk, str) else chunk.decode() for chunk in download.chunks
+    )
+
+    assert opaque not in served
+    assert "[redacted:keyed-secret]" in served

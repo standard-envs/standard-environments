@@ -291,3 +291,21 @@ async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> N
 
     assert await storage.sweep_staging(older_than=timedelta(days=1)) == 1
     assert not old.exists() and fresh.exists()
+
+
+def test_read_exactly_gathers_a_raw_reader_that_returns_one_chunk_per_read() -> None:
+    """A verifying reader hands back one fetched chunk per `read`; reading the
+    declared size must keep reading, not take the first chunk as the object."""
+    import hashlib
+
+    from ge_core.storage_stream import VerifyingReader, read_exactly
+
+    data = bytes(range(256)) * 20
+    reader = VerifyingReader(
+        lambda start, end: data[start : end + 1],
+        digest=f"sha256:{hashlib.sha256(data).hexdigest()}",
+        size=len(data),
+        chunk_bytes=1000,
+    )
+
+    assert read_exactly(reader, len(data)) == data
