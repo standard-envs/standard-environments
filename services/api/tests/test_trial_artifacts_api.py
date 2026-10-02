@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -3056,3 +3057,13 @@ def test_a_manifest_name_that_is_not_utf8_is_cut_from_the_listing() -> None:
 
     assert [row.path for row in rows] == ["widget/ok.txt"]
     assert cuts == ["widget/la\udcfft.txt"]
+
+
+def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
+    tmp_path: Path,
+) -> None:
+    """The safety checks refuse group-writable artifacts, so fixtures must not be."""
+    path = tmp_path / "reward-details.json"
+    path.write_text("{}")
+
+    assert stat.S_IMODE(path.stat().st_mode) & 0o022 == 0
