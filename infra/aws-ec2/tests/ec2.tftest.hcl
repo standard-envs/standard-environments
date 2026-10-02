@@ -78,8 +78,26 @@ run "the_worker_is_keyless_and_narrow" {
     condition = one([
       for s in jsondecode(aws_iam_role_policy.worker.policy).Statement : s
       if s.Action == "ec2:RunInstances" && s.Resource == "arn:aws:ec2:us-east-2:076463784618:instance/*"
-    ]).Condition == { StringEquals = { "aws:RequestTag/ge:managed" = "ec2" } }
-    error_message = "An instance launches only if it carries ge:managed=ec2."
+      ]).Condition == { StringEquals = {
+      "aws:RequestTag/ge:managed" = "ec2"
+      "ec2:InstanceType" = [
+        "m7i-flex.large", "m7i-flex.xlarge", "m7i-flex.2xlarge", "m7i-flex.4xlarge", "m7i-flex.8xlarge",
+      ]
+    } }
+    error_message = "An instance launches only tagged ge:managed=ec2 and at one of the lane's sizes."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.worker.policy).Statement : s
+      if s.Action == "ec2:RunInstances" && s.Resource == "arn:aws:ec2:us-east-2:076463784618:volume/*"
+    ]).Condition == { NumericLessThanEquals = { "ec2:VolumeSize" = 500 } }
+    error_message = "A launch may attach no volume above the lane's disk cap."
+  }
+
+  assert {
+    condition     = output.managed_tag == { key = "ge:managed", value = "ec2" }
+    error_message = "The lane tag is exposed for the runtime, from ge_core/ec2_lane.json."
   }
 
   assert {

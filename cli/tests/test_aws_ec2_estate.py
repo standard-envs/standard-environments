@@ -39,3 +39,10 @@ def test_the_estate_keeps_state_in_the_gcs_backend() -> None:
     """No S3 state bucket comes back: the module's backend is the shared GCS one."""
     versions = (MODULE / "versions.tf").read_text()
     assert re.search(r'backend "gcs" \{\s*prefix\s*=\s*"aws-ec2"', versions)
+
+
+def test_the_lane_tag_and_bounds_come_from_the_shared_file() -> None:
+    """Codex PR 617: the tag, sizes and disk cap are stated once, in ec2_lane.json."""
+    main = (MODULE / "main.tf").read_text()
+    assert "packages/ge-core/src/ge_core/ec2_lane.json" in main
+    assert "ge:managed" not in main and "m7i-flex" not in main

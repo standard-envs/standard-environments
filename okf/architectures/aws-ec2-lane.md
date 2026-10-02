@@ -9,7 +9,7 @@ tags:
   - ec2
   - terraform
   - identity
-timestamp: "2026-10-02T03:55:25Z"
+timestamp: "2026-10-02T05:20:02Z"
 status: draft
 sources:
   - "infra/aws-ec2/main.tf"
@@ -17,11 +17,12 @@ sources:
   - "infra/aws-ec2/versions.tf"
   - "infra/aws-ec2/tests/ec2.tftest.hcl"
   - "cli/tests/test_aws_ec2_estate.py"
+  - "packages/ge-core/src/ge_core/ec2_lane.json"
 verified:
   by: "claude/u4-aws-ec2-infra"
-  at: "2026-10-02T03:55:25Z"
-  method: "U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
-  details: "New note: the lane's AWS estate before the lane code lands."
+  at: "2026-10-02T05:20:02Z"
+  method: "Codex round (2026-10-02): read against infra/aws-ec2/main.tf (local.lane from ec2_lane.json; LaunchOnlyBoundedVolumes, LaunchOnlyTaggedLaneSizes, TerminateOnlyLaneInstances), outputs.tf managed_tag; terraform test 2 passed; test_the_lane_tag_and_bounds_come_from_the_shared_file red then green. Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
+  details: "Codex round (2026-10-02): the worker policy's tag, instance types and volume cap come from ge_core/ec2_lane.json; managed_tag is an output."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -35,6 +36,7 @@ supersedes:
   - "okf/architectures/aws-batch.md"
 covers:
   - "infra/aws-ec2/**"
+  - "packages/ge-core/src/ge_core/ec2_lane.json"
   - "cli/tests/test_aws_ec2_estate.py"
 ---
 
@@ -66,7 +68,10 @@ equal to the runtime account's unique id. The worker requests its identity token
 that id as the audience, so every claim matches whether or not Google sets `azp`, and a
 token the account mints for any other audience is refused. The role's policy allows:
 
-- `RunInstances` only into `ge-ec2-trial`, and only for instances tagged `ge:managed=ec2`.
+- `RunInstances` only into `ge-ec2-trial`, only for instances tagged `ge:managed=ec2` at one
+  of the lane's sizes, and with no volume above its disk cap. The tag, the sizes and the cap
+  live once, in `packages/ge-core/src/ge_core/ec2_lane.json`, which Terraform reads with
+  `file()`, so a stolen worker session buys nothing the lane would not launch.
 - `CreateTags` only at launch.
 - `TerminateInstances` only on `ge:managed=ec2` instances.
 - Read-only describes, and `ssm:GetParameter` on the Ubuntu 24.04 AMI parameter.
