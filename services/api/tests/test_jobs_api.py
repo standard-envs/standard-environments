@@ -1826,6 +1826,7 @@ async def test_job_status_reports_the_sandbox_stage_the_run_list_shows(
         credentials=[],
         env=[],
         sandbox_images=[],
+        sandbox_gpus=[],
         gateway_route=None,
     )
     job.external_ref = GcpBatchHandle(
@@ -4266,6 +4267,7 @@ async def test_a_long_regrade_lineage_still_resolves_to_its_root(
             credentials=[],
             env=[],
             sandbox_images=[],
+            sandbox_gpus=[],
             gateway_route=None,
         )
         session.add(job)
@@ -4307,6 +4309,7 @@ async def test_a_cyclic_regrade_lineage_is_refused(
         credentials=[],
         env=[],
         sandbox_images=[],
+        sandbox_gpus=[],
         gateway_route=None,
     )
     session.add(other)
