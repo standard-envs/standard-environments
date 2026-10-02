@@ -17123,7 +17123,7 @@
     },
     "/agents": {
       "get": {
-        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full once it is picked, its lists read\nat the picked CLI `version`.",
+        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full, its lists read at `version`.",
         "operationId": "listAgents",
         "parameters": [
           {
@@ -23157,7 +23157,7 @@
     },
     "/settings/credentials/{credential_id}/models/refresh": {
       "post": {
-        "description": "Ask the main VM to list this sign-in again; reads show `listing` until done.",
+        "description": "Ask the main VM to list this sign-in again; a good list serves until it lands.",
         "operationId": "refreshCredentialModels",
         "parameters": [
           {
