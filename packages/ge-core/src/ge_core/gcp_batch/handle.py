@@ -89,6 +89,8 @@ class PhaseRecord(BaseModel):
     skip_quota_check: bool = False
     #: Held by the project's own quota since; queueing, not absent capacity.
     quota_held_at: datetime | None = None
+    #: Runner preparation uses its own deadline, outside the placement budget.
+    runner_preparation_held_at: datetime | None = None
 
 
 class GcpBatchHandle(BaseModel):
