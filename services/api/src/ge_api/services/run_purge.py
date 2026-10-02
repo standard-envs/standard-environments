@@ -215,6 +215,8 @@ async def _still_eligible(
 
 @dataclass(frozen=True, slots=True)
 class _PreviewEntry:
+    """A purge preview's job ids and the filters that chose them."""
+
     job_ids: tuple[UUID, ...]
     filters: RunPurgeFilterValues
 
@@ -313,6 +315,7 @@ async def preview_purge(
     older_than_days: int,
     data_root: Path,
 ) -> RunPurgePreview:
+    """The runs a purge with these filters would delete, kept as a row under a token."""
     filters = RunPurgeFilterValues(
         statuses=frozenset(RunStatus(s) for s in statuses),
         lanes=tuple(lanes) if lanes else None,

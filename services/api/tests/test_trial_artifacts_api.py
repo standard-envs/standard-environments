@@ -1105,9 +1105,8 @@ async def test_a_local_lanes_job_output_prefers_its_own_tree_then_the_bucket(
 async def test_a_remote_lane_never_reads_this_hosts_tree(
     session, users, tmp_path, bucket
 ) -> None:
-    """SN-U11: a batch job's output is its bucket, even when an older worker left
-    a tree here; the agent tree answers for a job that never graded, and an
-    unreachable bucket is unavailable, never a disk fallback."""
+    """SN-U11: a batch job's output is its bucket, never a tree an older worker left
+    here; an ungraded job answers from its agent tree, an unreachable bucket is 503."""
     from ge_api.db.tables import JobProviderPhase
     from ge_api.services.run_outputs import LaneOutputUnavailable
     from ge_core.adapters.local_storage import LocalFileStorage

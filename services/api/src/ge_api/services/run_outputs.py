@@ -365,6 +365,7 @@ async def job_output_reference(
 
 
 def _tree_bytes(root: Path) -> int:
+    """The bytes of every regular file under *root* on this host."""
     total = 0
     for path in root.rglob("*"):
         try:

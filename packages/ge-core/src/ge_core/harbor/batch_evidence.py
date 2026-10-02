@@ -1,26 +1,5 @@
-"""`batch_attested`: the evidence conjunction for a GCP Batch run (121).
-
-A Batch run is one the worker never watched. `host_attested` is a claim about
-a host that ran Harbor and observed its process tree, so it cannot be granted
-here and is not widened: the local predicates never see a Batch tree by
-construction (the grader output's grandparent is `grader/`, not the job id).
-This module is the separate conjunction, every term of which is checkable
-from what came back over the wire:
-
-  * both Batch jobs terminal SUCCEEDED, and Harbor itself SUCCEEDED in each
-  * each phase tree is read from the manifest stored under the digest the VM
-    reported (SN-U11: nothing is extracted on the worker)
-  * the shim ran in each phase (its state dir: launch key + child exit proof)
-  * every grader trial names an agent trial of this job as its regrade
-    source, with equal task digest and byte-equal artifact manifest
-
-Predicates of the local chain that cannot hold remotely, each with the reason
-string it would carry if anyone ever tried to apply it (see
-`UNCARRIED_PREDICATES`): rotation receipts compare inode identity of the
-worker's own verifier dir; private-state checks assert 0600 ownership on the
-worker's filesystem; launch binding compares a nonce the worker minted. None
-of those describes a tree read from object storage.
-"""
+"""`batch_attested`: a GCP Batch run's evidence conjunction (121), every term read from
+the stored phase manifests; local-only predicates are in `UNCARRIED_PREDICATES`."""
 
 from __future__ import annotations
 
@@ -234,6 +213,7 @@ def strict_tree_digest(
 
 
 def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
+    """The shim's `.harbor-state-*` dir under the phase's evidence dir, or None."""
     evidence = phase_root / LOCAL_EVIDENCE_SUBDIR
     if not evidence.is_dir():
         return None
@@ -248,6 +228,7 @@ def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
 
 
 def _read_json(path: TaskPath) -> dict[str, Any] | None:
+    """The JSON object at *path*, or None when unreadable or not an object."""
     try:
         value = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -256,6 +237,7 @@ def _read_json(path: TaskPath) -> dict[str, Any] | None:
 
 
 def _trial_dirs[P: TaskPath](job_output: P) -> dict[UUID, P]:
+    """Each trial dir under *job_output*, by the id its `result.json` records."""
     found: dict[UUID, P] = {}
     for result_path in sorted(job_output.glob("*/result.json")):
         payload = _read_json(result_path)
@@ -339,6 +321,7 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
 def _trial_reason[P: TaskPath](
     grader_trial: P, agent_trials: dict[UUID, P]
 ) -> _Reason | None:
+    """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
     result = _read_json(grader_trial / "result.json")
     if (
         result is None

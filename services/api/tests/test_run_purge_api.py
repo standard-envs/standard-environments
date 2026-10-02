@@ -634,8 +634,7 @@ async def test_a_preview_confirmed_on_another_replica_purges(
     session, users, api_app, client, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The preview is a row named by its token's digest, so a confirm served by a
-    process that never saw it still purges (red before: an emptied per-process
-    `_PREVIEW_CACHE` answered 409)."""
+    process that never saw it still purges (red before: a 409)."""
     runs_root = _point_data_root(api_app, tmp_path / "ge-data")
     await _job(session, runs_root)
     preview = await _preview(client, lanes=["docker"])

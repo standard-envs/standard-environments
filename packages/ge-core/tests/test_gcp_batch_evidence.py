@@ -309,6 +309,7 @@ class ShippedTree(Tree):
     async def ship(
         cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> tuple[ShippedTree, LocalFileStorage, ManifestPath]:
+        """Ship both phases to a local bucket; the job's grader tree from it."""
         import ge_core.harbor.batch_evidence as batch_evidence
 
         monkeypatch.setattr(batch_evidence, "INGEST_ARTIFACT_MAX_BYTES", 1024)

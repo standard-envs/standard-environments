@@ -589,6 +589,7 @@ async def test_batch_failure_and_missing_done_are_failed_with_reasons(
 async def test_harbor_failure_inside_the_vm_is_failed_and_its_agent_result_kept(
     tmp_path: Path,
 ) -> None:
+    """Harbor failure inside the VM is failed and its agent result kept."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)

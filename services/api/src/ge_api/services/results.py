@@ -299,6 +299,8 @@ class _TrialEvidence:
 
 @dataclass(frozen=True, slots=True)
 class _TrialCandidate:
+    """One trial's `result.json` and the evidence read beside it."""
+
     result: object
     evidence: _TrialEvidence
     result_path: TaskPath | None = None
@@ -732,6 +734,7 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
 
 
 def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
+    """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
         if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:

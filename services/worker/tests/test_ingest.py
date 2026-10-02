@@ -1450,6 +1450,7 @@ async def _ingested_rows(session, job_id: UUID) -> list[object]:
             masks[str(source)] = "AGENT"
 
     def masked(value: object) -> object:
+        """*value* with every raw secret replaced by its alias."""
         text = json.dumps(value, sort_keys=True, default=str)
         for raw, alias in masks.items():
             text = text.replace(raw, alias)

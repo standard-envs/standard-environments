@@ -1716,6 +1716,7 @@ async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
     real = worker_service.ingest_job_result
 
     async def spy(*args, **kwargs):
+        """Record the ingest's keyword arguments, then ingest."""
         seen.update(kwargs)
         return await real(*args, **kwargs)
 
