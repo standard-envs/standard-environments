@@ -24,10 +24,11 @@ resurrect the subrole system it exists to delete.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
-from time import monotonic as _monotonic
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Final, cast
 
 from fastapi import Depends, HTTPException, Request, status
@@ -35,6 +36,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.harness_registry_rows import (
+    PostgresRegistrySnapshots,
+    StoredRegistry,
+)
 from ge_api.services.job_logs import (
     lane_output_storage_for,
     live_relay_store_for,
@@ -51,23 +56,23 @@ from ge_core.adapters.model_catalogs import (
 from ge_core.config import Settings, get_settings
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
-    refresh_harness_registry,
+    build_harness_registry,
+    current_harness_registry,
+    gateway_smoke_proofs_digest,
+    harness_registry_source_key,
+    stale_harness_registry,
 )
 from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
-HARNESS_REGISTRY_FRESH_CACHE_SECONDS: Final[float] = 60.0
 HARNESS_REGISTRY_RETRY_SECONDS: Final[float] = 30.0
-_HARNESS_REGISTRY_CACHE_STATE: Final[str] = "_harness_registry_cache"
 
 
-@dataclass(slots=True)
-class _HarnessRegistryCache:
-    view: HarnessRegistryView | None = None
-    refresh_after: float = 0.0
-    refresh_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+def _utcnow() -> datetime:
+    """The wall clock a stored registry's retry wait is measured on."""
+    return datetime.now(UTC)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -177,70 +182,95 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
     return service
 
 
-def _harness_registry_cache(request: Request) -> _HarnessRegistryCache:
-    cache = getattr(request.app.state, _HARNESS_REGISTRY_CACHE_STATE, None)
-    if cache is None:
-        cache = _HarnessRegistryCache()
-        setattr(request.app.state, _HARNESS_REGISTRY_CACHE_STATE, cache)
-    return cast(_HarnessRegistryCache, cache)
+def _harness_registry_snapshots(request: Request) -> PostgresRegistrySnapshots:
+    """The app's registry rows, over its own sessionmaker."""
+    store = getattr(request.app.state, "harness_registry_snapshots", None)
+    if store is None:
+        factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+        store = PostgresRegistrySnapshots(factory)
+        request.app.state.harness_registry_snapshots = store
+    return cast(PostgresRegistrySnapshots, store)
 
 
-def _failed_harness_registry_view(
-    retained: HarnessRegistryView | None, error: str
-) -> HarnessRegistryView:
-    if retained is not None and retained.freshness != "unavailable":
-        return HarnessRegistryView(
-            rows=retained.rows,
-            freshness="stale",
-            error=error,
-            generated_at=retained.generated_at,
-        )
-    return HarnessRegistryView.unavailable(error)
+def _harness_registry_refresh_lock(request: Request) -> asyncio.Lock:
+    """One registry rebuild per process at a time; the row is the shared state."""
+    lock = getattr(request.app.state, "harness_registry_refresh_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        request.app.state.harness_registry_refresh_lock = lock
+    return cast(asyncio.Lock, lock)
+
+
+@functools.cache
+def _harness_registry_identity(seed: Path | None) -> tuple[str, str | None]:
+    """This image's registry key and proof digest: both fixed for the process,
+    since the proof ledger is the one the image ships."""
+    digest = gateway_smoke_proofs_digest(None, seed)
+    return harness_registry_source_key(digest), digest
+
+
+def _retained_view(stored: StoredRegistry) -> HarnessRegistryView:
+    """What a stored row says while no rebuild of it is due or possible."""
+    if stored.snapshot is not None:
+        return HarnessRegistryView.from_snapshot(stored.snapshot)
+    return HarnessRegistryView.unavailable(stored.error or "registry never built")
+
+
+def _admissible(
+    stored: StoredRegistry | None, proofs_digest: str | None, now: datetime
+) -> HarnessRegistryView | None:
+    """The stored view when no rebuild is due: a current snapshot, or the result
+    of a failed build still inside its retry wait."""
+    if stored is None:
+        return None
+    current = current_harness_registry(
+        stored.snapshot, now=now, smoke_proofs_digest=proofs_digest
+    )
+    if current is not None:
+        return HarnessRegistryView.from_snapshot(current)
+    failed = stored.snapshot is None or stored.snapshot.get("freshness") == "stale"
+    waiting = now - stored.attempted_at < timedelta(
+        seconds=HARNESS_REGISTRY_RETRY_SECONDS
+    )
+    return _retained_view(stored) if failed and waiting else None
 
 
 async def get_harness_registry(request: Request) -> HarnessRegistryView:
-    """Return the app-scoped registry view, refreshing it outside the event loop."""
-    cache = _harness_registry_cache(request)
-    observed = _monotonic()
-    if cache.view is not None and observed < cache.refresh_after:
-        return cache.view
-    if cache.view is not None and cache.refresh_lock.locked():
-        return cache.view
+    """This image's registry row, rebuilt off the event loop once it expires; one
+    rebuild per process at a time, and every replica reads the row (SN-U13)."""
+    seed = get_settings().registry.smoke_proof_seed
+    key, proofs_digest = await asyncio.to_thread(_harness_registry_identity, seed)
+    store = _harness_registry_snapshots(request)
+    stored = await store.load(key)
+    if (view := _admissible(stored, proofs_digest, _utcnow())) is not None:
+        return view
+    lock = _harness_registry_refresh_lock(request)
+    if stored is not None and lock.locked():
+        return _retained_view(stored)
 
-    async with cache.refresh_lock:
-        observed = _monotonic()
-        if cache.view is not None and observed < cache.refresh_after:
-            return cache.view
-
-        settings = get_settings()
-        path = settings.data_dir / "registry" / "harnesses.json"
+    async with lock:
+        stored = await store.load(key)
+        now = _utcnow()
+        if (view := _admissible(stored, proofs_digest, now)) is not None:
+            return view
         try:
-            refresh = await asyncio.to_thread(
-                refresh_harness_registry,
-                path,
-                seed_proof_path=settings.registry.smoke_proof_seed,
+            snapshot = await asyncio.to_thread(
+                build_harness_registry,
+                smoke_proof_path=None,
+                seed_proof_path=seed,
+                now=now,
             )
-            view = refresh.view()
         except Exception as exc:
             logger.exception("harness registry unavailable")
             error = f"{type(exc).__name__}: {exc}"
-            view = _failed_harness_registry_view(cache.view, error)
-        cache.view = view
-        lifetime = (
-            HARNESS_REGISTRY_FRESH_CACHE_SECONDS
-            if view.freshness == "fresh"
-            else HARNESS_REGISTRY_RETRY_SECONDS
-        )
-        cache.refresh_after = _monotonic() + lifetime
-        return view
-
-
-async def reset_harness_registry_cache(request: Request) -> None:
-    """Clear one app's cached registry view after any active refresh completes."""
-    cache = _harness_registry_cache(request)
-    async with cache.refresh_lock:
-        cache.view = None
-        cache.refresh_after = 0.0
+            if stored is None or stored.snapshot is None:
+                await store.save(key, None, error, attempted_at=now)
+                return HarnessRegistryView.unavailable(error)
+            stale = stale_harness_registry(stored.snapshot, error, now=now)
+            await store.save(key, stale, None, attempted_at=now)
+            return HarnessRegistryView.from_snapshot(stale, error=error)
+        await store.save(key, snapshot, None, attempted_at=now)
+        return HarnessRegistryView.from_snapshot(snapshot)
 
 
 async def get_current_user(request: Request) -> Principal:

@@ -332,6 +332,22 @@ class TrialTranscriptProjection(Base):
     projected_at: Mapped[datetime] = created_at()
 
 
+class HarnessRegistrySnapshot(Base):
+    """The harness registry one image's Harbor and proof ledger produce (SN-U13),
+    shared by every API replica of that image and overwritten by each refresh."""
+
+    __tablename__ = "harness_registry_snapshots"
+
+    #: `harness_registry_source_key`: what the snapshot is current for.
+    source_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The snapshot document; None while no build for this key has succeeded.
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    #: Why the last build failed when no snapshot was there to keep.
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    #: When a build last succeeded or was last attempted.
+    attempted_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+
+
 class TrialReward(Base):
     """One entry of `VerifierResult.rewards`, flattened into a row.
 
