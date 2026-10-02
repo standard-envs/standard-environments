@@ -34,7 +34,9 @@ from ge_api.services.run_outputs import (
 from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import build_object_storage, gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
-from ge_core.config import Settings
+from ge_core.config import Settings, StorageBackend
+from ge_core.gcp_batch.handle import tree_location
+from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -295,14 +297,43 @@ async def _phase_bucket(
 async def phase_storage(
     settings: Settings, job: JobSubmission, phase: str
 ) -> GcsStorage:
-    """The GCP Batch phase bucket as object storage, checked against this estate."""
+    """Where a GCP Batch job's phase trees are (U9: the shared CAS once its handle
+    records it, else its batch bucket), checked against this estate."""
     located = await _phase_bucket(settings, job, phase)
-    return GcsStorage(
+    reference = json.loads(job.external_ref or "{}")
+    store = settings.storage
+    cas = (
+        CasLocation(bucket=store.bucket, project=store.project)
+        if store.backend is StorageBackend.GCS and store.bucket and store.project
+        else None
+    )
+    recorded = reference.get("trees")
+    location = tree_location(
         located.bucket,
-        project=located.project,
+        located.project,
+        CasLocation.model_validate(recorded) if recorded else None,
+        cas=cas,
+        migrated=settings.gcpbatch.legacy_trees_migrated,
+    )
+    if location.bucket != located.bucket and location != cas:
+        raise ValueError("phase trees do not match configured estate")
+    trees = GcsStorage(
+        location.bucket,
+        project=location.project,
         client=located.client,
         credentials=located.credentials,
     )
+    digest = (reference.get(phase) or {}).get("output_digest")
+    if location == cas and digest and not await trees.exists(digest):
+        # A regrade's source may be a pre-U9 tree that never left the batch bucket.
+        await trees.close()
+        return GcsStorage(
+            located.bucket,
+            project=located.project,
+            client=located.client,
+            credentials=located.credentials,
+        )
+    return trees
 
 
 async def phase_named_store(

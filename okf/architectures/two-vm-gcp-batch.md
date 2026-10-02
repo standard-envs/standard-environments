@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-03T00:57:05Z"
+timestamp: "2026-10-03T09:31:01Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -26,10 +26,9 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:49Z"
-  details: "OKF sweep (2026-10-02): boot image baking now names the bake script and Terraform image-family lookup instead of Packer and a timing claim; ObjectStorage.delete exists but purge never calls it; SourceDockerEnvironment is named for the GCP phase runner; the source token channel is described as opened only when a token source is passed, which the phase entry point does not do."
-  method: "OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names."
   status: pass
 stale_after: "2027-08-29"
 covers:
@@ -225,6 +224,9 @@ the trees. Two pollers of one job each read the same manifests from the bucket.
    `done.json`). Reading is unconditional because GCS evaluates `objects.list` on the bucket, and
    `LiveRelayPush._highest_sequence` lists `jobs/<job>/<phase>/live/<trial>/batches/` to resume
    after a preemption: a prefix-conditioned viewer was probed and refused every list with 403.
+   Since U9 a new job's trees go to the shared `-cas` bucket under the same create-only
+   grant (`runner_cas_trees`, `sha256/` only); the worker may create its wheels there
+   (`worker_cas_trees`) and read trees back (`worker_cas_read`), and `-batch` keeps `jobs/`.
    `jobs/` is shared scratch: one runner identity serves every VM, so IAM cannot keep one job's
    token out of another job's `jobs/` objects; invariant 4 is what keeps that token with the
    runner. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
@@ -308,7 +310,7 @@ public-only tasks create no channel. Local authentication remains unchanged.
 ## Runner image and per-job code (2026-09-23)
 
 Every phase's Batch job runs the toolchain image's bootstrap, which installs the
-launching worker's ge-core wheels from the batch bucket's CAS before
+launching worker's ge-core wheels from the shared CAS bucket (`-cas`, U9) before
 `ge_core.gcp_batch.runner` starts. `_create` ships them (`_code_env`) and puts
 `GE_CODE_STORE`/`GE_CODE_WHEELS` in the job's plain environment beside
 `GE_RUNNER_IMAGE`. `_runner_image` refuses, at submit and at every phase, an image
@@ -451,8 +453,33 @@ nothing is written to the worker's disk.
 
 ## The batch bucket is the record (453)
 
+<<<<<<< HEAD
 Since 449 the shipped tree in the bucket is the only copy of a finished run's folder, and
 since SN-U11 the worker never extracts one. `infra/gcpbatch/main.tf` therefore gives the bucket
+=======
+**Since U9 (2026-10-02) the record is wherever the handle says.** `GcpBatchHandle.trees`
+records the shared CAS location at a job's first launch, and both phase manifests carry it
+as `tree_cas`, so the VM writes its tree there and the worker extracts it from there.
+`tree_location` is the one rule the runner and `job_logs.phase_storage` share:
+- the recorded `trees` wins;
+- a pre-U9 handle (`trees` is None) reads its own `bucket`;
+- once `GE_GCPBATCH__LEGACY_TREES_MIGRATED=true`, a pre-U9 handle reads the CAS, and the
+  purge sweep stops visiting `-batch`.
+
+A regrade's source tree may be a pre-U9 one that never left `-batch`, so both the grader VM
+and the worker read a digest the CAS lacks from the batch bucket. The `-cas` bucket has
+versioning on and no lifecycle rule (read live 2026-10-02), so a deleted or overwritten tree
+stays restorable as a noncurrent version: 454's protection with no 90-day limit. Migration,
+run once no non-terminal pre-U9 handle remains:
+`gcloud storage cp -n -r gs://<project>-batch/sha256 gs://<project>-cas/`. The objects are
+digest-named, so the copy is idempotent. Then set the flag. Nothing is deleted from `-batch`
+by this.
+
+Before U9:
+
+Since 449 the worker deletes its slice after the ack, so the shipped tree in the bucket is
+the only copy of a finished run's folder. `infra/gcpbatch/main.tf` therefore gives the bucket
+>>>>>>> cb897ddb8 (U9: GCP Batch phase trees and runner wheels go to the shared CAS; the handle records where, legacy runs keep the batch bucket until migrated)
 no lifecycle rule: the 14-day delete it carried from ticket 121, when the worker's disk was
 the record, removed 1,052 objects of 5 to 6 Sep runs on 2026-09-20 before it was cleared.
 `test_run_bucket_retention.py` fails if the lane's Terraform gives the run bucket a rule

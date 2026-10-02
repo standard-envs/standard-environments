@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T04:11:08Z"
+timestamp: "2026-10-03T09:31:01Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,10 +17,10 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T09:22:45Z"
-  details: "OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
-  method: "OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U9 (2026-10-02): GCP Batch phase trees and per-job wheels move to the shared -cas bucket; the handle records where (trees), the manifest tells the VM (tree_cas), legacy runs keep -batch until GE_GCPBATCH__LEGACY_TREES_MIGRATED."
+  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -154,10 +154,18 @@ the `harbor.log.tail` that `GET /jobs/{id}/logs` streams while a batch job runs.
 The tail is scrubbed on the VM before it is pushed. The worker's relay pull, its
 rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
+<<<<<<< HEAD
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
 shipped manifests through the bucket and extracts nothing, so a remote lane keeps
 nothing on the worker host and the bucket is the record
 (`test_a_batch_jobs_ingest_writes_nothing_to_disk`). A local lane's
+=======
+terminal ack, `_discard_run_output` asks the runner to `discard_output`: a batch
+job's extracted phase trees were scratch for ingest (a slice without a trial's
+large outputs, attested against the shipped manifest; see the GCP lane note),
+the bucket the handle names is the record, and only `handle.json` stays
+(`test_a_finished_batch_job_discards_its_local_trees`). A local lane's
+>>>>>>> cb897ddb8 (U9: GCP Batch phase trees and runner wheels go to the shared CAS; the handle records where, legacy runs keep the batch bucket until migrated)
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
 tree so the same readers serve it), to `default_storage` with
@@ -557,8 +565,8 @@ ge-core's locked dependencies, the Docker CLI plugins, deno and
 from the worker's checkout once per process into a temp directory it removes at process
 exit, or at once if the build fails, and `RunnerCode.env` puts each wheel
 in the lane's CAS by digest (skipped when `exists`) and names them in
-`GE_CODE_STORE` / `GE_CODE_WHEELS` on the Batch job. GCP uses the batch bucket
-(`gs://<bucket>`); the bootstrap's `s3://` reader went with the Harbor pin bump that moved
+`GE_CODE_STORE` / `GE_CODE_WHEELS` on the Batch job. GCP uses the shared CAS
+bucket the VM already reads tasks from (`gs://<project>-cas`, U9); the bootstrap's `s3://` reader went with the Harbor pin bump that moved
 the runner contract anyway (2026-10-02). The bootstrap downloads each wheel with the VM's own identity, refuses one
 whose bytes do not hash to its digest, installs it with `pip --no-deps --no-index`
 and execs the phase module. A deployed image carries the wheels it was built

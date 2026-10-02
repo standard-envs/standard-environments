@@ -191,6 +191,9 @@ async def run_phase(
     bundle_root = work / "bundles"
     source_root = work / "source"
     task_cas = task_cas_for(manifest.task_cas)
+    tree_cas = (
+        task_cas_for(manifest.tree_cas) if manifest.tree_cas is not None else batch_cas
+    )
     from ge_core.gcp_batch.egress import sidecar_local_name
     from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
     from ge_core.harbor.source_approval import (
@@ -239,7 +242,13 @@ async def run_phase(
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
-        await batch_cas.materialise_dir(manifest.source_output_digest, source_root)
+        # A regrade's source may be a pre-U9 tree still in the batch bucket.
+        source_cas = (
+            tree_cas
+            if await tree_cas.exists(manifest.source_output_digest)
+            else batch_cas
+        )
+        await source_cas.materialise_dir(manifest.source_output_digest, source_root)
         source_job = (
             source_root / LOCAL_JOBS_SUBDIR / str(manifest.source_job_id or job_id)
         )
@@ -341,7 +350,7 @@ async def run_phase(
             json.dumps(approvals), encoding="utf-8"
         )
     digests = collect_image_digests(job_dir, staged_images)
-    stored = await batch_cas.put_dir_layered(job_dir)
+    stored = await tree_cas.put_dir_layered(job_dir)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(
         job_id=job_id,

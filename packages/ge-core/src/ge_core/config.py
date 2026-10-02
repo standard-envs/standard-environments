@@ -470,6 +470,9 @@ class GcpBatchSettings(BaseModel):
     #: Batch jobs are kept this long after terminal state for evidence, then
     #: the reconciler deletes them.
     job_retention_seconds: int = 7 * 24 * 3600
+    #: U9: set once every pre-U9 tree in `bucket` is copied to the shared CAS, so
+    #: legacy jobs read their trees there and the purge sweep stops visiting `bucket`.
+    legacy_trees_migrated: bool = False
 
     _REQUIRED = (
         "project",

@@ -54,6 +54,7 @@ from ge_core.gcp_batch.handle import (
     TerminalFailure,
     batch_job_id,
     secret_id_for,
+    tree_location,
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
@@ -90,7 +91,7 @@ from ge_core.gcp_batch.placement import (
     try_list,
 )
 from ge_core.gcp_batch.registry import ImageNotFound, ImageResolveError, ImageResolver
-from ge_core.harbor.batch_evidence import load_phase_tree
+from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -185,6 +186,8 @@ class GcpBatchClients:
     secrets: SecretClient
     named: NamedObjectStore
     batch_cas: ObjectStorage
+    #: U9: the shared CAS bucket (`task_cas`), where new jobs' trees and wheels go.
+    tree_cas: ObjectStorage | None = None
     reservations: ReservationClient | None = None
     capacity: CapacityClient | None = None
     #: Resolves the runner image tag to its digest at launch (no pin in .env).
@@ -542,11 +545,15 @@ class GcpBatchRunner:
         return reason
 
     async def _code_env(self) -> dict[str, str]:
-        """Ship this worker's wheels to the batch CAS the VM already reads."""
-        store = f"gs://{self._settings.bucket}"
-        return await self._provider_action(
-            "cas.code", lambda clients: self._code.env(clients.batch_cas, store)
-        )
+        """Ship this worker's wheels to the shared CAS the VM already reads (U9)."""
+        assert self._task_cas is not None
+        store = f"gs://{self._task_cas.bucket}"
+
+        def ship(clients: GcpBatchClients) -> Awaitable[dict[str, str]]:
+            assert clients.tree_cas is not None, "no client for the shared CAS"
+            return self._code.env(clients.tree_cas, store)
+
+        return await self._provider_action("cas.code", ship)
 
     async def _platform_images(self) -> dict[str, str]:
         """Images every VM stages regardless of task: Harbor's egress sidecar under
@@ -728,6 +735,29 @@ class GcpBatchRunner:
         await self._provider_action(
             "objects.write", lambda clients: clients.named.write(name, data)
         )
+
+    async def _tree_store(
+        self, clients: GcpBatchClients, typed: GcpBatchHandle, digest: str
+    ) -> ObjectStorage:
+        """The handle's tree store, or the batch bucket for a digest it lacks: a
+        regrade's source may be a pre-U9 tree that never left the batch bucket."""
+        location = tree_location(
+            typed.bucket,
+            typed.project,
+            typed.trees,
+            cas=self._task_cas,
+            migrated=self._settings.legacy_trees_migrated,
+        )
+        if location.bucket == typed.bucket:
+            return clients.batch_cas
+        if clients.tree_cas is None:
+            raise RuntimeError(
+                f"job {typed.job_id} keeps its trees in the shared CAS "
+                f"({location.bucket}) and this worker has no client for it"
+            )
+        if await clients.tree_cas.exists(digest):
+            return clients.tree_cas
+        return clients.batch_cas
 
     async def _ensure_secret(
         self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
@@ -1927,6 +1957,7 @@ class GcpBatchRunner:
                 harbor_job_config=config,
                 task_archive_digests=digests,
                 task_cas=self._task_cas,
+                tree_cas=self._task_cas,
                 extra_env=dict(spec.extra_env),
                 images=dict(images),
                 # The regrade runs Harbor's NopAgent; the admitted route is the
@@ -1973,6 +2004,7 @@ class GcpBatchRunner:
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
+            trees=self._task_cas,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=PhaseRecord(
@@ -2036,6 +2068,7 @@ class GcpBatchRunner:
             harbor_job_config=config,
             task_archive_digests=digests,
             task_cas=self._task_cas,
+            tree_cas=self._task_cas,
             source_output_digest=regrade.source_output_digest,
             source_job_id=regrade.source_job_id,
             extra_env=dict(spec.extra_env),
@@ -2080,6 +2113,7 @@ class GcpBatchRunner:
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
+            trees=self._task_cas,
             phase=BatchPhase.GRADER,
             secret_id=secret_id,
             # A synthetic completed agent record: this job never runs one,
@@ -2734,18 +2768,21 @@ class GcpBatchRunner:
         typed = await self._rehydrate(handle)
         records = ((BatchPhase.AGENT, typed.agent), (BatchPhase.GRADER, typed.grader))
         handle_json = typed.model_dump_json(indent=2)
-        tree = await self._provider_read(
-            "cas.read",
-            lambda clients: load_phase_tree(
-                typed.job_id,
+
+        async def read(clients: GcpBatchClients) -> PhaseTree:
+            """Each phase's manifest from the store its handle records (U9)."""
+            phases = [
                 (
-                    (phase, clients.batch_cas, record.output_digest)
-                    for phase, record in records
-                    if record is not None and record.output_digest is not None
-                ),
-                handle_json,
-            ),
-        )
+                    phase,
+                    await self._tree_store(clients, typed, record.output_digest),
+                    record.output_digest,
+                )
+                for phase, record in records
+                if record is not None and record.output_digest is not None
+            ]
+            return await load_phase_tree(typed.job_id, phases, handle_json)
+
+        tree = await self._provider_read("cas.read", read)
         job_dir = tree.root / str(typed.job_id)
         return job_dir / BatchPhase.GRADER.value / LOCAL_JOBS_SUBDIR / str(typed.job_id)
 

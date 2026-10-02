@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-03T02:19:35Z"
+timestamp: "2026-10-03T09:31:01Z"
 status: stable
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:17Z"
-  details: "OKF sweep (2026-10-02): the grading-regrade refusal now names lane_for, retained output ref and single-slot checks; result recovery names phase_of; the log-read passages say no cache exists (LOG_READS admission only); the 1d9e2f3a4b5c schema head is marked superseded."
-  method: "OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U9 (2026-10-02): GCP Batch phase trees and per-job wheels move to the shared -cas bucket; the handle records where (trees), the manifest tells the VM (tree_cas), legacy runs keep -batch until GE_GCPBATCH__LEGACY_TREES_MIGRATED."
+  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -560,8 +560,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   leaf blob) may still physically exist until the sweep runs.
 - **`ge-ingest content-store-sweep`** (459, `content_store_sweep.py`) reclaims
   a purged run's content-store tree, which the purge step leaves in place, in every
-  store a tree can land in (`configured_content_stores`: the CAS bucket and the
-  gcpbatch bucket): it walks
+  store a tree can land in (`configured_content_stores`: the CAS bucket, and the
+  gcpbatch bucket until `GE_GCPBATCH__LEGACY_TREES_MIGRATED` records that its pre-U9
+  trees were copied to the CAS): it walks
   `default_storage.iter_digests()` against every digest the schema's own
   `digest_check` columns declare as a possible CAS reference (read off
   `Base.metadata`, so a new digest column needs no edit here), plus

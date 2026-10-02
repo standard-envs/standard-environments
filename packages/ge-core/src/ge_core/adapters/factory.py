@@ -188,6 +188,19 @@ def build_gcp_batch_runner(
             client=storage.Client(credentials=credentials, project=project),
             credentials=credentials,
         )
+        # U9: new jobs' trees and wheels go to the shared CAS the VM reads tasks from.
+        tree_cas = (
+            GcsStorage(
+                task_cas.bucket,
+                project=task_cas.project,
+                client=storage.Client(
+                    credentials=credentials, project=task_cas.project
+                ),
+                credentials=credentials,
+            )
+            if task_cas is not None
+            else None
+        )
         reservations = (
             GoogleReservationClient(project=project, credentials=credentials)
             if batch.reserve_first
@@ -203,6 +216,7 @@ def build_gcp_batch_runner(
                 secret_client.close(),
                 named.close(),
                 batch_cas.close(),
+                *(tree_cas.close(),) if tree_cas is not None else (),
                 capacity.close(),
                 *(reservations.close(),) if reservations is not None else (),
                 return_exceptions=True,
@@ -216,6 +230,7 @@ def build_gcp_batch_runner(
             secrets=secret_client,
             named=named,
             batch_cas=batch_cas,
+            tree_cas=tree_cas,
             reservations=reservations,
             capacity=capacity,
             images=images,

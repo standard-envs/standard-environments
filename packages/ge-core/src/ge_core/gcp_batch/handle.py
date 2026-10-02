@@ -15,7 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ge_core.gcp_batch.client import TERMINAL_STATES
-from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
 
 #: What this code writes and the newest it reads (KTD13); newer is refused.
 HANDLE_SCHEMA_VERSION = 2
@@ -115,6 +115,9 @@ class GcpBatchHandle(BaseModel):
     fallback_pending: bool = False
     agent: PhaseRecord
     grader: PhaseRecord | None = None
+    #: U9: where this job's phase trees are (the shared CAS); None for a job begun
+    #: before it, whose trees are in `bucket` (`tree_location`).
+    trees: CasLocation | None = None
     #: Set once both phase trees are materialised on the worker.
     materialised: bool = False
     #: The next candidate, written before the current hold is released (KTD13).
@@ -179,3 +182,20 @@ def batch_job_id(job_id: UUID, phase: BatchPhase, attempt: int = 0) -> str:
 
 def secret_id_for(job_id: UUID) -> str:
     return f"ge-job-{job_id}"
+
+
+def tree_location(
+    bucket: str,
+    project: str,
+    trees: CasLocation | None,
+    *,
+    cas: CasLocation | None,
+    migrated: bool,
+) -> CasLocation:
+    """Where a job's phase trees are: its recorded `trees`; else, for a job begun
+    before U9, its batch bucket until the legacy copy is recorded, then the CAS."""
+    if trees is not None:
+        return trees
+    if migrated and cas is not None:
+        return cas
+    return CasLocation(bucket=bucket, project=project)

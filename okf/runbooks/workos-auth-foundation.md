@@ -3,13 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-10-02T13:00:00Z"
+timestamp: "2026-10-03T09:31:01Z"
 tags: [workos, identity, sessions, security]
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:33Z"
-  details: "OKF sweep (2026-10-02): The setup step now says .env.local.example exists at the repo root, and the database rows state that there is no default and add the Cloud SQL instance and impersonation settings."
-  method: "OKF sweep (2026-10-02): Read the .env step and its variable table against .env.local.example and services/api/src/ge_api/settings.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no auth step moves."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  method: "U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): Read the .env step and its variable table against .env.local.example and services/api/src/ge_api/settings.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no auth step moves."
   status: pass
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"

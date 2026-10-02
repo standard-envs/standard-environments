@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-02T15:00:00Z"
+timestamp: "2026-10-03T09:31:01Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -32,10 +32,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:15Z"
-  details: "OKF sweep (2026-10-02): The deployment diagram now shows agent and judge processes calling the public runtime facade and only the API and worker calling the IAM-only management service; the Terraform paragraph states the invoker IAM rule; the catalog sync names its real module."
-  method: "OKF sweep (2026-10-02): read the two-addresses, deployment and Terraform-root passages and the CheaperInference sync paragraph against infra/litellm/gcp/main.tf, variables.tf, outputs.tf, infra/litellm/sync_cheaperinference.py and ge_core/adapters/cheaperinference_sync.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; no gateway, provider registry or HTTP catalog claim moves."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; U9 (2026-10-02): phase trees moved from the GCP batch bucket to the shared CAS; re-read, and this note states nothing about where trees, wheels or the batch bucket live, so its text stands."
+  method: "U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): read the two-addresses, deployment and Terraform-root passages and the CheaperInference sync paragraph against infra/litellm/gcp/main.tf, variables.tf, outputs.tf, infra/litellm/sync_cheaperinference.py and ge_core/adapters/cheaperinference_sync.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; no gateway, provider registry or HTTP catalog claim moves."
   status: pass
 stale_after: "2027-09-03"
 related:

@@ -269,6 +269,7 @@ class RecoveryHarness:
             secrets=self.secrets,
             named=named,
             batch_cas=self.cas,
+            tree_cas=self.cas,
             close=close,
         )
 
@@ -1208,7 +1209,7 @@ async def test_close_disposes_the_current_client_bundle_exactly_once(
         await h.runner.ensure_ready()
 
 
-async def test_factory_bundle_close_invokes_all_six_gcp_clients(
+async def test_factory_bundle_close_invokes_every_gcp_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ge_core.adapters import factory as factory_module
@@ -1261,7 +1262,9 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
         lambda **_kwargs: Closable("capacity"),
     )
     monkeypatch.setattr(
-        factory_module, "GcsStorage", lambda *_args, **_kwargs: Closable("cas")
+        factory_module,
+        "GcsStorage",
+        lambda bucket, *_args, **_kwargs: Closable(f"gcs:{bucket}"),
     )
     settings = Settings(
         data_dir=tmp_path,
@@ -1279,10 +1282,12 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
     await runner.ensure_ready()
     await runner.close()
 
+    # U9: the batch bucket's store and the shared CAS's tree store both close.
     assert sorted(closed) == [
         "batch",
         "capacity",
-        "cas",
+        "gcs:proj-batch",
+        "gcs:task-cas",
         "named",
         "reservations",
         "secrets",
@@ -5252,11 +5257,11 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
     assert not replica.job_dir(spec.job_id).exists()
 
 
-async def test_every_phase_ships_the_workers_own_code_to_the_batch_cas(
+async def test_every_phase_ships_the_workers_own_code_to_the_shared_cas(
     tmp_path: Path,
 ) -> None:
     """The VM installs the launching worker's wheels, so a code change never
-    needs a new runner image; both phases name the same bytes."""
+    needs a new runner image; both phases name the same bytes in the CAS (U9)."""
     h = Harness(tmp_path)
     h.images = FakeImages("sha256:" + "e" * 64)
     spec = h.spec()
@@ -5267,11 +5272,11 @@ async def test_every_phase_ships_the_workers_own_code_to_the_batch_cas(
 
     agent, grader = h.batch.requests
     for request in (agent, grader):
-        assert request.plain_env[CODE_STORE_ENV] == f"gs://{h.settings.bucket}"
+        assert request.plain_env[CODE_STORE_ENV] == "gs://proj-cas"
         assert request.plain_env[CODE_WHEELS_ENV] == (
             f"{CODE_WHEEL_NAME}={h.wheel.digest}"
         )
-    assert await h.cas.get_bytes(h.wheel.digest) == h.wheel.path.read_bytes()
+    assert await h.tree_cas.get_bytes(h.wheel.digest) == h.wheel.path.read_bytes()
 
 
 async def test_a_wheel_already_in_the_store_is_not_uploaded_again(
@@ -5280,13 +5285,13 @@ async def test_a_wheel_already_in_the_store_is_not_uploaded_again(
     h = Harness(tmp_path)
     h.images = FakeImages("sha256:" + "e" * 64)
     puts: list[str] = []
-    put_file = h.cas.put_file
+    put_file = h.tree_cas.put_file
 
     async def counting_put(source: Path, **kwargs: object):
         puts.append(str(source))
         return await put_file(source, **kwargs)  # type: ignore[arg-type]
 
-    h.cas.put_file = counting_put  # type: ignore[method-assign]
+    h.tree_cas.put_file = counting_put  # type: ignore[method-assign]
     await h.launch(h.spec())
     await h.launch(h.spec())
 
