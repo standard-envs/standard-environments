@@ -4,11 +4,11 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-02T03:24:18Z"
+timestamp: "2026-10-02T03:31:45Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/u8-main-vm-static-ip"
-  at: "2026-10-02T03:24:18Z"
+  at: "2026-10-02T03:31:45Z"
   details: "Main VM static egress (2026-10-02): the opening paragraph names the reserved egress address and drops the no-external-IP claim."
   method: "Main VM static egress (2026-10-02, U8): read against main_vm.tf (google_compute_address.main_vm_egress, access_config nat_ip on the VM), network_app.tf (router and NAT removed; iap-ssh the only ingress rule), outputs.tf main_vm_egress_ip; control-plane terraform test 16 passed; a read-only plan against live state shows 1 add, 1 in-place update (access_config only), 2 destroys (router, NAT). Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): tls.sh's commands and client-secret behaviour this note cites are unchanged; only the certificates' extensions gained key identifiers (temporal-server.md says why)."
   status: pass
