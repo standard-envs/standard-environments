@@ -109,7 +109,18 @@ class JobWorkflow:
             if phase is Phase.WAIT and state.not_before is not None:
                 await self._pause(state.not_before - workflow.now())
             elif phase is Phase.PREPARE:
-                await self._step("job_prepare", step, long=True)
+                if workflow.patched("runner-preparation-single-look-v1"):
+                    delay: float | None = await workflow.execute_activity(
+                        "job_prepare_once",
+                        step,
+                        start_to_close_timeout=_SHORT,
+                        heartbeat_timeout=self._heartbeat,
+                        retry_policy=_STEP_RETRY,
+                    )
+                    if delay is not None:
+                        await self._pause(timedelta(seconds=delay))
+                else:
+                    await self._step("job_prepare", step, long=True)
             elif phase is Phase.ADMIT:
                 await self._step("job_mark_waiting", step)
                 await self._pause(_WAKE_FALLBACK)
