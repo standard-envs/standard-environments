@@ -5,6 +5,7 @@ job ships its own ge-core (`runner_code`). Only a toolchain change moves it.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import subprocess
@@ -21,6 +22,7 @@ HARBOR_COMMIT_LABEL = "ge.harbor.commit"
 REQUIREMENTS_LABEL = "ge.requirements"
 #: OCI label baked at build: `bootstrap_ingredient()` of the entrypoint script.
 BOOTSTRAP_LABEL = "ge.bootstrap"
+RECIPE_LABEL = "ge.recipe"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
 #: Set by a deploy to override the computed digest (233c-2).
@@ -62,6 +64,30 @@ def bootstrap_ingredient() -> str:
 
 
 @lru_cache(maxsize=1)
+def recipe_ingredient() -> str:
+    """The image recipe pins the base, Docker plugins and deno."""
+    root = repo_root()
+    if root is None:
+        raise ValueError("runner recipe requires a checkout or hosted metadata")
+    recipe = (root / "images/batch-runner/Dockerfile").read_bytes()
+    return hashlib.sha256(recipe).hexdigest()[:16]
+
+
+def hosted_metadata() -> dict[str, str]:
+    """Read the descriptor baked alongside the hosted runner wheels."""
+    path = os.environ.get("GE_RUNNER_METADATA")
+    if not path:
+        return {}
+    metadata = json.loads(Path(path).read_text())
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid hosted runner metadata")
+    contract = metadata.get("contract")
+    if not isinstance(contract, str) or not contract.strip():
+        raise ValueError("invalid hosted runner metadata: contract is required")
+    return metadata
+
+
+@lru_cache(maxsize=1)
 def requirements_ingredient() -> str | None:
     """This checkout's requirements digest, or `None` for a deployed install."""
     from ge_core.runner_code import export_requirements, requirements_digest
@@ -75,12 +101,16 @@ def requirements_ingredient() -> str | None:
         return None
 
 
-def contract_digest(*, harbor_commit: str, requirements: str, bootstrap: str) -> str:
+def contract_digest(
+    *, harbor_commit: str, requirements: str, bootstrap: str, recipe: str = ""
+) -> str:
     """The one derivation the worker and an image's labels both go through."""
     hasher = hashlib.sha256()
     hasher.update(f"harbor_commit={harbor_commit}\n".encode())
     hasher.update(f"requirements={requirements}\n".encode())
     hasher.update(f"bootstrap={bootstrap}\n".encode())
+    if recipe:
+        hasher.update(f"recipe={recipe}\n".encode())
     return hasher.hexdigest()[:16]
 
 
@@ -94,6 +124,7 @@ def runner_contract_digest() -> str | None:
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
         bootstrap=bootstrap_ingredient(),
+        recipe=recipe_ingredient(),
     )
 
 
@@ -108,7 +139,10 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
         return None
     harbor_commit, requirements, bootstrap = (str(value) for value in values)
     return contract_digest(
-        harbor_commit=harbor_commit, requirements=requirements, bootstrap=bootstrap
+        harbor_commit=harbor_commit,
+        requirements=requirements,
+        bootstrap=bootstrap,
+        recipe=str(labels.get(RECIPE_LABEL) or ""),
     )
 
 
@@ -117,7 +151,8 @@ def worker_runner_contract_digest() -> str | None:
     env = os.environ.get(_CONTRACT_ENV, "").strip()
     if env:
         return env
-    return runner_contract_digest()
+    metadata = hosted_metadata()
+    return metadata["contract"] if metadata else runner_contract_digest()
 
 
 def contract_mismatch_reason(
@@ -130,8 +165,7 @@ def contract_mismatch_reason(
     configured_reference: str | None = None,
     reference_setting: str | None = None,
 ) -> str | None:
-    """`runner_image_behind_contract`, or `None`; a digest-pinned reference
-    also names the setting to repoint, since a rebuild alone won't repair it."""
+    """Describe the toolchain refusal; launches prepare a replacement automatically."""
     if worker_contract is None or image_contract == worker_contract:
         return None
     found = (
@@ -143,12 +177,7 @@ def contract_mismatch_reason(
         f"runner_image_behind_contract: {image_digest} {found} (commit "
         f"{source_commit or 'unknown'}, built {built_at or 'unknown'}), "
         f"worker wants {worker_contract}; "
-        "rebuild with `make build-batch-runner`"
-        + (
-            f"; then point {reference_setting} at the newly pushed image"
-            if configured_reference and "@sha256:" in configured_reference
-            else ""
-        )
+        "the launch will prepare a compatible runner image automatically"
     )
 
 
