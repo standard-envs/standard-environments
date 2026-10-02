@@ -98,6 +98,21 @@ def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
     assert refused.value.code == "registry_path_reserved"
 
 
+async def test_a_live_external_mapping_is_kept_under_a_reserved_name(
+    cleaned_registry,
+) -> None:
+    """Codex PR 616 (review body): a recorded mapping outside the managed repo never
+    needs the local target, so the reservation only binds when one is published."""
+    external = f"ghcr.io/acme/batch-runner-env@{DIGEST}"
+    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+
+    plan = await publisher(FakeShell(), registry).plan(
+        "batch-runner-env:1", "ds", mapped={"batch-runner-env:1": external}
+    )
+
+    assert plan.action == "mapped" and plan.registry_ref == external
+
+
 async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
     session, cleaned_registry
 ) -> None:

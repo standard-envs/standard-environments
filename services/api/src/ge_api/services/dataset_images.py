@@ -311,12 +311,13 @@ class DatasetImagePublisher:
         mapped: dict[str, str] | None = None,
         force: bool = False,
     ) -> ImagePlan:
-        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone."""
+        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone.
+        A live mapping is kept before the local target and its reservation are named."""
+        current = None if force else (mapped or {}).get(reference)
+        if current and await self.registry_digest(current) is not None:
+            return ImagePlan(reference, "mapped", current)
         registry_ref = registry_ref_for(self._registry, reference)
         if not force:
-            current = (mapped or {}).get(reference)
-            if current and await self.registry_digest(current) is not None:
-                return ImagePlan(reference, "mapped", current)
             digest = await self.registry_digest(registry_ref)
             if digest is not None:
                 return ImagePlan(reference, "record", registry_ref, digest=digest)
