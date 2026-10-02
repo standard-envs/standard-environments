@@ -469,7 +469,7 @@ _HEREDOC_OPEN = r"<<[ \t]*'(?P<delimiter>\w+)'"
 _WRITE_TARGET = r">[ \t]*/app/analysis\.json"
 _ANALYSIS_HEREDOCS = tuple(
     re.compile(
-        rf"\A\s*cat[ \t]*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\s*\Z", re.DOTALL
+        rf"\A\s*cat[ \t]*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\n*\Z", re.DOTALL
     )
     for head in (
         f"{_HEREDOC_OPEN}[ \\t]*{_WRITE_TARGET}",

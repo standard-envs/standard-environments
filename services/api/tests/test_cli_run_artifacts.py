@@ -446,6 +446,9 @@ def test_inventory_links_quoted_heredoc_write_to_exact_analyzer_trajectory(
         # A newline ends the command, so the redirect is body text or a later command.
         "cat << 'EOF'\n> /app/analysis.json\n{body}\nEOF",
         "cat > /app/analysis.json\n<< 'EOF'\n{body}\nEOF",
+        # The shell closes a heredoc only on a line that is exactly the delimiter.
+        "cat << 'EOF' > /app/analysis.json\n{body}\nEOF ",
+        "cat << 'EOF' > /app/analysis.json\n{body}\nEOF\t\n",
         # A similar-looking path is not the declared output.
         "cat << 'EOF' > /app/analysis_json\n{body}\nEOF",
         # Appending does not replace the file.
