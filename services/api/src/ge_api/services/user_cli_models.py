@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables.user_cli_models import UserCliModels
+from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
     "LISTING_TIMED_OUT",
@@ -62,6 +63,17 @@ def _with_entry(
 ) -> dict[str, Any]:
     """`versions` with this sign-in's entry at `version` set, the rest untouched."""
     return {**versions, version: {**versions.get(version, {}), credential_id: entry}}
+
+
+def _keeps_last_list(previous: dict[str, Any] | None, reason: str | None) -> bool:
+    """True when a failed result leaves the last good list in place; a dead sign-in
+    replaces it, since the user has to act on that."""
+    return (
+        reason is not None
+        and reason != CatalogUnavailableReason.CREDENTIAL_UNUSABLE.value
+        and previous is not None
+        and bool(previous["models"])
+    )
 
 
 def _serves(request: dict[str, Any], credential_id: UUID, version: str) -> bool:
@@ -142,15 +154,17 @@ async def record_listing(
     reason: str | None,
     reported_version: str | None,
 ) -> None:
-    """Replace this sign-in's list at `version` and drop the request it served.
-    Takes the row `FOR UPDATE`; callers checking the credential lock it first."""
+    """Store this sign-in's list at `version` (a failure keeps a good list) and drop
+    the request it served; takes the row `FOR UPDATE`, after any credential lock."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
     now = await database_now(session)
     entry = _entry(
         models=models, reason=reason, reported_version=reported_version, listed_at=now
     )
-    row.versions = _with_entry(row.versions, version, str(credential_id), entry)
+    previous = row.versions.get(version, {}).get(str(credential_id))
+    if not _keeps_last_list(previous, reason):
+        row.versions = _with_entry(row.versions, version, str(credential_id), entry)
     row.requested = [r for r in row.requested if not _serves(r, credential_id, version)]
     row.updated_at = now
     await session.flush()
@@ -210,8 +224,7 @@ async def claim_listings(
             previous = versions.get(request["version"], {}).get(
                 request["credential_id"]
             )
-            if previous is not None and previous["models"]:
-                # A timed-out refresh keeps the last good list rather than emptying it.
+            if _keeps_last_list(previous, LISTING_TIMED_OUT):
                 continue
             timed_out = _entry(
                 models=(),

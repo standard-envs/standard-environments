@@ -262,6 +262,34 @@ async def test_a_timed_out_refresh_keeps_the_last_good_list(session) -> None:
     assert row.versions["0.159.3"][str(A)]["models"] == MODELS
 
 
+@pytest.mark.parametrize(
+    "reason", ["provider_timeout", "provider_unavailable", "invalid_response"]
+)
+async def test_a_failed_relisting_keeps_the_last_good_list(session, reason) -> None:
+    """The timed-out-lease finding on its other path: a listing that ran and failed
+    keeps the last good list rather than emptying the launcher."""
+    user_id = await _user(session)
+    await _record(session, user_id=user_id)
+
+    await _record(session, user_id=user_id, models=[], reason=reason)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.versions["0.159.3"][str(A)]["models"] == MODELS
+
+
+async def test_an_unusable_sign_in_replaces_its_list(session) -> None:
+    """A dead sign-in is news the user needs, so it replaces the last list."""
+    user_id = await _user(session)
+    await _record(session, user_id=user_id)
+
+    await _record(session, user_id=user_id, models=[], reason="credential_unusable")
+
+    entry = (await read_listing(session, user_id=user_id, harness="codex")).versions[
+        "0.159.3"
+    ][str(A)]
+    assert (entry["models"], entry["reason"]) == ([], "credential_unusable")
+
+
 async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
     """A claim skips a row another sweep holds."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
