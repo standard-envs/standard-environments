@@ -510,6 +510,9 @@ async def _docker_images_from(
     for pinned in inspect_image_references(root, include_pinned=True):
         if pinned in refs:
             continue
+        # Review (PR, 2026-10-02): a pinned ref is the author's reviewed choice, not a
+        # source approval; gcpbatch already pulls it as written, the worker pulls only
+        # that digest, checks its RepoDigest, and lends the token to central refs only.
         try:  # already a digest: admitted as itself, pulled by that digest
             image_digest(pinned)
         except ImageSourceError as exc:

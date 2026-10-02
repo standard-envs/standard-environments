@@ -615,8 +615,10 @@ which the dataset-images inventory still reads; re-index it with
 The Docker lane admits an approved `metadata.ge.source_images` target or a
 digest-pinned `docker_image` from any registry, not only the central one
 (`sandbox._docker_images_from`; approval already requires
-`<host>/<repo>@sha256:<64 hex>`). The worker pulls that exact digest
-(`local_image_staging.stage_local_images`), tags it under the task's name
+`<host>/<repo>@sha256:<64 hex>`; a pinned `docker_image` needs no approval,
+as on gcpbatch). The worker pulls that exact digest
+(`local_image_staging.stage_local_images`) without its central-registry
+token, tags it under the task's name
 unless the name is the digest itself, and before Harbor starts requires the
 local image to carry that repository@digest for `linux/amd64`; a mismatch or a
 missing RepoDigest is `LocalImageUnavailable`. Central refs keep their old

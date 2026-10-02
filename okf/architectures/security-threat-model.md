@@ -442,9 +442,13 @@ not evidence that the threat is controlled.
   reviewed exception names the evidence and approver.
 - Executed actions, CLIs, converters, harnesses, and images are immutable by
   commit or digest. Release artifacts carry verifiable source/build provenance.
-- The local Docker lane pulls an approved public image (docker.io, ghcr, quay)
-  only by its digest and refuses it unless the pulled image carries that exact
-  repository@digest (`local_image_staging._verify_pulled`, 2026-10-02).
+- The local Docker lane pulls a non-central image (an approved
+  `source_images` target, or a `docker_image` the task author pinned) only by
+  its digest, without the worker's registry token, and refuses it unless the
+  pulled image carries that exact repository@digest
+  (`local_image_staging._verify_pulled`, 2026-10-02). The check proves
+  identity, not trust: a pinned `docker_image` from any host is admitted, as
+  the GCP Batch lane already did.
 - Cancellation and timeout reconcile against the real provider state and clean
   reservations, secrets, VMs, jobs, and temporary artifacts. An orphan sweep is
   independently runnable.

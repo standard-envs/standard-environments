@@ -113,6 +113,7 @@ def test_a_missing_docker_binary_is_an_image_failure() -> None:
 
 
 def test_an_unpinned_tag_is_refused_before_any_docker_call() -> None:
+    """A tag is mutable, so no registry is asked for it at all."""
     docker = _Docker(present=None)
     with pytest.raises(LocalImageUnavailable, match="is not digest-pinned"):
         stage_local_images(
@@ -144,6 +145,7 @@ def test_a_pinned_public_image_is_pulled_by_digest_and_verified() -> None:
 
 
 def test_a_pinned_public_image_whose_pull_lands_another_digest_is_refused() -> None:
+    """The local name must end up on the approved digest, not any other."""
     other = f'linux/amd64 ["oven/bun@sha256:{"0" * 64}"]\n'
     docker = _Docker(present=None, pulled=other)
     with pytest.raises(LocalImageUnavailable, match="does not carry"):
@@ -151,9 +153,36 @@ def test_a_pinned_public_image_whose_pull_lands_another_digest_is_refused() -> N
 
 
 def test_a_pinned_public_image_pulled_without_a_repo_digest_is_refused() -> None:
+    """No RepoDigest is no proof of identity, so staging fails closed."""
     docker = _Docker(present=None, pulled="linux/amd64 []\n")
     with pytest.raises(LocalImageUnavailable, match="does not carry"):
         stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
+
+
+def test_a_pinned_public_image_pulled_for_another_platform_is_refused() -> None:
+    """The runner platform is part of what staging verifies."""
+    docker = _Docker(present=None, pulled=f'linux/arm64 ["oven/bun@{PUBLIC_DIGEST}"]\n')
+    with pytest.raises(LocalImageUnavailable, match="does not carry"):
+        stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
+
+
+def test_a_public_pull_never_uses_the_worker_registry_login(tmp_path: Path) -> None:
+    """Only central pulls get the worker's token; a pinned ref elsewhere on
+    that host must not borrow it."""
+    token = tmp_path / "token"
+    token.write_text("ya29.secret\n")
+    same_host = "us-east1-docker.pkg.dev/other-project/private/env@" + PUBLIC_DIGEST
+    docker = _Docker(
+        present=None,
+        pulled=f'linux/amd64 ["{same_host}"]\n',
+    )
+    stage_local_images(
+        {PUBLIC_LOCAL: same_host},
+        run=docker,
+        registry_host="us-east1-docker.pkg.dev",
+        registry_token_path=str(token),
+    )
+    assert not any(c[1] == "--config" for c in docker.calls)
 
 
 def test_a_same_digest_from_another_repository_is_refused() -> None:

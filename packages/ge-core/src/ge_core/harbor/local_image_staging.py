@@ -154,13 +154,20 @@ def stage_local_images(
     with tempfile.TemporaryDirectory(prefix="ge-local-registry-") as config_dir:
         docker = ["docker"]
         token = Path(registry_token_path) if registry_token_path else None
-        if registry_host and token is not None and token.is_file():
+        if (
+            registry_host
+            and token is not None
+            and token.is_file()
+            and any(central[remote] for _, remote in wanted)
+        ):
             docker = ["docker", "--config", config_dir]
             _login(docker, host=registry_host, token_path=token, run=run)
         for local, remote in wanted:
+            # The worker's registry token is for the central repository only.
+            client = docker if central[remote] else ["docker"]
             pulled = _run(
                 [
-                    *docker,
+                    *client,
                     "pull",
                     "--quiet",
                     "--platform",
@@ -177,7 +184,7 @@ def stage_local_images(
                 )
             # `docker tag` refuses a digest target; a pinned ref is its own name.
             if local != remote:
-                tagged = _run([*docker, "tag", remote, local], run=run, timeout=60)
+                tagged = _run([*client, "tag", remote, local], run=run, timeout=60)
                 if tagged.returncode != 0:
                     raise LocalImageUnavailable(
                         f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"

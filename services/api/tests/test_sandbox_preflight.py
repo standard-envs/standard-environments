@@ -950,6 +950,7 @@ async def test_docker_lane_admits_a_pinned_public_image_as_itself(
 async def test_docker_lane_refuses_a_malformed_digest_reference(
     monkeypatch, tmp_path: Path
 ) -> None:
+    """A truncated digest is not a pin; it never reaches the worker."""
     from ge_api.services.jobs import JobSubmissionRefused
 
     root = _docker_bundle(tmp_path, 'docker_image = "docker.io/acme/env@sha256:e"')
