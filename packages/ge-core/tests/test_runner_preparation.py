@@ -43,7 +43,7 @@ def test_hosted_contract_rejects_incomplete_metadata(
 
 
 async def test_only_matching_provider_contract_is_reused():
-    """An AWS image under a GCP tag cannot satisfy preparation."""
+    """A foreign bootstrap cannot satisfy GCP preparation."""
     from ge_core.runner_images import RunnerImageRequest, verify_image
 
     request = RunnerImageRequest(
@@ -54,7 +54,7 @@ async def test_only_matching_provider_contract_is_reused():
         "Entrypoint": [
             "python",
             "/opt/ge/runner_bootstrap.py",
-            "ge_core.aws_batch.runner",
+            "foreign.runner",
         ],
     }
     with pytest.raises(ValueError, match="contract|entrypoint"):
@@ -63,10 +63,13 @@ async def test_only_matching_provider_contract_is_reused():
         )
 
 
-def test_workflow_identity_shares_code_commits_but_separates_toolchains() -> None:
+def test_workflow_identity_shares_code_commits_but_separates_toolchains(
+    monkeypatch,
+) -> None:
     """Branches with the same toolchain reuse builds; providers cannot collide."""
-    from ge_core.runner_images import RunnerImageRequest
+    from ge_core.runner_images import RUNNER_MODULES, RunnerImageRequest
 
+    monkeypatch.setitem(RUNNER_MODULES, "fixture", "fixture.runner")
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
@@ -77,7 +80,7 @@ def test_workflow_identity_shares_code_commits_but_separates_toolchains() -> Non
         "gcpbatch", request.repository, "f" * 16, request.source_commit
     )
     other_provider = RunnerImageRequest(
-        "awsbatch", request.repository, request.contract, request.source_commit
+        "fixture", request.repository, request.contract, request.source_commit
     )
     assert request.workflow_id == other_commit.workflow_id
     assert request.tag == other_commit.tag
@@ -127,7 +130,11 @@ async def test_publication_lookup_adopts_only_the_expected_bootstrap(case):
     if case == "contract":
         resolver.labels_for.return_value = {}
     elif case == "provider":
-        resolver.entrypoint_for.return_value = expected_entrypoint("awsbatch")
+        resolver.entrypoint_for.return_value = [
+            "python",
+            "/opt/ge/runner_bootstrap.py",
+            "foreign.runner",
+        ]
     elif case == "registry":
         resolver.digest_for.side_effect = ImageResolveError("unavailable")
     elif case == "no_labels":
@@ -192,7 +199,7 @@ async def test_launch_guard_is_local_to_the_phase_boundary():
     prepare.assert_awaited_once()
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+@pytest.mark.parametrize("provider", ["gcpbatch"])
 @pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize(
     "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
@@ -245,11 +252,11 @@ async def test_provider_gate_preserves_metadata_fault_policy(refresh, fault):
     if refresh and fault == "transport":
         with pytest.raises(ImageResolveError, match="unavailable"):
             await provider_reason(
-                images, "registry.test/ge/runner:main", "awsbatch", refresh=True
+                images, "registry.test/ge/runner:main", "gcpbatch", refresh=True
             )
     else:
         reason = await provider_reason(
-            images, "registry.test/ge/runner:main", "awsbatch", refresh=refresh
+            images, "registry.test/ge/runner:main", "gcpbatch", refresh=refresh
         )
         assert reason == (
             "runner_image_missing: registry.test/ge/runner:main" if refresh else None
@@ -258,7 +265,7 @@ async def test_provider_gate_preserves_metadata_fault_policy(refresh, fault):
 
 @pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize("reference_kind", ["pin", "tag"])
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+@pytest.mark.parametrize("provider", ["gcpbatch"])
 async def test_publication_lookup_requires_fresh_resolution_capability(
     refresh, reference_kind, provider
 ):
@@ -376,3 +383,11 @@ def test_existing_toolchain_keeps_contract_until_automatic_activation(monkeypatc
         runner_contract.worker_runner_contract_digest()
         == runner_contract.image_contract_digest(labels)
     )
+
+
+def test_retired_provider_cannot_request_publication():
+    """Retired lanes cannot authorize new image builds through legacy identities."""
+    from ge_core.runner_images import RunnerImageRequest
+
+    with pytest.raises(ValueError, match="invalid runner provider"):
+        RunnerImageRequest("awsbatch", "registry.test/ge/runner", "a" * 16, "b" * 40)

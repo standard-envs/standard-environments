@@ -29,7 +29,7 @@ RUNNER_MODULES = {
 }
 RUNNER_PREPARATION_DEADLINE = timedelta(minutes=45)
 PublicationVerifier = Callable[[str, str, str, str], Awaitable[bool]]
-PROBE_REASONS = ("gcpbatch_probe_failed:", "awsbatch_probe_failed:")
+PROBE_REASONS = tuple(f"{provider}_probe_failed:" for provider in RUNNER_MODULES)
 _LAUNCH_PREPARATION: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
     "runner_launch_preparation", default=None
 )
