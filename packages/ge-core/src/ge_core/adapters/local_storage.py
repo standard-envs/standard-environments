@@ -32,7 +32,7 @@ import tempfile
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import TracebackType
-from typing import IO, cast
+from typing import IO, BinaryIO, cast
 
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -45,6 +45,12 @@ from ge_core.layer_manifest import (
     selected_entries,
 )
 from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.storage_stream import (
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+    HashingReader,
+    VerifyingReader,
+)
 
 _ALGO = "sha256"
 _FANOUT = (2, 4)  # <hex[0:2]>/<hex[2:4]>/<hex>
@@ -226,6 +232,45 @@ class LocalFileStorage:
     ) -> StoredObject:
         return await asyncio.to_thread(
             self._put_file_sync, source, expected_digest, content_type
+        )
+
+    def _put_stream_sync(
+        self, reader: IO[bytes], size: int, content_type: str | None
+    ) -> StoredObject:
+        staging = self._root / "tmp"
+        staging.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=staging, suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        hashing = HashingReader(reader)
+        try:
+            with os.fdopen(fd, "wb") as stage:
+                shutil.copyfileobj(hashing, stage, STREAM_CHUNK_BYTES)
+            if hashing.size != size:
+                raise CorruptObject("stream length does not match its declared size")
+            target = self._path_for(hashing.digest)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                tmp_path.unlink()
+            else:
+                os.replace(tmp_path, target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return StoredObject(
+            digest=hashing.digest, size_bytes=size, content_type=content_type
+        )
+
+    async def put_stream(
+        self,
+        reader: IO[bytes],
+        *,
+        size: int,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        if size < 0:
+            raise ValueError("size must not be negative")
+        return await asyncio.to_thread(
+            self._put_stream_sync, reader, size, content_type
         )
 
     @staticmethod
@@ -506,6 +551,27 @@ class LocalFileStorage:
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await asyncio.to_thread(self._get_prefix_sync, digest, max_bytes)
+
+    def open_reader(
+        self,
+        digest: str,
+        *,
+        expected_size: int,
+        chunk_bytes: int = STREAM_CHUNK_BYTES,
+    ) -> BinaryIO:
+        path = self._path_for(digest)
+        if not path.exists():
+            raise FileNotFoundError(f"no object for {digest}")
+
+        def fetch(start: int, end: int) -> bytes:
+            with path.open("rb") as source:
+                source.seek(start)
+                return source.read(end - start + 1)
+
+        reader = VerifyingReader(
+            fetch, digest=digest, size=expected_size, chunk_bytes=chunk_bytes
+        )
+        return cast("BinaryIO", reader)
 
     def _extract_dir_sync(self, digest: str, target: Path) -> None:
         data = self._get_bytes_sync(digest)

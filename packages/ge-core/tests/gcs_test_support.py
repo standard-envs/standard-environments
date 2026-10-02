@@ -65,6 +65,7 @@ class FakeBlob:
     def __init__(self, bucket: FakeBucket, name: str) -> None:
         self._bucket = bucket
         self.name = name
+        self.chunk_size: int | None = None
 
     @property
     def size(self) -> int | None:
@@ -113,6 +114,57 @@ class FakeBlob:
             Path(filename).read_bytes(), content_type, if_generation_match, kwargs
         )
 
+    def upload_from_file(
+        self,
+        file_obj: Any,
+        *,
+        size: int | None = None,
+        content_type: str | None = None,
+        if_generation_match: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Read the stream in `chunk_size` pieces, as a resumable upload does."""
+        assert file_obj.tell() == 0, "upload streams must start at position 0"
+        piece = self.chunk_size or 8 * 1024 * 1024
+        parts: list[bytes] = []
+        remaining = size
+        while remaining is None or remaining > 0:
+            want = piece if remaining is None else min(piece, remaining)
+            data = file_obj.read(want)
+            self._bucket.max_upload_read = max(self._bucket.max_upload_read, len(data))
+            if not data:
+                break
+            parts.append(data)
+            if remaining is not None:
+                remaining -= len(data)
+        self._upload(b"".join(parts), content_type, if_generation_match, kwargs)
+
+    def rewrite(
+        self,
+        source: FakeBlob,
+        *,
+        token: str | None = None,
+        if_generation_match: int | None = None,
+        **kwargs: Any,
+    ) -> tuple[str | None, int, int]:
+        """Server-side copy of *source* to this name, honouring generation zero."""
+        bucket = self._bucket
+        bucket._enter_remote("rewrite", kwargs)
+        try:
+            bucket.rewrite_calls.append(
+                {"source": source.name, "target": self.name, "token": token}
+            )
+            obj = bucket.objects.get(source.name)
+            if obj is None:
+                raise FileNotFoundError(source.name)
+            if if_generation_match == 0 and self.name in bucket.objects:
+                assert bucket.precondition_error is not None
+                raise bucket.precondition_error
+            bucket._store(self.name, obj.data, obj.content_type)
+            return None, len(obj.data), len(obj.data)
+        finally:
+            bucket._leave_remote()
+
     def _upload(
         self,
         data: bytes,
@@ -129,6 +181,7 @@ class FakeBlob:
                     "data": data,
                     "content_type": content_type,
                     "if_generation_match": if_generation_match,
+                    "chunk_size": self.chunk_size,
                     **kwargs,
                 }
             )
@@ -297,6 +350,8 @@ class FakeBucket:
         self.page_size = 100
         self.objects: dict[str, FakeObject] = {}
         self.upload_calls: list[dict[str, Any]] = []
+        self.rewrite_calls: list[dict[str, Any]] = []
+        self.max_upload_read = 0
         self.list_calls: list[dict[str, Any]] = []
         self.signed_calls: list[dict[str, Any]] = []
         self.signed_thread_ids: list[int] = []

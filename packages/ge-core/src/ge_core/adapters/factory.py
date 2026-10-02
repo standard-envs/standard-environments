@@ -86,6 +86,7 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
                 project=settings.storage.project,
                 signing_service_account=settings.storage.signing_service_account,
                 upload_concurrency=settings.storage.upload_concurrency,
+                upload_chunk_bytes=settings.storage.upload_chunk_bytes,
             )
 
 

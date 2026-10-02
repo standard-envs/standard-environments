@@ -1,0 +1,176 @@
+"""Verified streaming reads and hashed streaming writes over object storage.
+
+A content address is checked while the bytes flow, so no caller has to hold an
+object whole or stage it on disk to know it is the object it asked for.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+from collections.abc import Callable
+from typing import IO, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.ports.storage import ObjectStorage
+
+#: Objects at or under this size are written in one request, and are the
+#: largest single file a control-plane reader may hold (principal, 2026-10-01).
+SMALL_OBJECT_BYTES = 2 * 1024 * 1024
+#: Default read size for a streamed object.
+STREAM_CHUNK_BYTES = 1024 * 1024
+#: GCS resumable uploads send this much per request; Google requires a 256 KiB multiple.
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+_UPLOAD_CHUNK_QUANTUM = 256 * 1024
+
+
+class CorruptObject(ValueError):
+    """An object's bytes do not match the content address they were read under."""
+
+
+class TooLarge(ValueError):
+    """An object is larger than the cap its reader allows; nothing was transferred."""
+
+
+def validate_upload_chunk(chunk_bytes: int) -> int:
+    """Return *chunk_bytes* when GCS accepts it as a resumable chunk size."""
+    if chunk_bytes <= 0 or chunk_bytes % _UPLOAD_CHUNK_QUANTUM:
+        raise ValueError("upload chunk size must be a positive multiple of 256 KiB")
+    return chunk_bytes
+
+
+class VerifyingReader(io.RawIOBase):
+    """Reads chunks from *fetch* and raises `CorruptObject` at end of stream on a
+    digest or size mismatch, so a consumer that reads to the end is verified."""
+
+    def __init__(
+        self,
+        fetch: Callable[[int, int], bytes],
+        *,
+        digest: str,
+        size: int,
+        chunk_bytes: int = STREAM_CHUNK_BYTES,
+    ) -> None:
+        super().__init__()
+        self._fetch = fetch
+        self._digest = digest
+        self._size = size
+        self._chunk = chunk_bytes
+        self._offset = 0
+        self._hasher = hashlib.sha256()
+        self._buffer = b""
+        self._verified = False
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* from the next fetched chunk; 0 means verified end of stream."""
+        if not self._buffer:
+            if self._offset >= self._size:
+                self._finish()
+                return 0
+            end = min(self._offset + self._chunk, self._size)
+            data = self._fetch(self._offset, end - 1)
+            if not data:
+                raise CorruptObject(f"object ended early for {self._digest}")
+            self._offset += len(data)
+            if self._offset > self._size:
+                raise CorruptObject(
+                    f"object is larger than recorded for {self._digest}"
+                )
+            self._hasher.update(data)
+            self._buffer = data
+        count = min(len(target), len(self._buffer))
+        target[:count] = self._buffer[:count]
+        self._buffer = self._buffer[count:]
+        return count
+
+    def _finish(self) -> None:
+        if self._verified:
+            return
+        actual = f"sha256:{self._hasher.hexdigest()}"
+        if self._offset != self._size or actual != self._digest:
+            raise CorruptObject(f"object content does not match digest {self._digest}")
+        self._verified = True
+
+
+class HashingReader(io.RawIOBase):
+    """Passes reads through from *source*, counting and hashing what was read."""
+
+    def __init__(self, source: IO[bytes], *, md5: bool = False) -> None:
+        super().__init__()
+        self._source = source
+        self.size = 0
+        self._sha = hashlib.sha256()
+        self._md5 = hashlib.md5() if md5 else None
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def tell(self) -> int:
+        """Bytes read so far; upload clients ask before they start."""
+        return self.size
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        """Accept only a seek to the current position: the source is forward-only."""
+        if whence == io.SEEK_SET and offset == self.size:
+            return self.size
+        raise io.UnsupportedOperation("a hashing reader cannot seek")
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* from the source, hashing the bytes; short only at end of
+        stream, since upload clients read a short chunk as the last one."""
+        filled = 0
+        while filled < len(target):
+            data = self._source.read(len(target) - filled)
+            if not data:
+                break
+            target[filled : filled + len(data)] = data
+            filled += len(data)
+        self.size += filled
+        self._sha.update(target[:filled])
+        if self._md5 is not None:
+            self._md5.update(target[:filled])
+        return filled
+
+    @property
+    def digest(self) -> str:
+        """The sha256 content address of everything read so far."""
+        return f"sha256:{self._sha.hexdigest()}"
+
+    @property
+    def md5_base64(self) -> str:
+        """The base64 MD5 of everything read, the form GCS reports as `md5Hash`."""
+        assert self._md5 is not None, "construct with md5=True"
+        return base64.b64encode(self._md5.digest()).decode("ascii")
+
+
+def read_exactly(source: IO[bytes], size: int) -> bytes:
+    """Read *size* bytes from *source*, refusing a short stream."""
+    data = source.read(size)
+    if len(data) != size or source.read(1):
+        raise CorruptObject("stream length does not match its declared size")
+    return data
+
+
+async def read_entry(storage: ObjectStorage, entry: LayerEntry, *, cap: int) -> bytes:
+    """One manifest file's bytes: *cap* checked against the entry's recorded size
+    before transfer, the content address checked after."""
+    from ge_core.layer_manifest import digest_bytes
+
+    if entry.directory or entry.digest is None or entry.size is None:
+        raise ValueError(f"{entry.path} is not a file entry")
+    if entry.size > cap:
+        raise TooLarge(f"{entry.path} is {entry.size} bytes, over the {cap}-byte cap")
+    if entry.size == 0:
+        data = b""
+    else:
+        data = await storage.get_prefix(entry.digest, entry.size + 1)
+    if len(data) != entry.size or digest_bytes(data) != entry.digest:
+        raise CorruptObject(f"object content does not match digest {entry.digest}")
+    return data
