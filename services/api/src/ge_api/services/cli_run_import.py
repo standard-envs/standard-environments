@@ -1164,6 +1164,7 @@ async def _preserve_artifacts(
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 ) -> bool:
+    """Store an imported trial's evidence and record its snapshot."""
     job = await session.get(JobSubmission, job_id)
     trial = await session.get(Trial, trial_id)
     if job is None or trial is None:

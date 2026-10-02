@@ -1239,6 +1239,7 @@ async def test_a_lane_bucket_outage_is_unavailable_and_only_absence_is_missing(
         return _FailingBucket()
 
     async def resolve():
+        """Resolve the trial against the lane bucket."""
         return await _resolve_job_trial(session, job, trial, lane_output_storage)
 
     if outcome == "unavailable":
@@ -1525,6 +1526,7 @@ async def test_legacy_numeric_projection_reads_available_original(
     recovery_failure: bool,
     original_trial_missing: bool,
 ) -> None:
+    """Legacy numeric projection reads available original."""
     from ge_core.adapters.local_storage import LocalFileStorage
 
     task = await _task(
@@ -2276,6 +2278,7 @@ class _ManifestOnlyBucket:
         return await self._inner.exists(digest)
 
     def open_reader(self, digest: str, **kwargs):
+        """The inner store's reader."""
         return self._inner.open_reader(digest, **kwargs)
 
     async def materialise_dir(self, digest, target, select=None):
@@ -2707,7 +2710,7 @@ async def test_an_unreadable_run_manifest_is_unavailable_not_an_empty_folder(
 
         monkeypatch.setattr(_ManifestOnlyBucket, "get_prefix", tampered)
     elif fault == "too-large":
-        monkeypatch.setattr(run_outputs, "MAX_OUTPUT_TREE_MANIFEST_BYTES", 8)
+        monkeypatch.setattr(run_outputs, "MAX_LAYER_MANIFEST_BYTES", 8)
     else:
         blob = await lane_bucket.put_bytes(b"a tar, not a layer manifest")
         phase = await session.scalar(
@@ -3087,6 +3090,7 @@ async def test_a_stored_tree_answers_every_artifact_route_as_the_local_tree_did(
     ]
 
     async def bodies() -> dict[str, object]:
+        """Each URL's response body, by URL."""
         read: dict[str, object] = {}
         for url in urls:
             response = await client.get(url, headers=as_user(RUNNER))
@@ -3105,6 +3109,7 @@ async def test_a_stored_tree_answers_every_artifact_route_as_the_local_tree_did(
     await _ship_run_folder(session, api_app, tmp_path, trial)
 
     def no_disk(*_args, **_kwargs):
+        """Fail the test on any filesystem write."""
         raise AssertionError("a stored tree is read without writing to disk")
 
     for name in (
@@ -3165,6 +3170,7 @@ async def _stored_trial(tmp_path: Path, files: dict[str, Path | bytes]):
 
 
 def _archive_manifest(name: str) -> bytes:
+    """An outputs manifest naming *name*."""
     return json.dumps(
         [{"destination": name, "type": "file", "status": "ok", "source": "/x"}]
     ).encode()
@@ -3219,9 +3225,8 @@ async def test_a_member_of_a_large_stored_archive_is_read_holding_one_member(
 
 async def test_a_corrupt_stored_archive_fails_the_member_read(tmp_path) -> None:
     """SN-U7: the archive is read to its end, so bytes that are not its content
-    address fail the read rather than serve a member of a tampered object."""
+    address serve nothing; review (layer 3): the read is a miss, not a 500."""
     from ge_api.services.trial_artifacts import read_output_member
-    from ge_core.storage_stream import CorruptObject
 
     archive = _large_tar(tmp_path, filler_bytes=1024, answer=b"42\n")
     resolved, storage, entries = await _stored_trial(
@@ -3237,8 +3242,7 @@ async def test_a_corrupt_stored_archive_fails_the_member_read(tmp_path) -> None:
     data[-1] ^= 0xFF  # tar's trailing padding: the archive still parses
     stored.write_bytes(bytes(data))
 
-    with pytest.raises(CorruptObject):
-        read_output_member(resolved, "artifacts/out.tar", "app/answer.md")
+    assert read_output_member(resolved, "artifacts/out.tar", "app/answer.md") is None
 
 
 async def test_an_output_over_its_cap_is_refused_before_any_transfer(
@@ -3260,6 +3264,7 @@ async def test_an_output_over_its_cap_is_refused_before_any_transfer(
     real_open = storage.open_reader
 
     def recording(digest, **kwargs):
+        """Record the opened digest, then open it."""
         opened.append(digest)
         return real_open(digest, **kwargs)
 
@@ -3270,3 +3275,261 @@ async def test_an_output_over_its_cap_is_refused_before_any_transfer(
         trial_artifacts.open_artifact_download(resolved, "artifacts/final.md") is None
     )
     assert final not in opened
+
+
+def test_a_trace_name_never_reads_the_output_manifest(monkeypatch) -> None:
+    """Review (layer 3): resolving a trace read the bucket's output manifest first;
+    only an `artifacts/` name may need it."""
+    from types import SimpleNamespace
+
+    from ge_api.services import trial_artifacts
+
+    trace = SimpleNamespace(name="agent/trajectory.json", kind="agent-trajectory")
+
+    def no_outputs(resolved):
+        """The output manifest must not be read for a trace."""
+        raise AssertionError("output manifest read for a trace name")
+
+    monkeypatch.setattr(trial_artifacts, "_catalog", lambda resolved: [trace])
+    monkeypatch.setattr(trial_artifacts, "_output_catalog", no_outputs)
+
+    assert trial_artifacts._servable_entry(None, "agent/trajectory.json") is trace
+    assert trial_artifacts._servable_entry(None, "harbor.log") is None
+
+
+async def test_a_download_that_fails_mid_stream_still_closes_the_bucket_client() -> (
+    None
+):
+    """Review (layer 3): the client was closed by a background task, which never
+    runs when the body raises or the client drops."""
+    from types import SimpleNamespace
+
+    from ge_api.routers.trials import _attachment
+
+    closed: list[bool] = []
+
+    def chunks():
+        """One chunk, then a storage failure."""
+        yield b"first"
+        raise OSError("bucket went away")
+
+    async def aclose() -> None:
+        """Record the close."""
+        closed.append(True)
+
+    download = SimpleNamespace(
+        chunks=chunks(), media_type="application/gzip", filename="run.tar.gz"
+    )
+    response = _attachment(download, SimpleNamespace(aclose=aclose))
+
+    with pytest.raises(OSError, match="went away"):
+        async for _chunk in response.body_iterator:
+            pass
+    assert closed == [True]
+
+
+async def test_a_bucket_outage_while_reading_a_stored_file_is_503_not_a_miss(
+    client, session, users, tmp_path: Path, api_app
+) -> None:
+    """Review (layer 3): a stored file's read failure answered 404 (a miss) or 500;
+    445 made an unreadable bucket a 503."""
+    from ge_api.db.tables import JobProviderPhase, JobSubmission
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="outage", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)
+    _write_output_file(local_output / trial.trial_name, payload=b"from the bucket\n")
+    shipped = await LocalFileStorage(tmp_path / "lane").put_dir_layered(
+        local_output.parent.parent
+    )
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-here" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    class FailingReads(LocalFileStorage):
+        """The lane bucket, with every object read failing like an outage."""
+
+        def open_reader(self, digest, *, expected_size, chunk_bytes=1024 * 1024):
+            """Fail on the first ranged read, as a dropped connection does."""
+            inner = super().open_reader(
+                digest, expected_size=expected_size, chunk_bytes=chunk_bytes
+            )
+
+            def broken(*_args):
+                """The bucket is unreachable."""
+                raise ConnectionError("bucket unreachable")
+
+            inner._fetch = broken  # type: ignore[attr-defined]
+            return inner
+
+    lane = FailingReads(tmp_path / "lane")
+
+    async def lane_output_storage(job, phase: str):
+        """The failing lane bucket."""
+        return lane
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 503, response.text
+
+
+async def test_one_corrupt_stored_file_is_a_miss_not_a_500(
+    client, session, users, tmp_path: Path, api_app
+) -> None:
+    """Review (layer 3): a stored object whose bytes fail their digest turned the
+    whole listing into a 500; it reads as unavailable and the rest still lists."""
+    from ge_api.db.tables import JobProviderPhase, JobSubmission
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import digest_bytes
+
+    task = await _task(session, name="corrupt", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)
+    payload = b"from the bucket\n"
+    _write_output_file(local_output / trial.trial_name, payload=payload)
+    lane = LocalFileStorage(tmp_path / "lane")
+    shipped = await lane.put_dir_layered(local_output.parent.parent)
+    stored = lane._path_for(digest_bytes(payload))
+    stored.chmod(0o644)
+    stored.write_bytes(b"tampered bytes!\n")
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-here" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    async def lane_output_storage(job, phase: str):
+        """The lane bucket holding the tampered object."""
+        return lane
+
+    api_app.state.lane_output_storage = lane_output_storage
+    base = f"/trials/{trial.trial_id}/artifacts"
+    try:
+        listing = await client.get(base, headers=as_user(RUNNER))
+        read = await client.get(f"{base}/artifacts/final.md", headers=as_user(RUNNER))
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert listing.status_code == 200, listing.text
+    assert read.status_code in (404, 422), read.text
+
+
+async def test_one_trials_read_holds_none_of_its_siblings_entries(tmp_path) -> None:
+    """Review (layer 3): every read decoded the whole job's manifest into its tree;
+    a trial's read keeps job-level and its own entries (over-cap ones still listed)."""
+    from uuid import uuid4
+
+    from ge_api.services.run_outputs import (
+        JobOutputReference,
+        load_stored_tree,
+        trial_scope,
+        trial_slice,
+    )
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    job_id = uuid4()
+    root = tmp_path / "out"
+    job_dir = root / "jobs" / str(job_id)
+    for trial in ("mine", "sibling"):
+        (job_dir / trial / "agent").mkdir(parents=True)
+        (job_dir / trial / "agent" / "trajectory.json").write_text("{}")
+    (job_dir / "mine" / "big.log").write_bytes(b"x" * 64)
+    (job_dir / "result.json").write_text("{}")
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(root)
+    reference = JobOutputReference(
+        None,
+        storage,
+        stored.digest,
+        select=trial_slice(job_id, "mine", trace_file_cap=8, output_file_cap=8),
+        scope=trial_scope(job_id, "mine"),
+    )
+
+    tree = await load_stored_tree(reference)
+
+    assert tree is not None
+    assert not [path for path in tree.entries if "/sibling" in path]
+    assert f"jobs/{job_id}/mine/big.log" in tree.entries
+    assert f"jobs/{job_id}/result.json" in tree.entries
+
+
+async def test_the_tail_of_a_large_stored_file_is_one_ranged_read(
+    tmp_path, monkeypatch
+) -> None:
+    """Review (layer 3): a tail preview streamed the whole object (up to 512 MiB)
+    to keep its last window; it reads only that window."""
+    from ge_api.services.trial_artifacts import MAX_ARTIFACT_BYTES, _StoredFile
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import LayerEntry
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    lines = b"".join(b"line %07d\n" % index for index in range(700_000))
+    stored = await storage.put_bytes(lines)
+
+    def no_whole_read(*_args, **_kwargs):
+        """The whole object must not be streamed for a tail."""
+        raise AssertionError("whole object read for a tail")
+
+    monkeypatch.setattr(storage, "open_reader", no_whole_read)
+    entry = LayerEntry("trial/harbor.log", stored.digest, len(lines))
+
+    tail, truncated = _StoredFile(storage, entry).read_tail()
+
+    assert truncated and len(tail) <= MAX_ARTIFACT_BYTES
+    assert lines.endswith(tail)
+
+
+async def test_the_run_folder_archive_sniffs_each_file_once(
+    tmp_path, monkeypatch
+) -> None:
+    """Review (layer 3): the writing pass re-sniffed every file the sizing pass had
+    already classified; each stored file's head is read once."""
+    from ge_api.services import trial_artifacts
+
+    resolved, _storage, _entries = await _stored_trial(
+        tmp_path,
+        {"harbor.log": b"one\n", "agent/notes.txt": b"two\n", "result.json": b"{}"},
+    )
+    heads: list[str] = []
+    real_head = trial_artifacts._StoredFile.head
+
+    def counted(self, size):
+        """Count, then sniff."""
+        heads.append(self.digest)
+        return real_head(self, size)
+
+    monkeypatch.setattr(trial_artifacts._StoredFile, "head", counted)
+
+    download = trial_artifacts.open_run_folder_archive(resolved)
+    body = b"".join(download.chunks)
+
+    assert body
+    assert len(heads) == len(set(heads))

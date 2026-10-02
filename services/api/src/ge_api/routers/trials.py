@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import AsyncIterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -24,6 +25,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.concurrency import iterate_in_threadpool
 from watchfiles import awatch
 
 from ge_api.db.session import get_sessionmaker
@@ -319,7 +321,6 @@ async def stream_trial(
     artifact_storage: ArtifactStorage,
     lane_outputs: LaneOutputs,
     live_relays: LiveRelays,
-    settings: ApiConfig,
     trial_id: str,
 ) -> StreamingResponse:
     """Stream normalized preview steps, then the final ATIF document: a batch
@@ -570,6 +571,7 @@ async def stream_trial(
             await watcher.aclose()
 
     async def events():
+        """The relay's events, or the live directory's, then the close."""
         if resolved.relay is not None:
             async for event in relay_events(resolved.relay):
                 yield event
@@ -1057,11 +1059,9 @@ async def get_trial_rewards(
 async def list_trial_artifacts(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
 ) -> list[TrialArtifactRead]:
     """Every catalogued run artifact on disk, whatever the grading outcome.
@@ -1078,10 +1078,8 @@ async def list_trial_artifacts(
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1104,11 +1102,9 @@ async def list_trial_artifacts(
 async def get_trial_projected_transcript(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
@@ -1116,10 +1112,8 @@ async def get_trial_projected_transcript(
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1154,22 +1148,19 @@ async def get_trial_projected_transcript(
 async def download_trial_output(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> StreamingResponse:
+    """One retained output file of the trial, as an attachment."""
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1197,22 +1188,19 @@ async def download_trial_output(
 async def get_trial_output(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> TrialOutputMemberContent:
+    """One retained output file's content, for preview."""
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1239,11 +1227,9 @@ async def get_trial_output(
 async def download_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     name: str,
 ) -> StreamingResponse:
@@ -1255,10 +1241,8 @@ async def download_trial_artifact(
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1286,11 +1270,9 @@ async def download_trial_artifact(
 async def get_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     name: str,
 ) -> TrialArtifactContent:
@@ -1305,10 +1287,8 @@ async def get_trial_artifact(
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1341,13 +1321,12 @@ async def _owned_run_folder_trial(
 async def _run_folder_of(
     principal: Principal,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputStorage | None,
-    settings: ApiConfig,
     trial_id: UUID,
 ) -> ResolvedTrialArtifacts:
+    """The trial's run folder, for its submitter or an admin; 404 otherwise."""
     missing = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
     )
@@ -1355,10 +1334,8 @@ async def _run_folder_of(
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
-        services,
         artifact_storage,
         original_artifact_storage,
-        settings,
         trial_id,
         lane_outputs=lane_outputs,
     )
@@ -1370,12 +1347,21 @@ async def _run_folder_of(
 def _attachment(
     download: ArtifactDownload, resolved: ResolvedTrialArtifacts
 ) -> StreamingResponse:
-    """The download as an attachment; the trial's bucket client closes after it."""
+    """The download as an attachment; the trial's bucket client closes when the
+    body ends, fails or is abandoned."""
+
+    async def body() -> AsyncIterator[str | bytes]:
+        """The chunks, read off the event loop, then the close."""
+        try:
+            async for chunk in iterate_in_threadpool(download.chunks):
+                yield chunk
+        finally:
+            await resolved.aclose()
+
     return StreamingResponse(
-        download.chunks,
+        body(),
         media_type=download.media_type,
         headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
-        background=BackgroundTask(resolved.aclose),
     )
 
 
@@ -1387,27 +1373,20 @@ def _attachment(
 async def list_trial_files(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     directory: str | None = None,
 ) -> TrialFileListing:
-    """Harbor's job folder for this trial, for its submitter or an admin.
-
-    With *directory*, one directory's files and child names (452); a shipped
-    tree is listed from its manifest and never fetched.
-    """
+    """Harbor's job folder for this trial, for its submitter or an admin; with
+    *directory*, one directory's files and children (452), from the manifest."""
     resolved = await _run_folder_of(
         principal,
         session,
-        services,
         artifact_storage,
         original_artifact_storage,
         lane_outputs,
-        settings,
         trial_id,
     )
     return await _read_resolved_artifact(resolved, list_run_files, directory)
@@ -1421,22 +1400,19 @@ async def list_trial_files(
 async def get_trial_file(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     path: str,
 ) -> TrialFileContent:
+    """One run-folder file's content, for preview."""
     resolved = await _run_folder_of(
         principal,
         session,
-        services,
         artifact_storage,
         original_artifact_storage,
         lane_outputs,
-        settings,
         trial_id,
     )
     content = await _read_resolved_artifact(resolved, read_run_file, path)
@@ -1456,22 +1432,19 @@ async def get_trial_file(
 async def download_trial_file(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
     path: str,
 ) -> StreamingResponse:
+    """One run-folder file, as an attachment."""
     resolved = await _run_folder_of(
         principal,
         session,
-        services,
         artifact_storage,
         original_artifact_storage,
         lane_outputs,
-        settings,
         trial_id,
     )
     download = await _open_resolved_download(resolved, open_run_file_download, path)
@@ -1492,21 +1465,18 @@ async def download_trial_file(
 async def download_trial_run_folder(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
-    settings: ApiConfig,
     trial_id: UUID,
 ) -> StreamingResponse:
+    """The whole run folder as one scrubbed tar.gz."""
     resolved = await _run_folder_of(
         principal,
         session,
-        services,
         artifact_storage,
         original_artifact_storage,
         lane_outputs,
-        settings,
         trial_id,
     )
     # Packing reads files only: release the pooled connection first.
@@ -1567,22 +1537,19 @@ async def _open_resolved_download(
 async def _resolve_trial_artifacts(
     session: DbSession,
     principal: Principal,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
-    settings: ApiConfig,
     trial_id: UUID,
     *,
     lane_outputs: LaneOutputStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
+    """The trial's artifacts; a lane bucket outage is a 503."""
     try:
         return await _resolve_trial_artifacts_or_raise(
             session,
             principal,
-            services,
             artifact_storage,
             original_artifact_storage,
-            settings,
             trial_id,
             lane_outputs=lane_outputs,
         )
@@ -1595,14 +1562,13 @@ async def _resolve_trial_artifacts(
 async def _resolve_trial_artifacts_or_raise(
     session: DbSession,
     principal: Principal,
-    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
-    settings: ApiConfig,
     trial_id: UUID,
     *,
     lane_outputs: LaneOutputStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
+    """The trial's artifacts, raising `LaneOutputUnavailable` on an outage."""
     return await resolve_trial_artifacts(
         session,
         principal,

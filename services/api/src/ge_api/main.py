@@ -91,6 +91,7 @@ from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
     schedule_platform_catalog_warm,
 )
+from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
@@ -426,6 +427,14 @@ async def _private_cache_boundary(
     return _apply_private_cache_boundary(request, response)
 
 
+async def _lane_output_unavailable(request: Request, exc: Exception) -> Response:
+    """A run's stored tree could not be read: an outage (503), never a miss (445)."""
+    response = JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": str(exc)}
+    )
+    return _apply_private_cache_boundary(request, response)
+
+
 async def _unhandled_error_response(request: Request, exc: Exception) -> Response:
     """Preserve the private boundary on Starlette's outer 500 response."""
     del exc
@@ -494,6 +503,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
     app.add_exception_handler(Exception, _unhandled_error_response)
+    app.add_exception_handler(LaneOutputUnavailable, _lane_output_unavailable)
     for error_type in (
         AuthoringNotFound,
         AuthoringConflict,

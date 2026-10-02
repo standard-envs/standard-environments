@@ -48,6 +48,8 @@ from ge_core.ports.storage import ObjectStorage
 
 @dataclass(frozen=True, slots=True)
 class StoredCliTrialArtifacts:
+    """A CLI import's stored snapshot and trial digests."""
+
     snapshot_digest: str
     trial_digest: str
     output_dir: Path

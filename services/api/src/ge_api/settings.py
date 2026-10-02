@@ -66,6 +66,8 @@ class DatabaseNotConfigured(RuntimeError):
 
 
 class ApiSettings(BaseSettings):
+    """The API's settings, from `GE_API_*` environment variables."""
+
     model_config = SettingsConfigDict(
         env_prefix="GE_API_",
         env_nested_delimiter="__",

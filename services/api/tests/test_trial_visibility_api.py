@@ -803,6 +803,7 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     client, session, corpus, tmp_path, api_app, monkeypatch
 ) -> None:
+    """Analysis wrapper contains only scrubbed retained evidence."""
     trial = corpus["benchmark_trial"]
     source_output = tmp_path / "source" / "jobs" / "source-job"
     trial_dir = source_output / trial.trial_name
@@ -853,6 +854,7 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
 
     def read_from_the_store(resolved, name):
         # Store-nothing: the source is read file by file from its stored tree.
+        """Read the artifact, asserting it comes from the stored tree."""
         assert resolved.tree is not None
         return original_read_artifact(resolved, name)
 
@@ -978,6 +980,7 @@ async def test_succeeded_analysis_with_no_result_records_a_readable_error(
 def test_analysis_source_filesystem_errors_remain_retryable(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Analysis source filesystem errors remain retryable."""
     from ge_api.services import trial_analysis
 
     def fail_lookup(_output_dir, _trial_name):

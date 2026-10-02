@@ -44,10 +44,12 @@ class _LaneBucket:
     closed = False
 
     async def close(self) -> None:
+        """Record the close."""
         self.closed = True
 
 
 def _resolved_with_bucket(tmp_path: Path) -> tuple[ResolvedTrialArtifacts, _LaneBucket]:
+    """A trial resolved against a fake lane bucket."""
     bucket = _LaneBucket()
     reference = JobOutputReference(
         None,
@@ -69,6 +71,7 @@ def _resolved_with_bucket(tmp_path: Path) -> tuple[ResolvedTrialArtifacts, _Lane
 async def test_cancelled_projection_wait_releases_the_lane_bucket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Cancelled projection wait releases the lane bucket."""
     import ge_api.routers.trials as router
 
     resolved, bucket = _resolved_with_bucket(tmp_path)
@@ -98,6 +101,7 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
 async def test_cancelled_artifact_read_drains_worker_before_releasing_the_bucket(
     tmp_path: Path,
 ) -> None:
+    """Cancelled artifact read drains worker before releasing the bucket."""
     import ge_api.routers.trials as router
 
     resolved, bucket = _resolved_with_bucket(tmp_path)
@@ -105,6 +109,7 @@ async def test_cancelled_artifact_read_drains_worker_before_releasing_the_bucket
     release = threading.Event()
 
     def reader(_resolved: ResolvedTrialArtifacts) -> None:
+        """Hold the read until released, checking the bucket stays open."""
         started.set()
         release.wait()
         assert not bucket.closed
@@ -633,7 +638,7 @@ async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
 async def test_a_deeply_nested_trajectory_is_not_eligible_rather_than_a_500(
     client, session, users, tmp_path
 ) -> None:
-
+    """A deeply nested trajectory is not eligible rather than a 500."""
     task = await _task(session, name="goose-nested")
     trial = await _run(
         session,

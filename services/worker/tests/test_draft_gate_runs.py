@@ -2203,6 +2203,7 @@ async def test_a_remote_lane_draft_gate_checks_identity_without_a_tree(
     queued.job.environment = "gcpbatch"
 
     def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
         raise AssertionError("a remote-lane gate claim must not write a tree")
 
     monkeypatch.setattr(tempfile, "mkstemp", refuse)
@@ -2216,6 +2217,7 @@ async def test_a_remote_lane_draft_gate_checks_identity_without_a_tree(
 async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A remote lane draft gate refuses a corrupt stored file."""
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="remote-corrupt"
     )
@@ -2223,10 +2225,14 @@ async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
     queued.job.environment = "gcpbatch"
 
     class _CorruptingStorage:
+        """The real store, with each revision file's bytes replaced on read."""
+
         def __getattr__(self, name: str):
+            """Everything else from the real store."""
             return getattr(bundle_storage, name)
 
         async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Return manifests as stored and other objects corrupted."""
             data = await bundle_storage.get_prefix(digest, max_bytes)
             if max_bytes == 1 or data.startswith(b"{"):
                 return data
@@ -2248,7 +2254,10 @@ async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
     )
 
     class _Session:
+        """The one session read the claim makes."""
+
         async def get(self, model, key):
+            """A quality-check row for that model, else nothing."""
             del key
             return object() if model is DraftQualityCheckRun else None
 

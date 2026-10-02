@@ -924,6 +924,7 @@ def _open_on_the_request(
 
 
 def read_trajectory_source(trial: Path) -> dict[str, Any] | None:
+    """The sealed `agent/trajectory.json` of a trial directory, read safely."""
     if (
         not hasattr(os, "O_DIRECTORY")
         or not hasattr(os, "O_NOFOLLOW")

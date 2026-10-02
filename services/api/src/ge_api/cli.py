@@ -3398,6 +3398,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
             dataset: DatasetRunInventory,
             semaphore: asyncio.Semaphore,
         ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
+            """Import one dataset's selected runs under the shared semaphore."""
             dataset_issues = tuple(
                 issues_by_dataset.get(dataset.catalog_dataset_id, ())
             )
@@ -3598,6 +3599,7 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     async with session_scope() as session:
 
         async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+            """The trial's artifacts, as an admin backfill sees them."""
             return await resolve_trial_artifacts(
                 session,
                 Principal(user_id="verifier-details-backfill", role=Role.ADMIN),
@@ -3784,6 +3786,7 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
 
 
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
+    """The `attempt-outcome-backfill` command: report, and apply unless dry run."""
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
@@ -3800,7 +3803,8 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
-        f"no_answer={report.score_reasons_backfilled}"
+        f"no_answer={report.score_reasons_backfilled} "
+        f"unattestable={len(report.unattestable_trial_ids)}"
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")

@@ -224,6 +224,7 @@ def _inside(task_dir: Path, relative: str) -> Path | None:
 
 
 def _read_json(path: TaskPath | None, limit: int) -> object | None:
+    """The JSON at *path* read under *limit*; None when absent or invalid."""
     if path is None:
         return None
     try:
@@ -237,11 +238,13 @@ def _read_json(path: TaskPath | None, limit: int) -> object | None:
 
 
 def _read_object(path: TaskPath | None, limit: int) -> Mapping[str, Any] | None:
+    """The JSON object at *path*, or None when it is not an object."""
     document = _read_json(path, limit)
     return document if isinstance(document, Mapping) else None
 
 
 def detail_format(verifier_dir: TaskPath) -> VerifierDetailFormat | None:
+    """The registry's details format whose file *verifier_dir* holds, if any."""
     return next(
         (
             row

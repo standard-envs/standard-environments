@@ -822,6 +822,10 @@ class GcsStorage:
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await self._read_prefix(digest, max_bytes)
 
+    def read_range(self, digest: str, start: int, end: int) -> bytes:
+        """Bytes *start* through *end* of one object, unverified (blocking)."""
+        return self._fetch_range(_key_for(digest), digest, start, end)
+
     def _fetch_range(self, key: str, digest: str, start: int, end: int) -> bytes:
         """One ranged read, retried on transient provider errors (blocking)."""
         blob = self._bucket.blob(key)

@@ -25594,7 +25594,7 @@
     },
     "/trials/{trial_id}/files": {
       "get": {
-        "description": "Harbor's job folder for this trial, for its submitter or an admin.\n\nWith *directory*, one directory's files and child names (452); a shipped\ntree is listed from its manifest and never fetched.",
+        "description": "Harbor's job folder for this trial, for its submitter or an admin; with\n*directory*, one directory's files and children (452), from the manifest.",
         "operationId": "listTrialFiles",
         "parameters": [
           {
@@ -25654,6 +25654,7 @@
     },
     "/trials/{trial_id}/files/archive": {
       "get": {
+        "description": "The whole run folder as one scrubbed tar.gz.",
         "operationId": "downloadTrialRunFolder",
         "parameters": [
           {
@@ -25690,6 +25691,7 @@
     },
     "/trials/{trial_id}/files/content": {
       "get": {
+        "description": "One run-folder file's content, for preview.",
         "operationId": "getTrialFile",
         "parameters": [
           {
@@ -25742,6 +25744,7 @@
     },
     "/trials/{trial_id}/files/download": {
       "get": {
+        "description": "One run-folder file, as an attachment.",
         "operationId": "downloadTrialFile",
         "parameters": [
           {
@@ -25787,6 +25790,7 @@
     },
     "/trials/{trial_id}/outputs/content": {
       "get": {
+        "description": "One retained output file's content, for preview.",
         "operationId": "getTrialOutput",
         "parameters": [
           {
@@ -25850,6 +25854,7 @@
     },
     "/trials/{trial_id}/outputs/download": {
       "get": {
+        "description": "One retained output file of the trial, as an attachment.",
         "operationId": "downloadTrialOutput",
         "parameters": [
           {

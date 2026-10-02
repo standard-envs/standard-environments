@@ -125,6 +125,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Http job runs local harbor and publishes live then terminal atif."""
     provider_probes: set[str] = set()
     process_only_sessions = {"widget__live__env", "widget__live__verifier__trial"}
 

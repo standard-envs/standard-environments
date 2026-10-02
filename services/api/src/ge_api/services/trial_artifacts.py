@@ -21,10 +21,8 @@ mounted trial trees are deliberately ``0777``, so directories are checked for
 ownership and not for mode -- the same compromise, and the same reason, as
 ``_prepare_native_directory``.
 
-**A stored tree is read by digest.** A finished job's tree lives in the object
-store; its manifest names every file, each read is bounded by the size the
-manifest records and checked against the content address, and nothing is
-written to this host's disk (store-nothing, SN-4).
+**A stored tree is read by digest** (SN-U7): each file is bounded by its manifest
+size and checked against its content address; nothing is written to this host.
 
 **Every byte served passes ``ge_core.scrubber.scrub``.** The raw transcript is
 whatever the agent printed, which routinely includes its own environment.
@@ -90,7 +88,7 @@ from ge_core.native_projection_registry import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
-from ge_core.storage_stream import read_exactly
+from ge_core.storage_stream import CorruptObject, read_exactly
 
 logger = logging.getLogger(__name__)
 
@@ -268,6 +266,7 @@ class _LocalFile:
     """A descriptor-safe open file of this host's tree (see `_open_local`)."""
 
     def __init__(self, descriptor: int, file_stat: os.stat_result) -> None:
+        """Hold the open descriptor and its stat."""
         self.descriptor = descriptor
         self.stat = file_stat
         self.size = file_stat.st_size
@@ -276,9 +275,11 @@ class _LocalFile:
         )
 
     def __enter__(self) -> _LocalFile:
+        """This file, for `with`."""
         return self
 
     def __exit__(self, *_exc: object) -> None:
+        """Close the descriptor."""
         self.close()
 
     def close(self) -> None:
@@ -328,6 +329,36 @@ class _LocalFile:
         return True
 
 
+class _CorruptStoredFile(OSError):
+    """A stored file's bytes do not match its digest: readers treat it as unreadable."""
+
+
+class _OutageGuard(io.RawIOBase):
+    """A stored object's reads: a store fault is `LaneOutputUnavailable`, a digest
+    mismatch `_CorruptStoredFile`, and a missing object stays `FileNotFoundError`."""
+
+    def __init__(self, raw: IO[bytes]) -> None:
+        """Guard the stream *raw*."""
+        super().__init__()
+        self._raw = raw
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* from the stored object."""
+        try:
+            return self._raw.readinto(target)  # type: ignore[attr-defined]
+        except FileNotFoundError:
+            raise
+        except CorruptObject as exc:
+            logger.warning("stored trial file failed its digest: %s", exc)
+            raise _CorruptStoredFile(str(exc)) from exc
+        except Exception as exc:
+            raise LaneOutputUnavailable("a stored file could not be read") from exc
+
+
 class _StoredFile:
     """A stored tree's file, read by digest: bounded by the manifest's size and
     checked against the content address whenever it is read to the end."""
@@ -335,15 +366,18 @@ class _StoredFile:
     modified_at: datetime | None = None
 
     def __init__(self, storage: ObjectStorage, entry: LayerEntry) -> None:
+        """A stored file read by *entry*'s digest and size."""
         assert entry.digest is not None
         self.storage = storage
         self.digest = entry.digest
         self.size = entry.size or 0
 
     def __enter__(self) -> _StoredFile:
+        """This file, for `with`."""
         return self
 
     def __exit__(self, *_exc: object) -> None:
+        """Nothing to release."""
         self.close()
 
     def close(self) -> None:
@@ -352,31 +386,40 @@ class _StoredFile:
     def reader(self) -> IO[bytes]:
         """A verifying forward stream: `CorruptObject` at end of a bad object."""
         raw = self.storage.open_reader(self.digest, expected_size=self.size)
-        return io.BufferedReader(raw, buffer_size=_DOWNLOAD_READ_BYTES)  # type: ignore[type-var]
+        return io.BufferedReader(_OutageGuard(raw), buffer_size=_DOWNLOAD_READ_BYTES)
 
     def read_exact(self) -> bytes:
         """The whole object, verified."""
         with self.reader() as source:
-            return read_exactly(source, self.size)
+            try:
+                return read_exactly(source, self.size)
+            except CorruptObject as exc:
+                raise _CorruptStoredFile(str(exc)) from exc
 
     def read_tail(self) -> tuple[bytes, bool]:
-        """The verified object's last `MAX_ARTIFACT_BYTES`, held as a window."""
+        """The object's last `MAX_ARTIFACT_BYTES`: one ranged read, unverified,
+        like `head` (a preview window, never a download)."""
         if self.size <= MAX_ARTIFACT_BYTES:
             return self.read_exact(), False
-        window = bytearray()
-        for chunk in self.chunks():
-            window += chunk
-            del window[: max(len(window) - MAX_ARTIFACT_BYTES, 0)]
-        return _drop_partial_prefix(bytes(window)), True
+        try:
+            window = self.storage.read_range(
+                self.digest, self.size - MAX_ARTIFACT_BYTES, self.size - 1
+            )
+        except FileNotFoundError:
+            raise
+        except Exception as exc:
+            raise LaneOutputUnavailable("a stored file could not be read") from exc
+        return _drop_partial_prefix(window), True
 
     def head(self, size: int) -> bytes:
         """The first *size* bytes, for sniffing; one ranged read, not verified."""
         count = min(size, self.size)
         if count == 0:
             return b""
-        with self.storage.open_reader(
+        raw = self.storage.open_reader(
             self.digest, expected_size=self.size, chunk_bytes=count
-        ) as source:
+        )
+        with _OutageGuard(raw) as source:
             return source.read(count)
 
     def chunks(self) -> Iterator[bytes]:
@@ -411,9 +454,8 @@ async def open_job_trial(
     before_io: Callable[[], Awaitable[None]] | None = None,
     absent: Path | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Open *trial_name* in *located*: this host's tree, or the stored tree read
-    from its manifest alone. A stored tree that is absent reads *absent* instead
-    (a miss, never an outage); an owned lane's outage raises (445 B7)."""
+    """Open *trial_name* in *located*, this host's tree or the stored one; an absent
+    stored tree is a miss, an owned lane's outage raises (445 B7)."""
     try:
         validate_trial_name(trial_name)
     except ValueError:
@@ -513,12 +555,8 @@ async def resolve_trial_artifacts(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* and locate the tree its traces live in.
-
-    ``None`` for "no such trial" and for "not yours" alike -- one code path and
-    one status code, the same choice ``_get_visible_trial`` makes, so a
-    stranger cannot probe for existence.
-    """
+    """Authorize *trial_id* and locate its traces' tree; None for "no such trial" and
+    "not yours" alike, as `_get_visible_trial` does, so existence cannot be probed."""
     trial = await session.scalar(
         sa.select(Trial).where(
             Trial.trial_id == trial_id, trial_traces_visible_to(principal)
@@ -657,6 +695,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
 
 
 def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
+    """The catalog entry for the trial's output manifest."""
     return _Entry(
         name="artifacts/manifest.json",
         kind="output-manifest",
@@ -668,6 +707,7 @@ def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
 
 
 def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+    """The output files and archives the trial's manifest records."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
@@ -767,6 +807,7 @@ def _scan_archive(
 def _archive_pass(
     source: IO[bytes], wanted: str | None
 ) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
+    """One streaming pass over a tar, under the member, header and expansion caps."""
     members: list[TrialArtifactMemberRead] = []
     names: set[str] = set()
     expanded = 0
@@ -815,6 +856,7 @@ def _archive_pass(
 
 
 def _archive_members(entry: _Entry) -> tuple[TrialArtifactMemberRead, ...] | None:
+    """The members of an output archive, or None when unreadable."""
     scanned = _scan_archive(entry)
     return None if scanned is None else scanned[0]
 
@@ -848,16 +890,25 @@ def _output_archive(
 
 
 def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | None:
-    traces = _catalog(resolved)
-    outputs = [
-        entry for entry in _output_catalog(resolved) if entry.kind == "output-file"
-    ]
-    return next((entry for entry in (*traces, *outputs) if entry.name == name), None)
+    """The trace or output file named *name*; only an `artifacts/` name reads the
+    output manifest."""
+    trace = next((entry for entry in _catalog(resolved) if entry.name == name), None)
+    if trace is not None or not name.startswith("artifacts/"):
+        return trace
+    return next(
+        (
+            entry
+            for entry in _output_catalog(resolved)
+            if entry.kind == "output-file" and entry.name == name
+        ),
+        None,
+    )
 
 
 def _read_output_member_bytes(
     resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
 ) -> tuple[TrialArtifactMemberRead, bytes] | None:
+    """One archive member's metadata and bytes, or None."""
     entry = _output_archive(resolved, archive_name)
     if entry is None:
         return None
@@ -1088,6 +1139,7 @@ def project_oversized_transcript(
 
 
 def _trajectory_entry(trial_dir: PurePath, tree: StoredTree | None) -> _Entry:
+    """The catalog entry for a trial's `agent/trajectory.json`."""
     return _Entry(
         name="agent/trajectory.json",
         kind="agent-trajectory",
@@ -1121,9 +1173,8 @@ def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | No
 def read_sealed_trajectory(
     resolved: ResolvedTrialArtifacts, *, stream_ref: str | None = None
 ) -> dict[str, Any] | None:
-    """The trial's final document, unscrubbed: a stored tree's authoritative
-    `.ge-live` trajectory for *stream_ref* when it has one, else the sealed
-    `agent/trajectory.json`; None when absent or unreadable. Blocking."""
+    """The trial's final document, unscrubbed: the stored `.ge-live` trajectory for
+    *stream_ref*, else `agent/trajectory.json`; None when absent. Blocking."""
     if resolved.tree is None:
         return read_trajectory_source(Path(resolved.trial_dir))
     raw = read_live_control(resolved, "trajectory.json") if stream_ref else None
@@ -1365,10 +1416,12 @@ _Stat = tuple[int, datetime | None]
 
 
 def _local_stat(file_stat: os.stat_result) -> _Stat:
+    """Size and mtime of a host file."""
     return file_stat.st_size, datetime.fromtimestamp(file_stat.st_mtime, tz=UTC)
 
 
 def _has_file(resolved: ResolvedTrialArtifacts, path: PurePath) -> bool:
+    """Whether *path* is a file in the stored or host tree."""
     if resolved.tree is not None:
         return resolved.tree.file(PurePosixPath(path).as_posix()) is not None
     return Path(path).is_file()
@@ -1573,6 +1626,7 @@ def _previewable(head: bytes, media_type: str) -> bool:
 
 
 def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
+    """A run-folder file opened and classified, or None when unservable."""
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -1781,6 +1835,7 @@ def _scrubbed_run_file(
 def open_run_file_download(
     resolved: ResolvedTrialArtifacts, path: str
 ) -> ArtifactDownload | None:
+    """One run-folder file, scrubbed, as a download; None when not served."""
     entry = _run_entry(resolved, path)
     read = _run_file_read(entry) if entry is not None else None
     if read is None:
@@ -1820,9 +1875,11 @@ def _encoded(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
         getattr(chunks, "close", lambda: None)()
 
 
-def _scrubbed_size(entry: _Entry, budget: int) -> tuple[str, int, float] | None:
-    """A member's path, scrubbed size and mtime, from one pass that discards the
-    output; None for a file that is not packed. Refuses past *budget*."""
+def _scrubbed_size(
+    entry: _Entry, budget: int
+) -> tuple[str, int, float, TrialFileRead] | None:
+    """A member's path, scrubbed size, mtime and row from one pass that discards
+    the output; None for a file that is not packed. Refuses past *budget*."""
     read = _run_file_read(entry)
     if read is None:
         return None
@@ -1836,25 +1893,34 @@ def _scrubbed_size(entry: _Entry, budget: int) -> tuple[str, int, float] | None:
         if size > budget:
             raise RunFolderTooLarge("run folder exceeds the archive cap")
     mtime = row.modified_at or datetime.now(tz=UTC)
-    return row.path, size, mtime.timestamp()
+    return row.path, size, mtime.timestamp(), row
 
 
 class _Packed:
     """A member planned by the sizing pass: written by the second, which must
     produce exactly the bytes the first counted (the scrubber is deterministic)."""
 
-    def __init__(self, info: tarfile.TarInfo, entry: _Entry | None, note: bytes = b""):
+    def __init__(
+        self,
+        info: tarfile.TarInfo,
+        entry: _Entry | None,
+        note: bytes = b"",
+        row: TrialFileRead | None = None,
+    ):
+        """Pack *entry* as classified by *row*, or the literal *note*."""
         self.info = info
         self.entry = entry
         self.note = note
+        self.row = row
 
     def chunks(self) -> Iterator[bytes]:
         """The member's scrubbed bytes, read again from the tree."""
         if self.entry is None:
             yield self.note
             return
-        read = _run_file_read(self.entry)
-        chunks = None if read is None else _scrubbed_run_file(*read)
+        assert self.row is not None
+        opened = _open_entry(self.entry)
+        chunks = None if opened is None else _scrubbed_run_file(opened, self.row)
         if chunks is None:
             raise OSError("run folder changed while it was packed")
         yield from _encoded(chunks)
@@ -1902,11 +1968,11 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
         if sized is None:
             omitted.append(entry.name)
             continue
-        path, size, mtime = sized
+        path, size, mtime, row = sized
         total += size
         info = tarfile.TarInfo(f"{folder}/{path}")
         info.size, info.mtime, info.mode = size, int(mtime), 0o644
-        members.append(_Packed(info, entry))
+        members.append(_Packed(info, entry, row=row))
     if omitted or truncated:
         # Never a silent gap: the archive says what it does not hold.
         note = _omission_note(omitted, truncated).encode("utf-8")
@@ -2064,6 +2130,7 @@ def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
 
 
 def _stat_entry(entry: _Entry) -> _Stat | None:
+    """Size and mtime of an entry's file, or None."""
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -2251,6 +2318,7 @@ def _stored_reward_details(
     remaining = MAX_ARTIFACT_BYTES
 
     def read_detail(directory: str, prefix: str | None, *, optional: bool) -> None:
+        """Merge one reward-details document from *directory* under the budget."""
         nonlocal remaining
         entry = tree.file(f"{directory}/verifier/reward-details.json")
         if entry is None:

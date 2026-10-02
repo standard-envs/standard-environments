@@ -21,6 +21,7 @@ from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
 from ge_core.lanes import REMOTE_PHASE_LANES, WORKER_LOCAL_ENVIRONMENTS
 from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
     LayerEntry,
     decode_layer_manifest,
     read_layer_manifest,
@@ -154,21 +155,36 @@ def trial_subtree(job_id: object, trial_name: str) -> Callable[[LayerEntry], boo
     return select
 
 
+def trial_scope(job_id: object, trial_name: str) -> Callable[[LayerEntry], bool]:
+    """Everything of a phase tree except a sibling trial's: what one trial's read
+    may ever hold, so the rest is dropped as the manifest is decoded."""
+    job_prefix = (_JOBS_SUBDIR, str(job_id))
+
+    def in_scope(entry: LayerEntry) -> bool:
+        """False only for an entry under another trial of this job."""
+        parts = tuple(entry.path.split("/"))
+        child = parts[2] if parts[:2] == job_prefix and len(parts) > 2 else None
+        # A directory below the job directory is a trial; only this one is wanted.
+        nested = child is not None and (entry.directory or len(parts) > 3)
+        return not nested or child == trial_name
+
+    return in_scope
+
+
 def trial_slice(
     job_id: object, trial_name: str, *, trace_file_cap: int, output_file_cap: int
 ) -> Callable[[LayerEntry], bool]:
     """445: the part of a phase tree one trial's pages can ever serve: job-level
     files and this trial's, each under the cap its reader already enforces."""
     job_prefix = (_JOBS_SUBDIR, str(job_id))
+    in_scope = trial_scope(job_id, trial_name)
 
     def select(entry: LayerEntry) -> bool:
-        parts = tuple(entry.path.split("/"))
-        in_job = parts[:2] == job_prefix
-        child = parts[2] if in_job and len(parts) > 2 else None
-        # A directory below the job directory is a trial; only this one is wanted.
-        nested = child is not None and (entry.directory or len(parts) > 3)
-        if nested and child != trial_name:
+        """In scope, and under its reader's cap."""
+        if not in_scope(entry):
             return False
+        parts = tuple(entry.path.split("/"))
+        child = parts[2] if parts[:2] == job_prefix and len(parts) > 2 else None
         if entry.directory:
             return True
         is_output = child == trial_name and parts[3:4] == (_OUTPUTS_DIR,)
@@ -230,6 +246,8 @@ class JobOutputReference:
     owned: bool = False
     #: For one trial's read: which of the stored tree's entries it may serve.
     select: Callable[[LayerEntry], bool] | None = None
+    #: For one trial's read: which entries it may hold at all (`trial_scope`).
+    scope: Callable[[LayerEntry], bool] | None = None
 
     async def close(self) -> None:
         """Release the lane bucket client this reference opened, if any."""
@@ -257,21 +275,20 @@ class StoredTree:
         return entry if self.select is None or self.select(entry) else None
 
 
-#: A layered manifest is metadata; a larger object is refused before decoding.
-MAX_OUTPUT_TREE_MANIFEST_BYTES = 32 * 1024 * 1024
-
-
 async def load_stored_tree(reference: JobOutputReference) -> StoredTree | None:
     """The reference's stored tree, or None for a local reference. An absent
     object raises FileNotFoundError; a corrupt or unreadable one raises too."""
     if reference.digest is None or reference.storage is None:
         return None
     raw = await read_layer_manifest(
-        reference.storage, reference.digest, max_bytes=MAX_OUTPUT_TREE_MANIFEST_BYTES
+        reference.storage, reference.digest, max_bytes=MAX_LAYER_MANIFEST_BYTES
     )
     entries = await asyncio.to_thread(decode_layer_manifest, raw)
+    scope = reference.scope
     return StoredTree(
-        reference.storage, {entry.path: entry for entry in entries}, reference.select
+        reference.storage,
+        {entry.path: entry for entry in entries if scope is None or scope(entry)},
+        reference.select,
     )
 
 
@@ -350,6 +367,7 @@ async def job_output_reference(
             trace_file_cap=trace_file_cap,
             output_file_cap=output_file_cap,
         ),
+        scope=None if trial_name is None else trial_scope(job.job_id, trial_name),
     )
 
 

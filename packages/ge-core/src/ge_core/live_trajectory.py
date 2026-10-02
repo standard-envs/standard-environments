@@ -114,11 +114,13 @@ class LiveStepBatch(BaseModel):
 
 
 def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:
+    """The live stream reference `<job_id>:<trial_name>`."""
     validate_trial_name(trial_name)
     return f"{UUID(str(job_id))}:{trial_name}"
 
 
 def parse_stream_ref(value: str) -> tuple[UUID, str]:
+    """The job id and trial name a stream reference names."""
     job, separator, trial_name = value.partition(":")
     if not separator:
         raise ValueError("not a live trial reference")
@@ -316,6 +318,7 @@ def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
 
 
 def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
+    """The live steps of a trial directory past *after*."""
     return steps_of(_read_live_records(trial_dir), after=after)
 
 
@@ -380,6 +383,7 @@ def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
 
 
 def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:
+    """*trial_name*'s directory under *output_dir*, refused if it escapes."""
     validate_trial_name(trial_name)
     root = output_dir.resolve()
     candidate = root / trial_name
@@ -474,6 +478,7 @@ def validate_trial_name(value: str) -> None:
 
 
 def _validate_meta_identity(trial_dir: Path, meta: LiveStreamMeta) -> None:
+    """Refuse meta whose trial or stream names another directory."""
     validate_trial_name(meta.trial_name)
     _, stream_trial = parse_stream_ref(meta.stream_ref)
     if meta.trial_name != trial_dir.name or stream_trial != meta.trial_name:
@@ -788,6 +793,7 @@ def _read_control(
 
 
 def _read_live_records(trial_dir: Path) -> list[dict[str, Any]]:
+    """The records of a trial's `steps.jsonl`, read under its cap."""
     try:
         payload = _read_control(
             trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True

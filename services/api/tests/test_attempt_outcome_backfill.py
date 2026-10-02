@@ -185,3 +185,40 @@ async def test_backfilling_a_failed_attempt_clears_its_stale_scored_criteria(
         )
     )
     assert remaining == []
+
+
+async def test_a_stored_host_attested_trial_is_counted_unattestable(
+    monkeypatch,
+) -> None:
+    """Review (layer 3): a host attestation cannot re-run on a stored tree, so the
+    backfill skipped those trials silently; it now names them."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services import attempt_outcome_backfill
+
+    closed: list[bool] = []
+
+    async def aclose() -> None:
+        """Record the close."""
+        closed.append(True)
+
+    async def resolve(session, principal, trial_id):
+        """A trial whose evidence is a stored tree."""
+        return SimpleNamespace(tree=object(), aclose=aclose)
+
+    monkeypatch.setattr(attempt_outcome_backfill, "resolve_trial_artifacts", resolve)
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        harbor_payload={"_ge_evidence_authority": "host_attested"},
+    )
+    unattestable: list = []
+
+    reasons = await attempt_outcome_backfill._retained_no_answer(
+        None, trial, unattestable
+    )
+
+    assert reasons is None
+    assert unattestable == [trial.trial_id]
+    assert closed == [True]

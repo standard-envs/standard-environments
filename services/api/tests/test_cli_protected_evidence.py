@@ -76,6 +76,7 @@ async def _tree_files(store: LocalFileStorage, digest: str) -> dict[str, bytes]:
 
 @pytest.mark.parametrize("role", ["real_agent", "analysis"])
 async def test_originals_private_public_projection_allowlisted(tmp_path, role):
+    """Originals private public projection allowlisted."""
     job, trial = _source(tmp_path)
     if role == "analysis":
         (trial / "analysis.json").unlink()  # Legacy report exists only at job root.
@@ -383,6 +384,7 @@ def test_malformed_agent_metadata_normalized_without_changing_full_default(
 
 @pytest.mark.parametrize("name", ["codex.v1", "A" * 64, "a_b-c.1"])
 async def test_protected_native_transcript_ascii_names_retained(tmp_path, name):
+    """Protected native transcript ascii names retained."""
     job, trial = _source(tmp_path)
     (trial / "agent" / f"{name}.txt").write_text("genuine native transcript")
     objects = LocalFileStorage(tmp_path / "objects")
@@ -527,6 +529,7 @@ def test_protected_grade_requires_platform_primary_reward(reward):
 async def test_existing_storage_retains_originals_and_filtered_projection(
     tmp_path, change
 ):
+    """Existing storage retains originals and filtered projection."""
     job, trial = _source(tmp_path)
     public = LocalFileStorage(tmp_path / "public")
     private = _private(tmp_path)

@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-02T16:07:46Z"
+timestamp: "2026-10-02T20:34:50Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T16:07:46Z"
-  details: "Restacked on main after #615/#616 (2026-10-02): both sides kept; AWS Batch retired (2026-10-02): the AWS worker key row, the GE_AWSBATCH switch handling, the ge-main-awsbatch-credentials step and the AWS acceptance line are gone; the puller token-creator grant is kept."
-  method: "AWS Batch retired (2026-10-02): read against compose.yaml (api and worker take *temporal, no /etc/ge/aws mount), startup.sh (no ge-main-awsbatch-credentials block), env.example (GE_RUNNER__ALLOWED_LANES=[\"gcpbatch\"], no GE_AWSBATCH), main_vm.tf (secret and reader removed; main_vm_mints_registry_pulls kept), deployment_switches.py (no awsbatch row); test_main_vm_compose, test_env_local_example, test_deployment_switches green; control-plane terraform test 16 passed. Earlier: Main VM static egress (2026-10-02, U8): read against main_vm.tf (google_compute_address.main_vm_egress, access_config nat_ip on the VM), network_app.tf (router and NAT removed; iap-ssh the only ingress rule), outputs.tf main_vm_egress_ip; control-plane terraform test 16 passed; a read-only plan against live state shows 1 add, 1 in-place update (access_config only), 2 destroys (router, NAT). Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): tls.sh's commands and client-secret behaviour this note cites are unchanged; only the certificates' extensions gained key identifiers (temporal-server.md says why)."
+  by: "store-nothing"
+  at: "2026-10-02T20:34:50Z"
+  method: "Review fixes, layer 3 (2026-10-02): the scratch-disk paragraph no longer says the trial-artifact cache writes to /mnt/ge-data; SN-U7 serves artifacts from stored manifests with no cache. Read against trial_artifacts.py and settings.py (no trial_artifact_cache_* setting)."
+  details: "Earlier: AWS Batch retired (2026-10-02): read against compose.yaml (api and worker take *temporal, no /etc/ge/aws mount), startup.sh (no ge-main-awsbatch-credentials block), env.example (GE_RUNNER__ALLOWED_LANES=[\"gcpbatch\"], no GE_AWSBATCH), main_vm.tf (secret and reader removed; main_vm_mints_registry_pulls kept), deployment_switches.py (no awsbatch row); test_main_vm_compose, test_env_local_example, test_deployment_switches green; control-plane terraform test 16 passed. Earlier: Main VM static egress (2026-10-02, U8): read against main_vm.tf (google_compute_address.main_vm_egress, access_config nat_ip on the VM), network_app.tf (router and NAT removed; iap-ssh the only ingress rule), outputs.tf main_vm_egress_ip; control-plane terraform test 16 passed; a read-only plan against live state shows 1 add, 1 in-place update (access_config only), 2 destroys (router, NAT). Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): tls.sh's commands and client-secret behaviour this note cites are unchanged; only the certificates' extensions gained key identifiers (temporal-server.md says why). Restacked on main after #615/#616 (2026-10-02): both sides kept; AWS Batch retired (2026-10-02): the AWS worker key row, the GE_AWSBATCH switch handling, the ge-main-awsbatch-credentials step and the AWS acceptance line are gone; the puller token-creator grant is kept."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -395,9 +395,10 @@ fails open.
 
 The API on this VM no longer writes task bundles to `/mnt/ge-data/bundles` on
 submit, on the trial page or for drafts and forks: it reads task files through
-their manifests. The trial-artifact cache still writes there, bounded by its own
-caps; a worker preparing local-lane jobs would too, bounded by
-`bundle_cache_max_bytes` (16 GiB), but this VM runs none (below).
+their manifests, and since SN-U7 it serves trial artifacts from their stored manifests
+with no cache, so nothing of a run is written there. A worker preparing local-lane jobs
+would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM runs none
+(below).
 
 ## What the main VM does not run
 

@@ -165,6 +165,7 @@ def test_archive_listing_bounds_decompressed_headers(
 async def test_store_cli_trial_artifacts_uploads_the_complete_snapshot_and_keeps_none(
     tmp_path: Path,
 ) -> None:
+    """Store cli trial artifacts uploads the complete snapshot and keeps none."""
     source_job, source_trial, trial_name = _write_source(tmp_path)
     storage = LocalFileStorage(tmp_path / "object-store")
     cache = tmp_path / "artifact-cache"
@@ -229,6 +230,7 @@ async def test_store_cli_trial_artifacts_uploads_the_complete_snapshot_and_keeps
 async def test_store_cli_trial_artifacts_rebinds_live_stream_identity(
     tmp_path: Path,
 ) -> None:
+    """Store cli trial artifacts rebinds live stream identity."""
     source_job, source_trial, trial_name = _write_source(tmp_path)
     source_ref = make_stream_ref(uuid4(), trial_name)
     trajectory = {"schema_version": "ATIF-v1.7", "steps": []}
@@ -340,6 +342,7 @@ async def test_store_cli_trial_artifacts_stops_before_copying_oversized_file(
 async def test_store_cli_trial_artifacts_preserves_symlinks_without_dereferencing(
     tmp_path: Path,
 ) -> None:
+    """Store cli trial artifacts preserves symlinks without dereferencing."""
     source_job, source_trial, trial_name = _write_source(tmp_path)
     outside = tmp_path / "secret.txt"
     outside.write_text("must not enter snapshot\n")
@@ -503,6 +506,7 @@ async def test_store_cli_trial_artifacts_refuses_reserved_manifest_symlink(
 async def test_missing_reward_details_is_reconstructed_from_exact_result_rewards(
     tmp_path: Path,
 ) -> None:
+    """Missing reward details is reconstructed from exact result rewards."""
     source_job, source_trial, trial_name = _write_source(tmp_path)
     (source_trial / "verifier/reward-details.json").unlink()
     (source_trial / "result.json").write_text(
@@ -553,6 +557,7 @@ async def test_missing_reward_details_is_reconstructed_from_exact_result_rewards
 async def test_a_registered_details_file_blocks_the_aggregate_reconstruction(
     tmp_path: Path,
 ) -> None:
+    """A registered details file blocks the aggregate reconstruction."""
     source_job, source_trial, trial_name = _write_source(tmp_path)
     (source_trial / "verifier/reward-details.json").unlink()
     (source_trial / "result.json").write_text(
@@ -599,6 +604,7 @@ async def test_a_registered_details_file_blocks_the_aggregate_reconstruction(
 async def test_boolean_reward_sidecar_matches_harbor_numeric_aggregate(
     tmp_path: Path,
 ) -> None:
+    """Boolean reward sidecar matches harbor numeric aggregate."""
     source_job, source_trial, trial_name = _write_source(tmp_path)
     (source_trial / "verifier/reward-details.json").unlink()
     (source_trial / "result.json").write_text(
@@ -652,6 +658,8 @@ async def test_boolean_reward_sidecar_still_rejects_a_numeric_disagreement(
 def test_attach_stored_artifacts_enriches_replay_without_changing_identity(
     tmp_path: Path,
 ) -> None:
+    """Attach stored artifacts enriches replay without changing identity."""
+
     class Job:
         output_dir: str | None = None
 
@@ -683,6 +691,7 @@ def test_attach_stored_artifacts_enriches_replay_without_changing_identity(
 def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
     tmp_path: Path,
 ) -> None:
+    """Attach allows only the aggregate details snapshot upgrade."""
     old = tmp_path / "old"
     new = tmp_path / "new"
     (old / "trial/verifier").mkdir(parents=True)
@@ -749,6 +758,7 @@ def _synthetic_sidecar_snapshot(root: Path, *, with_assertions: bool = True) -> 
 def test_attach_allows_a_registered_details_file_to_replace_the_synthetic_sidecar(
     tmp_path: Path,
 ) -> None:
+    """Attach allows a registered details file to replace the synthetic sidecar."""
     old = tmp_path / "old"
     _synthetic_sidecar_snapshot(old)
     new = tmp_path / "new"
@@ -772,6 +782,7 @@ def test_attach_allows_a_registered_details_file_to_replace_the_synthetic_sideca
 def test_attach_refuses_a_sidecar_removal_that_is_not_the_declared_repair(
     tmp_path: Path, drift: str
 ) -> None:
+    """Attach refuses a sidecar removal that is not the declared repair."""
     old = tmp_path / "old"
     _synthetic_sidecar_snapshot(
         old, with_assertions=drift not in ("unregistered-file", "no-details-file")
@@ -804,6 +815,7 @@ def test_attach_refuses_a_sidecar_removal_that_is_not_the_declared_repair(
 async def test_a_snapshot_known_by_its_manifest_authorizes_the_details_upgrade(
     tmp_path: Path,
 ) -> None:
+    """A snapshot known by its manifest authorizes the details upgrade."""
     old = tmp_path / "old"
     (old / "trial/verifier").mkdir(parents=True)
     (old / "trial/result.json").write_text("{}\n")
@@ -975,6 +987,7 @@ async def test_full_typed_rescue_pins_copied_trial_identity(
 
 
 async def test_unrelated_full_snapshot_retains_existing_digest_behavior(tmp_path):
+    """Unrelated full snapshot retains existing digest behavior."""
     job, trial, name = _write_source(tmp_path)
     store = LocalFileStorage(tmp_path / "objects")
     stored = await store_cli_trial_artifacts(

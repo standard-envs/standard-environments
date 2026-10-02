@@ -82,6 +82,7 @@ class _StoredSteps:
     on the first read, nothing after, so the stream then closes."""
 
     def __init__(self, steps: list[dict[str, Any]]) -> None:
+        """Replay *steps*."""
         self._steps = steps
 
     async def steps(
@@ -173,6 +174,8 @@ async def relay_stream_meta(
 @dataclass(frozen=True, slots=True)
 class ResolvedTrialStream:
     #: None when the stream is read from the bucket (`relay`).
+    """Where a trial's stream is read from, and its meta."""
+
     trial_dir: Path | None
     meta: LiveStreamMeta
     job_id: UUID
@@ -338,6 +341,7 @@ async def relay_final_trajectory(
         return TrajectoryAvailability.ABSENT, None, None
 
     def read() -> tuple[TrajectoryAvailability, dict[str, Any] | None, Any]:
+        """The final document and its availability. Blocking."""
         source = read_sealed_trajectory(
             artifacts, stream_ref=make_stream_ref(resolved.job_id, name)
         )
@@ -503,6 +507,7 @@ async def _stored_stream(
         return None
 
     def read() -> tuple[LiveStreamMeta, list[dict[str, Any]]] | None:
+        """The stored meta and steps when they name this stream. Blocking."""
         raw = read_live_control(artifacts, "meta.json")
         if raw is None:
             return None
@@ -516,6 +521,10 @@ async def _stored_stream(
             or (requested_trial_id is not None and meta.trial_id != requested_trial_id)
         ):
             return None
+        # Review (layer 3): steps are read whole under LIVE_CONTROL_CAPS (64 MiB), as
+        # main read them from disk, a capped read Q-SN1 allows; the close re-resolves
+        # because a never-ingested trial's final document is in the agent phase,
+        # not this tree (relay_final_trajectory).
         steps = read_live_control(artifacts, "steps.jsonl") or b""
         return meta, steps_of(parse_step_records(steps))
 

@@ -179,6 +179,7 @@ async def test_non_string_identity_fields_are_rejected_before_upsert(
 async def test_preserve_artifacts_translates_expected_io_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve artifacts translates expected io failure."""
     job = type("Job", (), {"output_dir": None})()
     trial = object()
 
@@ -213,6 +214,7 @@ async def test_preserve_artifacts_translates_expected_io_failure(
 async def test_preserve_artifacts_does_not_translate_programmer_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve artifacts does not translate programmer errors."""
     job = type("Job", (), {"output_dir": None})()
     trial = object()
 
@@ -497,6 +499,7 @@ def _inventory(root: Path) -> DatasetRunInventory:
 
 
 async def _apply(session, inventory: DatasetRunInventory, root: Path):
+    """Apply *inventory* from *root* as the importer."""
     return await apply_cli_run_import(
         session,
         inventory,
@@ -1405,6 +1408,7 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
 async def test_replay_preserves_projection_owner_and_analysis_timestamp(
     session, users, tmp_path: Path
 ) -> None:
+    """Replay preserves projection owner and analysis timestamp."""
     await _publication(session)
     inventory = _inventory(tmp_path)
     await _apply(session, inventory, tmp_path)
@@ -1501,6 +1505,7 @@ async def test_cli_grade_admission_preserves_grade_and_provenance_guards(
 async def test_protected_import_retains_private_provenance_and_sanitizes_db(
     session, users, tmp_path, separate_storage
 ):
+    """Protected import retains private provenance and sanitizes db."""
     from ge_api.services.cli_evidence_policy import PROJECTION_KEY
     from ge_api.services.cli_run_artifacts import _artifact_digest
     from ge_core.layer_manifest import digest_bytes
@@ -1718,6 +1723,7 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
 async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
     session, users, tmp_path, policy
 ):
+    """Admin analysis typed calls survive zero usage projection."""
     from ge_api.services.cli_run_artifacts import _artifact_digest
     from ge_core.layer_manifest import digest_bytes
 
@@ -1824,6 +1830,7 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
 async def test_typed_call_drift_refuses_before_any_storage_write(
     session, users, tmp_path, mutation
 ):
+    """Typed call drift refuses before any storage write."""
     from ge_api.services.cli_run_import import _validate_typed_call_source
 
     await _publication(session)

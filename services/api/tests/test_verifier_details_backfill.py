@@ -119,6 +119,7 @@ def _resolver(tmp_path: Path, trial: Trial, *, stored: bool = False):
     trial_dir = _write_tree(tmp_path, trial.job_id)
 
     async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """The trial's artifacts, stored or on this host."""
         assert trial_id == trial.trial_id
         if not stored:
             return ResolvedTrialArtifacts(

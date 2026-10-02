@@ -1041,6 +1041,7 @@ async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
 async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
     client, session, users, stream_task, tmp_path, api_app
 ) -> None:
+    """Imported trial stream recovers its cross host snapshot."""
     job, trial_dir = await _stream_job(session, stream_task, tmp_path)
     _terminal_stream(SimpleNamespace(job_id=uuid4()), trial_dir)
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))

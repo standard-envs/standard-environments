@@ -485,6 +485,7 @@ async def prepare_trial_analysis(
     names = ("agent/trajectory.json", "verifier/reward-details.json")
 
     def read_sources() -> dict[str, TrialArtifactContent | None] | None:
+        """The analysis sources, read from the trial's tree. Blocking."""
         if not trial_present(resolved):
             return None
         return {name: read_artifact(resolved, name) for name in names}
@@ -546,6 +547,7 @@ async def record_trial_analysis(
     run_status: RunStatus,
     run_error: str | None,
 ) -> None:
+    """Record an analysis job's result for its trial."""
     analysis = await session.get(TrialAnalysis, job_id)
     if analysis is None or analysis.result_recorded_at is not None:
         return
