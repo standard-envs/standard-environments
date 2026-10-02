@@ -4901,3 +4901,162 @@ def test_retire_aws_batch_refuses_while_an_awsbatch_job_or_host_is_live(
             )
         command.upgrade(config, "head")
         engine.dispose()
+
+
+def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
+    database_url: str,
+) -> None:
+    """Both directions validate the check after writers can resume."""
+    name = "ck_job_submissions_wait_reason_known"
+    with temporary_migrated_database(
+        database_url, purpose="runner-preparation-lock"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "3b8d5e2f7a10")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        job_id = uuid4()
+        added: list[str] = []
+        validated: list[bool] = []
+
+        def observe_validation(
+            connection, cursor, statement, parameters, context, many
+        ):
+            """Inspect the migration's locks and attempt a concurrent job write."""
+            if f"ADD CONSTRAINT {name} CHECK" in statement:
+                added.append(statement)
+            if f"VALIDATE CONSTRAINT {name}" not in statement:
+                return
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
+                "AND relation = 'job_submissions'::regclass "
+                "AND mode = 'AccessExclusiveLock' AND granted)"
+            )
+            assert cursor.fetchone() == (False,)
+            with engine.begin() as writer:
+                writer.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+                writer.execute(
+                    sa.text(
+                        "UPDATE job_submissions SET status = 'pending' "
+                        "WHERE job_id = :id"
+                    ),
+                    {"id": job_id},
+                )
+            validated.append(True)
+
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions "
+                        "(job_id, kind, status, environment, harbor_job_config) "
+                        "VALUES (:id, 'harbor_run', 'pending', "
+                        "'gcpbatch', '{}')"
+                    ),
+                    {"id": job_id},
+                )
+            sa.event.listen(
+                sa.engine.Engine, "before_cursor_execute", observe_validation
+            )
+            for operation, revision in (
+                (command.upgrade, "c81a9e20f601"),
+                (command.downgrade, "3b8d5e2f7a10"),
+            ):
+                operation(config, revision)
+                with engine.connect() as connection:
+                    assert (
+                        connection.scalar(
+                            sa.text(
+                                "SELECT convalidated FROM pg_constraint "
+                                "WHERE conname = :name"
+                            ),
+                            {"name": name},
+                        )
+                        is True
+                    )
+                with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+                    connection.execute(
+                        sa.text(
+                            "UPDATE job_submissions SET wait_reason = 'unknown' "
+                            "WHERE job_id = :id"
+                        ),
+                        {"id": job_id},
+                    )
+                runner_hold = sa.text(
+                    "UPDATE job_submissions SET wait_reason = 'runner_image' "
+                    "WHERE job_id = :id"
+                )
+                if operation is command.upgrade:
+                    with engine.begin() as connection:
+                        connection.execute(runner_hold, {"id": job_id})
+                        connection.execute(
+                            sa.text(
+                                "UPDATE job_submissions SET wait_reason = NULL "
+                                "WHERE job_id = :id"
+                            ),
+                            {"id": job_id},
+                        )
+                else:
+                    with (
+                        pytest.raises(sa.exc.IntegrityError),
+                        engine.begin() as connection,
+                    ):
+                        connection.execute(runner_hold, {"id": job_id})
+            assert len(added) == 2
+            assert all("NOT VALID" in statement for statement in added)
+            assert validated == [True, True]
+        finally:
+            sa.event.remove(
+                sa.engine.Engine, "before_cursor_execute", observe_validation
+            )
+            engine.dispose()
+
+
+def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
+    """Finished held jobs can roll back; pending preparation must be drained first."""
+    with temporary_migrated_database(
+        database_url, purpose="runner-preparation-down"
+    ) as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        live, ended = uuid4(), uuid4()
+        insert = sa.text(
+            "INSERT INTO job_submissions (job_id, kind, status, environment, "
+            "harbor_job_config, wait_reason) VALUES (:id, 'harbor_run', :status, "
+            "'gcpbatch', '{}', 'runner_image')"
+        )
+        try:
+            with engine.begin() as connection:
+                connection.execute(insert, {"id": live, "status": "pending"})
+                connection.execute(insert, {"id": ended, "status": "failed"})
+            with pytest.raises(RuntimeError, match="drain runner image"):
+                command.downgrade(config, "3b8d5e2f7a10")
+            with engine.begin() as connection:
+                assert (
+                    connection.scalar(
+                        sa.text(
+                            "SELECT wait_reason FROM job_submissions WHERE job_id = :id"
+                        ),
+                        {"id": ended},
+                    )
+                    == "runner_image"
+                )
+                connection.execute(
+                    sa.text("DELETE FROM job_submissions WHERE job_id = :id"),
+                    {"id": live},
+                )
+            command.downgrade(config, "3b8d5e2f7a10")
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(
+                        sa.text(
+                            "SELECT wait_reason FROM job_submissions WHERE job_id = :id"
+                        ),
+                        {"id": ended},
+                    )
+                    is None
+                )
+                columns = sa.inspect(connection).get_columns("job_submissions")
+                assert not any(c["name"].startswith("runner_image_") for c in columns)
+            command.upgrade(config, "head")
+        finally:
+            engine.dispose()

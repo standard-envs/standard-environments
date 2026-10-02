@@ -634,3 +634,7 @@ and launches only its own job.
 ## GPU run groups (2026-10-02)
 
 Group sizing reads the job's `gpus` kwarg through `placement.phase_placement`: a GPU job's group is sized and seeded on its GPU shapes (T4 then L4 for worldauditbench-threejs), never the estate's CPU types, and siblings submit the decided GPU shape as `machine_type`. In a group mixing GPU and CPU tasks, the observer hands each sibling only a shape of its own class (for a GPU task, one of its own shapes); otherwise it follows the decision's candidate index with no shape, so neither class chases the other's shape. A CPU job places exactly as before.
+
+## Durable runner preparation (stack layer 6)
+
+The worker retains the exact shared build run and original 45-minute preparation clock on the job row. New phase launches bind preparation before attempts and capacity; live accepted jobs recover without rebuilding. Late joiners may replace execution-timed-out runs within their original budget; application and activity failures remain terminal. Migration c81a9e20f601 adds the hold columns and validates the new wait reason after releasing its DDL lock. Readiness/UI activation is supplied by the next layer.

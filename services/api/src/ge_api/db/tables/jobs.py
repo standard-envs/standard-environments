@@ -313,7 +313,8 @@ class JobSubmission(Base):
         ),
         sa.CheckConstraint(
             "wait_reason IS NULL OR wait_reason IN ('image_publish', "
-            "'sandbox_preflight', 'capacity', 'studio_lane', 'group_concurrency', "
+            "'sandbox_preflight', 'runner_image', 'capacity', 'studio_lane', "
+            "'group_concurrency', "
             "'not_before')",
             name="wait_reason_known",
         ),
@@ -406,6 +407,13 @@ class JobSubmission(Base):
     workflow_run_id: Mapped[str | None] = mapped_column(sa.Text)
     #: What a PENDING job waits on, for the API.
     wait_reason: Mapped[str | None] = mapped_column(sa.Text)
+    runner_image_workflow_id: Mapped[str | None] = mapped_column(sa.Text)
+    runner_image_run_id: Mapped[str | None] = mapped_column(sa.Text)
+    runner_image_started_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    runner_image_digest: Mapped[str | None] = mapped_column(sa.Text)
+    runner_image_error: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,
