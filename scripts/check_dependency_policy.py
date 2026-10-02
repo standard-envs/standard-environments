@@ -189,6 +189,21 @@ def _terraform_required_versions(text: str) -> list[str]:
     return versions
 
 
+def _terraform_json_required_versions(text: str) -> list[str]:
+    """`required_version` values in a `*.tf.json` file's top-level `terraform` object
+    (or list of objects), which Terraform loads beside `*.tf`."""
+    try:
+        blocks = json.loads(text).get("terraform", [])
+    except (ValueError, AttributeError):
+        return []
+    blocks = blocks if isinstance(blocks, list) else [blocks]
+    return [
+        block["required_version"]
+        for block in blocks
+        if isinstance(block, dict) and isinstance(block.get("required_version"), str)
+    ]
+
+
 def _check_terraform(root: Path, errors: list[str]) -> None:
     """Every root module (a directory committing `.terraform.lock.hcl`) requires exactly
     mise.toml's Terraform pin, so a bump is one edit there and drift fails here."""
@@ -221,6 +236,10 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
         "run `MISE_LOCKED=0 mise lock terraform --platform "
         f"{','.join(platforms) or 'linux-x64,macos-arm64'}`"
     )
+    if not platforms:
+        errors.append(
+            "mise.lock: no platform entries; locked mode cannot install terraform"
+        )
     entry = next(
         (item for item in tools.get("terraform", []) if item.get("version") == pin),
         None,
@@ -242,8 +261,17 @@ def _check_terraform(root: Path, errors: list[str]) -> None:
                 )
     declared: set[Path] = set()
     # A child module keeps its own `>=` floor; only roots choose the binary.
-    for path in (path for path in _files(root, "*.tf") if path.parent in roots):
-        for version in _terraform_required_versions(path.read_text()):
+    sources = [
+        (path, reader)
+        for pattern, reader in (
+            ("*.tf", _terraform_required_versions),
+            ("*.tf.json", _terraform_json_required_versions),
+        )
+        for path in _files(root, pattern)
+        if path.parent in roots
+    ]
+    for path, reader in sources:
+        for version in reader(path.read_text()):
             declared.add(path.parent)
             if version != f"= {pin}":
                 errors.append(
