@@ -816,15 +816,50 @@ differences; repository/alias fallback requires matching the pulled digest.
 Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
 restricted to the accepted task's bindings.
 
-## Runner image readiness (2026-09-23)
 
-Each batch job ships the worker's own ge-core, so a runner image falls behind only
-when its toolchain does (Harbor, the dependency lock or the bootstrap). A lane whose
-image is behind reports `runner_image_behind_contract` at readiness, and
-`POST /run-groups` refuses with that reason as it does for any other readiness
-reason; nothing is queued behind a rebuild. The 2026-09-10 rebuild queue,
-`rebuild_required`, the launch `notice` and `job_submissions.runner_contract_digest`
-are removed (migration `63a252230ed3`). See [runner code per job](../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23).
+## Runner image readiness (2026-10-01)
+Each Batch job ships the launching worker's ge-core wheels. A runner image needs
+rebuilding only when Harbor, locked dependencies, the bootstrap, or the Dockerfile
+recipe changes. `GET /run-groups/readiness` remains read-only: an image refusal
+keeps `ready=false` and sets `can_prepare=true` only when every refusal is an
+image-contract, missing-image, or provider mismatch. Configuration and registry
+probe failures still block launch.
+
+`POST /run-groups` accepts these repairable refusals. Remote jobs pass through
+`wait_reason=runner_image` after dataset publication and sandbox preflight, before
+admission spends capacity. Direct jobs, replacements, and grader-only runs use
+the same hold. The launcher allows selection and says "prepares automatically";
+readiness refreshes every five seconds. Job progress reports `preparing_runner`.
+
+The worker starts or joins `RunnerImageWorkflow` on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage stays on the dataset queue.
+Its ID contains the repository hash, provider, and requested toolchain contract; a
+code-only commit shares that ID. The job stores the exact workflow run in typed
+`runner_image_*` columns, so restarts keep waiting for the same run. Cancelling a
+job does not cancel the shared build. Builds retry at most three times, with
+five-minute backoff and a 45-minute overall limit; an unlaunched job fails when
+preparation cannot finish. Running jobs check preparation before a status call
+can create another phase; permanent build failure first requires confirmed
+provider cancellation before terminalization.
+
+Automatic GCP and AWS image adoption requires a versioned receipt from the
+trusted build activity as well as compatible OCI metadata. The receipt binds the
+digest, provider, configured repository, contract and source revision.
+`RunnerPublicationWorkflow` retains it across worker restarts and completed
+build-history expiry, so an unchanged image can be reused without rebuilding.
+An old string result or a registry writer's matching labels cannot authorize
+replacement. AWS adopts the digest through a matching job-definition revision;
+the operator does not need to repoint each region's `GE_AWSBATCH` entry.
+Before registry inspection, the build activity authorizes only the provider's
+configured runner repositories; AWS requires both the estate and region enabled.
+It also requires the actual activity workflow ID to equal the exact
+request-derived workflow ID. The activity rejects foreign destinations and
+mismatched workflow IDs before inspection, as specified in the
+[runner builder setup](../../infra/beast/runner-publications.md).
+
+The 2026-09-23 change removed the earlier rebuild queue (migration
+`63a252230ed3`). This recovery uses Temporal, not that retired poller or a CI
+build on each merge. See [worker image preparation](../runbooks/worker-loop.md#automatic-runner-image-preparation-2026-10-01).
 
 `GET /jobs/{job_id}` returns `stage`, computed by the same `sandbox_stage` call the
 runs list uses, so the exact-run page reports placement, capacity and boot the way
@@ -1102,6 +1137,8 @@ completed with continuation. The task and draft workbenches show a "Keep agent
 working until time budget" checkbox whose default is the workspace read's
 `continue_until_budget`; the request carries the field only after the user flips it.
 The benchmark launcher offers Task default, On for every task, or Off.
+
+Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
 
 ## Declared GPUs (2026-10-02)
 

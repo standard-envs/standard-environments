@@ -29,6 +29,7 @@ x-temporal: &temporal
   GE_TEMPORAL__TLS_CA_FILE: /etc/ge/temporal/ca.pem
   GE_TEMPORAL__TLS_CERT_FILE: /etc/ge/temporal/client.pem
   GE_TEMPORAL__TLS_KEY_FILE: /etc/ge/temporal/client-key.pem
+  GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE: /etc/ge/runner-publications/runner-publication-public.pem
 
 services:
   api:
@@ -37,6 +38,12 @@ services:
     volumes:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
+      - type: bind
+        source: /etc/ge/runner-publications/runner-publication-public.pem
+        target: /etc/ge/runner-publications/runner-publication-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
     command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
 
   worker:
@@ -45,6 +52,12 @@ services:
     volumes:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
+      - type: bind
+        source: /etc/ge/runner-publications/runner-publication-public.pem
+        target: /etc/ge/runner-publications/runner-publication-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
     command: [python, -m, ge_worker.main]
 
   # A failed pass logs and waits for the next; People shows the sync as stale.

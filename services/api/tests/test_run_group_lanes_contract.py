@@ -102,3 +102,17 @@ async def test_gcpbatch_reasons_tolerates_no_runner_registered(
 def test_the_retired_aws_batch_lane_has_no_registry_row() -> None:
     """Retired 2026-10-02: the launcher, CLI and readiness derive no `awsbatch` lane."""
     assert "awsbatch" not in {lane.provider for lane in EXECUTION_LANES}
+
+
+def test_readiness_is_prepareable_only_for_runner_image_refusals() -> None:
+    """Readiness stays false but offers preparation without dispatching a build."""
+    from ge_api.services.run_group_lanes import LaneStatus, lane_for
+
+    lane = lane_for("gcpbatch")
+    status = LaneStatus(lane, ["runner_image_behind_contract: old"])
+    assert not status.ready
+    assert status.can_prepare
+    assert not LaneStatus(
+        lane, ["runner_image_behind_contract: old", "missing bucket"]
+    ).can_prepare
+    assert not LaneStatus(lane, []).can_prepare

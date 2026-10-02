@@ -446,3 +446,26 @@ setup in [runner publications](../../infra/beast/runner-publications.md).
 The VM has no docker worker, so task and draft gates and draft image builds answer 409
 there; run them on a local stack. Dataset pipelines and image builds run on beast's
 orchestrator.
+
+## Runner preparation (2026-10-01)
+
+The control-plane image sets `GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json`.
+Before remote launches can prepare their toolchain, deploy the dedicated runner
+builder on a trusted host with its own Docker daemon. Run
+`ge_orchestrator.runner_main` there to serve `RunnerImageWorkflow` on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`. For runner preparation, the dataset/catalog
+queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
+`c81a9e20f601` before starting the updated API and worker; apply the AWS worker
+definition-registration policy before AWS adopts a new digest.
+
+## Runner publication verification key (2026-10-01)
+
+API and worker mount only
+`/etc/ge/runner-publications/runner-publication-public.pem` read-only. Compose
+requires that host file to exist and sets the runtime verification path.
+The file and directory belong to root; container writes cannot replace trust.
+The builder's private key stays on the dedicated trusted runner host and never
+reaches this VM.
+Install the public key before release using the
+[signing setup](../../infra/beast/runner-publications.md). This source change
+contains no live key provisioning or deployment.

@@ -51,9 +51,25 @@ Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
 (`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
-`CatalogSyncWorkflow` and `ImageLivenessWorkflow` on the dataset task queue, which is
-shared by every deployment on the namespace. The last two answer calls the API waits on
+`CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
+on the dataset task queue, shared by every deployment on the namespace. A
+dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
+runner-image task queue. The catalog worker refuses private signing configuration.
+`CatalogSyncWorkflow` and `ImageLivenessWorkflow` answer calls the API waits on
 (catalog sync, the submit-time registry probe), so the API never reads beast's disk. The earlier `RunWorkflow` stub is deleted.
+
+`RunnerImageWorkflow` deduplicates demand-driven preparation by provider,
+repository and toolchain contract. It reuses a verified publication or builds
+from a clean committed snapshot on the dedicated trusted runner-build host. The evaluation job retains its exact
+run ID while waiting in PREPARE; a cancelled job never cancels the shared build. A late joiner may replace an execution-timed-out run within its own original 45-minute hold budget; activity and application failures remain terminal.
+The activity has three attempts and a 45-minute overall ceiling. See
+[runner image readiness](run-submission.md#runner-image-readiness-2026-10-01).
+
+`RunnerPublicationWorkflow` retains the trusted build receipt for each provider,
+repository and contract. Providers query that receipt before adopting a digest;
+matching OCI labels alone cannot authorize replacement. The workflow stays
+running so the receipt survives completed-history expiry. The preparation build
+still has its finite deadline, and old unversioned results are not receipts.
 
 The `job_submissions` row stays the read model and the only state machine:
 `phases.phase_of(row, now)` names the next step (DONE, CANCEL, TERMINALIZE,
@@ -123,6 +139,8 @@ step moves to another process.
 | `ge-runs.<deployment>` | workflows and activities for `shared` lanes (gcpbatch) | any worker of that deployment |
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke, ec2) | the worker on that host |
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
+| `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
+| `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared and
 control queues and the dispatcher id from `Settings.deployment`, and each
@@ -219,8 +237,31 @@ count, spend ceiling, credential identity and execution lineage.
 See [run submission](run-submission.md), [outcomes](run-outcome-classification.md),
 and the [worker runbook](../runbooks/worker-loop.md).
 
-## Runner publication workflows (2026-10-02)
+## Signed runner publications (2026-10-01)
 
-The catalog worker serves `RunnerPublicationWorkflow` on the dataset queue and refuses private signing configuration. Retained signed receipts stay queryable beyond completed build-history expiry. A `record` signal for another publication identity leaves the current receipt unchanged; later valid signals and queries continue. Consumers still verify signatures outside the workflow. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate runner-image queue, with bounded build retries and a 45-minute workflow deadline.
+`RunnerImageWorkflow` prepares clean committed runner snapshots on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE` (default `ge-runner-images`), which must
+differ from the dataset queue. `RunnerPublicationWorkflow` stays on the dataset
+queue so existing retained receipts remain queryable. Its v2 structured result and the live `RunnerPublicationWorkflow`
+query both require an Ed25519 builder signature verified against a public PEM
+outside Temporal. A namespace client cannot authenticate a forged receipt.
+Before inspecting a tag, the build activity checks the provider's configured
+repository and its actual request-derived workflow ID. Disabled AWS regions
+cannot authorize a destination. Before source execution, the builder accepts its deployed revision or a revision merged into `main` fetched from its trusted origin into writable scratch; it never advances the read-only release checkout. A new phase preparation hold discards a prior
+completed build identity; assigning its replacement run preserves the hold's
+original deadline. Active-run transport retries retain their exact identity.
+Workflow IDs include the public key fingerprint; legacy v1 results and another
+signing authority cannot satisfy a new build. The publication workflow remains
+running to retain receipts beyond completed-history expiry.
 
-`TemporalDatasetWorkflowClient` can start or join builds, read their exact signed result and query authenticated retained publications. Runtime trust comes from a public PEM outside Temporal. Automatic evaluation-worker holds and readiness activation land in later stack layers. See [runner builder setup](../../infra/beast/runner-publications.md).
+A `record` signal for another publication identity leaves the current receipt unchanged; later valid signals and queries continue. Consumers still verify signatures outside the workflow.
+
+The private PEM is configured only on `ge_orchestrator.runner_main`, which
+registers no catalog activities. Production setup must give it a separate host,
+Docker daemon and runner-only registry identity; separate processes or users
+on catalog Docker do not protect the signer. Catalog registry configuration
+must not overlap the GCP runner repository. Missing keys fail as
+configuration refusals before evaluation launch attempts. The repeatable
+[runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
+step; subsequent contract changes still trigger automatic builds. This change
+contains no production key provisioning or deployment.

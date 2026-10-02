@@ -4443,7 +4443,7 @@ async def test_a_stale_toolchain_refuses_the_submit(tmp_path: Path) -> None:
 
     message = str(excinfo.value)
     assert "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64 in message
-    assert "make build-batch-runner" in message
+    assert "a compatible runner image is required" in message
     assert h.batch.requests == []
     for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
         assert not await h.named.exists(manifest_object(spec.job_id, phase))
@@ -4974,11 +4974,10 @@ async def test_an_unresolved_tag_skips_the_contract_check_and_launches_the_tag(
     assert request.image == tag
 
 
-async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
+async def test_a_digest_pinned_runner_image_hint_describes_automatic_preparation(
     tmp_path: Path,
 ) -> None:
-    """Codex (PR 252): rebuilding pushes a tag; a pinned digest stays stale until
-    the operator updates GE_GCPBATCH__RUNNER_IMAGE, so the hint must say so."""
+    """A pinned reference can prepare a replacement without an environment edit."""
     pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
     h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
     h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
@@ -4988,7 +4987,7 @@ async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
     ) as excinfo:
         await h.runner.submit(h.spec())
 
-    assert "GE_GCPBATCH__RUNNER_IMAGE" in str(excinfo.value)
+    assert "a compatible runner image is required" in str(excinfo.value)
 
 
 async def test_contract_reason_surfaces_a_behind_contract_mismatch(

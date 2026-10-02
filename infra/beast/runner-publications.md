@@ -264,7 +264,7 @@ running the old closed schema must reload before they observe `preparing_runner`
 The migration validates the expanded wait constraint after releasing its DDL
 lock; apply it before starting workers that retain preparation holds.
 
-This stack layer provides the publisher. Automatic evaluation holds and launch readiness are enabled by the later worker and API layers.
+Automatic evaluation holds and launch readiness use the dedicated runner publisher.
 
 ## Execution boundary verification
 

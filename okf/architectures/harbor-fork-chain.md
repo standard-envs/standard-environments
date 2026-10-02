@@ -112,8 +112,8 @@ To change the pin:
    and to `2b214569`, harbor-patches#20/#21 egress sidecar for services with
    explicit networks plus #23 Docker GPU support, changed those three lines and
    the five lock entries.)
-2. Rebuild the control-plane and batch-runner images. Staging records the new
-   commit and hashes itself.
+2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
+   when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
    `images/egress-sidecar/Dockerfile`; `2b214569` carries `bin/dns-snoop` (added by #21), and
@@ -125,8 +125,9 @@ No other code, Dockerfile or committed manifest changes. A new image that instal
 Harbor wheels needs one line that copies the staged manifest to
 `/opt/ge/harbor-wheels.json`.
 
-## Runner contract recipe and hosted metadata (2026-10-02)
 
-The batch image now carries the executable Dockerfile recipe hash (`ge.recipe`). The contract formulas retain Harbor, dependency and bootstrap inputs until automatic preparation is enabled, so this foundation does not invalidate existing images. Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving that expected contract without a git checkout.
+## Runner preparation (2026-10-01)
+
+The batch toolchain contract now includes the executable runner recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor/dependency/bootstrap/recipe contract without a git checkout. A launch prepares missing Batch toolchains through Temporal instead of requiring a manual Batch image rebuild.
 
 Fresh registry probes return an immutable digest for the caller to retain. The shared tag cache records completed lookups and can change when a concurrent probe finishes; it does not bind a later tag lookup to an earlier probe.
