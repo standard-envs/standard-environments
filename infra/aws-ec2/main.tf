@@ -52,6 +52,8 @@ resource "aws_vpc_security_group_egress_rule" "all" {
 
 # Every instance in the account and region needs IMDSv2 and one hop, so containers on a
 # trial VM cannot reach instance metadata (no instance profile is attached anyway).
+# The lane's launch also passes HttpTokens=required and hop limit 1 (ec2_lane.py); no IAM
+# condition repeats it, since instances get no profile, so metadata holds no credential.
 resource "aws_ec2_instance_metadata_defaults" "this" {
   http_tokens                 = "required"
   http_put_response_hop_limit = 1
@@ -106,6 +108,8 @@ resource "aws_iam_role_policy" "worker" {
       },
       {
         # Even a stolen worker session buys only the lane's own sizes and disk cap.
+        # No ec2:Encrypted condition: Harbor's block-device mapping sets no Encrypted flag,
+        # so it would refuse launches; trial disks are deleted with the instance.
         Sid      = "LaunchOnlyBoundedVolumes"
         Effect   = "Allow"
         Action   = "ec2:RunInstances"
