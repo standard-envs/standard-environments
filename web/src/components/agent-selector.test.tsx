@@ -26,7 +26,7 @@ import type {
 
 import { AgentSelector } from "./agent-selector";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
-import { cardRowKey } from "@/lib/harness-versions";
+import { LISTING_DEADLINE_MS, LISTING_POLL_MS, cardRowKey } from "@/lib/harness-versions";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
 
@@ -4523,6 +4523,79 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.getByText(/could not list this sign-in's models/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
     expect(view.onRelist).toHaveBeenCalledTimes(1);
+  });
+
+  const pickWhileListing = (loads: AgentRosterEntry[]) => {
+    const onLoadAgentModels = vi.fn();
+    for (const row of loads) onLoadAgentModels.mockResolvedValueOnce(row);
+    onLoadAgentModels.mockResolvedValue(loads.at(-1));
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[verdictOf(loads[0]!)]}
+        rows={new Map()}
+        onLoadAgentModels={onLoadAgentModels}
+        targets={[]}
+        onTargetsChange={onTargetsChange}
+        pickHarnessVersions
+      />,
+    );
+    return { onLoadAgentModels, onTargetsChange };
+  };
+  const listingRow = codex({ freshness: "unavailable", reason: "listing", models: [] });
+
+  it("waits on a first-time sign-in's listing and adds the card once it lands", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const listedRow = codex({
+        freshness: "fresh",
+        models: [listed("gpt-6.1-sol")],
+        choices: ["gpt-6.1-sol"],
+      });
+      const view = pickWhileListing([listingRow, listingRow, listedRow]);
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+      expect(await screen.findByText(/main VM is listing this sign-in's models/)).toBeVisible();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2 * LISTING_POLL_MS);
+      });
+
+      await waitFor(() =>
+        expect(view.onTargetsChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({ harness: "codex", providerModelId: "gpt-6.1-sol" }),
+        ]),
+      );
+      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText(/main VM is listing/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the main VM has not listed a first-time sign-in once the pick's wait runs out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const view = pickWhileListing([listingRow]);
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + LISTING_POLL_MS);
+      });
+
+      expect(
+        await screen.findByText(
+          "codex: The main VM has not listed this sign-in's codex models yet.",
+        ),
+      ).toBeVisible();
+      const reads = view.onLoadAgentModels.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * LISTING_POLL_MS);
+      });
+      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(reads);
+      expect(view.onTargetsChange).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names the release a past pick's models were listed at", () => {

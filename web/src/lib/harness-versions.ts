@@ -48,6 +48,16 @@ export function withoutListingWait(row: AgentRosterEntry): AgentRosterEntry {
   return next;
 }
 
+/** A row whose own stored list the main VM is still producing: nothing to pick yet. */
+export function catalogIsListing(row: AgentRosterEntry): boolean {
+  return Boolean(row.modelCatalog.userListed) && row.modelCatalog.reason === "listing";
+}
+
+/** What a card or pick says once its wait on the main VM runs out. */
+export function listingStalledMessage(harness: string): string {
+  return `The main VM has not listed this sign-in's ${harness} models yet.`;
+}
+
 function rowIsListing(row: AgentRosterEntry): boolean {
   return (
     row.modelCatalog.reason === "listing" ||

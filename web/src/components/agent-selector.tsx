@@ -51,6 +51,10 @@ import {
   cardRow,
   cardRowKey,
   carryHarnessVersions,
+  catalogIsListing,
+  LISTING_DEADLINE_MS,
+  LISTING_POLL_MS,
+  listingStalledMessage,
   MAX_COMPARED_VERSIONS,
   resolvedHarnessVersion,
   rowNamed,
@@ -938,7 +942,7 @@ export function AgentSelector({
     const seq = (pickSeq.current.get(key) ?? 0) + 1;
     pickSeq.current.set(key, seq);
     const loaded = rowNamed(rows, name);
-    if (loaded) {
+    if (loaded && !catalogIsListing(loaded)) {
       addHarness(name, loaded, targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
       void onLoadAgentModels(name).catch(() => undefined);
@@ -947,9 +951,23 @@ export function AgentSelector({
     setPendingHarness(name);
     setLoadingHarnesses((loading) => [...loading.filter((n) => n !== name), name]);
     try {
-      const row = await onLoadAgentModels(name);
+      let row = await onLoadAgentModels(name);
+      // A first-time sign-in has no list yet: re-read until the main VM stores one,
+      // or say it has not once the wait runs out.
+      for (let waited = 0; catalogIsListing(row); waited += LISTING_POLL_MS) {
+        if (seq !== pickSeq.current.get(key)) return;
+        if (waited >= LISTING_DEADLINE_MS) {
+          setPendingHarness("");
+          setPickRefusal(`${name}: ${listingStalledMessage(name)}`);
+          return;
+        }
+        setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
+        await new Promise((settle) => setTimeout(settle, LISTING_POLL_MS));
+        row = await onLoadAgentModels(name);
+      }
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;
+      setPickRefusal(null);
       const view = latest.current;
       const known = new Map([...resolvedRows.current, ...view.rows]).set(name, row);
       addHarness(name, row, [...known.values()], view.targets);
@@ -1393,7 +1411,7 @@ export function AgentSelector({
           // The main VM lists only its baked CLI: the wait is the sign-in's, and a
           // pick with no list of its own shows the newest list, named by its release.
           const shownReason = listingStalled
-            ? `The main VM has not listed this sign-in's ${target.harness} models yet.`
+            ? listingStalledMessage(target.harness)
             : unavailableReason;
           const cardVersion = resolvedHarnessVersion(targetRows, target);
           const listedElsewhere =
