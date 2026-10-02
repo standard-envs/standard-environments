@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -464,6 +465,31 @@ def _selected_analysis_directories(
     return frozenset(included)
 
 
+_HEREDOC_OPEN = r"<<\s*'(?P<delimiter>\w+)'"
+_WRITE_TARGET = r">\s*/app/analysis\.json"
+_ANALYSIS_HEREDOCS = tuple(
+    re.compile(
+        rf"\A\s*cat\s*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\s*\Z", re.DOTALL
+    )
+    for head in (
+        f"{_HEREDOC_OPEN}\\s*{_WRITE_TARGET}",
+        f"{_WRITE_TARGET}\\s*{_HEREDOC_OPEN}",
+    )
+)
+
+
+def _heredoc_analysis_content(command: object) -> str | None:
+    """The exact body a lone quoted-heredoc `cat` writes to the analysis path."""
+    if not isinstance(command, str):
+        return None
+    for pattern in _ANALYSIS_HEREDOCS:
+        match = pattern.match(command)
+        # Text after an early delimiter line stays in the body and fails JSON parsing.
+        if match:
+            return match["body"]
+    return None
+
+
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
     """Find exact reports the analyzer wrote to its declared output path."""
     try:
@@ -492,6 +518,9 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
             elif call.get("function_name") == "Write":
                 target = arguments.get("file_path")
                 content = arguments.get("content")
+            elif call.get("function_name") == "run_command":
+                content = _heredoc_analysis_content(arguments.get("CommandLine"))
+                target = "/app/analysis.json"
             else:
                 continue
             if target != "/app/analysis.json":

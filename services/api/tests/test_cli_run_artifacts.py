@@ -208,6 +208,26 @@ def _legacy_claude_analysis_write(report: dict[str, object]) -> dict[str, object
     }
 
 
+def _legacy_heredoc_analysis_write(
+    command: str, report: dict[str, object]
+) -> dict[str, object]:
+    """A trajectory whose analyzer wrote the report with the `command` template."""
+    body = json.dumps(report, indent=2)
+    return {
+        "steps": [
+            {
+                "source": "agent",
+                "tool_calls": [
+                    {
+                        "function_name": "run_command",
+                        "arguments": {"CommandLine": command.format(body=body)},
+                    }
+                ],
+            }
+        ]
+    }
+
+
 def _accepted_evidence(root: Path) -> tuple[Path, Path, list[UUID], str]:
     catalog_root = _catalog(root)
     jobs_root = root / "jobs"
@@ -380,6 +400,75 @@ def test_inventory_links_legacy_aggregate_to_exact_analyzer_trajectory(
         "analysis-2",
     ]
     assert inventory.issues == ()
+
+
+_HEREDOC_FORMS = {
+    "redirect_after": "cat << 'EOF' > /app/analysis.json\n{body}\nEOF",
+    "redirect_before": "cat > /app/analysis.json << 'ENDJSON'\n{body}\nENDJSON\n",
+}
+
+
+@pytest.mark.parametrize("form", sorted(_HEREDOC_FORMS))
+def test_inventory_links_quoted_heredoc_write_to_exact_analyzer_trajectory(
+    tmp_path: Path, form: str
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps(
+            _legacy_heredoc_analysis_write(
+                _HEREDOC_FORMS[form],
+                {key: value for key, value in report.items() if key != "trial_name"},
+            )
+        )
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
+    assert inventory.issues == ()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # An unquoted delimiter lets the shell expand the body.
+        "cat << EOF > /app/analysis.json\n{body}\nEOF",
+        # Anything after the heredoc may rewrite the file.
+        "cat << 'EOF' > /app/analysis.json\n{body}\nEOF\nrm /app/analysis.json\nEOF",
+        # Another target is not the analyzer's declared output.
+        "cat << 'EOF' > /tmp/analysis.json\n{body}\nEOF",
+        # Appending does not replace the file.
+        "cat << 'EOF' >> /app/analysis.json\n{body}\nEOF",
+    ],
+)
+def test_heredoc_that_does_not_prove_the_file_is_quarantined(
+    tmp_path: Path, command: str
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps(
+            _legacy_heredoc_analysis_write(
+                command,
+                {key: value for key, value in report.items() if key != "trial_name"},
+            )
+        )
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
 
 
 def test_inventory_links_claude_legacy_write_to_exact_analyzer_trajectory(
