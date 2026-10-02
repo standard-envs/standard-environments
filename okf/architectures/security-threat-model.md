@@ -57,10 +57,10 @@ generated:
   by: "controller"
   at: "2026-10-02T03:00:00Z"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:42:12Z"
-  details: "AWS Batch retired (2026-10-02): scope, diagram and the TM-06, TM-16, TM-20 and phase-credential rows now describe GCP Batch alone; the 2026-09-19 review record is kept as history."
-  method: "AWS Batch retired (2026-10-02): checked each AWS mention against the change (aws_batch package, AwsBatchRunner, S3 storage, infra/awsbatch and the ge-aws-registry pool all deleted; the puller grant and LocalHarborRunner role channels unchanged). No control was weakened: every removed sentence described the retired lane only. Earlier: agy release digests (2026-10-02): TM-17's controls name the digest-checked agy install; read against local_runner._admit_harness_version, harness_releases.admits_release_digests and the installed Harbor antigravity_cli.py; test_local_runner digest refusals red before, green after."
+  by: "claude/local-docker-public-digests"
+  at: "2026-10-02T23:50:00Z"
+  details: "Local Docker public digests (2026-10-02): supply-chain section now records that the local Docker lane pulls approved public digests from their own registries and verifies the RepoDigest before Harbor starts. Earlier: AWS Batch retired (2026-10-02): scope, diagram and the TM-06, TM-16, TM-20 and phase-credential rows now describe GCP Batch alone; the 2026-09-19 review record is kept as history."
+  method: "Local Docker public digests (2026-10-02): added one supply-chain bullet; read against local_image_staging._verify_pulled (exact repository@digest and linux/amd64 after pull, fail closed) and the unchanged central path. Earlier: AWS Batch retired (2026-10-02): checked each AWS mention against the change (aws_batch package, AwsBatchRunner, S3 storage, infra/awsbatch and the ge-aws-registry pool all deleted; the puller grant and LocalHarborRunner role channels unchanged). No control was weakened: every removed sentence described the retired lane only. Earlier: agy release digests (2026-10-02): TM-17's controls name the digest-checked agy install; read against local_runner._admit_harness_version, harness_releases.admits_release_digests and the installed Harbor antigravity_cli.py; test_local_runner digest refusals red before, green after."
   status: pass
 stale_after: "2026-12-18T00:00:00-05:00"
 related:
@@ -442,6 +442,9 @@ not evidence that the threat is controlled.
   reviewed exception names the evidence and approver.
 - Executed actions, CLIs, converters, harnesses, and images are immutable by
   commit or digest. Release artifacts carry verifiable source/build provenance.
+- The local Docker lane pulls an approved public image (docker.io, ghcr, quay)
+  only by its digest and refuses it unless the pulled image carries that exact
+  repository@digest (`local_image_staging._verify_pulled`, 2026-10-02).
 - Cancellation and timeout reconcile against the real provider state and clean
   reservations, secrets, VMs, jobs, and temporary artifacts. An orphan sweep is
   independently runnable.

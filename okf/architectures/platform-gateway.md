@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-02T02:52:10Z"
+timestamp: "2026-10-02T23:50:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -32,10 +32,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:41:43Z"
+  by: "claude/local-docker-public-digests"
+  at: "2026-10-02T23:50:00Z"
   details: "AWS Batch retired (2026-10-02): the AWS image-sizing and AWS registry-origin wording is removed; gateway controls are unchanged."
-  method: "AWS Batch retired (2026-10-02): re-read the two sandbox-attestation paragraphs against sandbox.py (no AWS admission) and the source-build registry paragraph against source_client.py; no gateway code changed. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: Attestation only (agy release pins, 2026-10-02): config.py is byte-identical to origin/main on this branch (git diff empty); one commit moved harness_version_window and a later one reverted it, so no claim here moved."
+  method: "Local Docker public digests (2026-10-02): attestation only: re-read the submit-refusal table row and source-build sections against sandbox.py; only Docker-lane image admission changed, no gateway code or runtime origin. Earlier: AWS Batch retired (2026-10-02): re-read the two sandbox-attestation paragraphs against sandbox.py (no AWS admission) and the source-build registry paragraph against source_client.py; no gateway code changed. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: Attestation only (agy release pins, 2026-10-02): config.py is byte-identical to origin/main on this branch (git diff empty); one commit moved harness_version_window and a later one reverted it, so no claim here moved."
   status: pass
 stale_after: "2027-09-03"
 related:

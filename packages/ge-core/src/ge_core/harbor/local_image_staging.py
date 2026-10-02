@@ -1,14 +1,17 @@
-"""Stage a job's frozen central-registry images into the local Docker daemon
+"""Stage a job's frozen digest-pinned images into the local Docker daemon
 before Harbor starts, so a bare `docker_image` tag never falls back to Docker Hub."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ge_core.harbor.image_sources import ImageSourceError
+from ge_core.harbor.source_approval import image_digest, normalized_image
 from ge_core.models.sandbox_images import (
     CENTRAL_REGISTRY_PLATFORM,
     CENTRAL_REPOSITORY,
@@ -69,9 +72,9 @@ def _login(docker: list[str], *, host: str, token_path: Path, run: Runner) -> No
         )
 
 
-def _present(local: str, digest: str, *, run: Runner) -> bool:
-    """The local tag already is the frozen digest, built for the runner platform."""
-    inspected = _run(
+def _inspect(local: str, *, run: Runner) -> subprocess.CompletedProcess[str]:
+    """`<os>/<arch> <RepoDigests JSON>` for a local image name."""
+    return _run(
         [
             "docker",
             "image",
@@ -83,11 +86,50 @@ def _present(local: str, digest: str, *, run: Runner) -> bool:
         run=run,
         timeout=60,
     )
+
+
+def _present(local: str, digest: str, *, run: Runner) -> bool:
+    """The local tag already is the frozen digest, built for the runner platform."""
+    inspected = _inspect(local, run=run)
     return (
         inspected.returncode == 0
         and inspected.stdout.startswith(CENTRAL_REGISTRY_PLATFORM)
         and digest in inspected.stdout
     )
+
+
+def _is_central(remote: str, repository: str) -> bool:
+    """Central refs keep the trusted path; any other ref must be digest-pinned."""
+    try:
+        require_registry_digest(remote, repository)
+        return True
+    except ValueError:
+        pass
+    try:
+        image_digest(remote)
+    except ImageSourceError as exc:
+        raise LocalImageUnavailable(f"image {remote!r} is not digest-pinned") from exc
+    return False
+
+
+def _verify_pulled(local: str, remote: str, *, run: Runner) -> None:
+    """Fail closed unless `local` is now `remote`'s exact repository@digest,
+    for the runner platform; Docker may record docker.io under a familiar name."""
+    inspected = _inspect(local, run=run)
+    platform, _, recorded = inspected.stdout.strip().partition(" ")
+    try:
+        carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
+    except (ValueError, TypeError, ImageSourceError):
+        carried = set()
+    if (
+        inspected.returncode != 0
+        or platform != CENTRAL_REGISTRY_PLATFORM
+        or normalized_image(remote) not in carried
+    ):
+        found = inspected.stdout.strip() or inspected.stderr.strip()
+        raise LocalImageUnavailable(
+            f"{local}: pulled image does not carry {remote} ({found})"
+        )
 
 
 def stage_local_images(
@@ -98,12 +140,9 @@ def stage_local_images(
     registry_host: str | None = None,
     registry_token_path: str | None = None,
 ) -> list[str]:
-    """Pull and tag every `local -> registry@digest` pair the daemon lacks."""
-    for remote in images.values():
-        try:
-            require_registry_digest(remote, repository)
-        except ValueError as exc:
-            raise LocalImageUnavailable(str(exc)) from exc
+    """Pull and tag every `local -> registry@digest` pair the daemon lacks; a
+    non-central pull is verified against its digest before Harbor sees it."""
+    central = {remote: _is_central(remote, repository) for remote in images.values()}
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
@@ -134,14 +173,17 @@ def stage_local_images(
             if pulled.returncode != 0:
                 detail = (pulled.stderr or pulled.stdout).strip()
                 raise LocalImageUnavailable(
-                    f"{local}: pull of {remote} from the central registry failed: "
-                    f"{detail}"
+                    f"{local}: pull of {remote} from its registry failed: {detail}"
                 )
-            tagged = _run([*docker, "tag", remote, local], run=run, timeout=60)
-            if tagged.returncode != 0:
-                raise LocalImageUnavailable(
-                    f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"
-                )
+            # `docker tag` refuses a digest target; a pinned ref is its own name.
+            if local != remote:
+                tagged = _run([*docker, "tag", remote, local], run=run, timeout=60)
+                if tagged.returncode != 0:
+                    raise LocalImageUnavailable(
+                        f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"
+                    )
+            if not central[remote]:
+                _verify_pulled(local, remote, run=run)
             staged.append(local)
     return staged
 

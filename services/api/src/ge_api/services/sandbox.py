@@ -40,11 +40,14 @@ from ge_core.harbor.image_sources import (
     ImageSources,
     inspect_image_sources,
 )
-from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
+from ge_core.harbor.source_approval import (
+    approved_mirrors,
+    approved_source_images,
+    image_digest,
+)
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
-from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -497,19 +500,9 @@ async def _docker_images_from(
     sources = _admission_sources(root, "docker")
     if sources is not None:
         # The local lane has no source builder (build_job_runner): Harbor builds
-        # the Dockerfile itself, so its approved bases are staged like any image,
-        # which means each approval must already be a central-registry digest.
-        approved = _approved_sources(root, sources, task, "docker")
-        for base, target in sorted(approved.items()):
-            try:
-                require_registry_digest(target, CENTRAL_REPOSITORY)
-            except ValueError as exc:
-                raise JobSubmissionRefused(
-                    f"docker refused at submit: approved source for {base!r} is "
-                    f"not stageable on this lane: {exc}; mirror it into the "
-                    "central registry and re-approve"
-                ) from exc
-        return {"images": approved}
+        # the Dockerfile itself, so its approved bases are staged like any image;
+        # approval already requires a digest, which the worker pulls and verifies.
+        return {"images": _approved_sources(root, sources, task, "docker")}
     refs = local_image_references(root)
     images, missing, ambiguous = await registry_image_bindings(
         session, refs, task_id=task.task_id
@@ -517,10 +510,12 @@ async def _docker_images_from(
     for pinned in inspect_image_references(root, include_pinned=True):
         if pinned in refs:
             continue
-        try:  # already a digest: admitted as itself, central registry only
-            require_registry_digest(pinned, CENTRAL_REPOSITORY)
-        except ValueError as exc:
-            raise JobSubmissionRefused(f"docker refused at submit: {exc}") from exc
+        try:  # already a digest: admitted as itself, pulled by that digest
+            image_digest(pinned)
+        except ImageSourceError as exc:
+            raise JobSubmissionRefused(
+                f"docker refused at submit: image {pinned!r} is not digest-pinned"
+            ) from exc
         images[pinned] = pinned
     if ambiguous:
         raise JobSubmissionRefused(
