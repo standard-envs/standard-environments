@@ -587,7 +587,8 @@ aggregate only by what its trajectory proves `/app/analysis.json` held: a
 `cat` with a quoted heredoc delimiter redirected to that path (either operand
 order, no delimiter line inside the body); or a `view_file` of that path whose
 observation shows every line (`Showing lines 1 to N` of `Total Lines: N`, lines
-numbered 1 to N in order). An unquoted delimiter, a trailing command, another or
+numbered 1 to N in order). When a trajectory proves several writes, only the last
+binds. An unquoted delimiter, a trailing command, another or
 appended target, a partial or misnumbered read-back, and generated writes such as
 `python -c` without a complete read-back prove nothing, so those trials stay
 quarantined as `analysis_invalid`.

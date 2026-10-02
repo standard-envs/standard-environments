@@ -563,6 +563,27 @@ def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
     assert issue.code == "analysis_invalid"
 
 
+@pytest.mark.parametrize(("rewritten_last", "proven"), [(True, False), (False, True)])
+def test_only_the_last_proven_write_binds_the_analysis(
+    tmp_path: Path, rewritten_last: bool, proven: bool
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    other = {**kept, "summary": "rewritten afterwards"}
+    writes = [kept, other] if rewritten_last else [other, kept]
+    steps = [_legacy_analysis_write(write)["steps"][0] for write in writes]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert (len(inventory.issues) == 0) is proven
+
+
 def test_inventory_links_claude_legacy_write_to_exact_analyzer_trajectory(
     tmp_path: Path,
 ) -> None:

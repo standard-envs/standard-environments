@@ -574,7 +574,8 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
                 continue
             core = _analysis_report_core(decoded)
             if core is not None:
-                cores.add(core)
+                # A later proven report replaces the file, so only the last stands.
+                cores = {core}
     return frozenset(cores)
 
 
