@@ -198,3 +198,9 @@ count, spend ceiling, credential identity and execution lineage.
 
 See [run submission](run-submission.md), [outcomes](run-outcome-classification.md),
 and the [worker runbook](../runbooks/worker-loop.md).
+
+## Runner publication workflows (2026-10-02)
+
+The catalog worker serves `RunnerPublicationWorkflow` on the dataset queue and refuses private signing configuration. Retained signed receipts stay queryable beyond completed build-history expiry. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate runner-image queue, with bounded build retries and a 45-minute workflow deadline.
+
+`TemporalDatasetWorkflowClient` can start or join builds, read their exact signed result and query authenticated retained publications. Runtime trust comes from a public PEM outside Temporal. Automatic evaluation-worker holds and readiness activation land in later stack layers. See [runner builder setup](../../infra/beast/runner-publications.md).

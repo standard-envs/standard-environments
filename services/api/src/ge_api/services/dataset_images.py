@@ -374,10 +374,40 @@ class DatasetImagePublisher:
 
 
 def batch_registry(settings: ApiSettings, core: Settings) -> str:
-    """`host/project/repo` images are pushed to; derived from the runner image."""
+    """Signed runner authority requires a separate catalog registry write scope."""
+    runner = core.gcpbatch.runner_image or ""
+    if core.runner_publication.public_key_file is not None:
+        registry = settings.image_registry
+        from ge_core.runner_images import repository_of
+
+        references = [runner] if runner else []
+        if core.awsbatch.enabled:
+            references.extend(
+                region.runner_image
+                for region in core.awsbatch.regions
+                if region.enabled
+            )
+        repositories = {repository_of(reference) for reference in references}
+        scopes = {
+            repository.rsplit("/", 1)[0]
+            if repository.split("/", 1)[0].endswith("-docker.pkg.dev")
+            else repository
+            for repository in repositories
+        }
+        if not registry or any(
+            registry == scope
+            or registry.startswith(scope + "/")
+            or scope.startswith(registry.rstrip("/") + "/")
+            for scope in scopes
+        ):
+            raise ImagePublishError(
+                "image_registry_runner_scope",
+                "set GE_API_IMAGE_REGISTRY outside the runner registry repository; "
+                "catalog builders require separate registry credentials",
+            )
+        return registry
     if settings.image_registry:
         return settings.image_registry
-    runner = core.gcpbatch.runner_image or ""
     if "/" not in runner:
         raise ImagePublishError(
             "image_registry_unset",

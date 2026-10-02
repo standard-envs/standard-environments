@@ -26,7 +26,7 @@ from ge_api.services.dataset_pipelines import (
     SyncedCatalog,
 )
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
-from ge_core.config import TemporalSettings
+from ge_core.config import Settings, TemporalSettings
 from ge_orchestrator.dataset_activities import DatasetActivities
 from ge_orchestrator.dataset_workflow import CatalogSyncWorkflow
 from ge_orchestrator.image_activities import ImageActivities
@@ -178,7 +178,7 @@ def _image_activities(shell: RegistryShell) -> ImageActivities:
             dataset_catalog_root="/catalog",
             image_build_host=None,
         ),
-        SimpleNamespace(),  # type: ignore[arg-type]
+        Settings(),
         build_shell=shell,
     )
 

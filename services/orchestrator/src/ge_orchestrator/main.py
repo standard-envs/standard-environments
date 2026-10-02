@@ -15,12 +15,19 @@ from .dataset_activities import DatasetActivities
 from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow
 from .image_activities import ImageActivities
 from .image_workflow import DatasetImagesWorkflow, ImageLivenessWorkflow
+from .runner_image_workflow import RunnerPublicationWorkflow
 
 logger = logging.getLogger("ge_orchestrator")
 
 
 async def run() -> None:
-    settings = get_settings().temporal
+    """Serve catalog execution and receipt storage without access to signing keys."""
+    configured = get_settings()
+    if configured.runner_publication.signing_key_file is not None:
+        raise ValueError(
+            "catalog worker must not be configured with a runner signing key"
+        )
+    settings = configured.temporal
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
@@ -40,6 +47,7 @@ async def run() -> None:
             DatasetImagesWorkflow,
             CatalogSyncWorkflow,
             ImageLivenessWorkflow,
+            RunnerPublicationWorkflow,
         ],
         activities=[*activities.all(), *images.all()],
     )
@@ -53,6 +61,7 @@ async def run() -> None:
 
 
 def main() -> None:
+    """Start the catalog worker role."""
     asyncio.run(run())
 
 
