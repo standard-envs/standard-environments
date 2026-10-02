@@ -60,7 +60,9 @@ def _run_isolated_pytest(tmp_path, source, dotenv, *args):
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        # A hang guard, not a speed check: the child imports the whole app, which took
+        # 13.6 s with every core busy and failed the 30 s limit twice under the gate.
+        timeout=180,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout

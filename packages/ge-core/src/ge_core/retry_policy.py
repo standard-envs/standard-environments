@@ -318,8 +318,8 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         frozenset({"agent", "grader"}),
         automatic=True,
     ),
-    # 229: AWS Batch host acquisition and boot; the group's frozen retry
-    # budget bounds automatic retries, then the operator decides.
+    # 229: no lane produces this since the AWS Batch lane's retirement (2026-10-02);
+    # the row stays so a retained job carrying it still classifies.
     "grader_capacity_unavailable": RetryPolicyRow(
         SystemErrorKind.CAPACITY_UNAVAILABLE, frozenset({"grader"}), automatic=True
     ),

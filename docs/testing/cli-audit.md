@@ -54,10 +54,8 @@ selected by `make test` or required CI, and are not silently counted as executed
 
 | Path | Disposition |
 |---|---|
-| `infra/awsbatch/region/tests/execution.tftest.hcl` | Keep: evaluates real Terraform configuration with mocked provider values for empty/central estates, least-privilege IAM and job-definition credentials. |
 | `infra/control-plane/dev/tests/cloud_sql.tftest.hcl` | Keep: approved database version, capacity, collation and instance ownership contract. |
 | `infra/litellm/gcp/tests/security.tftest.hcl` | Keep: database transport/deletion protection, ingress and gateway secret boundaries. |
-| `infra/awsbatch/tests/registry_metadata_isolation.sh` | Keep: explicit container/network isolation acceptance; not a unit-test duplicate. |
 | `infra/control-plane/tests/test_database_transfer_integration.sh` | Keep: opt-in real PostgreSQL transfer/rollback lifecycle with owned temporary clusters. |
 | `infra/control-plane/tests/test_migrate_ge_database.sh` | Keep: shell command refusal paths, credential-free URIs, target/proxy identity and destructive-operation confirmations. |
 

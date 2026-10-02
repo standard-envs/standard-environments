@@ -1,5 +1,4 @@
 import pytest
-from test_aws_sandbox_preflight import configured
 from test_on_demand_images import ingest_source_task, source_settings
 
 from ge_api.schemas import SandboxSelection
@@ -35,7 +34,7 @@ async def test_source_admission_requires_configured_trusted_egress(
             )
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+@pytest.mark.parametrize("provider", ["gcpbatch"])
 @pytest.mark.parametrize("group", [False, True])
 @pytest.mark.parametrize("invalid", ["missing", "unknown", "private_ip"])
 async def test_build_network_policy_fails_closed_at_every_admission_route(
@@ -65,7 +64,7 @@ async def test_build_network_policy_fails_closed_at_every_admission_route(
         "ge_api.services.sandbox.preflight_reasons", lambda *args, **kwargs: []
     )
     options = dict(
-        settings=configured() if provider == "awsbatch" else source_settings(),
+        settings=source_settings(),
         storage=bundle_storage,
         session=session,
     )

@@ -10640,17 +10640,12 @@
             "default": false,
             "title": "Sizes Boot Disk",
             "type": "boolean"
-          },
-          "supports_parallelism": {
-            "title": "Supports Parallelism",
-            "type": "boolean"
           }
         },
         "required": [
           "provider",
           "label",
           "description",
-          "supports_parallelism",
           "accepts_drafts",
           "ready"
         ],
@@ -10827,18 +10822,6 @@
             "minimum": 1.0,
             "title": "N Attempts",
             "type": "integer"
-          },
-          "parallelism": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parallelism"
           },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
@@ -11019,18 +11002,6 @@
             "minimum": 1.0,
             "title": "N Attempts",
             "type": "integer"
-          },
-          "parallelism": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parallelism"
           },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
@@ -11549,17 +11520,6 @@
           "n_attempts": {
             "title": "N Attempts",
             "type": "integer"
-          },
-          "parallelism": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parallelism"
           },
           "planned_trial_count": {
             "title": "Planned Trial Count",
@@ -12767,8 +12727,7 @@
             "default": "docker",
             "enum": [
               "docker",
-              "gcpbatch",
-              "awsbatch"
+              "gcpbatch"
             ],
             "title": "Provider",
             "type": "string"

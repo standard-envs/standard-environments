@@ -11,7 +11,6 @@ import pytest
 
 from ge_core import runner_bootstrap
 from ge_core.adapters.gcs_storage import _key_for as gcs_key
-from ge_core.adapters.s3_storage import key_for as s3_key
 from ge_core.runner_bootstrap import (
     CODE_STORE_ENV,
     CODE_WHEELS_ENV,
@@ -27,9 +26,9 @@ DIGEST = "sha256:" + "ab" * 32
 WHEEL = "ge_core-0.1.0-py3-none-any.whl"
 
 
-def test_the_bootstrap_reads_the_key_both_cas_adapters_write() -> None:
+def test_the_bootstrap_reads_the_key_the_cas_adapter_writes() -> None:
     assert cas_key("", DIGEST) == gcs_key(DIGEST)
-    assert cas_key("inputs", DIGEST) == f"inputs/{s3_key(DIGEST)}"
+    assert cas_key("inputs", DIGEST) == f"inputs/{gcs_key(DIGEST)}"
 
 
 def test_wheel_entries_parse_from_the_env_the_runner_writes() -> None:
@@ -120,7 +119,7 @@ def test_the_worker_ships_a_wheel_that_carries_the_runner(tmp_path: Path) -> Non
     assert core.digest == "sha256:" + hashlib.sha256(core.path.read_bytes()).hexdigest()
     names = zipfile.ZipFile(core.path).namelist()
     assert "ge_core/gcp_batch/runner.py" in names
-    assert "ge_core/aws_batch/runner.py" in names
+    assert "ge_core/aws_batch/runner.py" not in names
     assert "ge_cloud_run_identity" in by_name
 
 

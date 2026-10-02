@@ -297,8 +297,7 @@ async def sweep_content_store(
 async def configured_content_stores(
     settings: Settings, secrets: SecretStore, default_storage: ObjectStorage
 ) -> AsyncIterator[tuple[str, ObjectStorage]]:
-    """Every store a run's tree can land in: the CAS bucket, the gcpbatch
-    bucket, and each awsbatch region's bucket per phase."""
+    """Every store a run's tree can land in: the CAS bucket and the gcpbatch bucket."""
     yield "default", default_storage
     estate = settings.gcpbatch
     if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
@@ -320,16 +319,3 @@ async def configured_content_stores(
                 credentials=credentials,
             ),
         )
-    if "awsbatch" in REMOTE_PHASE_LANES:
-        from ge_core.adapters.s3_storage import S3Storage
-        from ge_core.aws_batch.client import AwsClients
-
-        for region in settings.awsbatch.regions:
-            client = await asyncio.to_thread(
-                AwsClients(settings.awsbatch).get, "s3", region.region
-            )
-            for phase in ("agent", "grader"):
-                yield (
-                    f"awsbatch:{region.bucket}/{phase}",
-                    S3Storage(region.bucket, client=client, prefix=phase),
-                )

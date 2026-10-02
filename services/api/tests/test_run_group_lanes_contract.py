@@ -1,6 +1,5 @@
-"""233c: `runner_image_behind_contract` surfacing in `_gcpbatch_reasons` and
-`_awsbatch_reasons` -- unit-tested against duck-typed `Services` stand-ins,
-no HTTP client or database needed.
+"""233c: `runner_image_behind_contract` surfacing in `_gcpbatch_reasons` --
+unit-tested against duck-typed `Services` stand-ins, no HTTP client or database.
 """
 
 from __future__ import annotations
@@ -9,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ge_api.services.run_group_lanes import _awsbatch_reasons, _gcpbatch_reasons
+from ge_api.services.run_group_lanes import EXECUTION_LANES, _gcpbatch_reasons
 
 _FAKE_SESSION = object()  # readiness never reads the database
 
@@ -32,25 +31,12 @@ class _FakeGcpRunner:
         return self.reason
 
 
-class _FakeAwsRunner:
-    def __init__(self, reasons: list[str]) -> None:
-        self.reasons = reasons
-        self.calls = 0
-
-    async def contract_reasons(self) -> list[str]:
-        self.calls += 1
-        return self.reasons
-
-
 @pytest.fixture(autouse=True)
 def _fake_runner_types(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`_gcpbatch_reasons`/`_awsbatch_reasons` gate the live check on
-    `isinstance(runner, <RealRunner>)`; point that name at the fake here."""
+    """`_gcpbatch_reasons` gates the live check on `isinstance(runner,
+    GcpBatchRunner)`; point that name at the fake here."""
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.GcpBatchRunner", _FakeGcpRunner
-    )
-    monkeypatch.setattr(
-        "ge_api.services.run_group_lanes.AwsBatchRunner", _FakeAwsRunner
     )
 
 
@@ -113,39 +99,6 @@ async def test_gcpbatch_reasons_tolerates_no_runner_registered(
     assert await _gcpbatch_reasons(services, _FAKE_SESSION) == []
 
 
-async def test_awsbatch_reasons_surfaces_live_contract_mismatches() -> None:
-    settings = SimpleNamespace(awsbatch=SimpleNamespace(missing=lambda: []))
-    runner = _FakeAwsRunner(
-        ["runner_image_behind_contract: a", "runner_image_behind_contract: b"]
-    )
-    services = SimpleNamespace(settings=settings, runner_for=lambda env: runner)
-
-    reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
-
-    assert reasons == [
-        "runner_image_behind_contract: a",
-        "runner_image_behind_contract: b",
-    ]
-    assert runner.calls == 1
-
-
-async def test_awsbatch_reasons_skips_the_live_check_when_settings_already_refuse() -> (
-    None
-):
-    settings = SimpleNamespace(
-        awsbatch=SimpleNamespace(missing=lambda: ["GE_AWSBATCH__ENABLED is false"])
-    )
-    runner = _FakeAwsRunner(["should never be read"])
-    services = SimpleNamespace(settings=settings, runner_for=lambda env: runner)
-
-    reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
-
-    assert reasons == ["GE_AWSBATCH__ENABLED is false"]
-    assert runner.calls == 0
-
-
-async def test_awsbatch_reasons_tolerates_no_runner_registered() -> None:
-    settings = SimpleNamespace(awsbatch=SimpleNamespace(missing=lambda: []))
-    services = SimpleNamespace(settings=settings, runner_for=lambda env: None)
-
-    assert await _awsbatch_reasons(services, _FAKE_SESSION) == []
+def test_the_retired_aws_batch_lane_has_no_registry_row() -> None:
+    """Retired 2026-10-02: the launcher, CLI and readiness derive no `awsbatch` lane."""
+    assert "awsbatch" not in {lane.provider for lane in EXECUTION_LANES}

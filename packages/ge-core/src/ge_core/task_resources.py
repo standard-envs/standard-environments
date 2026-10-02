@@ -1,4 +1,4 @@
-"""Freeze task requirements into a host class before acquiring capacity."""
+"""Freeze a task's CPU, memory and disk before a VM lane picks a machine size."""
 
 from __future__ import annotations
 
@@ -6,14 +6,26 @@ import math
 import re
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from harbor.models.task.config import TaskConfig, TaskOS
+from pydantic import BaseModel, ConfigDict, Field
 
-from ge_core.aws_batch.models import Resources
 from ge_core.harbor.compose_networks import validate_compose_networks
 
 
+class Resources(BaseModel):
+    """A task's frozen size: the largest phase's CPU, memory and disk."""
+
+    model_config = ConfigDict(frozen=True)
+    vcpus: int = Field(ge=1)
+    memory_mib: int = Field(ge=512)
+    disk_gib: int = Field(default=100, ge=100)
+    architecture: Literal["x86_64"] = "x86_64"
+
+
 def _memory_mib(value: object) -> int:
+    """Return a Compose memory value (bytes or a `512m`-style size) in MiB."""
     if isinstance(value, int) and not isinstance(value, bool):
         return math.ceil(value / 1024**2)
     match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([bkmg])(?:i?b)?", str(value).lower())
@@ -26,42 +38,39 @@ def _memory_mib(value: object) -> int:
 def _compose_resources(
     root: Path, phase: str, cpus: int, memory: int
 ) -> tuple[int, int]:
+    """Sum one phase's Compose services into (CPUs, MiB), floored at the task's ask."""
     for name in ("docker-compose.yaml", "docker-compose.yml"):
         path = root / phase / name
         if not path.is_file():
             continue
         document = validate_compose_networks(path)
         if not isinstance(document, dict) or document.get("include"):
-            raise ValueError(
-                "AWS compose resources require a self-contained service map"
-            )
+            raise ValueError("compose resources require a self-contained service map")
         services = document.get("services", {})
         if not isinstance(services, dict):
-            raise ValueError("AWS compose requires a service map")
+            raise ValueError("compose requires a service map")
         total_cpus, total_memory = (
             (0.0, 0) if "main" in services else (float(cpus), memory)
         )
         for name, service in services.items():
             if not isinstance(service, dict) or service.get("extends"):
-                raise ValueError(
-                    "AWS compose resources cannot resolve extended services"
-                )
+                raise ValueError("compose resources cannot resolve extended services")
             deploy = service.get("deploy") or {}
             if not isinstance(deploy, dict):
-                raise ValueError("AWS compose deploy must be a map")
+                raise ValueError("compose deploy must be a map")
             resource_limits = deploy.get("resources") or {}
             if not isinstance(resource_limits, dict):
-                raise ValueError("AWS compose resource limits must be a map")
+                raise ValueError("compose resource limits must be a map")
             limits = resource_limits.get("limits") or {}
             if not isinstance(limits, dict):
-                raise ValueError("AWS compose limits must be a map")
+                raise ValueError("compose limits must be a map")
             cpu_value = service.get(
                 "cpus", limits.get("cpus", cpus if name == "main" else 2)
             )
             if not isinstance(cpu_value, (str, float, int)) or isinstance(
                 cpu_value, bool
             ):
-                raise ValueError("AWS compose CPU must be a resolved number")
+                raise ValueError("compose CPU must be a resolved number")
             cpu = float(cpu_value)
             mem = service.get("mem_limit", limits.get("memory"))
             mem = (
@@ -81,9 +90,7 @@ def _compose_resources(
                 or cpu <= 0
                 or mem <= 0
             ):
-                raise ValueError(
-                    "AWS compose resources must be positive resolved numbers"
-                )
+                raise ValueError("compose resources must be positive resolved numbers")
             total_cpus += cpu * replicas
             total_memory += mem * replicas
         cpus, memory = max(cpus, math.ceil(total_cpus)), max(memory, total_memory)
@@ -91,12 +98,13 @@ def _compose_resources(
 
 
 def task_resources(root: Path, *, image_bytes: int = 0) -> Resources:
+    """Freeze the bundle at `root` into one VM size; ValueError when unsupported."""
     task = TaskConfig.model_validate(tomllib.loads((root / "task.toml").read_text()))
     environments = [task.environment]
     if task.verifier.environment is not None:
         environments.append(task.verifier.environment)
     if any(env.gpus or env.tpu or env.os != TaskOS.LINUX for env in environments):
-        raise ValueError("AWS Batch currently supports CPU Linux tasks")
+        raise ValueError("VM lanes support CPU Linux tasks only")
     if any(
         (env.cpus is not None and env.cpus <= 0)
         or (env.memory_mb is not None and env.memory_mb <= 0)
@@ -120,7 +128,7 @@ def task_resources(root: Path, *, image_bytes: int = 0) -> Resources:
     cpus = max(c for c, _ in phase_sizes)
     memory = max(m for _, m in phase_sizes)
     scratch = max(env.storage_mb or 0 for env in environments)
-    # Reserve one CPU and 2 GiB for the host, runner and ECS agent.
+    # Reserve one CPU and 2 GiB for the host and its Docker daemon.
     host_cpus = 1 << math.ceil(math.log2(max(cpus + 1, (memory + 2048) / 8192)))
     host_memory = memory + 2048
     disk = max(100, math.ceil((scratch * 1024**2 + image_bytes * 2) / 1024**3) + 20)

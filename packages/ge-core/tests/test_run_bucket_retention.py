@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 # Every Terraform file that declares a bucket a lane ships run folders into.
-RUN_BUCKETS = ("infra/gcpbatch/main.tf", "infra/awsbatch/region/main.tf")
+RUN_BUCKETS = ("infra/gcpbatch/main.tf",)
 
 
 @pytest.mark.parametrize("path", RUN_BUCKETS)

@@ -796,23 +796,14 @@ class RunGroupLaunchRequest(BaseModel):
     judge_credential_id: UUID | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     sandbox: SandboxSelection
-    parallelism: int | None = Field(default=None, ge=1)
     #: A user-set cap on concurrent trials for a run riding a subscription
-    #: CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`
-    #: above (AWS-only explicit waves).
+    #: CLI's own rate limiter (429); every lane honours it.
     max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
-        from ge_api.services.run_group_lanes import lane_for
-
-        if (
-            self.parallelism is not None
-            and not lane_for(self.sandbox.provider).supports_parallelism
-        ):
-            raise ValueError(f"parallelism is not supported by {self.sandbox.provider}")
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -902,7 +893,6 @@ class RunGroupLaneRead(BaseModel):
     provider: str
     label: str
     description: str
-    supports_parallelism: bool
     accepts_drafts: bool
     sizes_boot_disk: bool = False
     ready: bool
@@ -1051,7 +1041,6 @@ class RunGroupStockoutRead(BaseModel):
 
 
 class RunGroupRead(BaseModel):
-    parallelism: int | None = None
     #: A user-set cap on concurrent trials for a subscription-routed run
     #: (429); the launcher composes "N of M running - capped at N" from this
     #: and `progress.running_count`.

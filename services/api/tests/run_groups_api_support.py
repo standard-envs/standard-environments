@@ -309,14 +309,6 @@ def _oauth_credential(*, label: str, revoked: bool = False, default: bool = Fals
     )
 
 
-async def _aws_resolver(selection, *, tasks, **kwargs):
-    assert selection.provider == "awsbatch"
-    return [
-        ("awsbatch", {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}})
-        for _ in tasks
-    ]
-
-
 async def _versioned_codex_launch(
     client, session, fake_catalogs, *, enabled: bool, count: int = 2
 ):

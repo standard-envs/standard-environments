@@ -684,9 +684,7 @@ async def test_a_worker_never_loads_for_an_environment_it_does_not_serve(
         parallel_slots=None,
         loaded=False,
     )
-    job = _job(
-        status=RunStatus.PENDING, alias=alias, environment="awsbatch", sandbox=True
-    )
+    job = _job(status=RunStatus.PENDING, alias=alias, environment="gke", sandbox=True)
     session.add(job)
     await session.flush()
     load_jobs: dict[UUID, StudioLoadJob] = {}

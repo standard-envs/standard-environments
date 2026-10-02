@@ -83,9 +83,6 @@ LABEL org.opencontainers.image.title="ge-batch-runner" \
 RUN mkdir -p /work
 WORKDIR /work
 
-FROM toolchain AS awsbatch
-ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "ge_core.aws_batch.runner"]
-
 FROM toolchain AS gcpbatch
 ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "ge_core.gcp_batch.runner"]
 

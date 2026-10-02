@@ -164,26 +164,6 @@ async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
         )
 
 
-async def test_a_tarball_task_on_awsbatch_is_refused_by_name_not_a_500(
-    tmp_path, session
-) -> None:
-    from test_aws_sandbox_preflight import configured, seed_images, task_bundle
-
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_api.services.sandbox import resolve_aws_sandbox
-
-    storage, task = await task_bundle(tmp_path)
-    await seed_images(session, task=task)
-    root = write_bundle(tmp_path / "legacy", name="plain/legacy")
-    task.archive_digest = (await storage.put_dir(root)).digest
-
-    with pytest.raises(JobSubmissionRefused, match="restore-layered"):
-        await resolve_aws_sandbox(
-            settings=configured(), storage=storage, task=task, gateway=None,
-            session=session,
-        )  # fmt: skip
-
-
 async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
     tmp_path, monkeypatch
 ) -> None:
@@ -239,26 +219,6 @@ async def test_gcpbatch_single_submit_reads_only_admission_files(
 
     assert kwargs["images"] == {"alpine:3.22": APPROVED}
     assert world not in guard.reads
-
-
-async def test_awsbatch_submit_reads_only_admission_files(tmp_path, session) -> None:
-    from test_aws_sandbox_preflight import configured, seed_images, task_bundle
-
-    from ge_api.services.sandbox import resolve_aws_sandbox
-
-    storage, task = await task_bundle(tmp_path)
-    await seed_images(session, task=task)
-    guard = WholeBundleGuard(storage)
-
-    environment, _ = await resolve_aws_sandbox(
-        settings=configured(),
-        storage=guard,
-        task=task,
-        gateway=None,
-        session=session,
-    )
-
-    assert environment == "awsbatch"
 
 
 async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> None:

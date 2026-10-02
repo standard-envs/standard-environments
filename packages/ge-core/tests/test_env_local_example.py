@@ -26,11 +26,6 @@ FILLED = {
     "GE_STORAGE__SIGNING_SERVICE_ACCOUNT": (
         "ge-poc-storage@general-envs-poc-20260824.iam.gserviceaccount.com"
     ),
-    # The disabled export scripts/aws_batch_estate.py saves before an estate is planned.
-    "GE_AWSBATCH": (
-        '{"account_id": "123456789012", "home_region": "us-east-1", '
-        '"enabled": false, "profile": "ge-awsbatch-worker", "regions": []}'
-    ),
     "GE_API_IMAGE_BUILD_HOST": "beast",
     "GE_API_DATASET_CATALOG_ROOT": "/home/dave/general-environments-datasets",
 }

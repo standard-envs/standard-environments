@@ -38,7 +38,7 @@ class RunGroupConcurrencyAdmission:
 
 
 def _group_jobs() -> sa.Subquery:
-    """One row per (job, group); non-AWS jobs carry one execution row per sample."""
+    """One row per (job, group): each job carries one execution row per sample."""
     return (
         sa.select(RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id)
         .distinct()
