@@ -1230,10 +1230,12 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
     secret_kwargs: list[dict] = []
 
     def impersonate(account: str) -> object:
+        """Record which account the factory impersonates; return its credentials."""
         impersonated.append(account)
         return worker
 
     def secret_client(**kwargs: object) -> Closable:
+        """Record what the Secret Manager client was built with."""
         secret_kwargs.append(kwargs)
         return Closable("secrets")
 

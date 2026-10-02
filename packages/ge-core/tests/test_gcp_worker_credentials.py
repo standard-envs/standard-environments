@@ -23,6 +23,7 @@ def test_the_worker_is_impersonated_from_the_hosts_own_identity(
     asked: list[Any] = []
 
     def default(*, scopes: Any) -> tuple[object, str]:
+        """Stand in for ADC: record the scopes asked for, return the host identity."""
         asked.append(scopes)
         return source, "general-envs-poc-20260824"
 
