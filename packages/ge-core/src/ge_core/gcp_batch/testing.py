@@ -82,7 +82,6 @@ def contract_for(harbor_commit: str) -> str:
         harbor_commit=harbor_commit,
         requirements=REQUIREMENTS,
         bootstrap=BOOTSTRAP,
-        recipe=RECIPE,
     )
 
 
