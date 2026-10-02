@@ -8,13 +8,14 @@ RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
-# The pinned vendor CLIs the API's model lists run (ge_core/pinned_clis.toml), in
-# their own layer so it caches until a row changes; root-owned, so never self-updated.
-COPY clis/packages/ge-core/src/ge_core/pinned_clis.py clis/packages/ge-core/src/ge_core/pinned_clis.toml /opt/ge/clis/
+# The newest release of each CLI the main VM's model listing runs (ge_core/baked_clis.py,
+# resolved at build into baked_clis.toml), in their own layer so it is reused until a
+# CLI releases; digest-checked, version-checked, root-owned, so never self-updated.
+COPY clis/packages/ge-core/src/ge_core/pinned_clis.py clis/packages/ge-core/src/ge_core/pinned_clis.toml clis/baked_clis.toml /opt/ge/clis/
 RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
     set -eux; \
-    python /opt/ge/clis/pinned_clis.py install --dest /usr/local/bin --cache /var/cache/ge-clis; \
-    python /opt/ge/clis/pinned_clis.py check --bindir /usr/local/bin --home-base /opt/ge/clis/check-homes; \
+    python /opt/ge/clis/pinned_clis.py --rows /opt/ge/clis/baked_clis.toml install --dest /usr/local/bin --cache /var/cache/ge-clis; \
+    python /opt/ge/clis/pinned_clis.py --rows /opt/ge/clis/baked_clis.toml check --bindir /usr/local/bin --home-base /opt/ge/clis/check-homes; \
     rm -rf /opt/ge/clis/check-homes
 
 COPY stage /stage

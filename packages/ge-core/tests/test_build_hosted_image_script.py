@@ -327,26 +327,30 @@ def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
     )
 
 
-def test_the_control_plane_image_installs_and_checks_every_pinned_cli(
-    tmp_path: Path,
+def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The pinned CLIs install in their own layer above the wheel block, from the
-    staged row list, naming no CLI: a new row needs no Dockerfile edit."""
+    """The newest releases resolve at build into `baked_clis.toml`, which the CLI layer
+    installs and version-checks above the wheel block, naming no CLI itself."""
     from ge_core.pinned_clis import PINNED_CLIS
 
     script = _load()
+    monkeypatch.setattr(script, "_baked_clis_toml", lambda: "# resolved rows\n")
 
     script._stage_clis(tmp_path)
 
     staged = tmp_path / "clis" / "packages" / "ge-core" / "src" / "ge_core"
     assert (staged / "pinned_clis.py").is_file()
-    assert (staged / "pinned_clis.toml").is_file()
+    assert (staged / "pinned_clis.toml").is_file()  # read at import for the run fields
+    assert (tmp_path / "clis" / "baked_clis.toml").read_text() == "# resolved rows\n"
     dockerfile = (
         SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
     ).read_text()
     block = dockerfile[dockerfile.index("COPY clis/") : dockerfile.index("COPY stage")]
-    assert "pinned_clis.py install" in block
-    assert "pinned_clis.py check" in block and "--home-base" in block
+    assert "clis/baked_clis.toml" in block
+    rows = "--rows /opt/ge/clis/baked_clis.toml"
+    assert f"pinned_clis.py {rows} install" in block
+    assert f"pinned_clis.py {rows} check" in block and "--home-base" in block
     assert "/stage" not in block
     assert not [row.name for row in PINNED_CLIS if row.name in block]
 

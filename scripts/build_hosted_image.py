@@ -89,14 +89,31 @@ def _stage_control_plane(context: Path) -> None:
     _stage_clis(context)
 
 
+def _baked_clis_toml() -> str:
+    """Each listing CLI's newest release as installer rows (`ge_core.baked_clis`)."""
+    import asyncio
+
+    import httpx
+
+    from ge_core.baked_clis import baked_rows, render_rows
+
+    async def resolve() -> str:
+        """The rows, read from npm and GitHub as the hourly release sync reads them."""
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
+            return render_rows(await baked_rows(http))
+
+    return asyncio.run(resolve())
+
+
 def _stage_clis(context: Path) -> None:
-    """The pinned CLI rows and their stdlib installer, which the image runs before
-    ge-core is installed so the CLI layer caches across code-only releases."""
+    """The stdlib installer, its rows and the baked rows; the CLI layer is reused until
+    `baked_clis.toml` changes, which is when a CLI publishes a new release."""
     _archive(
         context / "clis",
         "packages/ge-core/src/ge_core/pinned_clis.py",
         "packages/ge-core/src/ge_core/pinned_clis.toml",
     )
+    (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
 
 
 def _stage_app(context: Path) -> None:

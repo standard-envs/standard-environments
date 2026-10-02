@@ -3,8 +3,8 @@
 The catalog itself is no longer frozen here (ticket 462: a hand-typed list
 went stale the day the account picked up Gemini 3.8 and dropped 3.5). What
 stays is the rule the first list's probe established, because it is what
-``AgyCliCatalog`` (``ge_core.adapters.model_catalogs``) still assumes about
-every slug `agy models` returns.
+the listing parser (``parse_tab_separated`` in ``ge_core.cli_listing``) still
+assumes about every slug `agy models` returns.
 
 **Effort is a property of the slug, not a separate axis.** `agy` bakes the
 reasoning tier into the model id (`gemini-3.1-pro-high`), and `--effort` is

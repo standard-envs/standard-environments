@@ -107,8 +107,9 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
         c in "0123456789abcdef" for c in hexdigest
     ):
         raise ValueError(f"{cli} {target}: digest must be sha256:<hex> or sha512:<hex>")
-    if not member or "/" in member:
-        raise ValueError(f"{cli} {target}: member must name one file in the archive")
+    parts = PurePosixPath(member).parts
+    if not member or member.startswith("/") or ".." in parts:
+        raise ValueError(f"{cli} {target}: member must be a path inside the archive")
     return Artifact(url=url, digest=digest, member=member)
 
 
