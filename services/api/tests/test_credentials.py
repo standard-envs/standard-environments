@@ -5831,6 +5831,7 @@ async def test_a_platform_refresh_keeps_the_sign_ins_model_lists(
 async def test_a_refresh_if_due_leaves_a_fresh_token_alone(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """A token not due within the lead is left as it is."""
     from ge_api.services.credentials import refresh_subscription_credential_if_due
 
     now = int(datetime.now(UTC).timestamp())
@@ -5859,6 +5860,7 @@ async def test_a_refresh_if_due_leaves_a_fresh_token_alone(
 async def test_a_refresh_if_due_rotates_an_expiring_token(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """A token due within the lead is rotated before the listing uses it."""
     from ge_api.services.credentials import refresh_subscription_credential_if_due
 
     now = int(datetime.now(UTC).timestamp())
@@ -5883,7 +5885,7 @@ async def test_a_refresh_if_due_rotates_an_expiring_token(
 async def test_a_rotated_sign_in_is_published_with_its_expiry(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
-    """KTD9: a CLI that rotated `auth.json` during a listing hands it back."""
+    """A CLI that rotated `auth.json` during a listing hands it back."""
     from ge_api.services.credential_import import jwt_expiry
     from ge_api.services.credentials import publish_rotated_sign_in
 

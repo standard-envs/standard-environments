@@ -111,7 +111,9 @@ writes the caller's own Antigravity token into a per-call 0700 home under
 signed out ([harness matrix](harbor-harness-matrix.md), 2026-09-30). Since
 2026-10-02 the main VM's listing sweep also seeds codex with the user's own sign-in
 (refreshed first when due within an hour) and writes a sign-in the CLI rotated
-back to the vault through `publish_rotated_sign_in`, as a new secret version.
+back to the vault through `publish_rotated_sign_in`, as a new secret version. The listing
+holds that credential's refresh lock across the CLI run, so a replace arriving
+meanwhile waits for it: at most two 30-second runs (`--version`, then the listing).
 
 CheaperInference API keys are a control-plane-only exception: the vault accepts
 the key for live validation and LiteLLM route creation, but the credential model

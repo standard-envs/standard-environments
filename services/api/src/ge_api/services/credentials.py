@@ -128,6 +128,7 @@ __all__ = [
     "preferred_credential",
     "publish_rotated_sign_in",
     "read_credential",
+    "refresh_lock_key",
     "refresh_subscription_credential_if_due",
     "reject_duplicate_credential",
     "register_credential",
@@ -485,7 +486,7 @@ async def _stage_credential_refresh(
     lock_fn = "pg_try_advisory_xact_lock" if skip_locked else "pg_advisory_xact_lock"
     acquired = await session.scalar(
         sa.text(f"SELECT {lock_fn}(hashtextextended(:k, 0))"),
-        {"k": f"ge:credential-refresh:{credential_id}"},
+        {"k": refresh_lock_key(credential_id)},
     )
     if skip_locked and not acquired:
         return None
@@ -548,6 +549,11 @@ async def refresh_subscription_credential(
     )
     assert staged is not None
     return await _publish_credential_refresh(session, store, staged)
+
+
+def refresh_lock_key(credential_id: UUID) -> str:
+    """The advisory-lock key every refresher of this credential's token holds."""
+    return f"ge:credential-refresh:{credential_id}"
 
 
 async def refresh_subscription_credential_if_due(
@@ -1414,7 +1420,7 @@ async def replace_credential_secret(
     await lock_credential_admission_scope(session, credential_id=credential_id)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": f"ge:credential-refresh:{credential_id}"},
+        {"k": refresh_lock_key(credential_id)},
     )
     # Registry before row cannot deadlock a launch: the worker commits its
     # last_used_at row lock after building the spec, before its redaction capture

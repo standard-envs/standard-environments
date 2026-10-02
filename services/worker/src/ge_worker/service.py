@@ -39,7 +39,7 @@ from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -4023,18 +4023,15 @@ class JobService:
         settings = self._services.settings
         if not settings.cli_model_listing_enabled:
             return 0
-        engine = self._sessionmaker.kw["bind"]
-        assert isinstance(engine, AsyncEngine)
         async with httpx.AsyncClient(timeout=15.0) as http:
             return await run_listing_sweep(
                 ListingDeps(
-                    engine=engine,
+                    sessions=self._sessionmaker,
                     store=self._services.secrets,
                     home_root=settings.cli_home_root,
                     http=http,
                 ),
                 limit=self._settings.cli_model_listing_concurrency,
-                enabled=True,
             )
 
     async def refresh_credentials(self) -> int:
