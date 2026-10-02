@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 import shutil
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
-from ge_core.config import RunnerEnvironment, StorageBackend
+from ge_core.config import Ec2Settings, RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
@@ -126,6 +127,24 @@ async def _ec2_reasons(services: Services, session: AsyncSession) -> list[str]:
         return [f"EC2 lane is not configured: set {', '.join(missing)}"]
     if services.runner_for(RunnerEnvironment.EC2.value) is None:
         return ["no worker serves EC2 jobs"]
+    global _ec2_probe
+    probe = _ec2_probe
+    # Overlapping polls share the probe in flight; a finished one is never reused.
+    if (
+        probe is None
+        or probe.done()
+        or probe.get_loop() is not asyncio.get_running_loop()
+    ):
+        probe = _ec2_probe = asyncio.ensure_future(_ec2_admission(settings))
+    return list(await asyncio.shield(probe))
+
+
+#: The EC2 SSH-admission probe in flight, if any (a single flight, not a cache).
+_ec2_probe: asyncio.Future[list[str]] | None = None
+
+
+async def _ec2_admission(settings: Ec2Settings) -> list[str]:
+    """One bounded STS + DescribeSecurityGroups check of this host's SSH admission."""
     from ge_core import aws_federation
     from ge_core.adapters import ec2_lane
 
@@ -156,6 +175,8 @@ class ExecutionLane:
     accepts_drafts: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
+    #: Sandbox kwargs admission derives per task, so a group's children may differ.
+    per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -180,8 +201,28 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         "AWS EC2 (a fresh VM per trial environment)",
         readiness=_ec2_reasons,
         images=ImagePullPolicy("environment_images", "registry_puller", "none"),
+        # Each task is sized onto its own instance row and disk (`_ec2_sandbox`).
+        per_task_kwargs=frozenset({"images", "resources", "machine_type", "disk_gb"}),
     ),
 )
+
+
+async def remote_lane_reasons(
+    provider: str, services: Services, session: AsyncSession
+) -> list[str]:
+    """Why a non-Docker lane cannot take work now, from its registered readiness;
+    run groups and single jobs both refuse on it before writing any job row."""
+    if provider == RunnerEnvironment.DOCKER.value:
+        return []
+    lane = lane_for(provider)
+    started = time.monotonic()
+    reasons = await lane.readiness(services, session)
+    logger.info(
+        "lane preflight stage=contract_check context=%s elapsed_ms=%d",
+        lane.provider,
+        round((time.monotonic() - started) * 1000),
+    )
+    return reasons
 
 
 def lane_providers() -> tuple[str, ...]:

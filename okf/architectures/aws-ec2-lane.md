@@ -9,7 +9,7 @@ tags:
   - ec2
   - terraform
   - identity
-timestamp: "2026-10-02T06:47:57Z"
+timestamp: "2026-10-02T14:55:47Z"
 status: draft
 sources:
   - "infra/aws-ec2/main.tf"
@@ -27,9 +27,9 @@ sources:
   - "services/api/src/ge_api/services/run_group_lanes.py"
 verified:
   by: "claude/aws-ec2-lane"
-  at: "2026-10-02T06:47:57Z"
-  method: "Codex round 2 (2026-10-02): read against config.Ec2Settings._within_the_role_policy (whole rows), ec2_environment._before_compose (tag only when local != remote), routers/run_groups._preflight_lane (readiness for every non-Docker lane), worker service.admit (local_holds_vm caps); each finding's test red then green. Earlier: Codex round (2026-10-02): read against jobs.sandbox_columns, tables/jobs.py environment_kwargs, sandbox.resolve_sandbox/_ec2_sandbox, ec2_lane (_ami_id, Ec2HarborRunner._render_config, host_external_ip note, ssh_admission_reasons client_config), ec2_environment (_before_compose/_login/_logout), aws_federation (bounded_config, session sts_config), config.Ec2Settings._within_the_role_policy, ec2_lane.json ami_owner (probe describe-images.json OwnerId 099720109477); each finding's test red then green. Earlier: Restack (2026-10-02): read against config.py (EC2_LANE, Ec2Settings defaults), adapters/ec2_lane.py (MANAGED_TAG, MANAGED_VALUE) and infra/aws-ec2/main.tf (local.lane: LaunchOnlyTaggedLaneSizes, LaunchOnlyBoundedVolumes, TerminateOnlyLaneInstances); test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file red then green; #617's terraform test 2 passed. Earlier: EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
-  details: "Codex round 2 on #618 (2026-10-02): whole-row instance validation, digest-named images pulled untagged, run-group preflight runs EC2 readiness, a VM-holding default lane draws on max_concurrent_vms."
+  at: "2026-10-02T14:55:47Z"
+  method: "Codex round 3 (2026-10-02): read against run_group_lanes.remote_lane_reasons (both routers), ExecutionLane.per_task_kwargs and routers/run_groups._resolve_sandboxes, sandbox.resolve_run_group_sandboxes EC2 branch (semaphore + catalog lock), _ec2_reasons/_ec2_admission single flight; each finding's test red then green. Earlier: Codex round 2 (2026-10-02): read against config.Ec2Settings._within_the_role_policy (whole rows), ec2_environment._before_compose (tag only when local != remote), routers/run_groups._preflight_lane (readiness for every non-Docker lane), worker service.admit (local_holds_vm caps); each finding's test red then green. Earlier: Codex round (2026-10-02): read against jobs.sandbox_columns, tables/jobs.py environment_kwargs, sandbox.resolve_sandbox/_ec2_sandbox, ec2_lane (_ami_id, Ec2HarborRunner._render_config, host_external_ip note, ssh_admission_reasons client_config), ec2_environment (_before_compose/_login/_logout), aws_federation (bounded_config, session sts_config), config.Ec2Settings._within_the_role_policy, ec2_lane.json ami_owner (probe describe-images.json OwnerId 099720109477); each finding's test red then green. Earlier: Restack (2026-10-02): read against config.py (EC2_LANE, Ec2Settings defaults), adapters/ec2_lane.py (MANAGED_TAG, MANAGED_VALUE) and infra/aws-ec2/main.tf (local.lane: LaunchOnlyTaggedLaneSizes, LaunchOnlyBoundedVolumes, TerminateOnlyLaneInstances); test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file red then green; #617's terraform test 2 passed. Earlier: EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
+  details: "Codex round 3 on #618 (2026-10-02): single jobs run lane readiness too; per-task EC2 sizes are one group plan; group admission is concurrent; readiness polls share one in-flight probe."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -113,7 +113,10 @@ state (`terraform_remote_state`), not restated here.
   (`jobs.sandbox_columns`), which `JobSubmission.environment_kwargs` hands back to the
   worker for a row with no GCP estate. A task no row holds, or one asking for more disk
   than `GE_EC2__MAX_DISK_GIB` (500), is refused at submit, as is a legacy tarball bundle.
-  `GE_RUNNER__ENVIRONMENT=ec2` with no selection is admitted the same way.
+  `GE_RUNNER__ENVIRONMENT=ec2` with no selection is admitted the same way. A group's tasks
+  are admitted concurrently (bundle reads bounded by `_ADMISSION_READS`, catalog queries
+  in turn on the one session), and the lane row declares `machine_type` and `disk_gb`
+  per-task (`per_task_kwargs`), so a group of differently sized tasks is one plan.
 - **Runner.** `Ec2HarborRunner` is `LocalHarborRunner` with an `Ec2Lane` binding.
   - The binding supplies the import path `GeEc2Environment` and each job's kwargs: AMI
     from SSM (refused unless `DescribeImages` shows Canonical, `099720109477`, owns it),
@@ -146,8 +149,9 @@ state (`terraform_remote_state`), not restated here.
   host's external /32, read from the GCE metadata server (the static address #615 gives
   the main VM). A laptop has no such address, so the lane is refused there. Every AWS call
   in the check carries `aws_federation.bounded_config` (2 s connect and read, one attempt),
-  because the 10-second `wait_for` cannot stop its thread. Run-group preflight runs this
-  readiness (as it does every non-Docker lane's) before any job row is written.
+  because the 10-second `wait_for` cannot stop its thread, and overlapping polls share the
+  one probe in flight (kept only until it finishes). `remote_lane_reasons` runs this
+  readiness, like every non-Docker lane's, before a run group or a single job writes a row.
 - **Attestation.** The evidence plugin's rotation and the worker's topology gate accept
   `ec2` as well as `docker` (`_SUPPORTED_ENVIRONMENT_TYPES`), still only for a separate
   verifier. Before rotating, the stdlib-only shim runs `python -m ge_core.ec2_session_probe`

@@ -347,3 +347,111 @@ async def test_a_run_group_on_an_unready_ec2_lane_is_refused_before_any_job() ->
 
     with pytest.raises(RunGroupRefused, match="EC2 lane is not configured"):
         await _preflight_lane(object(), services, run)
+
+
+async def test_an_ec2_group_of_differently_sized_tasks_is_one_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 618: EC2 sizes each task itself, so `machine_type` and `disk_gb` vary
+    per child; only caller-chosen kwargs must match across the group."""
+    from ge_api.routers.run_groups import _resolve_sandboxes
+
+    small = {"images": {}, "machine_type": "m7i-flex.large", "disk_gb": 100}
+    large = {"images": {}, "machine_type": "m7i-flex.4xlarge", "disk_gb": 300}
+
+    async def sized(*_args, **_kwargs):
+        """Two tasks admitted onto different EC2 rows."""
+        return [("ec2", small), ("ec2", large)]
+
+    monkeypatch.setattr("ge_api.routers.run_groups.resolve_run_group_sandboxes", sized)
+    tasks = [SimpleNamespace(task=object()), SimpleNamespace(task=object())]
+
+    resolved = await _resolve_sandboxes(
+        session=object(),
+        principal=SimpleNamespace(is_admin=False),
+        services=SimpleNamespace(settings=_settings(), storage=object()),
+        image_publisher=None,
+        image_liveness=None,
+        run=SimpleNamespace(sandbox=SelectionStub(), gateway=None),
+        prepared=SimpleNamespace(tasks=tasks),
+    )
+
+    assert resolved == [("ec2", small), ("ec2", large)]
+
+
+class SelectionStub:
+    """A run's sandbox selection; `_resolve_sandboxes` only forwards it."""
+
+    provider = "ec2"
+
+
+async def test_an_ec2_group_admits_its_tasks_concurrently(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Codex PR 618: a 500-task group read its bundles one by one; reads overlap now
+    (bounded like the GCP path) while catalog queries share the one session in turn."""
+    import asyncio
+
+    task = await _bundle(session, monkeypatch, tmp_path, "")
+    from ge_api.services import sandbox
+
+    real = sandbox.admission_view
+    in_flight = 0
+    peak = 0
+
+    @asynccontextmanager
+    async def slow(storage: Any, digest: str):
+        """A bundle read that takes a while, counting how many overlap."""
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.05)
+        try:
+            async with real(storage, digest) as root:
+                yield root
+        finally:
+            in_flight -= 1
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", slow)
+    tasks = [task, task, task]
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="ec2"),
+        settings=_settings(),
+        tasks=tasks,
+        session=session,
+        storage=object(),
+    )
+
+    assert peak > 1
+    assert [environment for environment, _ in resolved] == ["ec2"] * 3
+
+
+async def test_concurrent_readiness_polls_share_one_aws_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 618: every poll ran its own STS and EC2 calls on the shared executor;
+    polls that overlap now share the one probe in flight, and none is kept after."""
+    import asyncio
+    import time as clock
+
+    calls: list[float] = []
+
+    def admission(settings: Ec2Settings, session: Any, **_: Any) -> list[str]:
+        """A slow AWS answer, counting how many probes actually ran."""
+        calls.append(clock.monotonic())
+        clock.sleep(0.2)
+        return []
+
+    monkeypatch.setattr("ge_core.adapters.ec2_lane.ssh_admission_reasons", admission)
+    services = SimpleNamespace(
+        settings=SimpleNamespace(ec2=CONFIGURED), runner_for=lambda _: object()
+    )
+
+    answers = await asyncio.gather(
+        *(_ec2_reasons(services, object()) for _ in range(5))
+    )
+    assert answers == [[]] * 5 and len(calls) == 1
+
+    await _ec2_reasons(services, object())
+    assert len(calls) == 2, "a finished probe is never reused"

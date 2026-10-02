@@ -7993,6 +7993,7 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
         )
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", pending)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
 
     response = await client.post(
         "/jobs",
@@ -8284,6 +8285,11 @@ async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     assert changed.status_code == 409, changed.text
 
 
+async def _lane_ready(*_args, **_kwargs) -> list[str]:
+    """A lane whose readiness has no refusal: for tests about other refusals."""
+    return []
+
+
 @pytest.mark.parametrize(
     ("allowed", "lane", "accepted"),
     [
@@ -8317,6 +8323,7 @@ async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
         return lane, kwargs
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
     response = await client.post(
@@ -8609,3 +8616,28 @@ async def test_a_codex_subscription_launch_is_admitted_by_its_own_cli_models(
     assert refused.status_code == 409, refused.text
     assert "openai/gpt-5.4-mini" in refused.json()["detail"]
     assert served.status_code == 202, served.text
+
+
+async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618: run groups check a lane's live readiness before writing jobs;
+    a single job must too, or an unready EC2 lane queues jobs that fail at launch."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def resolved(*_a, **_k):
+        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "EC2 lane is not configured" in response.json()["detail"]
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before

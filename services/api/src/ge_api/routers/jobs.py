@@ -82,6 +82,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.sandbox_stage import sandbox_stage
@@ -297,6 +298,8 @@ async def create_job(
             environment_kwargs = exc.environment_kwargs
         if refusal := services.settings.runner.lane_refusal(environment):
             raise JobSubmissionRefused(refusal)
+        if reasons := await remote_lane_reasons(environment, services, session):
+            raise JobSubmissionRefused("; ".join(reasons))
         try:
             continuation = await read_task_continuation(
                 services.storage, subject.archive_digest

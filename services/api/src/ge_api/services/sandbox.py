@@ -9,6 +9,7 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import time
@@ -292,8 +293,10 @@ async def _ec2_sandbox(
     storage: ObjectStorage | None,
     session: AsyncSession | None,
     gateway: str | None,
+    catalog: asyncio.Lock | None = None,
 ) -> dict[str, Any]:
-    """An `ec2` job's frozen images, size and the smallest instance row that fits."""
+    """An `ec2` job's frozen images, size and the smallest instance row that fits;
+    `catalog` serializes session use when a group admits tasks concurrently."""
     reasons = [f"lane is not configured: set {name}" for name in settings.ec2.missing()]
     if gateway == "litellm":
         reasons.extend(gateway_reach_reasons(settings.meter, EC2))
@@ -305,11 +308,12 @@ async def _ec2_sandbox(
         raise JobSubmissionRefused(f"{EC2} refused at submit: " + "; ".join(reasons))
     assert storage is not None and session is not None and task.archive_digest
     async with _admission(storage, task.archive_digest, EC2) as root:
-        kwargs = await _docker_images_from(root, task, session, lane=EC2)
-        # Frozen digests size by identity, so a task with no id yet is sized too.
-        image_bytes = await _recorded_image_bytes(
-            session, list(kwargs.get("images", {}).values()), task_id=task.task_id
-        )
+        async with catalog or contextlib.nullcontext():
+            kwargs = await _docker_images_from(root, task, session, lane=EC2)
+            # Frozen digests size by identity, so a task with no id yet is sized too.
+            image_bytes = await _recorded_image_bytes(
+                session, list(kwargs.get("images", {}).values()), task_id=task.task_id
+            )
         try:
             resources = task_resources(root, image_bytes=image_bytes)
         except ValueError as exc:
@@ -656,19 +660,23 @@ async def resolve_run_group_sandboxes(
             for task in tasks
         ]
     if selection.provider == EC2:
-        return [
-            (
-                EC2,
-                await _ec2_sandbox(
+        # Bundle reads overlap, bounded as on gcpbatch; the session is taken in turn.
+        reads, catalog = asyncio.Semaphore(_ADMISSION_READS), asyncio.Lock()
+
+        async def admit(task: StoredRunSubject) -> dict[str, Any]:
+            """One task's EC2 admission inside the group's read bound."""
+            async with reads:
+                return await _ec2_sandbox(
                     task,
                     settings=settings,
                     storage=storage,
                     session=session,
                     gateway=gateway,
-                ),
-            )
-            for task in tasks
-        ]
+                    catalog=catalog,
+                )
+
+        admitted = await asyncio.gather(*(admit(task) for task in tasks))
+        return [(EC2, kwargs) for kwargs in admitted]
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
