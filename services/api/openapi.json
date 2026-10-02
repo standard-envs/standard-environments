@@ -20069,6 +20069,7 @@
     },
     "/drafts/{draft_id}/gate": {
       "post": {
+        "description": "Queue a gate run of the draft's pinned revision for its owner.",
         "operationId": "createDraftGateRun",
         "parameters": [
           {
@@ -21048,6 +21049,7 @@
     },
     "/jobs/{job_id}/logs": {
       "get": {
+        "description": "The job's phase logs, for its submitter or an admin.",
         "operationId": "getJobLogs",
         "parameters": [
           {
@@ -25350,6 +25352,7 @@
     },
     "/trials/{trial_id}/analyze": {
       "post": {
+        "description": "Queue an analysis of the trial with the chosen agent and model.",
         "operationId": "analyzeTrial",
         "parameters": [
           {
@@ -25451,7 +25454,7 @@
     },
     "/trials/{trial_id}/artifacts/projected-transcript": {
       "get": {
-        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step, any size (181), read from its stored row (SN-U7b) or, on the\nfirst view, projected once and stored. Declared before `{name:path}`.",
+        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step (181): its stored row (SN-U7b), else projected once and stored.",
         "operationId": "getTrialProjectedTranscript",
         "parameters": [
           {
