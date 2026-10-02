@@ -1,6 +1,5 @@
-"""SN-U7b: a finished trial's transcript re-fold (181), computed once and kept as
-a row. Ingest writes it from the tree it holds; a trial ingested before this
-row existed is projected on its first view and stored, so no later view parses."""
+"""SN-U7b: a finished trial's transcript re-fold (181), kept as one row: ingest
+writes it, and a trial ingested before the row existed gets it on its first view."""
 
 from __future__ import annotations
 
@@ -8,6 +7,7 @@ import asyncio
 from collections.abc import Callable
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,13 +39,20 @@ async def stored_projection(
 async def record_projection(
     session: AsyncSession, trial_id: UUID, projected: ProjectedTranscriptRead | None
 ) -> None:
-    """Keep *projected* as the trial's row; a row already there stands, and a
-    trial not yet ingested gets none. The caller commits."""
+    """Keep *projected* as the trial's row; a stored document stands, a document
+    replaces a not-eligible row, and a trial not yet ingested gets none."""
     document = None if projected is None else projected.model_dump(mode="json")
-    statement = (
-        pg_insert(TrialTranscriptProjection)
-        .values(trial_id=trial_id, document=document)
-        .on_conflict_do_nothing(index_elements=["trial_id"])
+    statement = pg_insert(TrialTranscriptProjection).values(
+        trial_id=trial_id, document=document
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=["trial_id"],
+        set_={"document": statement.excluded.document},
+        # `None` is stored as JSON null (JSONB's default), so test the JSON type.
+        where=sa.func.coalesce(
+            sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
+        )
+        == "null",
     )
     try:
         async with session.begin_nested():

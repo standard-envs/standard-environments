@@ -162,3 +162,106 @@ def test_the_ingest_reader_decides_the_projection_from_the_trial_tree(
     assert goose.transcript_projection is not None
     assert goose.transcript_projection.steps
     assert not by_name["oracle-trial"].transcript_projection_decided
+
+
+async def test_a_later_projection_replaces_a_not_eligible_row(session, users) -> None:
+    """Review (layer 4): a NULL row records a decision, never a lock; a later
+    ingest that does project the trial stores its document."""
+    trial_id = uuid4()
+    for projection in (None, _projection("projected")):
+        await ingest_trial_result(
+            session,
+            _result(trial_id),
+            submitted_by="dev-admin",
+            _evidence=_TrialEvidence(
+                authority="host_attested",
+                transcript_projection=projection,
+                transcript_projection_decided=True,
+            ),
+        )
+
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None and row.document is not None
+    assert row.document["steps"][0]["message"] == "projected"
+
+
+async def test_a_bucket_outage_while_projecting_leaves_no_row(
+    session, users, tmp_path
+) -> None:
+    """Review (layer 4): a failed read is an outage, not "nothing to project", so
+    no row is kept and the next view projects the trial."""
+    import json
+    from pathlib import Path, PurePosixPath
+
+    import pytest
+
+    from ge_api.services.run_outputs import LaneOutputUnavailable, StoredTree
+    from ge_api.services.transcript_projection import projected_transcript
+    from ge_api.services.trial_artifacts import project_oversized_transcript
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    trial = tmp_path / "tree" / "jobs" / "j1" / "t1"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(
+        (
+            Path(__file__).parents[3]
+            / "packages/ge-core/tests/fixtures/goose-1.49-stream.jsonl"
+        ).read_text()
+    )
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.2",
+                "steps": [{"step_id": 1, "source": "agent", "message": "x"}],
+            }
+        )
+    )
+
+    class FailingReads(LocalFileStorage):
+        """The lane bucket, with every object read failing like an outage."""
+
+        def open_reader(self, digest, *, expected_size, chunk_bytes=1024 * 1024):
+            """Fail on the first ranged read, as a dropped connection does."""
+            inner = super().open_reader(
+                digest, expected_size=expected_size, chunk_bytes=chunk_bytes
+            )
+
+            def broken(*_args):
+                """The bucket is unreachable."""
+                raise ConnectionError("bucket unreachable")
+
+            inner._fetch = broken  # type: ignore[attr-defined]
+            return inner
+
+    healthy = LocalFileStorage(tmp_path / "bucket")
+    shipped = await healthy.put_dir_layered(tmp_path / "tree")
+    entries = decode_layer_manifest(await read_layer_manifest(healthy, shipped.digest))
+    by_path = {entry.path: entry for entry in entries}
+    trial_dir = PurePosixPath("jobs/j1/t1")
+
+    def view(storage: LocalFileStorage):
+        """One page view of the trial's projection, read from *storage*."""
+        tree = StoredTree(storage, by_path)
+        return projected_transcript(
+            session,
+            trial_id,
+            "goose",
+            lambda: project_oversized_transcript(trial_dir, "goose", tree),
+        )
+
+    with pytest.raises(LaneOutputUnavailable):
+        await view(FailingReads(tmp_path / "bucket"))
+    assert await session.get(TrialTranscriptProjection, trial_id) is None
+
+    projected = await view(healthy)
+    assert projected is not None and projected.steps
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None and row.document is not None

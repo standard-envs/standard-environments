@@ -172,9 +172,9 @@ def _stop_on(cause: WorkerFailFast) -> None:
 
 
 def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings:
-    """Each running VM's poll holds a connection across `runner.status`, so the
-    pool may overflow to one per VM; idle, it shrinks back to its base size."""
-    overflow = max(api.database_max_overflow, settings.max_concurrent_vms)
+    """A running VM's poll holds its job connection while the handle store takes a
+    second, so the pool may overflow to two per VM; idle, it shrinks back."""
+    overflow = max(api.database_max_overflow, 2 * settings.max_concurrent_vms)
     return api.model_copy(update={"database_max_overflow": overflow})
 
 
