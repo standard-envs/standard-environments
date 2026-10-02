@@ -426,6 +426,12 @@ class GcpBatchRunner:
         try:
             labels = await labels_for(digest)
         except (ImageResolveError, ValueError) as exc:
+            if "@sha256:" in reference:
+                # A pin is never resolved, so this read is the only proof it exists.
+                raise GcpBatchRefused(
+                    f"runner image {reference} is unreadable in the registry ({exc}); "
+                    "repoint GE_GCPBATCH__RUNNER_IMAGE to a tag or a live digest"
+                ) from exc
             logger.warning("runner image provenance not read: %s", exc)
             return
         raw_commit = labels.get(SOURCE_COMMIT_LABEL)

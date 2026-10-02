@@ -36,6 +36,7 @@ from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.registry_cleanup import RUNNER_PACKAGES
 
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
@@ -178,20 +179,20 @@ class ImageOutcome:
     mapped: str
 
 
-#: Platform builds the repository's cleanup policy deletes by age (infra/gcpbatch);
-#: it matches name prefixes, so no task image path may start with one.
-RUNNER_PACKAGES = ("batch-runner",)
+def refuse_reserved_path(path: str) -> None:
+    """A task image may not live under a package the cleanup policy deletes by age."""
+    if path.startswith(RUNNER_PACKAGES):
+        raise ImagePublishError(
+            "registry_path_reserved",
+            f"{path} would share the cleaned {', '.join(RUNNER_PACKAGES)} packages",
+        )
 
 
 def registry_ref_for(registry: str, reference: str) -> str:
     """Keeps the full repository path, so `a/x-env` and `b/x-env` never collide."""
     repository, tag, host = parse_reference(reference)
     path = repository.removeprefix(f"{host}/") if host else repository
-    if path.startswith(RUNNER_PACKAGES):
-        raise ImagePublishError(
-            "registry_path_reserved",
-            f"{path} would share the cleaned {', '.join(RUNNER_PACKAGES)} packages",
-        )
+    refuse_reserved_path(path)
     return f"{registry}/{path}:{tag or 'latest'}"
 
 
@@ -231,6 +232,8 @@ async def record_registry_image(
     repository, tag, host = parse_reference(registry_ref)
     if host is None:
         raise ImagePublishError("registry_ref_invalid", registry_ref)
+    # The repository's own path within the registry, e.g. `batch-runner-env`.
+    refuse_reserved_path(repository.split("/", 3)[-1])
     _, local_tag, _ = parse_reference(local_ref)
     await record_image(
         session,

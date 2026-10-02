@@ -9,11 +9,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _cleaned_packages() -> list[str]:
-    """Return the `runner_packages` the gcpbatch cleanup policy is scoped to."""
-    text = (ROOT / "infra/gcpbatch/main.tf").read_text()
-    match = re.search(r"runner_packages\s*=\s*\[([^\]]*)\]", text)
-    assert match is not None, "infra/gcpbatch/main.tf names no runner_packages"
-    return re.findall(r'"([^"]+)"', match.group(1))
+    """The packages the gcpbatch cleanup policy is scoped to, from its JSON source."""
+    from ge_core.registry_cleanup import RUNNER_PACKAGES
+
+    return list(RUNNER_PACKAGES)
 
 
 def test_no_cleaned_package_is_pinned_by_digest_in_infra() -> None:
@@ -33,8 +32,11 @@ def test_no_cleaned_package_is_pinned_by_digest_in_infra() -> None:
     assert pinned == []
 
 
-def test_the_cleaned_packages_are_the_ones_task_publishes_refuse() -> None:
-    """Codex PR 616: Terraform's list and the publish guard's list are one fact."""
-    from ge_api.services.dataset_images import RUNNER_PACKAGES
-
-    assert _cleaned_packages() == list(RUNNER_PACKAGES)
+def test_terraform_reads_the_cleaned_packages_from_the_shared_file() -> None:
+    """Codex PR 616: Terraform and the publisher read one list, not two copies."""
+    text = (ROOT / "infra/gcpbatch/main.tf").read_text()
+    assert re.search(
+        r'runner_packages\s*=\s*jsondecode\(file\("\$\{path\.module\}/\.\./\.\./'
+        r'packages/ge-core/src/ge_core/registry_cleanup\.json"\)\)\.runner_packages',
+        text,
+    )

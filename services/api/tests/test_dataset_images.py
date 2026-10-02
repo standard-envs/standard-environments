@@ -85,6 +85,18 @@ def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
     assert refused.value.code == "registry_path_reserved"
 
 
+async def test_recording_a_task_image_under_a_cleaned_package_is_refused(
+    session,
+) -> None:
+    """Codex PR 616: `push_task_image.py` records without `registry_ref_for`, so the
+    one writer every path reaches refuses the reserved prefix too."""
+    with pytest.raises(di.ImagePublishError) as refused:
+        await di.record_registry_image(
+            session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
+        )
+    assert refused.value.code == "registry_path_reserved"
+
+
 def test_batch_registry_derives_from_the_runner_image() -> None:
     api = ApiSettings(image_registry=None)
     core = Settings(gcpbatch={"runner_image": f"{REGISTRY}/batch-runner@{DIGEST}"})

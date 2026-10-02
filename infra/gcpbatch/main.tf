@@ -179,8 +179,8 @@ resource "google_service_account_key" "worker" {
 
 locals {
   # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is, in
-  # infra/litellm/gcp). Equal to dataset_images.RUNNER_PACKAGES, refused for task images.
-  runner_packages = ["batch-runner"]
+  # infra/litellm/gcp). The publisher refuses task images under these (registry_cleanup).
+  runner_packages = jsondecode(file("${path.module}/../../packages/ge-core/src/ge_core/registry_cleanup.json")).runner_packages
 }
 
 resource "google_artifact_registry_repository" "ge" {

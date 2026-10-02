@@ -4432,6 +4432,25 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
+async def test_an_unreadable_digest_pin_is_refused_not_launched(
+    tmp_path: Path,
+) -> None:
+    """Codex PR 616: a pinned digest is never resolved, so one the registry cannot
+    read (the cleanup policy deleted it) is refused by name, not handed to Batch."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class GoneImages(FakeImages):
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            raise ImageResolveError(f"{reference}: registry answered 404")
+
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
+    h.images = GoneImages("sha256:" + "e" * 64)
+
+    with pytest.raises(GcpBatchRefused, match="GE_GCPBATCH__RUNNER_IMAGE"):
+        await h.runner._runner_image()
+
+
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
