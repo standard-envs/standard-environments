@@ -178,8 +178,8 @@ resource "google_service_account_key" "worker" {
 # ------------------------------------------------------------- registry --
 
 locals {
-  # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is,
-  # in infra/litellm/gcp), nor a task image (test_registry_cleanup_scope.py).
+  # Builds cleaned by age; never a package Terraform pins by digest (catalog-sync is, in
+  # infra/litellm/gcp). Equal to RUNNER_PACKAGES, which task image publishes refuse.
   runner_packages = ["batch-runner"]
 }
 
@@ -191,14 +191,16 @@ resource "google_artifact_registry_repository" "ge" {
   # Tags move: the worker resolves `:main` to a digest at every launch, so a
   # rebuild republishes the tag instead of pinning a digest (principal, 2026-09-03).
   docker_config { immutable_tags = false }
-  # U10 (2026-10-02): batch-runner builds stop billing while idle. Each phase
-  # resolves the configured tag at launch, so an old untagged digest is never pulled again.
+  # U10 (2026-10-02): superseded batch-runner builds stop billing. Each phase resolves
+  # its configured tag at launch, so only untagged builds go; any tag named stays.
   cleanup_policy_dry_run = false
   cleanup_policies {
     id     = "delete-old-runner-builds"
     action = "DELETE"
     condition {
-      tag_state             = "ANY"
+      # An explicit runner digest pin of a superseded build is the one config this can
+      # remove; readiness refuses a missing runner digest by name before any launch.
+      tag_state             = "UNTAGGED"
       package_name_prefixes = local.runner_packages
       older_than            = "2592000s"
     }
@@ -209,15 +211,6 @@ resource "google_artifact_registry_repository" "ge" {
     most_recent_versions {
       package_name_prefixes = local.runner_packages
       keep_count            = 10
-    }
-  }
-  cleanup_policies {
-    id     = "keep-resolved-runner-tags"
-    action = "KEEP"
-    condition {
-      tag_state             = "TAGGED"
-      tag_prefixes          = ["main", "toolchain-"]
-      package_name_prefixes = local.runner_packages
     }
   }
   depends_on = [google_project_service.apis]

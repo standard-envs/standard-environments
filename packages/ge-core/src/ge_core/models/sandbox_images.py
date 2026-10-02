@@ -4,6 +4,9 @@ import re
 from dataclasses import dataclass
 
 CENTRAL_REPOSITORY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+#: Platform builds the repository's cleanup policy deletes by age (infra/gcpbatch);
+#: it matches name prefixes, so no task image path may start with one.
+RUNNER_PACKAGES = ("batch-runner",)
 #: Workload images are published for the Batch VMs; arm64 dev hosts run them emulated.
 CENTRAL_REGISTRY_PLATFORM = "linux/amd64"
 

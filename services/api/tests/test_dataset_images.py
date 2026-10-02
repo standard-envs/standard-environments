@@ -74,6 +74,17 @@ def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
     assert build_flag_for("prbench-world:1") == ""
 
 
+@pytest.mark.parametrize("reference", ["batch-runner-env:1", "batch-runner/x:2"])
+def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
+    reference: str,
+) -> None:
+    """Codex PR 616: the cleanup policy matches package-name prefixes, so a task image
+    under `batch-runner*` would be deleted by age; its publish is refused instead."""
+    with pytest.raises(di.ImagePublishError) as refused:
+        registry_ref_for(REGISTRY, reference)
+    assert refused.value.code == "registry_path_reserved"
+
+
 def test_batch_registry_derives_from_the_runner_image() -> None:
     api = ApiSettings(image_registry=None)
     core = Settings(gcpbatch={"runner_image": f"{REGISTRY}/batch-runner@{DIGEST}"})

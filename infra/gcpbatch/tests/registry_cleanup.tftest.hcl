@@ -25,8 +25,9 @@ run "runner_builds_have_a_cleanup_policy_scoped_to_their_packages" {
     condition = length([
       for policy in google_artifact_registry_repository.ge.cleanup_policies : policy
       if policy.action == "DELETE" && one(policy.condition).older_than == "2592000s"
+      && one(policy.condition).tag_state == "UNTAGGED"
     ]) == 1
-    error_message = "One DELETE rule removes builds older than 30 days."
+    error_message = "One DELETE rule removes untagged builds older than 30 days; any tag a deployment names stays."
   }
 
   assert {
@@ -38,13 +39,4 @@ run "runner_builds_have_a_cleanup_policy_scoped_to_their_packages" {
     error_message = "The ten newest builds of each package are kept whatever their age."
   }
 
-  assert {
-    condition = length([
-      for policy in google_artifact_registry_repository.ge.cleanup_policies : policy
-      if policy.action == "KEEP" && length(policy.condition) == 1
-      && one(policy.condition).tag_state == "TAGGED"
-      && toset(one(policy.condition).tag_prefixes) == toset(["main", "toolchain-"])
-    ]) == 1
-    error_message = "A build the worker resolves by tag (main, toolchain-*) is never deleted."
-  }
 }

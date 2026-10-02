@@ -35,6 +35,7 @@ from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
+from ge_core.models.sandbox_images import RUNNER_PACKAGES
 from ge_core.ports.storage import ObjectStorage
 
 AMD64 = "amd64"
@@ -182,6 +183,11 @@ def registry_ref_for(registry: str, reference: str) -> str:
     """Keeps the full repository path, so `a/x-env` and `b/x-env` never collide."""
     repository, tag, host = parse_reference(reference)
     path = repository.removeprefix(f"{host}/") if host else repository
+    if path.startswith(RUNNER_PACKAGES):
+        raise ImagePublishError(
+            "registry_path_reserved",
+            f"{path} would share the cleaned {', '.join(RUNNER_PACKAGES)} packages",
+        )
     return f"{registry}/{path}:{tag or 'latest'}"
 
 
