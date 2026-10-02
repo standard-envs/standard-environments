@@ -756,6 +756,12 @@ class GcpBatchRunner:
                 f"job {typed.job_id} keeps its trees in the shared CAS "
                 f"({location.bucket}) and this worker has no client for it"
             )
+        if location != self._task_cas:
+            # The handle's record wins; this worker's CAS client reads only its bucket.
+            raise RuntimeError(
+                f"job {typed.job_id} keeps its trees in {location.bucket}, not this "
+                f"worker's CAS ({self._task_cas.bucket if self._task_cas else None})"
+            )
         # The batch bucket first: a legacy tree there is whole, while a mid-copy CAS
         # can hold its root before its leaves; U9 trees are never in the batch bucket.
         if await clients.batch_cas.exists(digest):

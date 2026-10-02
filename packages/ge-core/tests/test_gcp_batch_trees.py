@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ge_core.gcp_batch.handle import GcpBatchHandle, tree_location
 from ge_core.gcp_batch.manifest import (
     BatchPhase,
@@ -239,3 +241,18 @@ async def test_a_legacy_source_mid_copy_is_read_from_the_batch_bucket(
     assert typed.trees == CAS and typed.materialised
     agent_tree = h.runner.job_dir(spec.job_id) / BatchPhase.AGENT.value
     assert (agent_tree / "jobs" / str(source_job_id) / "result.json").is_file()
+
+
+async def test_a_handle_naming_another_cas_is_refused_not_read_from_this_one(
+    tmp_path: Path,
+) -> None:
+    """Codex PR 620: the handle records where its trees are; when this worker's CAS is
+    a different bucket, reading the current one would look in the wrong place."""
+    h = Harness(tmp_path)
+    handle = await h.launch(h.spec())
+    typed = _typed(handle).model_copy(
+        update={"trees": CasLocation(bucket="old-cas", project=PROJECT)}
+    )
+
+    with pytest.raises(RuntimeError, match="old-cas"):
+        await h.runner._tree_store(await h._clients(), typed, "sha256:" + "a" * 64)
