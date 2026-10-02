@@ -48,7 +48,6 @@ def test_the_digest_is_the_harbor_pin_the_lock_and_the_bootstrap() -> None:
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
         bootstrap=bootstrap_ingredient(),
-        recipe=recipe_ingredient(),
     )
     assert runner_contract_digest() == expected
     assert worker_runner_contract_digest() == expected

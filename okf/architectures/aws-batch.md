@@ -419,4 +419,4 @@ prefix.
 
 ## Runner contract foundation (2026-10-02)
 
-Runner provenance fixtures now include the recipe label used by the shared toolchain contract. AWS image compatibility checks continue to use the configured image until the adoption layer is installed; executable runner recipe changes invalidate compatibility, while catalog-only edits do not.
+The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.

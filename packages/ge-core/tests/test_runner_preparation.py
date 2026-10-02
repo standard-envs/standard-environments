@@ -8,13 +8,6 @@ import pytest
 from ge_core import runner_contract
 
 
-def test_recipe_change_moves_contract(monkeypatch):
-    """A Dockerfile tool or base change must invalidate the runner image."""
-    before = runner_contract.runner_contract_digest()
-    monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: "f" * 16)
-    assert runner_contract.runner_contract_digest() != before
-
-
 def test_hosted_contract_needs_no_checkout(tmp_path: Path, monkeypatch):
     """Hosted images carry the descriptor produced by the image builder."""
     metadata = tmp_path / "runner-contract.json"
@@ -94,4 +87,22 @@ def test_recipe_contract_public_exports_are_complete():
     """Star imports expose the same ingredients as named public imports."""
     assert {"RECIPE_LABEL", "recipe_ingredient", "hosted_metadata"} <= set(
         runner_contract.__all__
+    )
+
+
+def test_existing_toolchain_keeps_contract_until_automatic_activation(monkeypatch):
+    """Foundation rollout keeps pre-recipe published toolchains compatible."""
+    monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
+    monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
+    monkeypatch.setattr(runner_contract, "harbor_commit_ingredient", lambda: "a" * 40)
+    monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: "b" * 16)
+    monkeypatch.setattr(runner_contract, "bootstrap_ingredient", lambda: "c" * 16)
+    labels = {
+        "ge.harbor.commit": "a" * 40,
+        "ge.requirements": "b" * 16,
+        "ge.bootstrap": "c" * 16,
+    }
+    assert (
+        runner_contract.worker_runner_contract_digest()
+        == runner_contract.image_contract_digest(labels)
     )

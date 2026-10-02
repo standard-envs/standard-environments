@@ -494,3 +494,10 @@ async def test_first_fresh_tag_resolution_seeds_the_launch_cache():
     digest[0] = "sha256:" + "e" * 64
     assert await resolver.digest_for(REF) == fresh
     assert len(calls) == 1
+
+
+def test_missing_manifest_exception_is_public():
+    """Callers can import the typed manifest-absence exception publicly."""
+    from ge_core.gcp_batch import registry
+
+    assert "ImageMissingError" in registry.__all__

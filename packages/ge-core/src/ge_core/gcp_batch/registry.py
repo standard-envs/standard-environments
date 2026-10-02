@@ -269,7 +269,7 @@ class RegistryImageResolver:
     async def _get_json(
         self, host: str, path: str, kind: str, ref: str, accept: str
     ) -> dict[str, Any] | None:
-        """`GET /v2/<path>/<kind>/<ref>`; `None` on any transport/parse fault."""
+        """Return registry JSON, or None on transport/parse faults; missing manifests raise."""
         url = f"https://{host}/v2/{path}/{kind}/{ref}"
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
@@ -330,6 +330,7 @@ def _select_platform(entries: list[Any]) -> str | None:
 __all__ = [
     "DEFAULT_TTL_SECONDS",
     "ImageResolveError",
+    "ImageMissingError",
     "ImageResolver",
     "RegistryImageResolver",
     "split_reference",
