@@ -5150,7 +5150,13 @@ async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
     removed = h.runner.discard_output(spec.job_id)
 
     job_dir = h.runner.job_dir(spec.job_id)
-    assert sorted(removed) == [".agent.manifest", ".grader.manifest", "agent", "grader"]
+    assert sorted(removed) == [
+        ".agent.manifest",
+        ".grader.manifest",
+        "agent",
+        "grader",
+        "handle.json",
+    ]
     assert [p.name for p in job_dir.iterdir() if p.is_dir()] == []
     assert not list(job_dir.glob(".*.manifest"))
     # SN-U10: the handle is a row, so the VM keeps no file for the job at all.
@@ -5674,3 +5680,28 @@ async def test_a_gone_sidecar_pin_names_the_sidecar_setting(tmp_path: Path) -> N
         await h.runner._platform_images()
     assert "GE_GCPBATCH__EGRESS_SIDECAR_IMAGE" in str(refused.value)
     assert "GE_GCPBATCH__RUNNER_IMAGE" not in str(refused.value)
+
+
+async def test_ingest_recognises_the_tree_the_runner_itself_materialised(
+    tmp_path: Path,
+) -> None:
+    """Review (layer 4): with the handle a row, the extracted job dir had no
+    handle.json, so `batch_job_dir` saw no batch job and ingest lost its evidence."""
+    from ge_core.harbor.batch_evidence import batch_job_dir, read_batch_handle
+
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED and handle.output_dir is not None
+
+    job_dir = batch_job_dir(handle.output_dir)
+
+    assert job_dir == h.runner.job_dir(spec.job_id)
+    recorded = read_batch_handle(job_dir)
+    assert recorded is not None and recorded.job_id == spec.job_id

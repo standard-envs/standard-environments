@@ -290,6 +290,15 @@ QUOTA_HINT = (
 _MATERIALISE_LOCK_FILE = ".materialise.lock"
 
 
+def _write_atomically(path: Path, text: str) -> None:
+    """Write *text* to *path* owner-only, via a renamed temporary file."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+
+
 @contextlib.asynccontextmanager
 async def _materialise_lock(job_dir: Path) -> AsyncIterator[None]:
     """Exclusive per-job file lock; blocks in a thread so the loop keeps polling."""
@@ -2515,7 +2524,15 @@ class GcpBatchRunner:
                 # 445: no marker means no tree; the bucket is the record, so whatever
                 # is here is replaced, never a refusal.
                 await self._materialise_digest(record.output_digest, target)
-        return typed.model_copy(update={"materialised": True})
+            materialised = typed.model_copy(update={"materialised": True})
+            # The row is the record; this copy is the extracted tree's receipt, which
+            # `batch_evidence.batch_job_dir` recognises a batch job by.
+            await asyncio.to_thread(
+                _write_atomically,
+                self._legacy_handle_path(typed.job_id),
+                materialised.model_dump_json(indent=2),
+            )
+        return materialised
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         if typed.secret_deleted or typed.secret_id is None:
@@ -2797,8 +2814,14 @@ class GcpBatchRunner:
         return json.loads(result_path.read_text())
 
     def discard_output(self, job_id: UUID) -> list[str]:
-        """445: the phase trees were scratch for ingest; the bucket keeps the record."""
-        return discard_phase_trees(self.job_dir(job_id))
+        """445: the phase trees and their handle receipt were scratch for ingest;
+        the bucket and the job's handle row keep the record."""
+        removed = discard_phase_trees(self.job_dir(job_id))
+        receipt = self._legacy_handle_path(job_id)
+        if receipt.is_file() and not receipt.is_symlink():
+            receipt.unlink()
+            removed.append(receipt.name)
+        return removed
 
     async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
         """The only secret the lane holds is in Secret Manager; it is deleted
