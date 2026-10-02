@@ -13,6 +13,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
+from ge_core.task_tree import TaskPath
+
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
 ATTEMPT_OUTCOME_KEY = "_ge_attempt_outcome"
 #: Why a scored attempt scored the way it did, when the verifier said so (166).
@@ -225,7 +227,7 @@ def _verifier_detail(stdout: str) -> str:
     return " ".join(chosen.split())[:MAX_MESSAGE_CHARS]
 
 
-def collect_verifier_stdout(trial_dir: Path) -> str | None:
+def collect_verifier_stdout(trial_dir: TaskPath) -> str | None:
     """The tail of `verifier/test-stdout.txt` under a trial dir; absent is None."""
     path = trial_dir / "verifier" / "test-stdout.txt"
     try:
@@ -272,7 +274,7 @@ def trajectory_model_calls(document: Mapping[str, Any]) -> int | None:
     )
 
 
-def collect_agent_final_message(trial_dir: Path) -> str | None:
+def collect_agent_final_message(trial_dir: TaskPath) -> str | None:
     """Read `agent/trajectory.json` under a trial directory; absent is None."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
@@ -286,7 +288,9 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
     return trajectory_final_message(document)
 
 
-def collect_agent_model_call_evidence(trial_dir: Path) -> tuple[int | None, str | None]:
+def collect_agent_model_call_evidence(
+    trial_dir: TaskPath,
+) -> tuple[int | None, str | None]:
     """Count typed calls and pin the exact bounded ATIF bytes used for them."""
     path = trial_dir / "agent" / "trajectory.json"
     try:

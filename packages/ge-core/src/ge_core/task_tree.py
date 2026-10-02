@@ -4,18 +4,25 @@
 from __future__ import annotations
 
 import io
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import PurePath, PurePosixPath
-from typing import TYPE_CHECKING, Any, Protocol, Self
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, Self, cast
 
 from ge_core.layer_manifest import (
     LayerEntry,
     decode_layer_manifest,
     read_layer_manifest,
 )
-from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_entry
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+    read_entry,
+    read_exactly,
+)
 
 if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
@@ -103,6 +110,141 @@ class NotFetched(LookupError):
     """A reader asked for the bytes of a file its view did not fetch."""
 
 
+class FileTooLarge(OSError):
+    """A stored file over its reader's cap, refused before any transfer; an
+    `OSError` so readers treat it as they treat an unreadable file on disk."""
+
+
+class StoredTreeCorrupt(RuntimeError):
+    """A stored file did not match its recorded digest; never read as missing."""
+
+
+class LazyFiles(Mapping[str, bytes]):
+    """File bytes of a stored tree, read on first use through the blocking
+    `open_reader` (so callers run in a thread) and kept in an LRU of *budget* bytes."""
+
+    def __init__(
+        self,
+        sources: Mapping[str, tuple[ObjectStorage, LayerEntry]],
+        *,
+        max_read: int,
+        budget: int,
+    ) -> None:
+        self._sources = sources
+        self._max_read = max_read
+        self._budget = budget
+        self._kept: OrderedDict[str, bytes] = OrderedDict()
+        self._kept_bytes = 0
+
+    def __getitem__(self, path: str) -> bytes:
+        """The file's verified bytes; `FileTooLarge` over the cap, `KeyError` for
+        anything that is not a file of this tree."""
+        if path in self._kept:
+            self._kept.move_to_end(path)
+            return self._kept[path]
+        storage, entry = self._source(path)
+        if (entry.size or 0) > self._max_read:
+            raise FileTooLarge(f"{path} is {entry.size} bytes, over {self._max_read}")
+        with self._reader(storage, entry) as reader:
+            data = _verified(lambda: read_exactly(reader, entry.size or 0), path)
+        if len(data) <= self._budget:
+            self._kept[path] = data
+            self._kept_bytes += len(data)
+            while self._kept_bytes > self._budget:
+                _, evicted = self._kept.popitem(last=False)
+                self._kept_bytes -= len(evicted)
+        return data
+
+    def __iter__(self) -> Iterator[str]:
+        """Every file path of the tree."""
+        return iter(self._sources)
+
+    def __len__(self) -> int:
+        """How many files the tree holds."""
+        return len(self._sources)
+
+    def stream(self, path: str) -> BinaryIO:
+        """A forward-only reader of one file, for `open("rb")`; nothing is kept."""
+        storage, entry = self._source(path)
+        stream = _VerifiedStream(self._reader(storage, entry), path, entry.size or 0)
+        return io.BufferedReader(stream)
+
+    def _source(self, path: str) -> tuple[ObjectStorage, LayerEntry]:
+        storage, entry = self._sources[path]
+        if entry.directory or entry.digest is None:
+            raise KeyError(path)
+        return storage, entry
+
+    @staticmethod
+    def _reader(storage: ObjectStorage, entry: LayerEntry) -> BinaryIO:
+        assert entry.digest is not None
+        return storage.open_reader(entry.digest, expected_size=entry.size or 0)
+
+
+def _verified(read: Callable[[], bytes], path: str) -> bytes:
+    try:
+        return read()
+    except CorruptObject as exc:
+        raise StoredTreeCorrupt(f"{path}: {exc}") from exc
+
+
+class _VerifiedStream(io.RawIOBase):
+    """A stored file read forward; a seek only sets where the next read starts,
+    and bytes are skipped then, so a tail read never holds the whole file."""
+
+    def __init__(self, reader: BinaryIO, path: str, size: int) -> None:
+        self._reader = reader
+        self._path = path
+        self._size = size
+        self._consumed = 0
+        self._position = 0
+
+    def readable(self) -> bool:
+        """Always readable."""
+        return True
+
+    def seekable(self) -> bool:
+        """Seekable to any offset not yet read past, so tail readers work."""
+        return True
+
+    def tell(self) -> int:
+        """Where the next read starts."""
+        return self._position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        """Set where the next read starts; refused behind bytes already read."""
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}
+        target = base[whence] + offset
+        if target < self._consumed:
+            raise io.UnsupportedOperation("a stored file is read forward only")
+        self._position = target
+        return target
+
+    def readinto(self, buffer: Any) -> int:
+        """Fill *buffer* from the stored object, skipping to the seek target first."""
+        while self._consumed < self._position:
+            skipped = self._read(
+                min(self._position - self._consumed, STREAM_CHUNK_BYTES)
+            )
+            if not skipped:
+                return 0
+        data = self._read(len(buffer))
+        buffer[: len(data)] = data
+        self._position = self._consumed
+        return len(data)
+
+    def _read(self, size: int) -> bytes:
+        data = _verified(lambda: self._reader.read(size), self._path)
+        self._consumed += len(data)
+        return data
+
+    def close(self) -> None:
+        """Release the stored object's reader."""
+        if not self.closed:
+            self._reader.close()
+        super().close()
+
+
 @dataclass(frozen=True)
 class _Stat:
     """The `stat` fields task readers use, for a manifest entry."""
@@ -119,7 +261,7 @@ class ManifestTree:
     """A manifest's entries plus the bytes of the files that were fetched."""
 
     entries: tuple[LayerEntry, ...]
-    files: dict[str, bytes]
+    files: Mapping[str, bytes]
     edits: dict[str, bytes] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -325,9 +467,10 @@ class ManifestPath:
     # -- listing -------------------------------------------------------------
 
     def iterdir(self) -> Iterator[ManifestPath]:
-        """The direct children of this directory."""
+        """The direct children of this directory; raises as `pathlib` does."""
         if not self.is_dir():
-            raise NotADirectoryError(self._relative)
+            missing = not self.is_file()
+            raise (FileNotFoundError if missing else NotADirectoryError)(self._relative)
         for child in sorted(self._tree._children.get(self._relative, ())):
             yield ManifestPath(self._tree, child)
 
@@ -397,6 +540,12 @@ class ManifestPath:
         """A read-only in-memory file over `read_bytes`."""
         if any(flag in mode for flag in "wax+"):
             raise PermissionError("a manifest tree is written through write_text")
+        files = self._tree.files
+        lazy = isinstance(files, LazyFiles) and self._relative not in self._tree.edits
+        if "b" in mode and lazy:
+            if not self.is_file():
+                raise FileNotFoundError(self._relative)
+            return cast(LazyFiles, files).stream(self._relative)
         data = self.read_bytes()
         if "b" in mode:
             return io.BytesIO(data)

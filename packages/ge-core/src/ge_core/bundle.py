@@ -129,7 +129,7 @@ class OpenedBundle:
         return self.tree.entries
 
     @property
-    def files(self) -> dict[str, bytes]:
+    def files(self) -> Mapping[str, bytes]:
         """The bytes of every fetched file."""
         return self.tree.files
 

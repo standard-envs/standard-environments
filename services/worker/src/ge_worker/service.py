@@ -193,6 +193,7 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import (
     JobRunner,
     JobSpec,
+    PhaseTreeSource,
     PlacementObserver,
     RunHandle,
     RunStatus,
@@ -207,6 +208,7 @@ from ge_core.retry_policy import (
 )
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.task_tree import ManifestPath
 from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -2684,7 +2686,14 @@ class JobService:
             )
 
         try:
-            result = await self._runner_for(job).collect(handle)
+            runner = self._runner_for(job)
+            result = await runner.collect(handle)
+            # SN-U11: a remote lane's output is read from its shipped manifests.
+            output_dir: str | ManifestPath | None = job.output_dir
+            if job.environment in REMOTE_PHASE_LANES:
+                if not isinstance(runner, PhaseTreeSource):
+                    raise TypeError(f"{job.environment} runner reads no phase tree")
+                output_dir = await runner.phase_tree(handle)
             resolve_task_by_digest = True
             if job.kind == GATE_KIND:
                 gate_run = await session.get(ValidityGateRun, job.job_id)
@@ -2709,7 +2718,14 @@ class JobService:
                 credential_id=provenance_id,
                 credential_source=credential_source,
                 scrub=scrub,
-                output_dir=job.output_dir,
+                output_dir=output_dir,
+                task_storage=self._services.storage,
+                # A wrapper task (quality, analysis) exists only on a local lane's disk.
+                task_bundle_root=(
+                    None
+                    if job.environment in REMOTE_PHASE_LANES
+                    else self._services.settings.bundle_root
+                ),
                 resolve_task_by_digest=resolve_task_by_digest,
                 gateway_usage=await self._gateway_usage(job),
                 canonical_model_name=byok_identity[0] if byok_identity else None,
@@ -3275,28 +3291,10 @@ class JobService:
     async def _discard_run_output(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
-        """445: a batch job's local trees were ingest scratch and go; 457: a local
-        lane's run folder ships to the bucket, then goes too. The bucket holds
-        the record."""
+        """457: a local lane's run folder ships to the bucket, then goes; a remote
+        lane keeps nothing on this host (SN-U11). The bucket holds the record."""
         if job.environment in LOCAL_SHIP_LANES:
             await self._ship_local_output(session, job)
-            return
-        if job.environment not in REMOTE_PHASE_LANES:
-            return
-        discard = self._runner_attr(job, "discard_output")
-        if discard is None:
-            return
-        try:
-            removed = await asyncio.to_thread(discard, job.job_id)
-        except Exception as exc:  # noqa: BLE001 -- scratch cleanup cannot fail a job
-            logger.warning(
-                "run output cleanup failed safely for %s (%s)",
-                job.job_id,
-                type(exc).__name__,
-            )
-            return
-        if removed:
-            logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
     async def _ship_local_output(
         self, session: AsyncSession, job: JobSubmission

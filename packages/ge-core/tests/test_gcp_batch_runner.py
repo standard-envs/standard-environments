@@ -480,7 +480,7 @@ async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("protocol", [1, 2, 3])
-async def test_state_machine_agent_then_grader_then_materialised_terminal(
+async def test_state_machine_agent_then_grader_then_a_terminal_read_from_the_bucket(
     tmp_path: Path,
     protocol,
 ) -> None:
@@ -525,14 +525,22 @@ async def test_state_machine_agent_then_grader_then_materialised_terminal(
     assert handle.status is RunStatus.SUCCEEDED
     assert handle.finished_at is not None
     typed = _typed(handle)
-    assert typed.materialised and typed.secret_deleted
+    assert typed.secret_deleted
     assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
-    assert handle.output_dir is not None
-    result = json.loads((handle.output_dir / "result.json").read_text())
+    result = await h.runner.collect(handle)
     assert result["phase"] == "grader"
-    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
-    assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
-    assert await h.runner.collect(handle) == result
+    # SN-U11: both phases are read from their shipped manifests; the VM holds none.
+    output = await h.runner.phase_tree(handle)
+    agent = (
+        output.tree.root
+        / str(spec.job_id)
+        / "agent"
+        / "jobs"
+        / str(spec.job_id)
+        / "result.json"
+    )
+    assert json.loads(agent.read_text())["phase"] == "agent"
+    assert not h.runner.job_dir(spec.job_id).exists()
     phases = await h.runner.provider_metadata(spec.job_id)
     assert phases is not None
     assert set(phases["phases"]) == {"agent", "grader"}
@@ -578,7 +586,7 @@ async def test_batch_failure_and_missing_done_are_failed_with_reasons(
     assert current2.error is not None and "wrote no done.json" in current2.error
 
 
-async def test_harbor_failure_inside_the_vm_is_failed_and_still_materialised(
+async def test_harbor_failure_inside_the_vm_is_failed_and_its_agent_result_kept(
     tmp_path: Path,
 ) -> None:
     h = Harness(tmp_path)
@@ -589,8 +597,17 @@ async def test_harbor_failure_inside_the_vm_is_failed_and_still_materialised(
     current = await h.runner.status(handle)
     assert current.status is RunStatus.FAILED
     assert len(h.batch.requests) == 1  # no grader for a failed agent phase
-    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
-    assert (agent_tree / "result.json").is_file()
+    output = await h.runner.phase_tree(current)
+    agent = (
+        output.tree.root
+        / str(spec.job_id)
+        / "agent"
+        / "jobs"
+        / str(spec.job_id)
+        / "result.json"
+    )
+    assert agent.is_file()
+    assert not h.runner.job_dir(spec.job_id).exists()
 
 
 async def test_cancel_confirms_only_when_batch_reports_cancelled(
@@ -5000,11 +5017,11 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
     assert "malformed JSON" in reason
 
 
-async def test_two_concurrent_terminal_polls_materialise_once_without_error(
+async def test_two_concurrent_terminal_polls_both_succeed_without_error(
     tmp_path: Path,
 ) -> None:
-    """Two pollers of one finished job (2026-09-14: a second worker process);
-    without the per-job lock the loser reported `output not materialised`."""
+    """Two pollers of one finished job (2026-09-14: a second worker process) both
+    see it succeed; neither writes anything on this host (SN-U11)."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -5022,16 +5039,15 @@ async def test_two_concurrent_terminal_polls_materialise_once_without_error(
 
     assert (first.status, second.status) == (RunStatus.SUCCEEDED, RunStatus.SUCCEEDED)
     assert first.error is None and second.error is None
-    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
-    assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
-    assert _typed(await h.runner.status(handle)).materialised
+    assert (await h.runner.collect(first))["phase"] == "grader"
+    assert not h.runner.job_dir(spec.job_id).exists()
 
 
 async def test_two_concurrent_terminal_polls_of_a_regrade_keep_the_source_layout(
     tmp_path: Path,
 ) -> None:
-    """PR 386 review: a regrade's agent archive is keyed by its source job, so
-    the second poller must look for that marker, not the replacement job's."""
+    """PR 386 review: a regrade's agent archive is keyed by its source job, and
+    the phase tree ingest reads keeps that layout."""
     h = Harness(tmp_path)
     source_job_id = uuid4()
     retained = await h.ship_done(source_job_id, BatchPhase.AGENT)
@@ -5064,8 +5080,16 @@ async def test_two_concurrent_terminal_polls_of_a_regrade_keep_the_source_layout
 
     assert (first.status, second.status) == (RunStatus.SUCCEEDED, RunStatus.SUCCEEDED)
     assert first.error is None and second.error is None
-    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(source_job_id)
-    assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
+    output = await h.runner.phase_tree(first)
+    agent = (
+        output.tree.root
+        / str(spec.job_id)
+        / "agent"
+        / "jobs"
+        / str(source_job_id)
+        / "result.json"
+    )
+    assert json.loads(agent.read_text())["phase"] == "agent"
 
 
 async def test_a_launch_names_its_boot_disk_and_the_default_is_fifty(
@@ -5108,48 +5132,11 @@ def test_preflight_caps_a_launch_named_boot_disk_at_the_estate_maximum() -> None
     assert any("not a whole number" in r for r in bad)
 
 
-async def test_materialise_discards_whatever_an_unfinished_tree_holds(
+async def test_a_finished_job_keeps_nothing_on_the_worker(
     tmp_path: Path,
 ) -> None:
-    """445: the bucket is the record. Six succeeded runs failed on 2026-09-18 when
-    `_materialise` refused a tree holding a file it did not expect; now anything in
-    a tree with no `result.json` marker is thrown away and the archive extracted.
-    Replaces the three stash tests: no worker writes previews here any more."""
-    h = Harness(tmp_path)
-    spec = h.spec()
-    handle = await h.launch(spec)
-    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
-    await h.ship_done(spec.job_id, BatchPhase.AGENT)
-    handle = await h.runner.status(handle)
-    assert _typed(handle).phase is BatchPhase.GRADER
-    assert handle.output_dir is not None
-    # What an older worker build left behind, plus a file nobody can name.
-    leftovers = [
-        handle.output_dir / ".ge-live-relay-position.json",
-        handle.output_dir / "harbor.log.tail",
-        handle.output_dir / "task__trial" / ".ge-live" / "relay-cursor.json",
-        handle.output_dir / "stray.bin",
-    ]
-    for leftover in leftovers:
-        leftover.parent.mkdir(parents=True, exist_ok=True)
-        leftover.write_bytes(b"left behind")
-
-    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
-    await h.ship_done(spec.job_id, BatchPhase.GRADER)
-    handle = await h.runner.status(handle)
-
-    assert handle.status is RunStatus.SUCCEEDED, handle.error
-    assert _typed(handle).materialised
-    assert (handle.output_dir / "result.json").is_file()
-    assert not any(leftover.exists() for leftover in leftovers)
-
-
-async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
-    tmp_path: Path,
-) -> None:
-    """445 S4: a full two-phase run, then the worker's post-ack discard. 61 GB of
-    these trees had piled up; the bucket is the record, so `collect` can always
-    bring one back (a recovery, a second replica)."""
+    """445 S4, then SN-U11: 61 GB of extracted trees had piled up; the bucket is
+    the record, and a full two-phase run now writes nothing on this host."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -5159,61 +5146,11 @@ async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.GRADER)
     handle = await h.runner.status(handle)
-    assert handle.status is RunStatus.SUCCEEDED and handle.output_dir is not None
-    assert (handle.output_dir / "result.json").is_file()
+    assert handle.status is RunStatus.SUCCEEDED
 
-    removed = h.runner.discard_output(spec.job_id)
-
-    job_dir = h.runner.job_dir(spec.job_id)
-    assert sorted(removed) == [
-        ".agent.manifest",
-        ".grader.manifest",
-        "agent",
-        "grader",
-        "handle.json",
-    ]
-    assert [p.name for p in job_dir.iterdir() if p.is_dir()] == []
-    assert not list(job_dir.glob(".*.manifest"))
-    # SN-U10: the handle is a row, so the VM keeps no file for the job at all.
-    assert not (job_dir / "handle.json").exists() and spec.job_id in h.handles.rows
-    assert await h.runner.collect(handle)  # the bucket still answers
-    assert (handle.output_dir / "result.json").is_file()
-
-
-async def test_collect_fetches_a_result_the_terminal_poll_failed_to_extract(
-    tmp_path: Path,
-) -> None:
-    """The bucket is the record: six succeeded runs failed on 2026-09-18 because
-    `collect` read only the local tree a failed extraction had left empty (445)."""
-    h = Harness(tmp_path)
-    spec = h.spec()
-    handle = await h.launch(spec)
-    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
-    await h.ship_done(spec.job_id, BatchPhase.AGENT)
-    handle = await h.runner.status(handle)
-    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
-    await h.ship_done(spec.job_id, BatchPhase.GRADER)
-    real = h.runner._materialise_digest
-    calls = 0
-
-    async def flaky(digest: str, target: Path) -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise OSError("bucket unreachable")
-        await real(digest, target)
-
-    h.runner._materialise_digest = flaky  # type: ignore[method-assign]
-    handle = await h.runner.status(handle)  # terminal; the extraction failed
-    assert handle.output_dir is not None
-    assert not (handle.output_dir / "result.json").exists()
-
-    result = await h.runner.collect(handle)
-
-    assert isinstance(result, dict) and result
-    assert (handle.output_dir / "result.json").is_file()
-    typed = await h.runner.read_typed_handle(spec.job_id)
-    assert typed is not None and typed.materialised
+    assert await h.runner.collect(handle)  # the bucket answers
+    assert not h.runner.job_dir(spec.job_id).exists()
+    assert spec.job_id in h.handles.rows  # SN-U10: the handle is a row
 
 
 async def test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committed(
@@ -5285,7 +5222,7 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
     replica = GcpBatchRunner(
         tmp_path / "another-worker-runs",
         settings=h.settings,
-        handles=h.handles,
+        handles=MemoryHandleStore(),  # no row: only the claimed external_ref
         task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
         clients=h._clients,
         n_concurrent_trials=2,
@@ -5302,7 +5239,7 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
     result = await replica.collect(claimed)
 
     assert isinstance(result, dict) and result
-    assert (replica._output_dir(spec.job_id) / "result.json").is_file()
+    assert not replica.job_dir(spec.job_id).exists()
 
 
 async def test_every_phase_ships_the_workers_own_code_to_the_batch_cas(
@@ -5700,8 +5637,8 @@ async def test_a_gone_sidecar_pin_names_the_sidecar_setting(tmp_path: Path) -> N
 async def test_ingest_recognises_the_tree_the_runner_itself_materialised(
     tmp_path: Path,
 ) -> None:
-    """Review (layer 4): with the handle a row, the extracted job dir had no
-    handle.json, so `batch_job_dir` saw no batch job and ingest lost its evidence."""
+    """Review (layer 4): with the handle a row, `batch_job_dir` must still see the
+    runner's own tree as a batch job, or ingest loses its evidence."""
     from ge_core.harbor.batch_evidence import batch_job_dir, read_batch_handle
 
     h = Harness(tmp_path)
@@ -5713,10 +5650,10 @@ async def test_ingest_recognises_the_tree_the_runner_itself_materialised(
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.GRADER)
     handle = await h.runner.status(handle)
-    assert handle.status is RunStatus.SUCCEEDED and handle.output_dir is not None
+    assert handle.status is RunStatus.SUCCEEDED
 
-    job_dir = batch_job_dir(handle.output_dir)
+    job_dir = batch_job_dir(await h.runner.phase_tree(handle))
 
-    assert job_dir == h.runner.job_dir(spec.job_id)
+    assert job_dir is not None
     recorded = read_batch_handle(job_dir)
     assert recorded is not None and recorded.job_id == spec.job_id

@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -300,8 +301,12 @@ async def test_stop_on_first_failure_leaves_database_rows_intact_when_bucket_fai
 async def test_local_failure_stops_before_the_database_step(
     session, users, api_app, client, tmp_path, monkeypatch
 ) -> None:
+    """A local lane's run folder is the step that can fail here; a remote lane
+    keeps no folder on any host (SN-U11)."""
     runs_root = _point_data_root(api_app, tmp_path / "ge-data")
-    job = await _job(session, runs_root, environment="gcpbatch", with_phase=True)
+    job = await _job(
+        session, runs_root, environment="docker", with_phase=True, phase="grader"
+    )
     bucket_root = tmp_path / "lane-bucket"
 
     async def _relay(job, phase):
@@ -313,7 +318,7 @@ async def test_local_failure_stops_before_the_database_step(
     api_app.state.live_relay_store = _relay
     monkeypatch.setattr(run_purge_module, "_purge_local_sync", _boom)
     try:
-        preview = await _preview(client, lanes=["gcpbatch"])
+        preview = await _preview(client, lanes=["docker"])
         purge = await client.post(
             "/admin/runs/purge",
             json={"preview_token": preview["preview_token"]},
@@ -331,21 +336,26 @@ async def test_local_failure_stops_before_the_database_step(
     assert still_there.purged_at is None
 
 
-async def test_the_full_order_bucket_then_local_then_the_stamp(
-    session, users, api_app, client, tmp_path
+@pytest.mark.parametrize(
+    ("lane", "phase"), [("docker", "grader"), ("gcpbatch", "agent")]
+)
+async def test_a_purge_frees_each_lanes_own_record_then_stamps(
+    session, users, api_app, client, tmp_path, lane, phase
 ) -> None:
+    """A batch run's record is its bucket objects and it keeps no folder (SN-U11),
+    so an older worker's leftover is not this purge's; a docker run's is its folder."""
     runs_root = _point_data_root(api_app, tmp_path / "ge-data")
-    job = await _job(session, runs_root, environment="gcpbatch", with_phase=True)
+    job = await _job(session, runs_root, environment=lane, with_phase=True, phase=phase)
     bucket_root = tmp_path / "lane-bucket"
     store = LocalNamedObjectStore(bucket_root)
-    await store.write(f"jobs/{job.job_id}/agent/live/meta.json", b"{}")
+    await store.write(f"jobs/{job.job_id}/{phase}/live/meta.json", b"{}")
 
     async def _relay(job, phase):
         return LocalNamedObjectStore(bucket_root)
 
     api_app.state.live_relay_store = _relay
     try:
-        preview = await _preview(client, lanes=["gcpbatch"])
+        preview = await _preview(client, lanes=[lane])
         purge = await client.post(
             "/admin/runs/purge",
             json={"preview_token": preview["preview_token"]},
@@ -356,11 +366,15 @@ async def test_the_full_order_bucket_then_local_then_the_stamp(
     assert purge.status_code == 200, purge.text
     outcome = purge.json()["outcomes"][0]
     assert outcome["purged"] is True
-    assert outcome["bucket_objects_deleted"] == 1
-    assert outcome["local_bytes_freed"] > 0
-
-    assert not await store.exists(f"jobs/{job.job_id}/agent/live/meta.json")
-    assert not Path(job.output_dir).exists()
+    if lane == "docker":
+        assert outcome["bucket_objects_deleted"] == 0
+        assert outcome["local_bytes_freed"] > 0
+        assert not Path(job.output_dir).exists()
+    else:
+        assert outcome["bucket_objects_deleted"] == 1
+        assert not await store.exists(f"jobs/{job.job_id}/{phase}/live/meta.json")
+        assert outcome["local_bytes_freed"] == 0
+        assert Path(job.output_dir).is_dir()
     # O1 (principal, 2026-09-21): the files go and the row stays, stamped.
     await session.refresh(job)
     assert job.purged_at is not None

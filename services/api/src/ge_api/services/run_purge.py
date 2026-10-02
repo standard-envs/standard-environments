@@ -35,7 +35,6 @@ from ge_api.services.run_outputs import (
     local_run_folder,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_core.harbor.batch_evidence import batch_job_dir
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -253,12 +252,11 @@ def _consume_preview(token: str) -> _PreviewEntry:
 
 
 def _local_target(job: JobSubmission, data_root: Path) -> Path | None:
-    """The job's own folder under `data_root`: a batch job dir (`batch_job_dir`) or a
-    local lane's run folder (`local_run_folder`). Any other path: None."""
+    """A local lane's run folder (`local_run_folder`) under `data_root`; None for
+    anything else (SN-U11: a remote lane keeps no folder on any host)."""
     if not job.output_dir:
         return None
-    target = batch_job_dir(Path(job.output_dir)) or local_run_folder(job)
-    # `batch_job_dir` checks the shape, not the owner: the folder must be this job's.
+    target = local_run_folder(job)
     if target is None or target.name != str(job.job_id):
         return None
     try:

@@ -9,16 +9,14 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
+from ge_api.db.tables import JobProviderPhase, JobSubmission
 from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
 from ge_core.lanes import REMOTE_PHASE_LANES, WORKER_LOCAL_ENVIRONMENTS
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
@@ -28,7 +26,6 @@ from ge_core.layer_manifest import (
 )
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import list_live_streams, make_stream_ref
-from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -293,19 +290,10 @@ async def load_stored_tree(reference: JobOutputReference) -> StoredTree | None:
 
 
 def _complete(output_dir: Path) -> bool:
-    """The runner's own completeness marker (`_materialise` trusts the same file):
-    `materialise_dir` writes in place, so non-empty is not extracted."""
+    """Whether a local lane's tree holds its job `result.json`, the marker this
+    host's own tree is read by instead of the bucket's copy."""
     try:
         return (output_dir / "result.json").is_file()
-    except OSError:
-        return False
-
-
-def _scratch(output_dir: Path) -> bool:
-    """449: a batch tree with its manifest receipt is an ingest slice the worker
-    deletes after the ack, so it is never the record while the bucket can serve."""
-    try:
-        return manifest_receipt(output_dir.parent.parent).is_file()
     except OSError:
         return False
 
@@ -330,9 +318,14 @@ async def job_output_reference(
         # A CLI import's snapshot exists only in the store; its path names the digest.
         return JobOutputReference(None, default_storage, snapshot)
     local = JobOutputReference(Path(job.output_dir), default_storage)
-    # The local tree is the grader's; a caller naming another phase wants the bucket.
-    complete = phases == _PHASE_ORDER and _complete(Path(job.output_dir))
-    if lane_output_storage is None or (complete and not _scratch(Path(job.output_dir))):
+    # A local lane's tree is the grader's; another phase, or a remote lane (SN-U11:
+    # nothing is extracted on the VM), reads the bucket.
+    complete = (
+        job.environment not in REMOTE_PHASE_LANES
+        and phases == _PHASE_ORDER
+        and _complete(Path(job.output_dir))
+    )
+    if lane_output_storage is None or complete:
         return local
     rows = (
         await session.execute(
@@ -371,13 +364,6 @@ async def job_output_reference(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class PrunableTree:
-    job_id: UUID
-    job_dir: Path
-    size_bytes: int
-
-
 def _tree_bytes(root: Path) -> int:
     total = 0
     for path in root.rglob("*"):
@@ -387,59 +373,3 @@ def _tree_bytes(root: Path) -> int:
         except OSError:
             continue
     return total
-
-
-async def _bucket_holds(
-    job: JobSubmission, phases: dict[str, str], lane_output_storage: LaneOutputStorage
-) -> bool:
-    """Every phase's shipped object answers `exists` right now; any doubt is a no."""
-    for phase, digest in phases.items():
-        storage = None
-        try:
-            storage = await lane_output_storage(job, phase)
-            if storage is None or not await storage.exists(digest):
-                return False
-        except Exception:  # noqa: BLE001 -- an unconfirmed copy is never deleted over
-            return False
-        finally:
-            close = getattr(storage, "close", None)
-            if close is not None:
-                await close()
-    return True
-
-
-async def prunable_batch_trees(
-    session: AsyncSession, *, lane_output_storage: LaneOutputStorage | None = None
-) -> list[PrunableTree]:
-    """445 S5: batch jobs whose local phase trees are safe to delete from this host:
-    terminal, ingested, each tree's digest recorded and, given storage, present."""
-    jobs = await session.scalars(
-        sa.select(JobSubmission)
-        .join(Job, Job.job_id == JobSubmission.job_id)
-        .where(
-            JobSubmission.environment.in_(REMOTE_PHASE_LANES),
-            JobSubmission.status.in_(
-                (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-            ),
-            JobSubmission.output_dir.is_not(None),
-        )
-    )
-    found = []
-    for job in jobs:
-        job_dir = batch_job_dir(Path(job.output_dir or ""))
-        if job_dir is None or job_dir.name != str(job.job_id):
-            continue
-        phases = await session.scalars(
-            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job.job_id)
-        )
-        digests = phase_output_digests(job, list(phases))
-        on_disk = [name for name in _PHASE_ORDER if (job_dir / name).is_dir()]
-        shipped = {name: digests.get(name) or "" for name in on_disk}
-        if not on_disk or not all(shipped.values()):
-            continue
-        if lane_output_storage is None or await _bucket_holds(
-            job, shipped, lane_output_storage
-        ):
-            size = sum(_tree_bytes(job_dir / name) for name in on_disk)
-            found.append(PrunableTree(job.job_id, job_dir, size))
-    return found
