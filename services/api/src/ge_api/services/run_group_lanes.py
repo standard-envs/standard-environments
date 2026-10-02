@@ -124,9 +124,6 @@ class ExecutionLane:
     images: ImagePullPolicy
     #: False when the lane structurally refuses an unreviewed draft subject (229d).
     accepts_drafts: bool = True
-    #: False while the lane's runner has no grader-only path over a retained
-    #: `cas:` output.
-    grader_only_regrade: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
 

@@ -4022,6 +4022,34 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
     assert "ds-env:1" in response.json()["detail"]
 
 
+async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """The AWS Batch lane is retired: a retained awsbatch row reads as not
+    regradable and the retry is refused by name, never a 500."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="awsbatch"
+    )
+    source.environment = "awsbatch"
+    source.output_dir = None
+    source.retained_output_ref = _remote_ref(source.job_id)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "the awsbatch lane has no grader-only regrade"
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+
+
 async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
     client, api_app, session, users, task, tmp_path
 ) -> None:

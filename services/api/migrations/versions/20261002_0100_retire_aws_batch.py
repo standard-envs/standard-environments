@@ -13,6 +13,23 @@ depends_on = None
 
 def upgrade() -> None:
     """Drop every database object only the AWS Batch lane used."""
+    bind = op.get_bind()
+    live_jobs = bind.execute(
+        sa.text(
+            "SELECT count(*) FROM job_submissions WHERE environment = 'awsbatch' "
+            "AND status::text IN ('pending', 'running')"
+        )
+    ).scalar_one()
+    held_hosts = bind.execute(
+        sa.text("SELECT count(*) FROM aws_allocations WHERE state <> 'released'")
+    ).scalar_one()
+    if live_jobs or held_hosts:
+        raise RuntimeError(
+            f"{live_jobs} unfinished awsbatch jobs and {held_hosts} unreleased "
+            "awsbatch allocations remain; finish or cancel them and release their "
+            "hosts first, because nothing can reach them once this migration drops "
+            "the lane."
+        )
     op.drop_table("aws_allocation_instances")
     op.drop_table("aws_allocation_slots")
     op.drop_table("aws_allocations")

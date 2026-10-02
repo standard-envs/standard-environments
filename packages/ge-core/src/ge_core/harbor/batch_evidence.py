@@ -263,6 +263,7 @@ def agent_phase_window(grader_trial: Path) -> dict[str, Any] | None:
 
 
 def _job_reason(handle: GcpBatchHandle, job_dir: Path) -> _Reason | None:
+    """Why a GCP Batch job's evidence is not attested, or None if every phase checks."""
     grader = handle.grader
     if (
         handle.phase is not BatchPhase.GRADER

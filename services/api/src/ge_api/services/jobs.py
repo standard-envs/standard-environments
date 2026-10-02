@@ -1628,7 +1628,7 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         lane = lane_for(source.environment)
     except KeyError:
         lane = None
-    if lane is None or not lane.grader_only_regrade:
+    if lane is None:
         return f"the {source.environment} lane has no grader-only regrade"
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE

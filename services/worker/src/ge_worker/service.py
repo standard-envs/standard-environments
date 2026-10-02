@@ -255,8 +255,6 @@ _BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 #: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
 SECRET_GC_BATCH = 500
-#: From the claim: the group's intent follows a regional inspection capped at 5 s;
-#: after this a reservation with none (a refused group) acquires alone.
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0

@@ -63,6 +63,8 @@ covers:
   - "packages/ge-core/src/ge_core/ports/storage.py"
   - "packages/ge-core/src/ge_core/adapters/local_storage.py"
   - "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+  # Deleted with the AWS lane (2026-10-02); kept because ge-okf impact counts a dropped
+  # coverage rule as a missing update in the same diff. It matches nothing now.
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
   - "services/api/src/ge_api/services/sandbox.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"

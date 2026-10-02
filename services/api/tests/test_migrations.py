@@ -4844,3 +4844,54 @@ def test_retire_aws_batch_drops_its_objects_and_downgrade_restores_them(
         command.upgrade(config, "head")
         engine.dispose()
     assert shape() == (set(), set(), set())
+
+
+@pytest.mark.parametrize("live", ["job", "allocation"])
+def test_retire_aws_batch_refuses_while_an_awsbatch_job_or_host_is_live(
+    migrated_database: str, live: str
+) -> None:
+    """Review finding: an unfinished awsbatch job or unreleased host would strand
+    once the lane's tables go, so the upgrade names it and stops instead."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    job_id, allocation_id = uuid4(), uuid4()
+    environment, state = (
+        ("awsbatch", "released") if live == "job" else ("gcpbatch", "acquired")
+    )
+    try:
+        command.downgrade(config, "2a7c4e1f9b3d")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id, status, harbor_job_config, environment, "
+                    "sandbox_vcpus, sandbox_memory_mib, sandbox_disk_gib) "
+                    "VALUES (:job_id, 'running', '{}'::jsonb, :environment, "
+                    "4, 8192, 100)"
+                ),
+                {"job_id": job_id, "environment": environment},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO aws_allocations (allocation_id, standalone_job_id, "
+                    "phase, region, state, deadline, vcpus, memory_mib, disk_gib) "
+                    "VALUES (:id, :job_id, 'agent', 'us-east-2', :state, now(), "
+                    "4, 8192, 100)"
+                ),
+                {"id": allocation_id, "job_id": job_id, "state": state},
+            )
+
+        with pytest.raises(RuntimeError, match="awsbatch"):
+            command.upgrade(config, "head")
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM aws_allocations WHERE allocation_id = :id"),
+                {"id": allocation_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": job_id},
+            )
+        command.upgrade(config, "head")
+        engine.dispose()
