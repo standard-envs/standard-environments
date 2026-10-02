@@ -758,3 +758,118 @@ async def test_source_authorization_uses_real_trusted_main_without_mutating_rele
     assert git(release, "rev-parse", "HEAD") == deployed
     assert (release / "source").read_text() == "deployed"
     assert not (release / ".git" / "refs" / "ge").exists()
+
+
+async def test_private_registry_inspections_refresh_controller_auth(
+    monkeypatch, tmp_path
+):
+    """Private tag and digest inspections get fresh controller-only credentials."""
+    import base64
+    import stat
+    from unittest.mock import Mock
+
+    import google.auth
+
+    labels = {
+        HARBOR_COMMIT_LABEL: "a" * 40,
+        REQUIREMENTS_LABEL: "b" * 16,
+        BOOTSTRAP_LABEL: "c" * 16,
+        RECIPE_LABEL: "d" * 16,
+    }
+    contract = image_contract_digest(labels)
+    assert contract is not None
+    request = RunnerImageRequest(
+        "gcpbatch", "us-east1-docker.pkg.dev/proj/runners/runner", contract, "b" * 40
+    )
+    credentials = SimpleNamespace(token=None)
+    tokens = iter(["first-read-token", "second-read-token"])
+
+    def refresh(transport):
+        """Rotate the fake ADC token between pre-build and post-build inspection."""
+        credentials.token = next(tokens)
+
+    credentials.refresh = Mock(side_effect=refresh)
+    default = Mock(return_value=(credentials, "proj"))
+    monkeypatch.setattr(google.auth, "default", default)
+    docker_config = tmp_path / "state" / "docker"
+    env = {"DOCKER_CONFIG": str(docker_config), "DOCKER_CONTEXT": "default"}
+    seen = []
+
+    async def command(argv, *, env, **kwargs):
+        """Model a private registry that refuses anonymous Docker requests."""
+        config_path = Path(env["DOCKER_CONFIG"]) / "config.json"
+        if not config_path.is_file():
+            return 1, "", "401 Unauthorized"
+        config = json.loads(config_path.read_text())
+        assert set(config) == {"auths"}
+        assert set(config["auths"]) == {"us-east1-docker.pkg.dev"}
+        credential = base64.b64decode(
+            config["auths"]["us-east1-docker.pkg.dev"]["auth"]
+        ).decode()
+        assert credential.startswith("oauth2accesstoken:")
+        assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(config_path.parent.stat().st_mode) == 0o700
+        seen.append((config_path, credential))
+        if argv[-1] == "{{json .Manifest}}":
+            return 0, json.dumps({"digest": "sha256:" + "c" * 64}), ""
+        return (
+            0,
+            json.dumps(
+                {
+                    "architecture": "amd64",
+                    "os": "linux",
+                    "config": {
+                        "Labels": labels,
+                        "Entrypoint": [
+                            "python",
+                            "/opt/ge/runner_bootstrap.py",
+                            "ge_core.gcp_batch.runner",
+                        ],
+                    },
+                }
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(module, "command", command)
+    activities = module.RunnerImageActivities()
+    digest = request.repository + "@sha256:" + "c" * 64
+    assert await activities._inspect(request, request.tag, tmp_path, env) == digest
+    assert await activities._inspect(request, digest, tmp_path, env) == digest
+    assert [credential for _, credential in seen] == [
+        "oauth2accesstoken:first-read-token",
+        "oauth2accesstoken:first-read-token",
+        "oauth2accesstoken:second-read-token",
+        "oauth2accesstoken:second-read-token",
+    ]
+    assert all(not path.exists() for path, _ in seen)
+    assert credentials.refresh.call_count == 2
+    default.assert_called_with(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+    assert env["DOCKER_CONFIG"] == str(docker_config)
+
+
+@pytest.mark.parametrize("token", [None, ""])
+async def test_private_registry_inspection_refuses_missing_adc_token(
+    monkeypatch, tmp_path, token
+):
+    """Missing ADC authentication never becomes anonymous registry inspection."""
+    from unittest.mock import AsyncMock, Mock
+
+    import google.auth
+
+    credentials = SimpleNamespace(token=token, refresh=Mock())
+    monkeypatch.setattr(
+        google.auth, "default", Mock(return_value=(credentials, "proj"))
+    )
+    command = AsyncMock(return_value=(1, "", "401 Unauthorized"))
+    monkeypatch.setattr(module, "command", command)
+    request = RunnerImageRequest(
+        "gcpbatch", "us-east1-docker.pkg.dev/proj/runners/runner", "a" * 16, "b" * 40
+    )
+    with pytest.raises(RuntimeError, match="registry authentication"):
+        await module.RunnerImageActivities()._inspect(
+            request, request.tag, tmp_path, {"DOCKER_CONFIG": str(tmp_path / "docker")}
+        )
+    command.assert_not_awaited()

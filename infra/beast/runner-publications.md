@@ -26,7 +26,9 @@ verified immutable digest. Unsigned results and legacy v1 receipts refuse.
 3. Enable Cloud Build in the configured project/location and provision a private
    source bucket. The controller identity needs Cloud Build create/get/list/cancel,
    permission to act as the dedicated build service account, and create/read/update/
-   delete access to staging objects and durable intents. Give the build account
+   delete access to staging objects and durable intents, plus Artifact Registry
+   Reader on configured runner repositories for independent inspection. Deny the
+   controller runner-repository writes. Give the build account
    read access to staged source, logging write access, read access to private base
    and toolchain images, and write access only to configured runner repositories.
    Give it no Cloud Build create, IAM administration, controller impersonation,
@@ -82,8 +84,12 @@ it until expiry. Dedicated least-privilege build IAM remains required.
 The worker checks out and confirms the exact requested SHA, probes its contract,
 and builds with `--no-push`. Cloud Build's configured `images` push supplies the
 service-owned immutable digest. The controller independently inspects that exact
-digest's labels, platform and provider bootstrap before signing locally. Source
-stdout cannot select the signed digest.
+digest's labels, platform and provider bootstrap before signing locally. Each
+controller inspection refreshes its own ADC token into a private temporary Docker
+configuration below the service's `DOCKER_CONFIG`; cleanup removes it after the
+inspection. This authenticates the private registry without credential helpers,
+write IAM or copying controller credentials to the managed worker. Source stdout
+cannot select the signed digest.
 
 The controller persists invocation identity, source generation, configuration
 identity and submission intent before the non-idempotent create API. Retries

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -10,7 +11,10 @@ import signal
 import tempfile
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlsplit
 
+import google.auth
+from google.auth.transport.requests import Request
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -76,6 +80,47 @@ class RunnerImageActivities:
         self._publications = dataset_workflow_client(get_settings().temporal)
 
     async def _inspect(
+        self,
+        request: RunnerImageRequest,
+        reference: str,
+        root: Path,
+        env: dict[str, str],
+        *,
+        trusted_only: bool = False,
+    ) -> str | None:
+        """Authenticate private registry inspection with fresh controller ADC."""
+        host = request.repository.split("/", 1)[0]
+        if not (urlsplit("//" + host).hostname or "").endswith("-docker.pkg.dev"):
+            return await self._inspect_registry(
+                request, reference, root, env, trusted_only=trusted_only
+            )
+        credentials, _ = await asyncio.to_thread(
+            google.auth.default,
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        await asyncio.to_thread(credentials.refresh, Request())
+        if not isinstance(credentials.token, str) or not credentials.token:
+            raise RuntimeError("runner registry authentication returned no token")
+        config_root = Path(env.get("DOCKER_CONFIG", str(Path.home() / ".docker")))
+        config_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix="inspect-", dir=config_root) as scratch:
+            auth = base64.b64encode(
+                f"oauth2accesstoken:{credentials.token}".encode()
+            ).decode()
+            config = Path(scratch) / "config.json"
+            with open(
+                config, "x", opener=lambda path, flags: os.open(path, flags, 0o600)
+            ) as output:
+                json.dump({"auths": {host: {"auth": auth}}}, output)
+            return await self._inspect_registry(
+                request,
+                reference,
+                root,
+                {**env, "DOCKER_CONFIG": scratch},
+                trusted_only=trusted_only,
+            )
+
+    async def _inspect_registry(
         self,
         request: RunnerImageRequest,
         reference: str,
