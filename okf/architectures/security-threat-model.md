@@ -57,10 +57,10 @@ generated:
   by: "controller"
   at: "2026-10-02T03:00:00Z"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:42:12Z"
-  details: "AWS Batch retired (2026-10-02): scope, diagram and the TM-06, TM-16, TM-20 and phase-credential rows now describe GCP Batch alone; the 2026-09-19 review record is kept as history."
-  method: "AWS Batch retired (2026-10-02): checked each AWS mention against the change (aws_batch package, AwsBatchRunner, S3 storage, infra/awsbatch and the ge-aws-registry pool all deleted; the puller grant and LocalHarborRunner role channels unchanged). No control was weakened: every removed sentence described the retired lane only. Earlier: agy release digests (2026-10-02): TM-17's controls name the digest-checked agy install; read against local_runner._admit_harness_version, harness_releases.admits_release_digests and the installed Harbor antigravity_cli.py; test_local_runner digest refusals red before, green after."
+  by: "store-nothing"
+  at: "2026-10-02T19:52:04Z"
+  method: "Store nothing, layer 2 (SN-U2..U5, 2026-10-02): compose_networks.validate_compose_networks and _escapes_task_directory now take a TaskPath so the same Compose refusals run on a stored task's in-memory tree; re-read the phase-scoped credentials row against compose_networks.py, the refusals it describes are unchanged. Attestation only."
+  details: "Earlier: AWS Batch retired (2026-10-02): checked each AWS mention against the change (aws_batch package, AwsBatchRunner, S3 storage, infra/awsbatch and the ge-aws-registry pool all deleted; the puller grant and LocalHarborRunner role channels unchanged). No control was weakened: every removed sentence described the retired lane only. Earlier: agy release digests (2026-10-02): TM-17's controls name the digest-checked agy install; read against local_runner._admit_harness_version, harness_releases.admits_release_digests and the installed Harbor antigravity_cli.py; test_local_runner digest refusals red before, green after. AWS Batch retired (2026-10-02): scope, diagram and the TM-06, TM-16, TM-20 and phase-credential rows now describe GCP Batch alone; the 2026-09-19 review record is kept as history."
   status: pass
 stale_after: "2026-12-18T00:00:00-05:00"
 related:

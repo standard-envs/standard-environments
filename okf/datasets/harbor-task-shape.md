@@ -10,7 +10,7 @@ tags:
   - docker
   - verifier
   - solution
-timestamp: "2026-09-30T23:30:00Z"
+timestamp: "2026-10-02T19:52:04Z"
 status: stable
 sources:
   - ".notes/planning/131-harbor-task-shape.md"
@@ -18,9 +18,10 @@ sources:
   - "docs/spike/a2-sep/task.toml"
   - "docs/spike/a3-mcp/task.toml"
 verified:
-  by: "harbor-codex-continuation-pin"
-  at: "2026-09-30T23:30:00Z"
-  method: "Pin gate removal (2026-09-30): read against ge_core.harbor.scaffold.build_task_scaffold; test_a_moved_pin_still_scaffolds_a_task red before, green after."
+  by: "store-nothing"
+  at: "2026-10-02T19:52:04Z"
+  method: "Store nothing, layer 2 (SN-U4, 2026-10-02): new section says scaffold_directories lists the scaffold's directories with write_scaffold's path refusals and authoring stores a new task from memory through derive_bundle; read against scaffold.py and authoring.py."
+  details: "Earlier: Pin gate removal (2026-09-30): read against ge_core.harbor.scaffold.build_task_scaffold; test_a_moved_pin_still_scaffolds_a_task red before, green after."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -115,3 +116,13 @@ compatibility is still checked where it is measurable: the scaffold tests valida
 the generated TOML against the installed Harbor's `TaskConfig`, and they run in the
 pre-push gate of every pin bump. The pin moved from `104d81c8` to `92832cdd`, which
 changes only the codex and antigravity-cli agents; task models are unchanged.
+
+## A new task is stored from memory (2026-10-01)
+
+Creating a task no longer writes its scaffold to a temporary directory (SN-U4).
+`scaffold.scaffold_directories` lists every directory the scaffold creates, parents
+included, and refuses an absolute, empty or `..` path, the same rule `write_scaffold`
+applies on disk. Authoring stores the scaffold's files and those directory entries
+straight from memory through `derive_bundle`, and computes the Harbor digest over the
+resulting `ManifestTree`, so the stored manifest and digest equal what `put_dir_layered`
+of the written tree would produce.

@@ -10,7 +10,7 @@ tags:
   - gcs
   - typed-references
   - immutability
-timestamp: "2026-10-02T19:49:49Z"
+timestamp: "2026-10-02T19:52:04Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
@@ -18,9 +18,9 @@ sources:
   - ".notes/tickets/PROGRESS.md"
 verified:
   by: "store-nothing"
-  at: "2026-10-02T19:49:49Z"
-  method: "Store nothing, layer 1 (SN-U1, 2026-10-02): new section 'Verified streams on every adapter' (open_reader/VerifyingReader, put_stream through a staging object above SMALL_OBJECT_BYTES, upload_chunk_bytes, the GCS presence cache removed); read against storage_stream.py, ports/storage.py, gcs_storage.py and local_storage.py; test_storage_streams.py, test_gcs_storage.py and test_local_storage.py green."
-  details: "Earlier: Transient storage retry (2026-10-02): new paragraph under Physical CAS keys says requests timeouts, connection errors and truncated bodies join provider 5xx/429 in the bounded retry, and a lost upload reply settles by metadata; re-read against gcs_storage._TRANSIENT, _call, _upload_bytes and _upload_file; test_gcs_storage transport tests red then green. Earlier: PR 551 review (2026-09-29): restore_layered_bundles records a read or write failure per archive and goes on; re-read against bundle_restore.py; test_one_unreadable_tarball_stops_no_other_restore red then green. Earlier: No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check Earlier: AWS Batch retired (2026-10-02): read against content_store_sweep.configured_content_stores (CAS + gcpbatch) and the deleted adapters/s3_storage.py; storage-sync and runner-code suites green."
+  at: "2026-10-02T19:52:04Z"
+  method: "Store nothing, layer 2 (SN-U2..U5, 2026-10-02): the bundle-reading section says open_bundle returns an OpenedBundle over an in-memory ManifestTree under per-file caps, and the verified-streams section adds sweep_staging run by content_store_sweep --delete for staging objects over a day old; read against bundle.py, task_tree.py, gcs_storage.py, local_storage.py and content_store_sweep.py."
+  details: "Earlier: Store nothing, layer 1 (SN-U1, 2026-10-02): new section 'Verified streams on every adapter' (open_reader/VerifyingReader, put_stream through a staging object above SMALL_OBJECT_BYTES, upload_chunk_bytes, the GCS presence cache removed); read against storage_stream.py, ports/storage.py, gcs_storage.py and local_storage.py; test_storage_streams.py, test_gcs_storage.py and test_local_storage.py green. Earlier: Transient storage retry (2026-10-02): new paragraph under Physical CAS keys says requests timeouts, connection errors and truncated bodies join provider 5xx/429 in the bounded retry, and a lost upload reply settles by metadata; re-read against gcs_storage._TRANSIENT, _call, _upload_bytes and _upload_file; test_gcs_storage transport tests red then green. Earlier: PR 551 review (2026-09-29): restore_layered_bundles records a read or write failure per archive and goes on; re-read against bundle_restore.py; test_one_unreadable_tarball_stops_no_other_restore red then green. Earlier: No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check Earlier: AWS Batch retired (2026-10-02): read against content_store_sweep.configured_content_stores (CAS + gcpbatch) and the deleted adapters/s3_storage.py; storage-sync and runner-code suites green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -138,9 +138,10 @@ archive (dataset-loading-pipeline.md).
 
 `ge_core.bundle` reads a stored task file by file through its layer manifest:
 `bundle_entries` (refusing a `put_dir` tarball as `LegacyTarballBundle`),
-`read_bundle_files` for bytes, and `open_bundle` for a private temporary tree of
-the matching files (each checked against its digest, `CorruptBundleObject`
-otherwise) and every directory. A skeleton view adds empty placeholders for the
+`read_bundle_files` for bytes, and `open_bundle` for an `OpenedBundle` whose
+`ManifestTree` holds the matching files in memory, each capped before transfer and
+checked against its digest (`CorruptBundleObject` otherwise), with every directory;
+since SN-U2/U3 no temporary tree is written. A skeleton view adds empty placeholders for the
 rest so existence checks and the Harbor digest walk still see the whole shape;
 `harbor_content_digest_from_entries` takes each file's digest from the manifest.
 The file sets are registry tuples: `ADMISSION_FILES`, `TAXONOMY_FILES`,
@@ -161,7 +162,9 @@ consumer that reads to the end has been verified without holding the object. Wri
 from a stream need no local file: `put_stream(reader, *, size)` stores an object up to
 `SMALL_OBJECT_BYTES` (2 MiB) with `put_bytes`, and otherwise uploads through a
 `HashingReader` to a `staging/` object (`if_generation_match=0`), checks the declared
-length, copies it to its digest's key and deletes the staging object either way. GCS
+length, copies it to its digest's key and deletes the staging object either way;
+`sweep_staging` (run by `content_store_sweep` with `--delete`, for staging objects
+older than a day) removes what a crashed upload left (SN-U5). GCS
 resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 KiB
 multiple, refused at settings load otherwise). The GCS adapter no longer keeps a
 per-process set of digests it believes present: after another process's sweep deleted
