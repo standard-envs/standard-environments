@@ -70,7 +70,12 @@ def preparation(monkeypatch):
     service._preview_outputs = {}
     monkeypatch.setattr(service, "_runner_for", lambda _: runner)
     monkeypatch.setattr(service, "_images_client", lambda: client)
-    monkeypatch.setattr("ge_worker.service.build_request", lambda *_: request)
+    monkeypatch.setattr(
+        GcpBatchRunner, "runner_image_request", lambda *_: request, raising=False
+    )
+    monkeypatch.setattr(
+        "ge_worker.service.build_request", lambda *_: request, raising=False
+    )
     monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
     session = SimpleNamespace(flush=AsyncMock(), commit=AsyncMock())
     return service, job, runner, client, session, request
@@ -337,7 +342,7 @@ async def test_missing_publication_keys_terminalize_before_admission(
                 "runner publication configuration: PUBLIC_KEY_FILE is unset"
             )
 
-        monkeypatch.setattr("ge_worker.service.build_request", missing_key)
+        monkeypatch.setattr(GcpBatchRunner, "runner_image_request", missing_key)
     else:
         runner._probe_mock.side_effect = None
         runner._probe_mock.return_value = (
@@ -696,7 +701,7 @@ async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(
     adopted = []
 
     def adopt_on_receiver(self, reference):
-        """Record only publication to the shared adapter after candidate validation."""
+        """Record accidental shared adoption while inspecting the private adapter."""
         self._prepared_runner_image = reference
         if self is runner:
             adopted.append(reference)
@@ -707,7 +712,8 @@ async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(
     assert job.runner_image_digest == digest
     assert job.runner_image_run_id == "exact"
     assert job.runner_image_workflow_id == request.workflow_id
-    assert adopted == [digest]
+    assert adopted == []
+    assert runner._prepared_runner_image is None
     client.runner_image_result.assert_not_awaited()
 
 
@@ -787,7 +793,7 @@ async def test_concurrent_queued_jobs_share_one_fresh_registry_probe(preparation
 
 @pytest.mark.parametrize("reason", ["capacity", "studio_lane", "group_concurrency"])
 async def test_legacy_vm_rows_are_not_claimable_and_recover_into_prepare(
-    session, reason
+    session, preparation, reason
 ):
     """Real pre-upgrade owned rows cannot be admitted before their workflow recovers."""
     import sqlalchemy as sa
@@ -810,7 +816,7 @@ async def test_legacy_vm_rows_are_not_claimable_and_recover_into_prepare(
         )
         is None
     )
-    service = JobService.__new__(JobService)
+    service = preparation[0]
     service._sessionmaker = async_sessionmaker(session.bind, expire_on_commit=False)
     state = await service.job_state(row.job_id, "legacy-run")
     assert state.phase is Phase.PREPARE

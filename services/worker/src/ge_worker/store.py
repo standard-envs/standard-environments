@@ -53,7 +53,9 @@ DEFAULT_KIND = "harbor_run"
 
 
 def claim_readiness_conditions(
-    now: datetime, deployment: str | None = None
+    now: datetime,
+    deployment: str | None = None,
+    runner_requests: Mapping[str, str] | None = None,
 ) -> list[Any]:
     """Base readiness before any kind/environment/lane filter (415 finding 5):
     shared with studio_admission so a job awaiting its image build is never
@@ -76,6 +78,19 @@ def claim_readiness_conditions(
             ),
         ),
     ]
+    if runner_requests is not None:
+        conditions.append(
+            sa.or_(
+                JobSubmission.environment.not_in(VM_LANES),
+                *[
+                    sa.and_(
+                        JobSubmission.environment == environment,
+                        JobSubmission.runner_image_workflow_id == workflow_id,
+                    )
+                    for environment, workflow_id in runner_requests.items()
+                ],
+            )
+        )
     if deployment is not None:
         conditions.append(JobSubmission.deployment == deployment)
     return conditions
@@ -186,6 +201,7 @@ async def claim(
     job_ids: Sequence[UUID] | None = None,
     exclude_job_ids: Sequence[UUID] | None = None,
     deployment: str | None = None,
+    runner_requests: Mapping[str, str] | None = None,
 ) -> JobSubmission | None:
     """Admit the next job waiting for capacity, or None.
 
@@ -197,7 +213,7 @@ async def claim(
     """
     while True:
         now = datetime.now(UTC)
-        conditions = claim_readiness_conditions(now, deployment)
+        conditions = claim_readiness_conditions(now, deployment, runner_requests)
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
         if environments is not None:

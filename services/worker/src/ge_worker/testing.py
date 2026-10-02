@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission
 from ge_core.lanes import VM_LANES
 from ge_core.ports.runner import RunStatus
+from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.workflows.payloads import Phase
@@ -108,6 +109,13 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
     return touched
 
 
+def synthetic_runner_request(provider: str = "gcpbatch") -> RunnerImageRequest:
+    """Freeze the same configured authority exposed by synthetic VM adapters."""
+    return RunnerImageRequest(
+        provider, "registry.test/ge/runner", "a" * 16, "b" * 40, "c" * 64
+    )
+
+
 async def _mark_prepared(session: AsyncSession, job_id: UUID | None = None) -> None:
     """Give synthetic VM runners the completion proof their fake prepare omits."""
     conditions = [
@@ -122,7 +130,7 @@ async def _mark_prepared(session: AsyncSession, job_id: UUID | None = None) -> N
         sa.update(JobSubmission)
         .where(*conditions)
         .values(
-            runner_image_workflow_id="test-configured-image-ready",
+            runner_image_workflow_id=synthetic_runner_request().workflow_id,
             runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64,
             runner_image_started_at=None,
             runner_image_error=None,

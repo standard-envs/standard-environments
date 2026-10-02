@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ge_core.gcp_batch.registry import ImageResolver
 from ge_core.lanes import LANES
@@ -21,6 +21,38 @@ from ge_core.runner_contract import (
     repo_root,
     worker_runner_contract_digest,
 )
+
+if TYPE_CHECKING:
+    from ge_core.ports.runner import JobRunner
+
+
+@runtime_checkable
+class RunnerImagePreparation(Protocol):
+    """A VM runner can inspect, select and launch a job-local immutable image."""
+
+    @property
+    def runner_image_reference(self) -> str:
+        """Return the operator-configured repository reference."""
+        ...
+
+    def runner_image_request(self, provider: str) -> RunnerImageRequest:
+        """Freeze the current provider, repository, contract and signing authority."""
+        ...
+
+    async def inspect_runner_image(
+        self, reference: str | None = None
+    ) -> tuple[list[str], str | None]:
+        """Read fresh compatibility evidence for a configured or pinned reference."""
+        ...
+
+    def for_runner_image(self, reference: str) -> JobRunner:
+        """Return a job-local adapter pinned to the verified image."""
+        ...
+
+    def select_runner_image(self, reference: str) -> None:
+        """Capture image selection only in the current phase-launch task."""
+        ...
+
 
 RUNNER_MODULES = {
     spec.environment.value: spec.runner_module

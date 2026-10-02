@@ -105,6 +105,26 @@ class FakeRunner:
         self.collect_error: Exception | None = None
         self.submit_error: Exception | None = None
 
+    runner_image_reference = "registry.test/ge/runner:main"
+
+    def runner_image_request(self, provider):
+        """Expose the request identity stamped by the synthetic workflow driver."""
+        from ge_worker.testing import synthetic_runner_request
+
+        return synthetic_runner_request(provider)
+
+    async def inspect_runner_image(self, reference=None):
+        """Return immutable fresh evidence in the production capability shape."""
+        return [], reference or "registry.test/ge/runner@sha256:" + "a" * 64
+
+    def for_runner_image(self, reference):
+        """The synthetic adapter has no mutable image configuration to replace."""
+        return self
+
+    def select_runner_image(self, reference):
+        """Record the immutable selection made for this fake phase launch."""
+        self.selected_runner_image = reference
+
     def discard_secrets(self, job_id: UUID) -> None:
         self.discarded.append(job_id)
 

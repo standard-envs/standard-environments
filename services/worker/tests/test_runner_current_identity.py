@@ -1,0 +1,205 @@
+"""Preparation, SQL admission and initial launch share one current image identity."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_durability import FakeRunner, make_service
+
+from ge_core.gcp_batch.testing import FakeImages, Harness, batch_settings
+from ge_core.ports.runner import RunStatus
+from ge_core.runner_contract import worker_runner_contract_digest
+from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
+from ge_worker import store
+from ge_worker.settings import WorkerSettings
+from ge_worker.workflows.payloads import Phase
+
+pytest_plugins = ["test_worker_runner_preparation"]
+
+
+@pytest.mark.parametrize("change", ["contract", "repository", "authority", "provider"])
+@pytest.mark.parametrize("wait", ["capacity", "studio_lane", "group_concurrency"])
+@pytest.mark.parametrize("active_hold", [False, True])
+async def test_stale_completed_identity_is_not_admitted(
+    session, preparation, change, wait, active_hold
+):
+    """A deployment change preserves owned rows, attempts and hold deadlines."""
+    _, _, runner, _, _, request = preparation
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    service._sessionmaker = async_sessionmaker(session.bind, expire_on_commit=False)
+    old = (
+        replace(
+            request,
+            **{
+                change: {
+                    "contract": "d" * 16,
+                    "repository": "registry.test/old/runner",
+                    "authority": "e" * 64,
+                    "provider": "docker",
+                }[change]
+            },
+        )
+        if change != "provider"
+        else None
+    )
+    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+    row.workflow_run_id = "owner"
+    row.wait_reason = wait
+    row.runner_image_workflow_id = (
+        old.workflow_id
+        if old
+        else request.workflow_id.replace("/gcpbatch/", "/oldprovider/")
+    )
+    row.runner_image_digest = request.repository + "@sha256:" + "c" * 64
+    row.runner_image_run_id = "old-run"
+    started = datetime.now(UTC) - timedelta(minutes=4)
+    row.runner_image_started_at = started if active_hold else None
+    row.attempts = 2
+    await session.commit()
+    assert await service.admit() == []
+    await session.refresh(row)
+    assert row.status is RunStatus.PENDING and row.attempts == 2
+    assert row.wait_reason == "runner_image"
+    assert row.runner_image_digest is None and row.runner_image_run_id is None
+    assert row.runner_image_started_at == (started if active_hold else None)
+    state = await service.job_state(row.job_id, "owner")
+    assert state.phase is Phase.PREPARE
+    await session.refresh(row)
+    assert row.runner_image_started_at == (started if active_hold else None)
+    assert row.attempts == 2
+
+
+async def test_job_state_invalidates_completed_identity_without_dispatcher(
+    session, preparation
+):
+    """A recovered workflow independently returns to PREPARE on authority rotation."""
+    service, _, _, _, _, request = preparation
+    service._sessionmaker = async_sessionmaker(session.bind, expire_on_commit=False)
+    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+    row.workflow_run_id = "owner"
+    row.wait_reason = "capacity"
+    row.runner_image_workflow_id = replace(request, authority="f" * 64).workflow_id
+    row.runner_image_digest = request.repository + "@sha256:" + "c" * 64
+    await session.commit()
+    assert (await service.job_state(row.job_id, "owner")).phase is Phase.PREPARE
+    await session.refresh(row)
+    assert row.runner_image_digest is None
+
+
+async def test_structural_vm_capability_completes_without_a_gcp_type(
+    preparation, monkeypatch
+):
+    """A registered future VM capability persists the same completion facts as GCP."""
+    from ge_core import runner_images
+
+    service, job, _, _, session, request = preparation
+    monkeypatch.setitem(runner_images.RUNNER_MODULES, "futurevm", "future.runner")
+    monkeypatch.setattr("ge_worker.service.VM_LANES", {"gcpbatch", "futurevm"})
+    request = replace(request, provider="futurevm")
+    digest = request.repository + "@sha256:" + "c" * 64
+
+    class FutureRunner:
+        """Supply the production preparation capability independently of GCP."""
+
+        runner_image_reference = request.repository + ":main"
+
+        def runner_image_request(self, provider):
+            """Freeze this fixture's configured provider and authority."""
+            assert provider == "futurevm"
+            return request
+
+        async def inspect_runner_image(self, reference=None):
+            """Fresh metadata names the exact compatible immutable image."""
+            return [], reference or digest
+
+        def for_runner_image(self, reference):
+            """Return a job-local adapter with the selected immutable image."""
+            return self
+
+        def select_runner_image(self, reference):
+            """Capture phase selection without updating shared configuration."""
+            self.selected = reference
+
+    runner = FutureRunner()
+    job.environment = "futurevm"
+    job.runner_image_workflow_id = None
+    job.runner_image_run_id = None
+    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    assert await service._prepare_runner_image(session, job) is None
+    assert job.runner_image_workflow_id == request.workflow_id
+    assert job.runner_image_digest == digest and job.wait_reason is None
+
+
+async def test_unsupported_vm_fails_clearly_but_local_runner_skips(
+    preparation, monkeypatch
+):
+    """Missing VM preparation support refuses instead of clearing an incomplete hold."""
+    service, job, _, _, session, _ = preparation
+    monkeypatch.setattr(service, "_runner_for", lambda _: object())
+    with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
+        await service._prepare_runner_image(session, job)
+    job.environment = "docker"
+    assert await service._prepare_runner_image(session, job) is None
+    assert job.wait_reason is None
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
+    session, tmp_path, monkeypatch, unavailable
+):
+    """Worker submission and GCP creation retain A after the tag becomes B."""
+    repository = "us-east1-docker.pkg.dev/proj/ge/runner"
+    first, second = (repository + "@sha256:" + char * 64 for char in ("a", "b"))
+    h = Harness(tmp_path, batch_settings(runner_image=repository + ":main"))
+
+    class Registry(FakeImages):
+        """The mutable tag has moved while the old immutable image still exists."""
+
+        async def fresh_digest_for(self, reference):
+            """Probe existence independently of any cached tag answer."""
+            if unavailable and reference == first:
+                from ge_core.gcp_batch.registry import ImageResolveError
+
+                raise ImageResolveError("registry unavailable")
+            return await self.digest_for(reference)
+
+    h.images = Registry("sha256:" + "b" * 64)
+    request = RunnerImageRequest(
+        "gcpbatch", repository, worker_runner_contract_digest(), "a" * 40, "c" * 64
+    )
+    monkeypatch.setattr(
+        h.runner, "runner_image_request", lambda _: request, raising=False
+    )
+    spec = h.spec()
+    row = await store.enqueue(
+        session,
+        harbor_job_config={**spec.harbor_job_config, "agents": [{"name": "nop"}]},
+        environment="gcpbatch",
+    )
+    row.sandbox_project_id = spec.environment_kwargs["project_id"]
+    row.sandbox_region = spec.environment_kwargs["region"]
+    row.status = RunStatus.RUNNING
+    row.attempts = 1
+    row.workflow_run_id = "owner"
+    row.runner_image_workflow_id = request.workflow_id
+    row.runner_image_digest = first
+    await session.commit()
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    service._services = replace(service._services, runners={"gcpbatch": h.runner})
+    monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
+    monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
+    await service.claim_and_launch(session, claimed_job=row, run_id="owner")
+    if unavailable:
+        assert row.external_ref is None
+        assert not h.batch.requests
+        assert row.last_error and "prepared launch image unavailable" in row.last_error
+        assert h.runner._prepared_runner_image is None
+        return
+    assert row.external_ref and row.status is RunStatus.RUNNING
+    await service.poll(session, row)
+    assert [item.image for item in h.batch.requests] == [first]
+    assert h.runner._prepared_runner_image is None
+    assert await h.runner._runner_image() == second

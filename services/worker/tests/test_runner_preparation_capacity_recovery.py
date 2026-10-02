@@ -18,6 +18,7 @@ from ge_core.runner_images import RunnerPreparationFailed, prepare_before_launch
 from ge_worker import store
 from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import synthetic_runner_request
 
 
 def _held_handle(
@@ -72,7 +73,7 @@ async def test_no_vm_preparation_hold_frees_capacity_but_keeps_its_group_cap(
         )
         other.workflow_run_id = f"other-owner-{index}"
         other.wait_reason = "capacity"
-        other.runner_image_workflow_id = "test-configured-image-ready"
+        other.runner_image_workflow_id = synthetic_runner_request().workflow_id
         other.runner_image_digest = "registry.test/ge/runner@sha256:" + "a" * 64
         others.append(other)
     other, next_other = others
@@ -120,7 +121,7 @@ async def test_preparation_marker_cannot_deduct_live_vm_or_unreleased_reservatio
     pending = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
     pending.workflow_run_id = "pending-owner"
     pending.wait_reason = "capacity"
-    pending.runner_image_workflow_id = "test-configured-image-ready"
+    pending.runner_image_workflow_id = synthetic_runner_request().workflow_id
     pending.runner_image_digest = "registry.test/ge/runner@sha256:" + "a" * 64
     service = make_service(session, FakeRunner(), WorkerSettings(max_concurrent_vms=1))
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})

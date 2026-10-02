@@ -128,6 +128,26 @@ class FakeRunner:
         self.result = result or job_result([])
         self.status_value = RunStatus.SUCCEEDED
 
+    runner_image_reference = "registry.test/ge/runner:main"
+
+    def runner_image_request(self, provider):
+        """Expose the request identity stamped by the synthetic workflow driver."""
+        from ge_worker.testing import synthetic_runner_request
+
+        return synthetic_runner_request(provider)
+
+    async def inspect_runner_image(self, reference=None):
+        """Return immutable fresh evidence in the production capability shape."""
+        return [], reference or "registry.test/ge/runner@sha256:" + "a" * 64
+
+    def for_runner_image(self, reference):
+        """The synthetic adapter has no mutable image configuration to replace."""
+        return self
+
+    def select_runner_image(self, reference):
+        """Record the immutable selection made for this fake phase launch."""
+        self.selected_runner_image = reference
+
     async def submit(self, spec: JobSpec) -> RunHandle:
         self.submissions.append(spec)
         return RunHandle(
@@ -6001,7 +6021,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     monkeypatch.setattr(GcpBatchRunner, "contract_reason", reason)
     monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt)
     monkeypatch.setattr(service, "_runner_for", lambda _: runner)
-    monkeypatch.setattr("ge_worker.service.build_request", lambda *_: request)
+    monkeypatch.setattr(GcpBatchRunner, "runner_image_request", lambda *_: request)
 
     class Preparation:
         """Return one durable run identity through several status looks."""
@@ -6043,6 +6063,8 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     assert job.wait_reason is None
     assert job.runner_image_digest == digest
     assert job.attempts == attempts
-    assert adopted == [digest]
+    assert adopted == []
+    assert runner._prepared_runner_image is None
+    assert runner._launch_runner_image.get() == digest
     assert client.starts == 1
     assert client.looks == [(request.workflow_id, "exact-run")] * 3

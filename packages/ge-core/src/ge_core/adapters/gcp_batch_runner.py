@@ -121,7 +121,9 @@ from ge_core.runner_contract import (
 )
 from ge_core.runner_images import (
     PublicationVerifier,
+    RunnerImageRequest,
     RunnerPreparationPending,
+    build_request,
     checkpoint_runner_preparation,
     compatible_publication,
     prepare_before_launch,
@@ -386,6 +388,37 @@ class GcpBatchRunner:
     def runner_image_reference(self) -> str:
         """The configured repository remains the authority for preparation."""
         return self._settings.runner_image or ""
+
+    def runner_image_request(self, provider: str) -> RunnerImageRequest:
+        """Freeze this deployment's configured image authority before admission."""
+        return build_request(provider, self.runner_image_reference)
+
+    def for_runner_image(self, reference: str) -> GcpBatchRunner:
+        """Pin a job-local adapter without changing the shared configured image."""
+        candidate = copy.copy(self)
+        candidate._launch_runner_image = ContextVar(
+            "gcp_job_runner_image", default=None
+        )
+        candidate.adopt_runner_image(reference)
+        candidate._contract_reason_cache = None
+        return candidate
+
+    def select_runner_image(self, reference: str) -> None:
+        """Carry verified phase selection through this task's placement awaits."""
+        self._launch_runner_image.set(reference)
+
+    async def inspect_runner_image(
+        self, reference: str | None = None
+    ) -> tuple[list[str], str | None]:
+        """Probe privately so fresh inspection cannot replace a sibling image."""
+        candidate = self.for_runner_image(reference) if reference else copy.copy(self)
+        candidate._launch_runner_image = ContextVar(
+            "gcp_inspected_runner_image", default=None
+        )
+        if reference:
+            candidate.publication_verifier = None
+        reason = await candidate.contract_reason(refresh=True)
+        return ([reason] if reason else [], candidate._launch_runner_image.get())
 
     def adopt_runner_image(self, reference: str) -> None:
         """Select a verified publication for this worker without editing settings."""

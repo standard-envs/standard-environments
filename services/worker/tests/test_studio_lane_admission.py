@@ -23,7 +23,7 @@ from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKin
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import studio_admission_for_tick
-from ge_worker.testing import drive
+from ge_worker.testing import drive, synthetic_runner_request
 
 _GATEWAY_ID = "https://gateway.example"
 
@@ -135,7 +135,7 @@ def _job(
         max_attempts=3,
         # The shape a job's workflow leaves: owned, and PENDING waits on capacity.
         workflow_run_id=f"test-run-{job_id}",
-        runner_image_workflow_id="test-configured-image-ready"
+        runner_image_workflow_id=synthetic_runner_request().workflow_id
         if environment in VM_LANES
         else None,
         runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64
