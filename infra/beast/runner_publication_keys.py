@@ -10,6 +10,17 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ge_core.runner_publications import publication_authority
 
 
+def _write_key(path: Path, data: bytes, mode: int) -> None:
+    """Remove only this invocation's file if writing or closing it fails."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def generate(directory: Path) -> tuple[Path, Path, str]:
     """Create a new pair without replacing an existing deployment authority."""
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -26,15 +37,9 @@ def generate(directory: Path) -> tuple[Path, Path, str]:
     public_bytes = key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     )
-    with os.fdopen(
-        os.open(private_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
-    ) as file:
-        file.write(private_bytes)
+    _write_key(private_path, private_bytes, 0o600)
     try:
-        with os.fdopen(
-            os.open(public_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "wb"
-        ) as file:
-            file.write(public_bytes)
+        _write_key(public_path, public_bytes, 0o644)
     except OSError:
         private_path.unlink()
         raise

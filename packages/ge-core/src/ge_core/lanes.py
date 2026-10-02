@@ -29,6 +29,8 @@ class LaneSpec:
     uses_vm: bool
     #: Each phase ships its output tree to the lane's bucket.
     ships_phase_output: bool
+    #: VM runner images invoke this module through the common bootstrap.
+    runner_module: str | None = None
 
 
 LANES: dict[RunnerEnvironment, LaneSpec] = {
@@ -37,14 +39,34 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
         LaneSpec(RunnerEnvironment.DOCKER, QueueScope.HOST, False, False),
         # The docker lane serves gke: Harbor runs on this worker either way.
         LaneSpec(RunnerEnvironment.GKE, QueueScope.HOST, False, False),
-        LaneSpec(RunnerEnvironment.GCPBATCH, QueueScope.SHARED, True, True),
-        LaneSpec(RunnerEnvironment.AWSBATCH, QueueScope.SHARED, True, True),
+        LaneSpec(
+            RunnerEnvironment.GCPBATCH,
+            QueueScope.SHARED,
+            True,
+            True,
+            "ge_core.gcp_batch.runner",
+        ),
+        LaneSpec(
+            RunnerEnvironment.AWSBATCH,
+            QueueScope.SHARED,
+            True,
+            True,
+            "ge_core.aws_batch.runner",
+        ),
     )
 }
 if _unregistered := set(RunnerEnvironment) - set(LANES):
     raise RuntimeError(
         f"runner environments without a lane row: {sorted(_unregistered)}"
     )
+
+
+if _missing_module := [
+    spec.environment
+    for spec in LANES.values()
+    if spec.uses_vm and not spec.runner_module
+]:
+    raise RuntimeError(f"VM lanes without a runner module: {sorted(_missing_module)}")
 
 
 def lane(environment: str) -> LaneSpec:

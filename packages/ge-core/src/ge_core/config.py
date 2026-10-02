@@ -232,8 +232,9 @@ class TemporalSettings(BaseModel):
     def for_deployment(self, deployment: str) -> TemporalSettings:
         """Job-execution names for one deployment, so stacks on one namespace never
         take each other's workflows, passes or sweeps (`Settings.job_temporal`)."""
-        return self.model_copy(
-            update={
+        return type(self).model_validate(
+            {
+                **self.model_dump(),
                 "run_task_queue": f"{self.run_task_queue}.{deployment}",
                 "control_task_queue": f"{self.control_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
@@ -269,11 +270,15 @@ class TemporalSettings(BaseModel):
 
     @model_validator(mode="after")
     def _runner_queue_is_separate(self) -> TemporalSettings:
-        """Catalog scripts and trusted signing must never share an activity queue."""
-        if self.runner_image_task_queue == self.dataset_task_queue:
-            raise ValueError(
-                "runner_image_task_queue must differ from dataset_task_queue"
-            )
+        """Trusted signing must not share any ordinary activity queue."""
+        for name in (
+            "dataset_task_queue",
+            "run_task_queue",
+            "control_task_queue",
+            "local_task_queue",
+        ):
+            if self.runner_image_task_queue == getattr(self, name):
+                raise ValueError(f"runner_image_task_queue must differ from {name}")
         return self
 
 
@@ -697,7 +702,7 @@ class RunnerPublicationSettings(BaseModel):
     public_key_file: Path | None = None
     signing_key_file: Path | None = None
     docker_host: str | None = Field(default=None, min_length=1)
-    build_work_dir: Path = Path(".ge-data/runner-builds")
+    build_work_dir: Path | None = None
 
 
 class Settings(BaseSettings):
@@ -854,6 +859,11 @@ class Settings(BaseSettings):
     @property
     def runner_work_dir(self) -> Path:
         return self.runner.work_dir or self.data_dir / "runs"
+
+    @property
+    def runner_build_work_dir(self) -> Path:
+        """Build snapshots follow data_dir unless explicitly overridden."""
+        return self.runner_publication.build_work_dir or self.data_dir / "runner-builds"
 
     @property
     def cli_home_root(self) -> Path:
