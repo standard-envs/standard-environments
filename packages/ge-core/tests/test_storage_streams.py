@@ -260,6 +260,7 @@ async def test_put_stream_deletes_its_staging_version_by_generation(
 async def test_sweep_staging_removes_only_stale_staging_objects(
     tmp_path: Path,
 ) -> None:
+    """Sweep staging removes only stale staging objects."""
     from datetime import timedelta
 
     storage, bucket = _storage("gcs", tmp_path)
@@ -276,6 +277,7 @@ async def test_sweep_staging_removes_only_stale_staging_objects(
 
 
 async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:
+    """Local sweep staging removes stale temp files."""
     from datetime import timedelta
 
     storage = LocalFileStorage(tmp_path / "cas")

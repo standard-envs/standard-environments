@@ -421,25 +421,8 @@ class GcsStorage:
         size: int,
         md5_of_source: Callable[[], Coroutine[Any, Any, str]],
     ) -> bool:
-        """Answer "is this object already stored?" without sending its bytes.
-
-        The order matters and is the whole point. One `exists` call decides
-        it: on a fresh corpus every answer is False and the only cost
-        is a few hundred bytes per distinct object, and **no body is ever put
-        on the wire for content the bucket already holds**.
-
-        `md5_of_source` is a coroutine rather than a value because computing it
-        means reading the whole source file, and on a first publication that
-        read would be pure waste -- the object is not there and the hash is
-        never compared. It is awaited only once the bucket says otherwise.
-
-        Why this is not just an optimisation: measured on the real APEX upload,
-        putting first and verifying afterwards sent **33.19 GB to store
-        7.87 GB** and was tracking toward ~158 GB of rejected bodies, because
-        `upload_from_filename` sends a small object as a single request and GCS
-        only evaluates `if_generation_match=0` after receiving it. This corpus
-        is 85,190 files averaging 133 KB.
-        """
+        """Whether an equal object is stored, asked with one `exists` before any body is
+        sent; *md5_of_source* is awaited only when the bucket already holds the key."""
         try:
             exists = await self._call(blob.exists, timeout=_TIMEOUT, retry=None)
         except NotFound:
@@ -926,6 +909,7 @@ class GcsStorage:
         cutoff = time.time() - older_than.total_seconds()
 
         def stale() -> list[Any]:
+            """Every version of each staging object older than the cutoff."""
             blobs = self._client.list_blobs(
                 self._bucket, prefix="staging/", versions=True, timeout=_TIMEOUT
             )

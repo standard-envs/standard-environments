@@ -16,6 +16,7 @@ from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 async def test_a_scaffold_stored_from_memory_matches_its_written_tree(
     tmp_path, monkeypatch, shared_verifier
 ) -> None:
+    """A scaffold stored from memory matches its written tree."""
     scaffold = build_task_scaffold(
         org="acme",
         name="fresh",
@@ -28,6 +29,7 @@ async def test_a_scaffold_stored_from_memory_matches_its_written_tree(
     storage = LocalFileStorage(tmp_path / "cas")
 
     def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
         raise AssertionError("storing a scaffold must not create a directory")
 
     monkeypatch.setattr(tempfile, "mkdtemp", refuse)

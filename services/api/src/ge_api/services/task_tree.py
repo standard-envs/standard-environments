@@ -147,6 +147,7 @@ async def _read_visible_manifest(
     principal: Principal,
     task_id: UUID,
 ) -> tuple[LayerEntry, ...]:
+    """The manifest of a task *principal* can see, refused otherwise."""
     task = await session.scalar(
         sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
     )

@@ -20,6 +20,7 @@ def _digest(seed: str) -> str:
 async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     session, users
 ) -> None:
+    """Backfill reads each bundle and promotes runtime facts."""
     task_toml = (
         b'[task]\nname = "example/task"\n'
         b'[environment]\ndocker_image = "example:latest"\n'

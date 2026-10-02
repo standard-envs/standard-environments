@@ -1,12 +1,5 @@
-"""A stored task as a read-only path tree, with no directory on disk.
-
-`ManifestPath` answers the `pathlib.Path` calls task readers make (`/`,
-`is_file`, `rglob`, `read_text`, ...) from a layer manifest's entries plus the
-few files a registry row fetched, the way `zipfile.Path` serves an archive.
-Listing and existence come from entries; content exists only for fetched files,
-and asking for any other file's bytes raises `NotFetched`. Edits are recorded in
-memory so a derived bundle can be stored from them.
-"""
+"""A stored task as a read-only path tree: `ManifestPath` answers task readers'
+`pathlib` calls from manifest entries and the few fetched files, like `zipfile.Path`."""
 
 from __future__ import annotations
 
@@ -32,33 +25,78 @@ class TaskPath(Protocol):
     """The `pathlib.Path` calls task readers make; `Path` and `ManifestPath` both
     satisfy it, as `importlib.resources.abc.Traversable` does for packages."""
 
-    def __truediv__(self, other: Any) -> Self: ...
-    def __lt__(self, other: Any) -> bool: ...
+    def __truediv__(self, other: Any) -> Self:
+        """As `pathlib.Path.__truediv__`."""
+
+    def __lt__(self, other: Any) -> bool:
+        """As `pathlib.Path.__lt__`."""
+
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """As `pathlib.Path.name`."""
+
     @property
-    def suffix(self) -> str: ...
+    def suffix(self) -> str:
+        """As `pathlib.Path.suffix`."""
+
     @property
-    def parent(self) -> Self: ...
+    def parent(self) -> Self:
+        """As `pathlib.Path.parent`."""
+
     @property
-    def parts(self) -> tuple[str, ...]: ...
-    def exists(self) -> bool: ...
-    def is_file(self) -> bool: ...
-    def is_dir(self) -> bool: ...
-    def is_symlink(self) -> bool: ...
-    def stat(self) -> Any: ...
-    def iterdir(self) -> Iterator[Self]: ...
-    def rglob(self, pattern: Any) -> Iterator[Self]: ...
-    def glob(self, pattern: Any) -> Iterator[Self]: ...
-    def relative_to(self, other: Any) -> PurePath: ...
-    def is_relative_to(self, other: Any) -> bool: ...
-    def as_posix(self) -> str: ...
-    def resolve(self) -> Self: ...
-    def read_bytes(self) -> bytes: ...
-    def read_text(self, *args: Any, **kwargs: Any) -> str: ...
-    def open(self, *args: Any, **kwargs: Any) -> Any: ...
-    def write_bytes(self, data: Any) -> int: ...
-    def write_text(self, *args: Any, **kwargs: Any) -> int: ...
+    def parts(self) -> tuple[str, ...]:
+        """As `pathlib.Path.parts`."""
+
+    def exists(self) -> bool:
+        """As `pathlib.Path.exists`."""
+
+    def is_file(self) -> bool:
+        """As `pathlib.Path.is_file`."""
+
+    def is_dir(self) -> bool:
+        """As `pathlib.Path.is_dir`."""
+
+    def is_symlink(self) -> bool:
+        """As `pathlib.Path.is_symlink`."""
+
+    def stat(self) -> Any:
+        """As `pathlib.Path.stat`."""
+
+    def iterdir(self) -> Iterator[Self]:
+        """As `pathlib.Path.iterdir`."""
+
+    def rglob(self, pattern: Any) -> Iterator[Self]:
+        """As `pathlib.Path.rglob`."""
+
+    def glob(self, pattern: Any) -> Iterator[Self]:
+        """As `pathlib.Path.glob`."""
+
+    def relative_to(self, other: Any) -> PurePath:
+        """As `pathlib.Path.relative_to`."""
+
+    def is_relative_to(self, other: Any) -> bool:
+        """As `pathlib.Path.is_relative_to`."""
+
+    def as_posix(self) -> str:
+        """As `pathlib.Path.as_posix`."""
+
+    def resolve(self) -> Self:
+        """As `pathlib.Path.resolve`."""
+
+    def read_bytes(self) -> bytes:
+        """As `pathlib.Path.read_bytes`."""
+
+    def read_text(self, *args: Any, **kwargs: Any) -> str:
+        """As `pathlib.Path.read_text`."""
+
+    def open(self, *args: Any, **kwargs: Any) -> Any:
+        """As `pathlib.Path.open`."""
+
+    def write_bytes(self, data: Any) -> int:
+        """As `pathlib.Path.write_bytes`."""
+
+    def write_text(self, *args: Any, **kwargs: Any) -> int:
+        """As `pathlib.Path.write_text`."""
 
 
 class NotFetched(LookupError):
@@ -67,6 +105,8 @@ class NotFetched(LookupError):
 
 @dataclass(frozen=True)
 class _Stat:
+    """The `stat` fields task readers use, for a manifest entry."""
+
     st_size: int
     st_mode: int
     #: A manifest has no links, so a path is its own identity.
@@ -83,6 +123,7 @@ class ManifestTree:
     edits: dict[str, bytes] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """Index the entries by path and by parent directory."""
         self._by_path = {entry.path: entry for entry in self.entries}
         children: dict[str, list[str]] = {}
         for entry in self.entries:
@@ -131,15 +172,18 @@ class ManifestPath:
     __slots__ = ("_tree", "_relative")
 
     def __init__(self, tree: ManifestTree, relative: str) -> None:
+        """The path *relative* in *tree*, normalised."""
         self._tree = tree
         self._relative = _clean(relative)
 
     # -- naming --------------------------------------------------------------
 
     def __truediv__(self, other: str | PurePosixPath) -> ManifestPath:
+        """Join like `pathlib`: an absolute operand names a host path, which is
+        outside the tree, so it is kept above the root and exists nowhere."""
         text = str(other)
         if text.startswith("/"):
-            return ManifestPath(self._tree, text)
+            return ManifestPath(self._tree, f"..{text}")
         joined = f"{self._relative}/{text}" if self._relative else text
         return ManifestPath(self._tree, joined)
 
@@ -151,6 +195,7 @@ class ManifestPath:
         return path
 
     def __eq__(self, other: object) -> bool:
+        """Equal when the same tree and the same normalised path."""
         return (
             isinstance(other, ManifestPath)
             and other._tree is self._tree
@@ -158,15 +203,19 @@ class ManifestPath:
         )
 
     def __hash__(self) -> int:
+        """Hash by tree identity and path."""
         return hash((id(self._tree), self._relative))
 
     def __lt__(self, other: ManifestPath) -> bool:
+        """Order by path, as `pathlib` sorts."""
         return self._relative < other._relative
 
     def __repr__(self) -> str:
+        """The path's debug form."""
         return f"ManifestPath({self._relative!r})"
 
     def __str__(self) -> str:
+        """The path as if the tree root were `/`."""
         return f"/{self._relative}"
 
     @property
@@ -212,6 +261,8 @@ class ManifestPath:
         """This path relative to *other*, an ancestor in the same tree."""
         if not isinstance(other, ManifestPath) or other._tree is not self._tree:
             raise ValueError("relative_to needs a path in the same tree")
+        if self._relative.startswith("..") and not other._relative.startswith(".."):
+            raise ValueError(f"{self} is outside {other}")
         return PurePosixPath(self._relative).relative_to(other._relative or ".")
 
     def is_relative_to(self, other: ManifestPath) -> bool:
@@ -229,6 +280,7 @@ class ManifestPath:
     # -- existence -----------------------------------------------------------
 
     def _entry(self) -> LayerEntry | None:
+        """The manifest entry at this path; None above the root or when absent."""
         if self._relative.startswith(".."):
             return None
         return self._tree.entry(self._relative)
@@ -280,6 +332,7 @@ class ManifestPath:
             yield ManifestPath(self._tree, child)
 
     def _descendants(self) -> Iterator[str]:
+        """Every entry path below this directory."""
         prefix = f"{self._relative}/" if self._relative else ""
         for entry in self._tree.entries:
             if entry.path.startswith(prefix) and entry.path != self._relative:
@@ -364,6 +417,7 @@ class ManifestPath:
 
 
 def _matcher(patterns: Iterable[str]) -> Callable[[str], bool]:
+    """A predicate matching paths against any of *patterns*."""
     globs = tuple(patterns)
     return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
 
@@ -388,6 +442,7 @@ async def load_manifest_tree(
 
 
 def _cap_for(path: str, caps: Mapping[str, int] | None) -> int:
+    """The fetch cap for *path*: its first matching pattern's, else 2 MiB."""
     if caps:
         for pattern, cap in caps.items():
             if PurePosixPath(path).full_match(pattern):
@@ -401,6 +456,7 @@ async def _fetch(
     wanted: Callable[[str], bool],
     caps: Mapping[str, int] | None,
 ) -> dict[str, bytes]:
+    """The verified bytes of every wanted file entry, each under its cap."""
     files: dict[str, bytes] = {}
     for entry in entries:
         if entry.directory or entry.digest is None or not wanted(entry.path):

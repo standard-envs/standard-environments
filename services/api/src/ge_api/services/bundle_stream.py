@@ -1,10 +1,5 @@
-"""A `.tar.gz` upload stored file by file as it streams in: no spool, no unpack.
-
-The request body feeds a bounded queue; a worker thread reads it through
-`tarfile` stream mode (`r|gz`, no seeking) and stores each member at its content
-address, then the layer manifest is written for the bundle root the archive
-names. Memory holds one queued chunk pair and one member chunk at a time.
-"""
+"""A `.tar.gz` upload stored file by file as it streams in, with no spool or unpack:
+a worker thread reads it in `r|gz` mode and stores each member at its address."""
 
 from __future__ import annotations
 
@@ -13,6 +8,7 @@ import io
 import queue
 import tarfile
 from collections.abc import AsyncIterator, Awaitable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -31,8 +27,12 @@ from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 
 #: The most an upload may unpack to; a gzip bomb stops here (principal, 2026-10-01).
 MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
+#: The most entries an upload may hold, the per-task limit dataset import applies.
+MAX_BUNDLE_ENTRIES = 100_000
 #: Queued body chunks between the request and the tar reader.
 _QUEUE_CHUNKS = 2
+#: Archive readers run here, never on the default pool their storage calls need.
+_READERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bundle-upload")
 _END = object()
 
 _T = TypeVar("_T")
@@ -53,6 +53,8 @@ class StreamedBundle:
 
 @dataclass
 class _Collected:
+    """The entries stored so far and the bytes they unpacked to."""
+
     entries: dict[str, LayerEntry] = field(default_factory=dict)
     unpacked: int = 0
 
@@ -61,6 +63,7 @@ class _QueueReader(io.RawIOBase):
     """A forward-only file over chunks put on a queue; `_END` ends it."""
 
     def __init__(self, chunks: queue.Queue[Any]) -> None:
+        """Read the chunks put on *chunks*."""
         super().__init__()
         self._chunks = chunks
         self._buffer = b""
@@ -84,6 +87,32 @@ class _QueueReader(io.RawIOBase):
         return count
 
 
+class _StoreFailed(Exception):
+    """A storage call failed; its cause propagates as itself, not as a refusal."""
+
+
+class _ArchiveReader(io.RawIOBase):
+    """A member's bytes; a failure to read them is the archive's, so a refusal."""
+
+    def __init__(self, member: IO[bytes]) -> None:
+        """Read through *member*, an extracted tar member."""
+        super().__init__()
+        self._member = member
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* from the member; a gzip or tar fault is `UploadRefused`."""
+        try:
+            data = self._member.read(len(target))
+        except (tarfile.TarError, EOFError, OSError) as exc:
+            raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
+        target[: len(data)] = data
+        return len(data)
+
+
 def _member_path(name: str) -> str | None:
     """The member's canonical relative path, None for the archive root itself."""
     raw = name.removeprefix("./").rstrip("/")
@@ -105,11 +134,18 @@ def _consume(
     storage: ObjectStorage,
     loop: asyncio.AbstractEventLoop,
     max_unpacked: int,
+    max_entries: int,
 ) -> _Collected:
     """Read the archive stream and store every regular member (worker thread)."""
 
     def wait(coroutine: Awaitable[_T]) -> _T:
-        return asyncio.run_coroutine_threadsafe(coroutine, loop).result()  # type: ignore[arg-type]
+        """Run a storage call on the loop; a failure there is the store's."""
+        try:
+            return asyncio.run_coroutine_threadsafe(coroutine, loop).result()  # type: ignore[arg-type]
+        except UploadRefused:
+            raise
+        except Exception as exc:
+            raise _StoreFailed from exc
 
     collected = _Collected()
     try:
@@ -118,6 +154,8 @@ def _consume(
                 path = _member_path(member.name)
                 if path is None:
                     continue
+                if len(collected.entries) >= max_entries:
+                    raise UploadRefused(f"bundle has more than {max_entries} entries")
                 if member.isdir():
                     collected.entries[path] = LayerEntry(path, directory=True)
                     continue
@@ -131,8 +169,9 @@ def _consume(
                     raise UploadRefused(
                         f"bundle unpacks past {max_unpacked} bytes; refused"
                     )
-                source = archive.extractfile(member)
-                assert source is not None
+                extracted = archive.extractfile(member)
+                assert extracted is not None
+                source = io.BufferedReader(_ArchiveReader(extracted))
                 if member.size <= SMALL_OBJECT_BYTES:
                     stored = wait(storage.put_bytes(read_exactly(source, member.size)))
                 else:
@@ -141,6 +180,8 @@ def _consume(
                 collected.entries[path] = LayerEntry(
                     path, stored.digest, member.size, mode=mode
                 )
+    except _StoreFailed as failed:
+        raise failed.__cause__ from None  # type: ignore[misc]
     except (tarfile.TarError, EOFError, OSError) as exc:
         raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
     return collected
@@ -190,16 +231,20 @@ async def store_streamed_bundle(
     body: AsyncIterator[bytes],
     *,
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
+    max_entries: int = MAX_BUNDLE_ENTRIES,
 ) -> StreamedBundle:
     """Store a `.tar.gz` arriving as *body* chunks; return its layer manifest."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
     consumer = asyncio.ensure_future(
-        asyncio.to_thread(_consume, reader, storage, loop, max_unpacked)
+        loop.run_in_executor(
+            _READERS, _consume, reader, storage, loop, max_unpacked, max_entries
+        )
     )
 
     async def put(item: object) -> None:
+        """Queue *item* for the reader, waiting while the queue is full."""
         while True:
             try:
                 chunks.put_nowait(item)

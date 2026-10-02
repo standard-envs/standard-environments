@@ -18,17 +18,20 @@ MIB = 1024 * 1024
 
 
 async def _chunks(data: bytes, size: int = 64 * 1024):
+    """*data* in request-body-sized chunks."""
     for start in range(0, len(data), size):
         yield data[start : start + size]
 
 
 async def _file_chunks(path: Path, size: int = MIB):
+    """The file at *path* in chunks."""
     with path.open("rb") as handle:
         while chunk := handle.read(size):
             yield chunk
 
 
 def _archive(build) -> bytes:
+    """A tar.gz written by *build*."""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:gz") as tar:
         build(tar)
@@ -36,13 +39,17 @@ def _archive(build) -> bytes:
 
 
 def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    """Add *data* to *tar* as the regular file *name*."""
     info = tarfile.TarInfo(name)
     info.size = len(data)
     tar.addfile(info, io.BytesIO(data))
 
 
 async def test_a_hard_link_member_is_refused_by_name(tmp_path) -> None:
+    """A hard link member is refused by name."""
+
     def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and a hard link to it."""
         _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
         link = tarfile.TarInfo("tests/alias.sh")
         link.type = tarfile.LNKTYPE
@@ -57,7 +64,10 @@ async def test_a_hard_link_member_is_refused_by_name(tmp_path) -> None:
 
 @pytest.mark.parametrize("name", ["/etc/passwd", "../escape.txt", "a/../../b"])
 async def test_a_member_outside_the_bundle_is_refused(tmp_path, name) -> None:
+    """A member outside the bundle is refused."""
+
     def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and one member named *name*."""
         _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
         _add_bytes(tar, name, b"x")
 
@@ -70,7 +80,10 @@ async def test_a_member_outside_the_bundle_is_refused(tmp_path, name) -> None:
 async def test_an_upload_past_the_unpacked_cap_stops_before_storing_it(
     tmp_path,
 ) -> None:
+    """An upload past the unpacked cap stops before storing it."""
+
     def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and a 3 MiB file."""
         _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
         _add_bytes(tar, "environment/big.bin", b"\0" * (3 * MIB))
 
@@ -84,6 +97,7 @@ async def test_an_upload_past_the_unpacked_cap_stops_before_storing_it(
 
 
 async def test_a_large_world_streams_in_bounded_memory(tmp_path) -> None:
+    """A large world streams in bounded memory."""
     root = write_bundle(tmp_path / "t", name="apex-agents/big")
     world = root / "environment/filesystem/meeting.mp4"
     world.parent.mkdir(parents=True)
@@ -105,3 +119,72 @@ async def test_a_large_world_streams_in_bounded_memory(tmp_path) -> None:
 
     assert streamed.manifest.digest == expected.digest
     assert peak < 24 * MIB
+
+
+async def test_uploads_filling_the_default_thread_pool_still_finish(tmp_path) -> None:
+    """The archive readers do not sit on the threads storage needs: with a
+    two-thread default pool, two concurrent uploads both complete."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ge_api.services.bundles import archive_dir
+
+    body = archive_dir(write_bundle(tmp_path / "bundle"))
+    storage = LocalFileStorage(tmp_path / "cas")
+    loop = asyncio.get_running_loop()
+    pool = ThreadPoolExecutor(max_workers=2)
+    loop.set_default_executor(pool)
+    try:
+        uploads = [store_streamed_bundle(storage, _chunks(body)) for _ in range(2)]
+        stored = await asyncio.wait_for(asyncio.gather(*uploads), timeout=20)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    assert stored[0].manifest.digest == stored[1].manifest.digest
+
+
+async def test_a_storage_failure_is_not_reported_as_a_bad_archive(tmp_path) -> None:
+    """Review (layer 2): a store that fails mid-upload surfaces its own error, not
+    a 422 telling the contributor their archive is unreadable."""
+    from ge_api.services.bundles import archive_dir
+
+    class FailingStore(LocalFileStorage):
+        """A store whose every write fails like a full disk."""
+
+        async def put_bytes(self, data, content_type=None):  # type: ignore[override]
+            """Fail as the disk would."""
+            raise OSError(28, "No space left on device")
+
+    body = archive_dir(write_bundle(tmp_path / "bundle"))
+
+    with pytest.raises(OSError, match="No space left") as raised:
+        await store_streamed_bundle(FailingStore(tmp_path / "cas"), _chunks(body))
+    assert not isinstance(raised.value, UploadRefused)
+
+
+async def test_a_truncated_archive_is_still_refused_as_unreadable(tmp_path) -> None:
+    """A gzip stream cut short is the contributor's archive, so it stays a refusal."""
+    from ge_api.services.bundles import archive_dir
+
+    body = archive_dir(write_bundle(tmp_path / "bundle"))
+
+    with pytest.raises(UploadRefused, match="readable"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(body[: len(body) // 2])
+        )
+
+
+async def test_an_upload_past_the_entry_cap_is_refused_as_it_streams(tmp_path) -> None:
+    """Review (layer 2): a flood of empty members is refused at the cap rather than
+    stored one object at a time."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and thirty empty files."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        for index in range(30):
+            _add_bytes(tar, f"empty/{index}.txt", b"")
+
+    with pytest.raises(UploadRefused, match="10 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )

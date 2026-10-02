@@ -65,6 +65,7 @@ def _regular_prefix(path: TaskPath, limit: int) -> tuple[bytes, bool]:
 
 
 def _bounded_text(path: TaskPath, *, required: bool = False) -> str:
+    """The leading bytes of *path* as text; empty when absent unless *required*."""
     try:
         raw, truncated = _regular_prefix(path, MAX_TAXONOMY_EVIDENCE_FILE_BYTES)
     except FileNotFoundError as exc:
@@ -90,6 +91,7 @@ def taxonomy_evidence_from_bundle(
     declared_tools: Sequence[str] = (),
     runtime_shape: Sequence[tuple[str, str]] = (),
 ) -> TaxonomyEvidence:
+    """The bounded classifier evidence read from a task bundle."""
     runtime = list(runtime_shape)
     task_toml = _bounded_text(bundle / "task.toml", required=True)
     try:

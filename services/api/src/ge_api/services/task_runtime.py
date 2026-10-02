@@ -65,6 +65,7 @@ def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
 
 
 def _compose_texts(root: TaskPath) -> list[str]:
+    """The text of each Compose file at the task root."""
     return [
         (root / name).read_text(encoding="utf-8")
         for name in COMPOSE_FILES

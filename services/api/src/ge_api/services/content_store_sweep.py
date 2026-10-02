@@ -196,6 +196,8 @@ class UnreferencedDigest:
 
 @dataclass(slots=True)
 class SweepReport:
+    """What one sweep pass found and removed."""
+
     store: str = ""
     scanned: int = 0
     scanned_bytes: int = 0

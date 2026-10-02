@@ -572,6 +572,7 @@ async def test_a_parse_view_parses_like_the_whole_tree(tmp_path, shape) -> None:
 
 
 async def test_a_compose_dockerfile_name_is_never_a_glob(tmp_path) -> None:
+    """A compose dockerfile name is never a glob."""
     from ge_core.bundle import admission_view
 
     root = _source_root(tmp_path / "source")
@@ -626,6 +627,7 @@ async def test_a_view_refuses_bytes_it_did_not_fetch(tmp_path) -> None:
 
 
 async def test_an_oversized_instruction_is_refused_before_transfer(tmp_path) -> None:
+    """An oversized instruction is refused before transfer."""
     from ge_core.bundle import parse_view
     from ge_core.storage_stream import TooLarge
 
@@ -644,6 +646,7 @@ async def test_an_oversized_instruction_is_refused_before_transfer(tmp_path) -> 
 
 
 async def test_a_parse_view_writes_nothing_to_disk(tmp_path, monkeypatch) -> None:
+    """A parse view writes nothing to disk."""
     import tempfile
 
     from ge_core.bundle import parse_view
@@ -653,8 +656,66 @@ async def test_a_parse_view_writes_nothing_to_disk(tmp_path, monkeypatch) -> Non
     digest = await _stored(storage, root)
 
     def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
         raise AssertionError("a bundle view must not create a directory")
 
     monkeypatch.setattr(tempfile, "mkdtemp", refuse)
     async with parse_view(storage, digest) as opened:
         assert (opened.root / WORLD).is_file()
+
+
+async def test_an_uploaded_bundle_with_an_oversized_parsed_file_is_refused_by_name(
+    client, users, bundle_dir
+) -> None:
+    """Review (layer 2): a parsed file past its read cap was an unmapped 500; it is
+    a refusal naming the file."""
+    import io
+    import tarfile
+
+    from ge_api.testing import as_user
+
+    (bundle_dir / "instruction.md").write_bytes(b"x" * (3 * 1024 * 1024))
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        tar.add(bundle_dir, arcname=".")
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "instruction.md" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [{"files": {"other": ("x.txt", b"x", "text/plain")}}, {"json": {"bundle": "x"}}],
+    ids=["no-bundle-part", "not-multipart"],
+)
+async def test_an_upload_without_a_bundle_part_keeps_fastapis_422(
+    client, users, request_kwargs
+) -> None:
+    """Review (layer 2): a missing part was FastAPI's field error before streaming;
+    clients keyed on `loc` still get it."""
+    from ge_api.testing import as_user
+
+    response = await client.post(
+        "/bundles", headers=as_user("dev-contributor"), **request_kwargs
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"] == ["body", "bundle"]
+
+
+async def test_a_zero_byte_bundle_part_is_an_empty_upload(client, users) -> None:
+    """A bundle part with no bytes stays the 400 it always was."""
+    from ge_api.testing import as_user
+
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", b"", "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 400, response.text

@@ -36,6 +36,7 @@ from ge_api.services.bundles import (
 from ge_api.services.task_reads import task_read
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import LegacyTarballBundle
+from ge_core.storage_stream import TooLarge
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
 
@@ -108,12 +109,8 @@ async def ingest(
     request: Request,
     response: Response,
 ) -> BundleIngestResponse:
-    """Store a bundle under its content digest and index it.
-
-    The `.tar.gz` part is stored file by file as it arrives (no spool file, no
-    unpack directory); identity is Harbor's per-file digest, so two contributors
-    packing the same tree get the same digest however they packed it.
-    """
+    """Store a bundle file by file as it arrives and index it; identity is Harbor's
+    per-file digest, so any packing of the same tree gets the same digest."""
     try:
         streamed = await store_streamed_bundle(
             storage, _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
@@ -126,6 +123,18 @@ async def ingest(
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)
         ) from exc
+    except _MissingBundlePart as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=[
+                {
+                    "type": "missing",
+                    "loc": ["body", "bundle"],
+                    "msg": "Field required",
+                    "input": None,
+                }
+            ],
+        ) from exc
     except _EmptyUpload as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
@@ -135,7 +144,7 @@ async def ingest(
             status_code=status.HTTP_409_CONFLICT,
             detail="task identity is unavailable for immutable ingest",
         ) from exc
-    except (UploadRefused, BundleError, LegacyTarballBundle) as exc:
+    except (UploadRefused, BundleError, LegacyTarballBundle, TooLarge) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
@@ -158,7 +167,11 @@ class _UploadTooLarge(ValueError):
 
 
 class _EmptyUpload(ValueError):
-    """The `bundle` part was absent or empty."""
+    """The `bundle` part had no bytes."""
+
+
+class _MissingBundlePart(ValueError):
+    """The body was not multipart or had no `bundle` part (FastAPI's field 422)."""
 
 
 @dataclass
@@ -177,28 +190,37 @@ async def _bundle_part(request: Request, *, max_bytes: int) -> AsyncIterator[byt
     content_type, options = parse_options_header(request.headers.get("content-type"))
     boundary = options.get(b"boundary")
     if content_type != b"multipart/form-data" or not boundary:
-        raise UploadRefused("upload must be multipart/form-data with a bundle part")
+        raise _MissingBundlePart("upload must be multipart/form-data")
     pending: list[bytes] = []
     part = _PartState()
+    seen: list[bool] = []
 
     def on_part_begin() -> None:
+        """Start a new part."""
         part.name, part.headers = b"", {}
 
     def on_header_field(data: bytes, start: int, end: int) -> None:
+        """Collect a header name."""
         part.header_name += data[start:end]
 
     def on_header_value(data: bytes, start: int, end: int) -> None:
+        """Collect a header value."""
         part.header_value += data[start:end]
 
     def on_header_end() -> None:
+        """Record the finished header."""
         part.headers[part.header_name.lower()] = part.header_value
         part.header_name, part.header_value = b"", b""
 
     def on_headers_finished() -> None:
+        """Name the part from its Content-Disposition."""
         disposition = part.headers.get(b"content-disposition", b"")
         part.name = parse_options_header(disposition)[1].get(b"name", b"")
+        if part.name == b"bundle":
+            seen.append(True)
 
     def on_part_data(data: bytes, start: int, end: int) -> None:
+        """Queue the bundle part's bytes."""
         if part.name == b"bundle":
             pending.append(data[start:end])
 
@@ -230,6 +252,8 @@ async def _bundle_part(request: Request, *, max_bytes: int) -> AsyncIterator[byt
     for data in pending:
         sent += len(data)
         yield data
+    if not seen:
+        raise _MissingBundlePart("no bundle part")
     if sent == 0:
         raise _EmptyUpload("empty upload")
 

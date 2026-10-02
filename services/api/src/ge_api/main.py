@@ -466,6 +466,7 @@ _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
+    """Build the API application and its routes."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = FastAPI(
@@ -536,6 +537,7 @@ def _publish_streamed_body_schemas(app: FastAPI) -> None:
     generate = app.openapi
 
     def openapi() -> dict[str, Any]:
+        """The OpenAPI schema, with the streamed upload's body described."""
         if app.openapi_schema is None:
             schema = generate()
             schema.setdefault("components", {}).setdefault("schemas", {}).update(

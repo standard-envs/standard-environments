@@ -536,6 +536,7 @@ async def test_digest_ignores_packing_metadata(tmp_path: Path) -> None:
 
 
 async def _stream(data: bytes, chunk: int = 7_000):
+    """*data* in uneven chunks, as a client might send it."""
     for start in range(0, len(data), chunk):
         yield data[start : start + chunk]
 
@@ -566,6 +567,7 @@ async def test_ingest_accepts_a_wrapped_archive(
 
 
 async def test_a_streamed_upload_refuses_a_non_archive(bundle_storage) -> None:
+    """A streamed upload refuses a non archive."""
     from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 
     with pytest.raises(UploadRefused, match="tar.gz"):
@@ -673,6 +675,7 @@ async def test_http_ingest_stores_the_upload_without_spooling_it(
     import tempfile
 
     def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
         raise AssertionError("an upload must not touch the filesystem")
 
     expected = await bundle_storage.put_dir_layered(bundle_dir)
@@ -693,6 +696,7 @@ async def test_http_ingest_stores_the_upload_without_spooling_it(
 async def test_http_ingest_stops_reading_when_the_size_bound_is_crossed(
     client, users, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Http ingest stops reading when the size bound is crossed."""
     monkeypatch.setattr(bundles_router, "MAX_BUNDLE_BYTES", 5)
     response = await client.post(
         "/bundles",

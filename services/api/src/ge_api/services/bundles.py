@@ -228,6 +228,7 @@ def _manifest_file_digest(tree: ManifestTree) -> Callable[[Any, str], str]:
     a layer digest is sha256 of the raw file, which is Harbor's per-file hash."""
 
     def file_digest(_path: Any, relative: str) -> str:
+        """The SHA-256 of one file, from its edit or its manifest entry."""
         if relative in tree.edits:
             return hashlib.sha256(tree.edits[relative]).hexdigest()
         entry = tree.entry(relative)

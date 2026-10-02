@@ -166,6 +166,7 @@ def local_image_references(root: TaskPath) -> list[str]:
 
 
 def _admission_sources(root: TaskPath, provider: str) -> ImageSources | None:
+    """The task's source-build images, refused when its build policy is invalid."""
     try:
         sources = inspect_image_sources(root)
         if sources is not None:
@@ -184,6 +185,7 @@ def _approved_sources(
     provider: str,
     selected: dict[str, str] | None = None,
 ) -> dict[str, str]:
+    """The approved base for each source recipe on *provider*."""
     if task.task_id is None or task.state is not ReviewState.ACCEPTED:
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"
@@ -484,6 +486,7 @@ async def _docker_frozen_images(
 async def _docker_images_from(
     root: TaskPath, task: StoredRunSubject, session: AsyncSession
 ) -> dict[str, Any]:
+    """The Docker lane's image map from the task's Compose files."""
     policies = _compose_pull_policies(root)
     if policies:
         raise JobSubmissionRefused(

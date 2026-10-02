@@ -49,6 +49,7 @@ def build_network_policy(raw: Any) -> BuildNetworkPolicy:
 
 
 def read_build_network_policy(root: TaskPath) -> BuildNetworkPolicy:
+    """The build network policy task.toml declares for source builds."""
     from ge_core.harbor.image_sources import ImageSourceError
 
     try:

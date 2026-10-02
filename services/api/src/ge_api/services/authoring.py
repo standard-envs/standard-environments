@@ -81,6 +81,7 @@ from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 from ge_core.task_tree import ManifestTree
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -463,6 +464,7 @@ async def _require_editable_revision(session: AsyncSession, revision_id: UUID) -
 async def _manifest_entries(
     storage: ObjectStorage, revision: DraftRevision
 ) -> tuple[LayerEntry, ...]:
+    """The entries of a draft revision's manifest, checked and decoded."""
     raw = await storage.get_prefix(revision.manifest_digest, MAX_MANIFEST_BYTES + 1)
 
     return await asyncio.to_thread(
@@ -491,6 +493,7 @@ def _decode_manifest_entries(
 async def _read_entry(
     storage: ObjectStorage, entries: tuple[LayerEntry, ...], path: str
 ) -> bytes:
+    """The verified bytes of the file at *path* in *entries*."""
     if any(item.path == path and item.directory for item in entries):
         raise AuthoringValidationError(f"{path} is a directory, not a text file")
     entry = next(
@@ -498,33 +501,34 @@ async def _read_entry(
     )
     if entry is None or entry.digest is None or entry.size is None:
         raise AuthoringNotFound(f"draft has no file {path}")
-    if entry.size > MAX_FILE_BYTES:
-        raise AuthoringValidationError(f"draft file {path} exceeds 2 MiB")
-    data = await storage.get_prefix(entry.digest, entry.size + 1)
-    if len(data) != entry.size or digest_bytes(data) != entry.digest:
+    return await _read_draft_file(storage, entry, f"draft file {path}")
+
+
+async def _read_draft_file(
+    storage: ObjectStorage, entry: LayerEntry, label: str
+) -> bytes:
+    """*entry*'s verified bytes under the 2 MiB authoring cap; *label* names it."""
+    try:
+        return await read_entry(storage, entry, cap=MAX_FILE_BYTES)
+    except TooLarge as exc:
+        raise AuthoringValidationError(f"{label} exceeds 2 MiB") from exc
+    except CorruptObject as exc:
         raise AuthoringValidationError(
-            f"draft file {path} does not match its content address"
-        )
-    return data
+            f"{label} does not match its content address"
+        ) from exc
 
 
 async def _reject_ignored(
     storage: ObjectStorage, entries: tuple[LayerEntry, ...], path: str
 ) -> None:
+    """Refuse *path* when the draft's .gitignore makes Harbor ignore it."""
     gitignore = next(
         (item for item in entries if item.path == ".gitignore" and not item.directory),
         None,
     )
     lines: list[str] | None = None
     if gitignore is not None:
-        assert gitignore.digest is not None and gitignore.size is not None
-        if gitignore.size > MAX_FILE_BYTES:
-            raise AuthoringValidationError("draft .gitignore exceeds 2 MiB")
-        raw = await storage.get_prefix(gitignore.digest, gitignore.size + 1)
-        if len(raw) != gitignore.size or digest_bytes(raw) != gitignore.digest:
-            raise AuthoringValidationError(
-                "draft .gitignore does not match its content address"
-            )
+        raw = await _read_draft_file(storage, gitignore, "draft .gitignore")
         try:
             lines = raw.decode("utf-8").splitlines()
         except UnicodeDecodeError as exc:
@@ -1135,6 +1139,7 @@ async def read_draft_revision_texts(
     semaphore = asyncio.Semaphore(MAX_AUTHORING_READ_CONCURRENCY)
 
     async def read_text(raw_path: str) -> tuple[str, str]:
+        """The text of one draft file and its canonical path."""
         path = _canonical_path(raw_path)
         entry = by_path.get(path)
         if entry is None or entry.directory or entry.digest is None:

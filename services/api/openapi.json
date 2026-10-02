@@ -17418,7 +17418,7 @@
     },
     "/bundles": {
       "post": {
-        "description": "Store a bundle under its content digest and index it.\n\nThe `.tar.gz` part is stored file by file as it arrives (no spool file, no\nunpack directory); identity is Harbor's per-file digest, so two contributors\npacking the same tree get the same digest however they packed it.",
+        "description": "Store a bundle file by file as it arrives and index it; identity is Harbor's\nper-file digest, so any packing of the same tree gets the same digest.",
         "operationId": "ingest",
         "requestBody": {
           "content": {
@@ -24906,6 +24906,7 @@
     },
     "/tasks/{task_id}/workspace": {
       "get": {
+        "description": "A task's read-only workspace, projected from its stored manifest.",
         "operationId": "readTaskWorkspace",
         "parameters": [
           {

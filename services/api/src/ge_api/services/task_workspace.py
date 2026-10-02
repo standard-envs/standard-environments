@@ -69,6 +69,7 @@ class TaskWorkspace:
 
 
 def _read_text(path: TaskPath, *, label: str) -> str:
+    """The UTF-8 text of a regular file, refused past its cap."""
     if path.is_symlink() or not path.is_file():
         raise AuthoringValidationError(f"task bundle has no regular {label}")
     try:
@@ -87,6 +88,7 @@ def _read_text(path: TaskPath, *, label: str) -> str:
 
 
 def _criteria_sources(root: TaskPath) -> list[tuple[str, str]]:
+    """The criteria source files under tests/, as (path, text)."""
     tests = root / "tests"
     if not tests.is_dir() or tests.is_symlink():
         return []
@@ -135,6 +137,7 @@ def _project_workspace(
     root: TaskPath,
     expected_digest: str,
 ) -> WorkspaceProjection:
+    """The workspace view of a task tree, checked against its digest."""
     instruction_path = resolve_instruction_path(root)
     if instruction_path is None:
         raise AuthoringValidationError("task bundle has no regular instruction.md")
@@ -248,6 +251,7 @@ async def read_task_workspace(
     principal: Principal,
     task_id: UUID,
 ) -> TaskWorkspace:
+    """A task's workspace, read from its stored manifest."""
     task = await session.scalar(
         sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
     )

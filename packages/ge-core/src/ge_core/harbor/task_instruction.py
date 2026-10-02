@@ -92,6 +92,7 @@ def declared_instruction_paths[P: TaskPath](
 def has_required_instruction(
     task_dir: TaskPath, task_toml: Mapping[str, Any] | None = None
 ) -> bool:
+    """Whether every instruction the task declares exists in *task_dir*."""
     return all(
         path is not None for path in declared_instruction_paths(task_dir, task_toml)
     )

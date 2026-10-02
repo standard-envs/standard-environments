@@ -502,10 +502,13 @@ async def test_exact_historical_read_survives_edit_and_is_private_to_owner_or_ad
 async def test_corrupt_materialised_revision_is_refused_without_enqueue(
     client, api_app, session, users, bundle_storage
 ) -> None:
+    """Corrupt materialised revision is refused without enqueue."""
     draft = await _create_draft(client, users, name="corrupt-materialise")
     credential = await _quality_credential(session, users)
 
     class _CorruptingStorage:
+        """The real store, with each revision file's bytes replaced on read."""
+
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
@@ -514,6 +517,7 @@ async def test_corrupt_materialised_revision_is_refused_without_enqueue(
             return data if data.startswith(b"{") else b"different bytes\n"
 
         async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Return manifests as stored and other objects corrupted."""
             data = await bundle_storage.get_prefix(digest, max_bytes)
             if max_bytes == 1 or data.startswith(b"{"):
                 return data

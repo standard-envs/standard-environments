@@ -264,6 +264,7 @@ class LocalFileStorage:
         )
 
     def _sweep_staging_sync(self, older_than: timedelta) -> int:
+        """Delete store temp files older than *older_than*; return how many."""
         staging = self._root / "tmp"
         if not staging.is_dir():
             return 0

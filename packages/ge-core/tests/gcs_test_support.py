@@ -49,6 +49,8 @@ def key_for(digest: str) -> str:
 
 @dataclass
 class FakeObject:
+    """One stored version of a fake object."""
+
     data: bytes
     content_type: str | None
     generation: int
@@ -421,6 +423,7 @@ class FakeBucket:
         )
 
     def _store(self, name: str, data: bytes, content_type: str | None) -> None:
+        """Write *data* at *name* as a new generation."""
         with self._lock:
             self._generation += 1
             self.objects[name] = FakeObject(

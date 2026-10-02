@@ -62,6 +62,7 @@ def normalized_image(reference: str) -> str:
 
 
 def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, str]:
+    """The approved base image for each source recipe, refusing unapproved ones."""
     for recipe in sources.recipes:
         if "BUILDKIT_SYNTAX" in recipe.args:
             raise ImageSourceError("external Dockerfile frontends are not supported")

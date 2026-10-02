@@ -38,6 +38,7 @@ async def test_owner_reads_real_private_task_workspace_without_creating_a_draft(
     tmp_path: Path,
     layered: bool,
 ) -> None:
+    """Owner reads real private task workspace without creating a draft."""
     root = write_bundle(tmp_path / f"private-workspace-{layered}")
     rubric = root / "tests" / "quality" / "rubric.toml"
     rubric.parent.mkdir(parents=True)
@@ -432,13 +433,16 @@ class _TaskSession:
     """The two session reads `read_task_workspace` makes, without a database."""
 
     def __init__(self, task) -> None:
+        """A session that returns *task*."""
         self.task = task
 
     async def scalar(self, statement):
+        """The task, for any statement."""
         del statement
         return self.task
 
     async def get(self, model, key):
+        """No row, for any lookup."""
         del model, key
         return None
 
@@ -447,6 +451,7 @@ class _GatedStorage:
     """The real store, with every task-manifest read held until *release*."""
 
     def __init__(self, inner, manifests: set[str], *, threshold: int = 1) -> None:
+        """Wrap *inner*, gating reads of *manifests* past *threshold*."""
         self._inner = inner
         self._manifests = manifests
         self._threshold = threshold
@@ -457,9 +462,11 @@ class _GatedStorage:
         self.peak = 0
 
     def __getattr__(self, name: str):
+        """Everything else from the real store."""
         return getattr(self._inner, name)
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Hold manifest reads until released, counting overlap."""
         if digest not in self._manifests or max_bytes == 1:
             return await self._inner.get_prefix(digest, max_bytes)
         self.manifest_reads += 1
@@ -482,6 +489,7 @@ async def test_workspace_bounds_test_tree_entries_before_projection(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    """Workspace bounds test tree entries before projection."""
     root = write_bundle(tmp_path / "bounded-workspace")
     for index in range(3):
         (root / "tests" / f"irrelevant-{index}.txt").write_text("x")
@@ -513,6 +521,7 @@ async def test_workspace_storage_failure_is_private_and_categorical(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    """Workspace storage failure is private and categorical."""
     root = write_bundle(tmp_path / "unavailable-workspace")
     (root / "instruction.md").write_text("Unique unavailable workspace bytes.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
@@ -521,7 +530,10 @@ async def test_workspace_storage_failure_is_private_and_categorical(
     ).task
 
     class _UnavailableStorage:
+        """A store whose every read fails."""
+
         async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Fail as an offline store would."""
             del digest, max_bytes
             raise OSError("storage offline")
 
@@ -573,6 +585,7 @@ async def test_workspace_same_revision_requests_share_one_read(
 async def test_workspace_distinct_revisions_obey_the_concurrency_bound(
     session, monkeypatch, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Workspace distinct revisions obey the concurrency bound."""
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     tasks = []
     for index in range(3):
@@ -631,10 +644,14 @@ async def test_workspace_reads_storage_on_every_request(
     reads: list[str] = []
 
     class _CountingStorage:
+        """The real store, recording every read."""
+
         def __getattr__(self, name: str):
+            """Everything else from the real store."""
             return getattr(bundle_storage, name)
 
         async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Record the read, then read through."""
             reads.append(digest)
             return await bundle_storage.get_prefix(digest, max_bytes)
 
@@ -691,6 +708,7 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    """Workspace hashing and projection do not block the event loop."""
     root = write_bundle(tmp_path / "threaded-workspace")
     (root / "instruction.md").write_text(f"Threaded workspace {uuid4()}.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
@@ -702,6 +720,7 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
     real_digest = task_workspace_service.harbor_content_digest
 
     def observed_digest(path, **kwargs) -> str:
+        """Record the hashing thread, then hash."""
         hash_threads.append(threading.get_ident())
         return real_digest(path, **kwargs)
 
@@ -740,6 +759,7 @@ async def test_layered_workspace_reads_blobs_without_writing_a_tree(
     await session.flush()
 
     def refuse(*args: object, **kwargs: object) -> object:
+        """Fail the test on any filesystem write."""
         raise AssertionError("the workspace must not create a directory")
 
     monkeypatch.setattr(tempfile, "mkdtemp", refuse)
