@@ -71,6 +71,13 @@ class _Ec2:
     def terminate_instances(self, *, InstanceIds: list[str]) -> None:
         self.terminated.extend(InstanceIds)
 
+    def describe_images(
+        self, *, ImageIds: list[str], Owners: list[str]
+    ) -> dict[str, Any]:
+        """The recorded reply: Canonical (099720109477) owns the SSM-named image."""
+        images = [{"ImageId": ImageIds[0], "OwnerId": "099720109477"}]
+        return {"Images": [i for i in images if i["OwnerId"] in Owners]}
+
     def describe_security_groups(self, *, GroupIds: list[str]) -> dict[str, Any]:
         return {
             "SecurityGroups": [
@@ -103,20 +110,15 @@ def _lane(session: _Session | None = None, deployment: str = "probe") -> Ec2Lane
 
 
 def _spec(**frozen: Any) -> JobSpec:
-    """An `ec2` job row as admission freezes it (`sandbox._ec2_sandbox`)."""
+    """An `ec2` job as the worker reads it back (`JobSubmission.environment_kwargs`)."""
     return JobSpec(
         job_id=uuid4(),
         environment="ec2",
         harbor_job_config={"agents": [{"name": "claude-code"}]},
         environment_kwargs={
+            "machine_type": "m7i-flex.xlarge",
+            "disk_gb": 120,
             "images": {"x-env:1": IMAGE},
-            "resources": {
-                "vcpus": 4,
-                "memory_mib": 6144,
-                "disk_gib": 120,
-                "architecture": "x86_64",
-            },
-            "instance_type": "m7i-flex.xlarge",
             **frozen,
         },
     )
@@ -217,7 +219,7 @@ def test_discarding_a_finished_job_removes_its_ssh_key(tmp_path: Path) -> None:
 
 def test_an_ec2_job_without_a_frozen_instance_type_is_refused(tmp_path: Path) -> None:
     runner = Ec2HarborRunner(tmp_path / "work", lane=_lane())
-    spec = _spec(instance_type=None)
+    spec = _spec(machine_type=None)
     runner.job_dir(spec.job_id).mkdir(parents=True)
     with pytest.raises(ValueError, match="froze no instance type"):
         runner._render_config(spec)  # noqa: SLF001
@@ -347,3 +349,58 @@ def test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file() -> None:
 
     assert shared["managed_tag"]["key"] == ec2_lane.MANAGED_TAG
     assert RunnerEnvironment.EC2.value == shared["managed_tag"]["value"]
+
+
+def test_an_ec2_job_runs_one_trial_at_a_time(tmp_path: Path) -> None:
+    """Codex PR 618: each trial is its own VM and the worker's VM cap counts a job as
+    one, so the job's own concurrency (Harbor locks use 4) is pinned to one trial."""
+    runner = Ec2HarborRunner(
+        tmp_path / "work", lane=_lane(deployment="ge-dev-main"), n_concurrent_trials=4
+    )
+    spec = _spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {**spec.harbor_job_config, "n_concurrent_trials": 4}
+        }
+    )
+    runner.job_dir(spec.job_id).mkdir(parents=True)
+
+    assert runner._render_config(spec)["n_concurrent_trials"] == 1  # noqa: SLF001
+
+
+def test_settings_refuse_sizes_and_disks_the_role_policy_denies() -> None:
+    """Codex PR 618: the IAM policy is built from ec2_lane.json, so an override
+    beyond it would admit jobs whose every RunInstances call is denied."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="ec2_lane.json"):
+        Ec2Settings(max_disk_gib=600)
+    with pytest.raises(ValidationError, match="ec2_lane.json"):
+        Ec2Settings(
+            instance_types=[
+                {"name": "m7i.48xlarge", "vcpus": 192, "memory_mib": 786432}
+            ]
+        )
+    narrowed = Ec2Settings(
+        max_disk_gib=200, instance_types=Ec2Settings().instance_types[:2]
+    )
+    assert narrowed.max_disk_gib == 200 and len(narrowed.instance_types) == 2
+
+
+def test_an_image_canonical_does_not_own_is_refused_before_launch(
+    tmp_path: Path,
+) -> None:
+    """Codex PR 618: the SSM parameter only names an AMI; DescribeImages filtered to
+    `ec2_lane.json`'s owner proves it is Canonical's before any VM boots it."""
+
+    class Foreign(_Ec2):
+        def describe_images(
+            self, *, ImageIds: list[str], Owners: list[str]
+        ) -> dict[str, Any]:
+            return {"Images": []}
+
+    lane = _lane(_Session(Foreign()))
+
+    with pytest.raises(RuntimeError, match="099720109477"):
+        lane.environment_kwargs(_spec(), tmp_path)
+    assert not list(tmp_path.iterdir()), "no job key is written for a refused image"

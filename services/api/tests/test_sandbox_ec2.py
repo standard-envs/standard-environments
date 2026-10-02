@@ -96,7 +96,8 @@ async def test_a_shared_mode_task_is_admitted_on_ec2_with_its_frozen_size(
             "disk_gib": 100,
             "architecture": "x86_64",
         },
-        "instance_type": "m7i-flex.xlarge",
+        "machine_type": "m7i-flex.xlarge",
+        "disk_gb": 100,
     }
 
 
@@ -114,7 +115,7 @@ async def test_a_single_ec2_job_freezes_the_same_way(
     )
 
     assert environment == "ec2"
-    assert kwargs["instance_type"] == "m7i-flex.xlarge"
+    assert kwargs["machine_type"] == "m7i-flex.xlarge"
     assert kwargs["images"] == {"x-env:1": f"{REPOSITORY}@{DIGEST}"}
 
 
@@ -175,7 +176,7 @@ async def test_readiness_reports_the_ssh_admission_check(
 ) -> None:
     calls: list[Any] = []
 
-    def admission(settings: Ec2Settings, session: Any) -> list[str]:
+    def admission(settings: Ec2Settings, session: Any, **_: Any) -> list[str]:
         calls.append(settings)
         return ["the EC2 trial group does not admit SSH from this host (1.2.3.4)"]
 
@@ -251,3 +252,79 @@ async def test_a_legacy_tarball_is_refused_by_name_on_ec2(
             task=task,
             session=object(),
         )
+
+
+async def test_an_admitted_ec2_job_reaches_the_lane_with_its_frozen_shape(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Codex PR 618: the job row must carry the instance type and disk admission froze,
+    or the worker's `Ec2Lane.environment_kwargs` refuses every EC2 job."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.jobs import sandbox_columns
+
+    task = await _bundle(session, monkeypatch, tmp_path, "cpus = 2\nmemory_mb = 4096\n")
+    environment, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="ec2"),
+        settings=_settings(),
+        storage=object(),
+        task=task,
+        session=session,
+    )
+
+    row = JobSubmission(
+        job_id=uuid4(), environment=environment, **sandbox_columns(kwargs)
+    )
+
+    assert row.environment_kwargs == {
+        "machine_type": "m7i-flex.xlarge",
+        "disk_gb": 100,
+        "images": {"x-env:1": f"{REPOSITORY}@{DIGEST}"},
+    }
+
+
+async def test_ec2_as_the_configured_runner_is_admitted_like_a_selection(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Codex PR 618: `GE_RUNNER__ENVIRONMENT=ec2` with no selection still freezes
+    images and a size, or the lane refuses the job at launch."""
+    task = await _bundle(session, monkeypatch, tmp_path, "")
+    settings = Settings(ec2=CONFIGURED.model_dump(), runner={"environment": "ec2"})
+
+    environment, kwargs = await resolve_sandbox(
+        None, settings=settings, storage=object(), task=task, session=session
+    )
+
+    assert environment == "ec2"
+    assert kwargs["machine_type"] == "m7i-flex.xlarge"
+    assert kwargs["images"] == {"x-env:1": f"{REPOSITORY}@{DIGEST}"}
+
+
+async def test_readiness_bounds_every_aws_call_below_its_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 618: `wait_for` cannot stop the thread, so the STS and EC2 calls it
+    runs carry their own short timeouts and a single attempt."""
+    seen: dict[str, Any] = {}
+
+    def federated(settings: Ec2Settings, **kwargs: Any) -> str:
+        seen["sts"] = kwargs.get("sts_config")
+        return "session"
+
+    def admission(settings: Ec2Settings, session: Any, **kwargs: Any) -> list[str]:
+        seen["session"] = session()
+        seen["ec2"] = kwargs.get("client_config")
+        return []
+
+    monkeypatch.setattr("ge_core.aws_federation.session", federated)
+    monkeypatch.setattr("ge_core.adapters.ec2_lane.ssh_admission_reasons", admission)
+    services = SimpleNamespace(
+        settings=SimpleNamespace(ec2=CONFIGURED), runner_for=lambda _: object()
+    )
+
+    assert await _ec2_reasons(services, object()) == []
+    assert seen["session"] == "session"
+    for config in (seen["sts"], seen["ec2"]):
+        assert config.connect_timeout + config.read_timeout <= 4
+        assert config.retries == {"total_max_attempts": 1}

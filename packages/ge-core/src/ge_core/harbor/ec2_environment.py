@@ -89,22 +89,15 @@ class GeEc2Environment(EC2Environment):
         await super().start(force_build)
 
     async def _before_compose(self) -> None:
-        """Log in with a fresh token on stdin, pull and tag, then log out again."""
+        """Pull and tag each frozen image between its own login and logout: a puller
+        token lasts 30 minutes, and one pull may take as long."""
         if not self._frozen_images:
             return
         assert self._registry_host and self._registry_puller
-        token = await asyncio.to_thread(self._token_source, self._registry_puller)
         host = shlex.quote(f"https://{self._registry_host}")
-        login = f"{self._docker_cmd} login -u oauth2accesstoken --password-stdin {host}"
-        _, stderr, code = await self._ssh_raw(
-            f"bash -lc {shlex.quote(login)}", stdin=token.encode(), timeout_sec=60
-        )
-        if code != 0:
-            raise RuntimeError(
-                f"registry login failed on EC2: {stderr.decode(errors='replace')}"
-            )
-        try:
-            for local, remote in sorted(self._frozen_images.items()):
+        for local, remote in sorted(self._frozen_images.items()):
+            await self._login(host)
+            try:
                 result = await self._ssh_exec(
                     f"{self._docker_cmd} pull --quiet --platform "
                     f"{CENTRAL_REGISTRY_PLATFORM} {shlex.quote(remote)} && "
@@ -117,8 +110,32 @@ class GeEc2Environment(EC2Environment):
                         f"{local}: pull of {remote} on EC2 failed: "
                         f"{result.stderr or result.stdout}"
                     )
-        finally:
-            await self._ssh_exec(f"{self._docker_cmd} logout {host}", timeout_sec=30)
+            finally:
+                await self._logout(host)
+
+    async def _login(self, host: str) -> None:
+        """Log Docker in with a freshly minted puller token, passed on stdin only."""
+        assert self._registry_puller
+        token = await asyncio.to_thread(self._token_source, self._registry_puller)
+        login = f"{self._docker_cmd} login -u oauth2accesstoken --password-stdin {host}"
+        _, stderr, code = await self._ssh_raw(
+            f"bash -lc {shlex.quote(login)}", stdin=token.encode(), timeout_sec=60
+        )
+        if code != 0:
+            raise RuntimeError(
+                f"registry login failed on EC2: {stderr.decode(errors='replace')}"
+            )
+
+    async def _logout(self, host: str) -> None:
+        """Remove the token from the VM's Docker config, or refuse the trial."""
+        result = await self._ssh_exec(
+            f"{self._docker_cmd} logout {host}", timeout_sec=30
+        )
+        if result.return_code != 0:
+            raise RuntimeError(
+                "registry logout failed on EC2, so the puller token may remain; the "
+                f"trial does not start: {result.stderr or result.stdout}"
+            )
 
 
 __all__ = ["GeEc2Environment", "registry_token"]

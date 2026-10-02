@@ -126,13 +126,18 @@ async def _ec2_reasons(services: Services, session: AsyncSession) -> list[str]:
         return [f"EC2 lane is not configured: set {', '.join(missing)}"]
     if services.runner_for(RunnerEnvironment.EC2.value) is None:
         return ["no worker serves EC2 jobs"]
-    from ge_core.adapters.ec2_lane import ssh_admission_reasons
-    from ge_core.aws_federation import session as federated
+    from ge_core import aws_federation
+    from ge_core.adapters import ec2_lane
 
+    # `wait_for` cannot stop the thread, so every AWS call in it is bounded too.
+    bounded = aws_federation.bounded_config()
     try:
         return await asyncio.wait_for(
             asyncio.to_thread(
-                ssh_admission_reasons, settings, lambda: federated(settings)
+                ec2_lane.ssh_admission_reasons,
+                settings,
+                lambda: aws_federation.session(settings, sts_config=bounded),
+                client_config=bounded,
             ),
             timeout=_EC2_READINESS_SECONDS,
         )

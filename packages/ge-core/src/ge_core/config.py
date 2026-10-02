@@ -717,6 +717,23 @@ class Ec2Settings(BaseModel):
         Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]
     )
 
+    @model_validator(mode="after")
+    def _within_the_role_policy(self) -> Ec2Settings:
+        """Overrides may narrow the lane, never widen it: the role's IAM policy allows
+        only `ec2_lane.json`'s sizes and disk cap, and denies anything else."""
+        allowed = {row["name"] for row in EC2_LANE["instance_types"]}
+        if self.max_disk_gib > EC2_LANE["max_disk_gib"]:
+            raise ValueError(
+                f"max_disk_gib {self.max_disk_gib} exceeds ec2_lane.json's "
+                f"{EC2_LANE['max_disk_gib']}, the role policy's volume cap"
+            )
+        if unknown := sorted({row.name for row in self.instance_types} - allowed):
+            raise ValueError(
+                f"instance types {unknown} are not in ec2_lane.json, so the role "
+                "policy denies them"
+            )
+        return self
+
     _REQUIRED = (
         "security_group_id",
         "role_arn",

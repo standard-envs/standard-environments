@@ -37,6 +37,9 @@ EXTERNAL_IP_URL = (
 )
 
 
+# Codex PR 618: under Cloud NAT this read fails, but #615 gives the main VM a static
+# address on its NIC and retires NAT, and infra/aws-ec2 admits that address; until
+# #615 is applied the lane reads unavailable, which fails closed.
 def host_external_ip(*, timeout: float = 2.0) -> str:
     """This GCE host's external address, from the metadata server."""
     request = urllib.request.Request(
@@ -51,6 +54,7 @@ def ssh_admission_reasons(
     session: Callable[[], Any],
     *,
     egress_ip: Callable[[], str] = host_external_ip,
+    client_config: Any | None = None,
 ) -> list[str]:
     """Why the trial group would refuse this host's SSH; empty when it admits it."""
     try:
@@ -62,7 +66,7 @@ def ssh_admission_reasons(
     try:
         groups = (
             session()
-            .client("ec2", region_name=settings.region)
+            .client("ec2", region_name=settings.region, config=client_config)
             .describe_security_groups(GroupIds=[settings.security_group_id])
         )
     except Exception as exc:  # noqa: BLE001 -- named, never raised into readiness
@@ -134,10 +138,9 @@ class Ec2Lane:
     def environment_kwargs(self, spec: JobSpec, secrets_dir: Path) -> dict[str, Any]:
         """Harbor `environment.kwargs` for one job; its key lands in `secrets_dir`."""
         frozen = spec.environment_kwargs
-        instance_type = frozen.get("instance_type")
+        instance_type = frozen.get("machine_type")
         if not isinstance(instance_type, str) or not instance_type:
             raise ValueError(f"ec2 job {spec.job_id} froze no instance type")
-        resources = frozen.get("resources") or {}
         ami_id = self._ami_id()  # before the key, so a failed lookup leaves none
         key_path, public_key = write_job_key(secrets_dir)
         settings = self.settings
@@ -147,7 +150,7 @@ class Ec2Lane:
             "instance_type": instance_type,
             "security_group_ids": [settings.security_group_id],
             "ssh_key_path": str(key_path),
-            "root_volume_size_gb": int(resources.get("disk_gib") or 100),
+            "root_volume_size_gb": int(frozen.get("disk_gb") or 100),
             "user_data": cloud_init(public_key, settings.max_lifetime_minutes),
             "metadata_options": {
                 "HttpTokens": "required",
@@ -168,13 +171,24 @@ class Ec2Lane:
         }
 
     def _ami_id(self) -> str:
-        """The current Ubuntu 24.04 image, resolved from its public SSM parameter."""
-        reply = (
-            self.session()
-            .client("ssm", region_name=self.settings.region)
-            .get_parameter(Name=self.settings.ami_parameter)
+        """The current Ubuntu 24.04 image from its public SSM parameter, refused unless
+        DescribeImages shows `ec2_lane.json`'s owner (Canonical) holds it."""
+        aws = self.session()
+        region = self.settings.region
+        reply = aws.client("ssm", region_name=region).get_parameter(
+            Name=self.settings.ami_parameter
         )
-        return str(reply["Parameter"]["Value"])
+        ami_id = str(reply["Parameter"]["Value"])
+        owner = EC2_LANE["ami_owner"]
+        owned = aws.client("ec2", region_name=region).describe_images(
+            ImageIds=[ami_id], Owners=[owner]
+        )
+        if not owned.get("Images"):
+            raise RuntimeError(
+                f"{ami_id}, named by {self.settings.ami_parameter}, is not owned by "
+                f"{owner}; no VM boots it"
+            )
+        return ami_id
 
     async def reconcile(
         self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]
@@ -223,6 +237,13 @@ class Ec2HarborRunner(LocalHarborRunner):
             **kwargs,
         )
         self._lane = lane
+
+    def _render_config(self, spec: JobSpec) -> dict[str, Any]:
+        """The base job config with one trial at a time: each trial is its own VM, and
+        the worker's `max_concurrent_vms` counts a running job as one."""
+        config = super()._render_config(spec)
+        config["n_concurrent_trials"] = 1
+        return config
 
     async def reconcile(
         self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]

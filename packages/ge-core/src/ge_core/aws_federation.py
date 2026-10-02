@@ -29,14 +29,24 @@ def identity_token(audience: str, *, timeout: float = 5.0) -> str:
         return reply.read().decode()
 
 
-def _sts(region: str) -> Any:
+def bounded_config() -> Any:
+    """Two-second connect and read timeouts and one attempt, for a caller that waits."""
+    from botocore.config import Config
+
+    return Config(connect_timeout=2, read_timeout=2, retries={"total_max_attempts": 1})
+
+
+def _sts(region: str, config: Any | None = None) -> Any:
     """An unsigned STS client: AssumeRoleWithWebIdentity takes no AWS credentials."""
     import boto3
     from botocore import UNSIGNED
     from botocore.config import Config
 
+    unsigned = Config(signature_version=UNSIGNED)
     return boto3.client(
-        "sts", region_name=region, config=Config(signature_version=UNSIGNED)
+        "sts",
+        region_name=region,
+        config=unsigned.merge(config) if config is not None else unsigned,
     )
 
 
@@ -69,16 +79,22 @@ def assume(
 
 
 def session(
-    settings: Ec2Settings, *, fetch: Callable[[], dict[str, Any]] | None = None
+    settings: Ec2Settings,
+    *,
+    fetch: Callable[[], dict[str, Any]] | None = None,
+    sts_config: Any | None = None,
 ) -> Any:
-    """A boto3 session that re-assumes the role before each hour runs out."""
+    """A boto3 session that re-assumes the role before each hour runs out; its STS
+    calls use `sts_config` when given (`bounded_config` for readiness)."""
     import boto3
     import botocore.session
     from botocore.credentials import RefreshableCredentials
 
     def metadata() -> dict[str, Any]:
         """The current session in botocore's refreshable-credential shape."""
-        granted = (fetch or (lambda: assume(settings)))()
+        granted = (
+            fetch or (lambda: assume(settings, sts=_sts(settings.region, sts_config)))
+        )()
         return {
             "access_key": granted["AccessKeyId"],
             "secret_key": granted["SecretAccessKey"],

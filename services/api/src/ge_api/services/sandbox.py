@@ -325,7 +325,13 @@ async def _ec2_sandbox(
             f"{EC2} refused at submit: the task needs {resources.vcpus} vCPUs and "
             f"{resources.memory_mib} MiB, more than any GE_EC2__INSTANCE_TYPES row"
         )
-    return {**kwargs, "resources": resources.model_dump(), "instance_type": size.name}
+    # `machine_type` and `disk_gb` are the job row's columns, read back for the lane.
+    return {
+        **kwargs,
+        "resources": resources.model_dump(),
+        "machine_type": size.name,
+        "disk_gb": resources.disk_gib,
+    }
 
 
 async def resolve_sandbox(
@@ -344,6 +350,14 @@ async def resolve_sandbox(
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
         environment = settings.runner.environment.value
+        if environment == EC2:
+            return EC2, await _ec2_sandbox(
+                task,
+                settings=settings,
+                storage=storage,
+                session=session,
+                gateway=gateway,
+            )
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
         return environment, await _docker_frozen_images(

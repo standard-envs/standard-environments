@@ -185,3 +185,34 @@ def test_an_unconfigured_role_is_refused_before_any_token_is_minted() -> None:
             token_source=lambda _: pytest.fail("token minted"),
             sts=_Sts(),
         )
+
+
+async def test_each_pull_gets_its_own_token_and_login(tmp_path: Path) -> None:
+    """Codex PR 618: a puller token lasts 30 minutes and one pull may too, so a
+    token minted once would expire partway through a task's images."""
+    environment, calls = _staging(tmp_path)
+    second = IMAGE.replace("x-env", "y-env")
+    environment._frozen_images = {"x-env:1": IMAGE, "y-env:1": second}  # noqa: SLF001
+
+    await environment._before_compose()  # noqa: SLF001
+
+    kinds = [
+        "mint" if kind == "mint" else "login" if kind == "raw" else command.split()[1]
+        for kind, command in calls
+    ]
+    assert kinds == ["mint", "login", "pull", "logout"] * 2
+
+
+async def test_an_unconfirmed_logout_refuses_the_trial(tmp_path: Path) -> None:
+    """Codex PR 618: a token left in the VM's Docker config must not meet the trial."""
+    environment, calls = _staging(tmp_path)
+
+    async def ssh_exec(command: str, **_: Any) -> ExecResult:
+        calls.append(("exec", command))
+        failed = " logout " in command
+        return ExecResult(stdout="", stderr="busy", return_code=1 if failed else 0)
+
+    environment._ssh_exec = ssh_exec  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="logout"):
+        await environment._before_compose()  # noqa: SLF001

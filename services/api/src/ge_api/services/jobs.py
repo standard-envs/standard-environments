@@ -2478,6 +2478,26 @@ def task_job_config(
     return config
 
 
+def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]:
+    """The `job_submissions.sandbox_*` columns for one admitted sandbox shape, which
+    `JobSubmission.environment_kwargs` turns back into the lane's kwargs."""
+    kwargs = environment_kwargs or {}
+    resources = kwargs.get("resources") or {}
+    return {
+        "sandbox_project_id": kwargs.get("project_id"),
+        "sandbox_region": kwargs.get("region"),
+        "sandbox_machine_type": kwargs.get("machine_type"),
+        "sandbox_provisioning_model": kwargs.get("provisioning_model"),
+        "sandbox_vcpus": resources.get("vcpus"),
+        "sandbox_memory_mib": resources.get("memory_mib"),
+        "sandbox_disk_gib": resources.get("disk_gib") or kwargs.get("disk_gb"),
+        "sandbox_images": [
+            JobSandboxImage(reference=reference, registry_reference=registry)
+            for reference, registry in sorted((kwargs.get("images") or {}).items())
+        ],
+    }
+
+
 async def submit_task_job(
     session: AsyncSession,
     task: Task | DraftRunSubject,
@@ -3057,24 +3077,7 @@ async def submit_task_job(
         task_id=task.task_id,
         status=RunStatus.PENDING,
         environment=environment,
-        sandbox_project_id=(environment_kwargs or {}).get("project_id"),
-        sandbox_region=(environment_kwargs or {}).get("region"),
-        sandbox_machine_type=(environment_kwargs or {}).get("machine_type"),
-        sandbox_provisioning_model=(environment_kwargs or {}).get("provisioning_model"),
-        sandbox_vcpus=((environment_kwargs or {}).get("resources") or {}).get("vcpus"),
-        sandbox_memory_mib=((environment_kwargs or {}).get("resources") or {}).get(
-            "memory_mib"
-        ),
-        sandbox_disk_gib=(
-            ((environment_kwargs or {}).get("resources") or {}).get("disk_gib")
-            or (environment_kwargs or {}).get("disk_gb")
-        ),
-        sandbox_images=[
-            JobSandboxImage(reference=reference, registry_reference=registry)
-            for reference, registry in sorted(
-                ((environment_kwargs or {}).get("images") or {}).items()
-            )
-        ],
+        **sandbox_columns(environment_kwargs),
         harbor_job_config=config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,

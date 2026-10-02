@@ -9,7 +9,7 @@ tags:
   - ec2
   - terraform
   - identity
-timestamp: "2026-10-02T05:24:34Z"
+timestamp: "2026-10-02T06:10:59Z"
 status: draft
 sources:
   - "infra/aws-ec2/main.tf"
@@ -27,9 +27,9 @@ sources:
   - "services/api/src/ge_api/services/run_group_lanes.py"
 verified:
   by: "claude/aws-ec2-lane"
-  at: "2026-10-02T05:24:34Z"
-  method: "Restack (2026-10-02): read against config.py (EC2_LANE, Ec2Settings defaults), adapters/ec2_lane.py (MANAGED_TAG, MANAGED_VALUE) and infra/aws-ec2/main.tf (local.lane: LaunchOnlyTaggedLaneSizes, LaunchOnlyBoundedVolumes, TerminateOnlyLaneInstances); test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file red then green; #617's terraform test 2 passed. Earlier: EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
-  details: "Restack onto #617's Codex round (2026-10-02): Ec2Settings' size rows and disk cap and the lane tag default from ec2_lane.json, the file #617's IAM policy reads."
+  at: "2026-10-02T06:10:59Z"
+  method: "Codex round (2026-10-02): read against jobs.sandbox_columns, tables/jobs.py environment_kwargs, sandbox.resolve_sandbox/_ec2_sandbox, ec2_lane (_ami_id, Ec2HarborRunner._render_config, host_external_ip note, ssh_admission_reasons client_config), ec2_environment (_before_compose/_login/_logout), aws_federation (bounded_config, session sts_config), config.Ec2Settings._within_the_role_policy, ec2_lane.json ami_owner (probe describe-images.json OwnerId 099720109477); each finding's test red then green. Earlier: Restack (2026-10-02): read against config.py (EC2_LANE, Ec2Settings defaults), adapters/ec2_lane.py (MANAGED_TAG, MANAGED_VALUE) and infra/aws-ec2/main.tf (local.lane: LaunchOnlyTaggedLaneSizes, LaunchOnlyBoundedVolumes, TerminateOnlyLaneInstances); test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file red then green; #617's terraform test 2 passed. Earlier: EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
+  details: "Codex round on #618 (2026-10-02): EC2 rows persist machine_type/disk_gb and read back; ec2 as default runner is admitted; one trial per job; token per pull and refused unconfirmed logout; bounded readiness calls; narrow-only overrides; AMI owner checked."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -100,19 +100,26 @@ state (`terraform_remote_state`), not restated here.
   each job against the VM ceiling and ingests results as for Docker. `Ec2Settings`
   (`GE_EC2__*`) carries the four estate outputs, the AMI parameter, a VM lifetime cap
   (360 minutes), the disk cap and the `instance_types` rows (m7i-flex, 2 to 32 vCPUs, read
-  from `DescribeInstanceTypes`). Rows, cap and the `ge:managed` tag default from
-  `ec2_lane.json`, the file the IAM policy is bounded by, so the next size is one row there.
+  from `DescribeInstanceTypes`). Rows, cap, the `ge:managed` tag and the AMI owner come
+  from `ec2_lane.json`, the file the IAM policy is bounded by, so the next size is one row
+  there. An override may narrow the rows or the cap, never widen them: the policy would
+  deny every such launch, so `Ec2Settings` refuses it at load.
 - **Admission** (`sandbox._ec2_sandbox`). Images are frozen to central-registry digests as
   for Docker. The task's size comes from `task_resources`, with disk sized by the recorded
   image bytes (frozen digests size by identity, so a task with no id yet is sized too), and
-  `instance_type` is the smallest row that holds it. These land in `environment_kwargs`
-  (`resources` fills the `sandbox_*` columns). A task no row holds, or one asking for
-  more disk than `GE_EC2__MAX_DISK_GIB` (500), is refused at submit, as is a legacy
-  tarball bundle.
+  the smallest row that holds it is frozen as `machine_type`, with the disk as `disk_gb`.
+  Those are the job row's `sandbox_machine_type` and `sandbox_disk_gib` columns
+  (`jobs.sandbox_columns`), which `JobSubmission.environment_kwargs` hands back to the
+  worker for a row with no GCP estate. A task no row holds, or one asking for more disk
+  than `GE_EC2__MAX_DISK_GIB` (500), is refused at submit, as is a legacy tarball bundle.
+  `GE_RUNNER__ENVIRONMENT=ec2` with no selection is admitted the same way.
 - **Runner.** `Ec2HarborRunner` is `LocalHarborRunner` with an `Ec2Lane` binding.
   - The binding supplies the import path `GeEc2Environment` and each job's kwargs: AMI
-    from SSM, the frozen size, root volume, the trial group, IMDSv2 hop 1, terminate on
-    shutdown, and tags `ge:managed=ec2`, `ge:deployment`, `ge:job_id`.
+    from SSM (refused unless `DescribeImages` shows Canonical, `099720109477`, owns it),
+    the frozen size, root volume, the trial group, IMDSv2 hop 1, terminate on shutdown,
+    and tags `ge:managed=ec2`, `ge:deployment`, `ge:job_id`.
+  - A job runs one trial at a time (`n_concurrent_trials=1`): each trial is its own VM,
+    and the worker's `max_concurrent_vms` counts a running job as one.
   - Each job gets a fresh ed25519 key, written 0600 into the job's `secrets/` folder that
     `discard_secrets` already removes. Its public half reaches the VM through cloud-init
     `user_data`, which also schedules `shutdown -h +<lifetime>`.
@@ -121,19 +128,22 @@ state (`terraform_remote_state`), not restated here.
 - **`GeEc2Environment`.** It checks task Compose (`validate_compose_networks`) before any
   AWS call, and opens its EC2 client on the keyless role (`aws_federation.session`, which
   re-assumes it before the hour ends), never through an AWS profile, key file or env var.
-  In `_before_compose` it:
-  - mints a 30-minute reader-only token by impersonating `ge-registry-puller`;
+  In `_before_compose`, for each frozen digest in turn, it:
+  - mints a fresh 30-minute reader-only token by impersonating `ge-registry-puller`
+    (one pull may take that long, so a token is never reused);
   - pipes it to `docker login --password-stdin`;
-  - pulls and tags each frozen digest;
-  - logs out, even after a failed pull.
+  - pulls and tags the digest;
+  - logs out, even after a failed pull, and refuses the trial when the logout fails.
 - **Reaper.** `Ec2HarborRunner.reconcile` runs in the worker's lane sweep. It describes
   this deployment's live `ge:managed=ec2` instances and terminates those whose job this
   database has finished. An instance whose job id no row explains belongs to another
   database sharing the tag: it is reported, not killed, and its own shutdown timer bounds it.
 - **Readiness** (`run_group_lanes._ec2_reasons`). It names unset settings or a missing
   worker, then checks with one `DescribeSecurityGroups` that the trial group admits this
-  host's external /32, read from the GCE metadata server. A laptop has no such address, so
-  the lane is refused there.
+  host's external /32, read from the GCE metadata server (the static address #615 gives
+  the main VM). A laptop has no such address, so the lane is refused there. Every AWS call
+  in the check carries `aws_federation.bounded_config` (2 s connect and read, one attempt),
+  because the 10-second `wait_for` cannot stop its thread.
 - **Attestation.** The evidence plugin's rotation and the worker's topology gate accept
   `ec2` as well as `docker` (`_SUPPORTED_ENVIRONMENT_TYPES`), still only for a separate
   verifier. Before rotating, the stdlib-only shim runs `python -m ge_core.ec2_session_probe`
