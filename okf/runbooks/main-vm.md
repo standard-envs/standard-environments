@@ -424,7 +424,7 @@ caps; a worker preparing local-lane jobs would too, bounded by
 
 ## Generate runner publication trust (2026-10-02)
 
-`infra/beast/runner_publication_keys.py --directory <protected-key-directory>`
+`uv run python infra/beast/runner_publication_keys.py --directory <protected-key-directory>`
 generates an Ed25519 pair once and refuses to replace either existing key file.
 The private PEM has mode 0600 and stays on the trusted builder host; distribute
 only the public PEM and its printed authority fingerprint to API and worker hosts.

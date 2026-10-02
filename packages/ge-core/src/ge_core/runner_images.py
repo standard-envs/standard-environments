@@ -14,6 +14,7 @@ from datetime import timedelta
 from typing import Any
 
 from ge_core.gcp_batch.registry import ImageResolver
+from ge_core.lanes import LANES
 from ge_core.runner_contract import (
     hosted_metadata,
     image_contract_digest,
@@ -22,8 +23,9 @@ from ge_core.runner_contract import (
 )
 
 RUNNER_MODULES = {
-    "gcpbatch": "ge_core.gcp_batch.runner",
-    "awsbatch": "ge_core.aws_batch.runner",
+    spec.environment.value: spec.runner_module
+    for spec in LANES.values()
+    if spec.runner_module is not None
 }
 RUNNER_PREPARATION_DEADLINE = timedelta(minutes=45)
 PublicationVerifier = Callable[[str, str, str, str], Awaitable[bool]]
