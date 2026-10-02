@@ -76,7 +76,7 @@ class FakeCapacity:
 
     async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
         metrics = (
-            *QUOTA_METRIC_BY_FAMILY.values(),
+            *(m for m in QUOTA_METRIC_BY_FAMILY.values() if m is not None),
             INSTANCES_METRIC,
             PREEMPTIBLE_METRIC,
         )
@@ -1533,6 +1533,37 @@ async def test_group_placement_fits_the_jobs_boot_disk_not_the_default(
     )
     assert sized.available_vm_count == 5
     assert plain.available_vm_count == 10
+
+
+async def test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types(
+    session, users
+) -> None:
+    """worldauditbench declares T4 then L4: with no T4 quota anywhere the group
+    settles on G2, and every sibling submits that shape, not `e2-standard-4`."""
+    gpus = {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    group_id, jobs = await _seed_group(session, count=3)
+    for job in jobs:
+        job.sandbox_gpus = gpus
+    await session.commit()
+    capacity = FakeCapacity(
+        {
+            c.region: {"NVIDIA_T4_GPUS": 0.0, "NVIDIA_L4_GPUS": 3.0}
+            for c in DEFAULT_US_PLACEMENTS
+        }
+    )
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+
+    await _launch(service, session, jobs[0])
+    await _launch(service, session, jobs[1])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.machine_type == "g2-standard-4"
+    assert _quota_paced(decision) is None
+    assert [s.environment_kwargs["machine_type"] for s in runner.submissions] == [
+        "g2-standard-4",
+        "g2-standard-4",
+    ]
+    assert all(s.environment_kwargs["gpus"] == gpus for s in runner.submissions)
 
 
 # --- stock-out marks and re-ranking in either direction (2026-09-28) ---------

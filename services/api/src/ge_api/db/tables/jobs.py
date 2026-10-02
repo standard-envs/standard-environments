@@ -381,6 +381,8 @@ class JobSubmission(Base):
     sandbox_vcpus: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_disk_gib: Mapped[int | None] = mapped_column(sa.Integer)
+    #: gcpbatch: phase -> the GPUs its task declares (`{"count", "types"}`); NULL: none.
+    sandbox_gpus: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     #: Object-storage prefix holding a remote lane's bulk output (121).
     artifact_ref: Mapped[str | None] = mapped_column(sa.Text)
     harbor_job_config: Mapped[dict[str, Any]] = mapped_column(
@@ -506,6 +508,8 @@ class JobSubmission(Base):
             kwargs["provisioning_model"] = self.sandbox_provisioning_model
         if self.sandbox_disk_gib:
             kwargs["disk_gb"] = self.sandbox_disk_gib
+        if self.sandbox_gpus:
+            kwargs["gpus"] = self.sandbox_gpus
         if self.sandbox_images:
             kwargs["images"] = {
                 row.reference: row.registry_reference for row in self.sandbox_images

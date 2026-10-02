@@ -1266,6 +1266,7 @@ async def retry_agent_job(
         sandbox_vcpus=source.sandbox_vcpus,
         sandbox_memory_mib=source.sandbox_memory_mib,
         sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_gpus=source.sandbox_gpus,
         harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
         estimated_usd=(
             float(prepared_route.total_estimated_usd)
@@ -1534,6 +1535,7 @@ async def retry_grading_job(
         sandbox_machine_type=grading.sandbox_machine_type,
         sandbox_provisioning_model=grading.sandbox_provisioning_model,
         sandbox_disk_gib=grading.sandbox_disk_gib,
+        sandbox_gpus=grading.sandbox_gpus,
         harbor_job_config=config,
         retained_output_ref=source.retained_output_ref,
         estimated_usd=grading_estimate,
@@ -3081,6 +3083,7 @@ async def submit_task_job(
             ((environment_kwargs or {}).get("resources") or {}).get("disk_gib")
             or (environment_kwargs or {}).get("disk_gb")
         ),
+        sandbox_gpus=(environment_kwargs or {}).get("gpus") or None,
         sandbox_images=[
             JobSandboxImage(reference=reference, registry_reference=registry)
             for reference, registry in sorted(

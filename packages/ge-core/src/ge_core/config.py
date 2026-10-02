@@ -475,6 +475,19 @@ class GcpBatchSettings(BaseModel):
             out.append(self.fallback_machine_type)
         return out
 
+    def for_shapes(self, shapes: list[str]) -> GcpBatchSettings:
+        """These candidates trying only `shapes`, in order, with no fallback type."""
+        return self.model_copy(
+            update={
+                "machine_type": shapes[0],
+                "fallback_machine_type": None,
+                "placements": [
+                    c.model_copy(update={"machine_types": list(shapes)})
+                    for c in self.placements
+                ],
+            }
+        )
+
     def boot_image_for(self, dataset: str | None) -> str:
         if dataset and dataset in self.dataset_boot_images:
             return self.dataset_boot_images[dataset]

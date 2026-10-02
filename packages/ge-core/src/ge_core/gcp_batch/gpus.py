@@ -1,0 +1,198 @@
+"""GPU shapes for the GCP Batch lane: one registry row per GPU type.
+
+A GPU shape is the machine-type string placement already keys everything on,
+with an attached accelerator spelled `+<accelerator>:<count>` (N1). G2 types
+imply their L4s, so their shape is the plain machine type.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from collections.abc import Mapping
+from typing import Any, NamedTuple
+
+from harbor.models.task.config import TaskConfig
+from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_core.gcp_batch.manifest import BatchPhase
+
+__all__ = [
+    "GLOBAL_GPUS_METRIC",
+    "GPU_OFFERINGS",
+    "GpuOffering",
+    "GpuRequest",
+    "GpuUnavailable",
+    "ShapeGpu",
+    "attached_shape",
+    "gpu_of",
+    "gpu_requests",
+    "gpu_shapes",
+    "machine_of",
+    "task_gpu_requests",
+]
+
+#: The project-wide cap every GPU in every region draws on.
+GLOBAL_GPUS_METRIC = "GPUS_ALL_REGIONS"
+
+
+class GpuUnavailable(ValueError):
+    """No registered GCP GPU offering satisfies a task's declared GPUs."""
+
+
+class GpuRequest(BaseModel):
+    """One phase's declared `gpus` and `gpu_types`; no types: any, cheapest first."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    count: int = Field(ge=1)
+    types: tuple[str, ...] = ()
+
+
+class GpuOffering(NamedTuple):
+    """How GCP sells one GPU type: the accelerator, its quota rows, and its VMs."""
+
+    accelerator: str
+    quota_metric: str
+    preemptible_metric: str
+    #: GPU count -> machine types that can hold that many, smallest first.
+    machine_types: Mapping[int, tuple[str, ...]]
+    #: True: Batch takes an `accelerators` block (N1); False: the type implies it (G2).
+    attached: bool
+
+
+_N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
+
+#: GPU type -> offering, cheapest first: the order a task without `gpu_types` gets.
+GPU_OFFERINGS: dict[str, GpuOffering] = {
+    "T4": GpuOffering(
+        accelerator="nvidia-tesla-t4",
+        quota_metric="NVIDIA_T4_GPUS",
+        preemptible_metric="PREEMPTIBLE_NVIDIA_T4_GPUS",
+        machine_types={1: _N1, 2: _N1, 4: (*_N1, "n1-standard-64", "n1-standard-96")},
+        attached=True,
+    ),
+    "L4": GpuOffering(
+        accelerator="nvidia-l4",
+        quota_metric="NVIDIA_L4_GPUS",
+        preemptible_metric="PREEMPTIBLE_NVIDIA_L4_GPUS",
+        machine_types={
+            1: tuple(f"g2-standard-{n}" for n in (4, 8, 12, 16, 32)),
+            2: ("g2-standard-24",),
+            4: ("g2-standard-48",),
+            8: ("g2-standard-96",),
+        },
+        attached=False,
+    ),
+}
+
+
+class ShapeGpu(NamedTuple):
+    """The GPUs a shape carries, read back from its spelling."""
+
+    gpu_type: str
+    offering: GpuOffering
+    gpus: int
+
+    def quota_metric(self, provisioning_model: str) -> str:
+        """The regional GPU row this shape draws on under `provisioning_model`."""
+        if provisioning_model.upper() == "SPOT":
+            return self.offering.preemptible_metric
+        return self.offering.quota_metric
+
+
+def attached_shape(machine_type: str, accelerator: str, count: int) -> str:
+    """The shape of `machine_type` with `count` x `accelerator` attached."""
+    return f"{machine_type}+{accelerator}:{count}"
+
+
+def machine_of(shape: str) -> str:
+    """The Compute machine type of a shape, without any attached accelerator."""
+    return shape.partition("+")[0]
+
+
+def gpu_of(shape: str) -> ShapeGpu | None:
+    """The GPUs `shape` carries, or None for a CPU shape."""
+    base, _, attached = shape.partition("+")
+    if attached:
+        accelerator, _, raw_count = attached.partition(":")
+        for gpu_type, offering in GPU_OFFERINGS.items():
+            if offering.attached and offering.accelerator == accelerator:
+                count = int(raw_count) if raw_count.isdigit() else 0
+                if count < 1:
+                    raise GpuUnavailable(f"shape {shape!r} names no GPU count")
+                return ShapeGpu(gpu_type, offering, count)
+        raise GpuUnavailable(f"shape {shape!r} names unregistered {accelerator!r}")
+    for gpu_type, offering in GPU_OFFERINGS.items():
+        if offering.attached:
+            continue
+        for count, machine_types in offering.machine_types.items():
+            if base in machine_types:
+                return ShapeGpu(gpu_type, offering, count)
+    return None
+
+
+def _vcpus(machine_type: str) -> int:
+    """Registry rows are all `<family>-standard-<vcpus>`."""
+    return int(machine_type.rsplit("-", 1)[1])
+
+
+def _canonical(gpu_type: str) -> str | None:
+    """`t4`, `T4` and `nvidia-tesla-t4` all name the T4 row; None when unregistered."""
+    wanted = gpu_type.strip().upper()
+    for name, offering in GPU_OFFERINGS.items():
+        if wanted in (name, offering.accelerator.upper()):
+            return name
+    return None
+
+
+def gpu_shapes(request: GpuRequest, *, vcpus: int) -> list[str]:
+    """Every registered shape for `request`, in the task's type order, each the
+    smallest machine with `vcpus` or more; `GpuUnavailable` when none fits."""
+    declared = request.types or tuple(GPU_OFFERINGS)
+    shapes: list[str] = []
+    for gpu_type in dict.fromkeys(filter(None, map(_canonical, declared))):
+        offering = GPU_OFFERINGS[gpu_type]
+        sizes = offering.machine_types.get(request.count, ())
+        machine = next((m for m in sizes if _vcpus(m) >= vcpus), None)
+        if machine is None:
+            continue
+        shapes.append(
+            attached_shape(machine, offering.accelerator, request.count)
+            if offering.attached
+            else machine
+        )
+    if not shapes:
+        raise GpuUnavailable(
+            f"no registered GCP GPU offers {request.count} x "
+            f"{'/'.join(declared)} with {vcpus} vCPUs; registered: "
+            f"{'/'.join(GPU_OFFERINGS)}"
+        )
+    return shapes
+
+
+def _request(environment: Any) -> GpuRequest | None:
+    """A Harbor `EnvironmentConfig`'s GPU declaration, or None when it needs none."""
+    if environment is None or not environment.gpus:
+        return None
+    return GpuRequest(count=environment.gpus, types=tuple(environment.gpu_types or ()))
+
+
+def task_gpu_requests(task_toml: str) -> dict[str, GpuRequest]:
+    """Phase -> declared GPUs; the grader reads Harbor's own verifier-env choice."""
+    config = TaskConfig.model_validate(tomllib.loads(task_toml))
+    found = {
+        BatchPhase.AGENT.value: _request(config.environment),
+        BatchPhase.GRADER.value: _request(
+            resolve_effective_verifier_env_config(config, None)
+        ),
+    }
+    return {phase: request for phase, request in found.items() if request is not None}
+
+
+def gpu_requests(environment_kwargs: Mapping[str, Any]) -> dict[str, GpuRequest]:
+    """The `gpus` sandbox kwarg admission wrote, parsed; empty for a CPU job."""
+    raw = environment_kwargs.get("gpus") or {}
+    if not isinstance(raw, Mapping):
+        raise GpuUnavailable("sandbox kwargs gpus must map phase -> request")
+    return {str(phase): GpuRequest.model_validate(body) for phase, body in raw.items()}

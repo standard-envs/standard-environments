@@ -145,6 +145,7 @@ from ge_core.gcp_batch.placement import (
     as_eligible,
     binding_metric,
     group_eligible_candidates,
+    phase_placement,
     quota_paced_payload,
     try_list,
 )
@@ -1010,9 +1011,9 @@ class JobService:
     def _group_eligible_from(self, job: JobSubmission, runner: JobRunner) -> GroupPick:
         """Keep a usable, unmarked `prefer_index` (183), else the best-ranked candidate
         other than `avoid`; with none eligible, `binding_metric`'s verdict."""
-        settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
-        requested = _requested_machine_type(kwargs)
+        # A GPU job's group is sized on its GPU shapes, never the CPU types.
+        settings, requested = phase_placement(self._services.settings.gcpbatch, kwargs)
         provisioning = _provisioning_model(kwargs, settings)
 
         async def pick(
@@ -1108,12 +1109,13 @@ class JobService:
             if decision is not None:
                 decided_machine_type = decision.machine_type
             if decided is None:  # only the first sibling pays for the sweep
-                gcp = self._services.settings.gcpbatch
+                gcp, requested = phase_placement(
+                    self._services.settings.gcpbatch, spec.environment_kwargs
+                )
                 first = await self._first_eligible_placement(
                     runner,
-                    requested_machine_type=_requested_machine_type(
-                        spec.environment_kwargs
-                    ),
+                    settings=gcp,
+                    requested_machine_type=requested,
                     # Stock-outs another group just found rank those zones last.
                     stockouts=await store.recent_zone_stockouts(session),
                     vm_count=vm_count,
@@ -1181,13 +1183,14 @@ class JobService:
         *,
         requested_machine_type: str | None,
         vm_count: int,
+        settings: GcpBatchSettings | None = None,
         provisioning_model: str = "STANDARD",
         boot_disk_gb: int | None = None,
         stockouts: Mapping[tuple[str, str], datetime] | None = None,
     ) -> EligibleCandidate:
         """Headroom must cover every sibling (KTD3) on the machine type the runner
         will try at each candidate (Devin r10); no client means declared order."""
-        settings = self._services.settings.gcpbatch
+        settings = settings or self._services.settings.gcpbatch
         capacity_client = getattr(runner, "capacity_client", None)
         capacity = await capacity_client() if capacity_client is not None else None
         eligible = (
@@ -4499,12 +4502,6 @@ class JobService:
         close_secrets = getattr(self._services.secrets, "close", None)
         if close_secrets is not None:
             await close_secrets()
-
-
-def _requested_machine_type(kwargs: Mapping[str, Any]) -> str | None:
-    """The job's own machine type, or None so each candidate's order stands."""
-    requested = kwargs.get("machine_type")
-    return str(requested) if requested else None
 
 
 def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
