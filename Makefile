@@ -10,16 +10,23 @@ check-py: lint-py type-py test-py
 
 check-full: check
 
+# Terraform comes from mise.lock, never PATH, trusting this checkout's mise.toml; CI's
+# runner has no mise, so its lint job installs the same pin and sets TERRAFORM=terraform.
+TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
+# Review note: a pushed tree cut before this pin has no mise entry and requires 1.16.0,
+# so the shared hook falls through to PATH's Terraform there; that tree already fails
+# against Homebrew's 1.16.4 without this change, and merging main gives it the pin.
+
 # The impact base is origin/main because origin is the one remote this repo pushes to.
 # The Terraform test moved here from the paused lint job; the pushing machine has
-# Terraform 1.16.0 (CI's pin) just as it has the uv and pnpm this gate also needs.
+# mise (for Terraform) just as it has the uv and pnpm this gate also needs.
 contracts:
 	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
 	uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
 	uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
 	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
-	test ! -d infra/litellm/gcp || terraform -chdir=infra/litellm/gcp init -backend=false -input=false
-	test ! -d infra/litellm/gcp || terraform -chdir=infra/litellm/gcp test -no-color
+	test ! -d infra/litellm/gcp || $(TERRAFORM) -chdir=infra/litellm/gcp init -backend=false -input=false
+	test ! -d infra/litellm/gcp || $(TERRAFORM) -chdir=infra/litellm/gcp test -no-color
 	uv lock --check
 	uv lock --project infra/litellm --check
 	uv run python services/api/scripts/export_openapi.py --check
@@ -114,10 +121,10 @@ test-apex:
 # database. Never runs in CI: it writes objects that are never deleted.
 # -- GCP Batch lane (ticket 121) ------------------------------------------
 tf-plan:
-	terraform -chdir=infra/gcpbatch plan -input=false
+	$(TERRAFORM) -chdir=infra/gcpbatch plan -input=false
 
 tf-apply:
-	terraform -chdir=infra/gcpbatch apply -input=false
+	$(TERRAFORM) -chdir=infra/gcpbatch apply -input=false
 
 # 187: defaults from .env's own `GE_GCPBATCH__RUNNER_IMAGE` (host/project/ge),
 # stripping the `/batch-runner:<tag>` suffix, so the one-liner below is copy-pasteable.

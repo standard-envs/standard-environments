@@ -3,7 +3,7 @@
 # the project so two projects never share state.
 
 terraform {
-  required_version = "= 1.16.0"
+  required_version = "= 1.16.4"
   required_providers {
     google = {
       source  = "hashicorp/google"

@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 GLOBAL = ROOT / "infra/awsbatch/global"
 REGION = ROOT / "infra/awsbatch/region"
 ESTATES = ROOT / ".ge-data" / "aws-estates"
+#: mise.lock's Terraform resolved from this checkout, never PATH's, wherever this runs.
+TERRAFORM = ["mise", "--cd", str(ROOT), "exec", "--", "terraform"]
 WORKER = "ge-awsbatch-worker"
 #: Resource types a plan may never contain: nothing here asks AWS for more.
 FORBIDDEN_RESOURCE_PREFIXES = ("aws_servicequotas_", "aws_support")
@@ -33,10 +35,20 @@ def service_linked_role_arn(account: str) -> str:
     )
 
 
+def _terraform_environment(work: Path) -> dict[str, str]:
+    """The estate's data dir, trusting this checkout's mise.toml so a fresh worktree
+    runs the pinned Terraform without `mise trust`."""
+    return {
+        **os.environ,
+        "TF_DATA_DIR": str(work / "terraform-data"),
+        "MISE_TRUSTED_CONFIG_PATHS": str(ROOT),
+    }
+
+
 def terraform(module: Path, work: Path, *args: str, capture: bool = False) -> str:
-    environment = {**os.environ, "TF_DATA_DIR": str(work / "terraform-data")}
+    environment = _terraform_environment(work)
     result = subprocess.run(
-        ["terraform", f"-chdir={module}", *args],
+        [*TERRAFORM, f"-chdir={module}", *args],
         env=environment,
         check=True,
         text=True,
@@ -48,9 +60,9 @@ def terraform(module: Path, work: Path, *args: str, capture: bool = False) -> st
 def terraform_stream(module: Path, work: Path, *args: str) -> str:
     """Like terraform(), but prints each line as it arrives (a multi-minute
     apply must show progress, not go silent until it exits)."""
-    environment = {**os.environ, "TF_DATA_DIR": str(work / "terraform-data")}
+    environment = _terraform_environment(work)
     process = subprocess.Popen(
-        ["terraform", f"-chdir={module}", *args],
+        [*TERRAFORM, f"-chdir={module}", *args],
         env=environment,
         text=True,
         stdout=subprocess.PIPE,

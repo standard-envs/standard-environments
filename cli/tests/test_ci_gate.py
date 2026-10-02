@@ -350,10 +350,50 @@ def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
     recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
     recipe = recipe.partition("\n\n")[0]
 
-    assert "terraform -chdir=infra/litellm/gcp init -backend=false -input=false" in (
+    assert "$(TERRAFORM) -chdir=infra/litellm/gcp init -backend=false -input=false" in (
         recipe
     )
-    assert "terraform -chdir=infra/litellm/gcp test -no-color" in recipe
+    assert "$(TERRAFORM) -chdir=infra/litellm/gcp test -no-color" in recipe
+
+
+def test_contracts_terraform_is_the_mise_pin_unless_ci_overrides_it() -> None:
+    """The gate runs mise.lock's Terraform, never PATH's; CI's runner has no mise, so
+    its lint job installs the same pin and overrides the variable."""
+    makefile = (ROOT / "Makefile").read_text()
+    lint = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"][
+        "lint"
+    ]
+
+    assert (
+        'TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform'
+        in makefile
+    )
+    assert lint["env"]["TERRAFORM"] == "terraform"
+
+
+def test_contracts_terraform_survives_a_checkout_path_with_a_space(
+    tmp_path: Path,
+) -> None:
+    """Make pastes $(CURDIR) into the shell, so the trusted path must stay one word."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "mise"
+    fake.write_text('#!/bin/sh\necho "trust=$MISE_TRUSTED_CONFIG_PATHS args=$*"\n')
+    fake.chmod(0o755)
+    checkout = tmp_path / "my checkout"
+    checkout.mkdir()
+    probe = tmp_path / "probe.mk"
+    probe.write_text(f"include {ROOT / 'Makefile'}\nprobe:\n\t$(TERRAFORM) version\n")
+
+    result = subprocess.run(
+        ["make", "-s", "-f", str(probe), "-C", str(checkout), "probe"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"trust={checkout} args=exec -- terraform version"
 
 
 def _contracts_recipe() -> list[str]:
@@ -380,7 +420,12 @@ def test_shared_contracts_skip_terraform_on_a_tree_without_the_module(
     fake.chmod(0o755)
     tree = tmp_path / "tree"
     tree.mkdir()
-    lines = [line for line in _contracts_recipe() if "terraform" in line]
+    # `make TERRAFORM=terraform` is how the CI lint job runs these same lines.
+    lines = [
+        line.replace("$(TERRAFORM)", "terraform")
+        for line in _contracts_recipe()
+        if "$(TERRAFORM)" in line
+    ]
 
     assert len(lines) == 2
     for line in lines:

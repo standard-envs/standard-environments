@@ -23,3 +23,15 @@ url = "https://github.com/temporalio/temporal/releases/download/v1.31.2/temporal
 [tools.temporal."platforms.macos-arm64"]
 checksum = "sha256:cef6f8a28da8fe276b1b502062f05a0cff9466451d4f07f70ec1c5a0cbd3d4fb"
 url = "https://github.com/temporalio/temporal/releases/download/v1.31.2/temporal_1.31.2_darwin_arm64.tar.gz"
+
+[[tools.terraform]]
+version = "1.16.4"
+backend = "aqua:hashicorp/terraform"
+
+[tools.terraform."platforms.linux-x64"]
+checksum = "sha256:dc94af0eef1147718ad7c8daea792ed199e3e0492eec180d0adafa2a65a879df"
+url = "https://releases.hashicorp.com/terraform/1.16.4/terraform_1.16.4_linux_amd64.zip"
+
+[tools.terraform."platforms.macos-arm64"]
+checksum = "sha256:42cfdf97ad722f79085fe2279b06d4b8680172de3534b22eeddd9a0fbbe7b8f1"
+url = "https://releases.hashicorp.com/terraform/1.16.4/terraform_1.16.4_darwin_arm64.zip"

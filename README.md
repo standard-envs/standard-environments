@@ -130,10 +130,10 @@ scripts/             repo tooling, including the pre-push classifier and
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
 - Node 24.14.0 (`.nvmrc`) and pnpm
-- [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI and
-  Cloud SQL Auth Proxy (`mise install`)
+- [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI,
+  Cloud SQL Auth Proxy and Terraform (`mise install`)
 - Docker, for the local lane
-- Terraform 1.16.0, which `make contracts` uses to test the LiteLLM module
+- Terraform 1.16.4 from `mise.toml` (not Homebrew), which `make contracts` uses to test the LiteLLM module
 - A local PostgreSQL on `localhost:5432` for test databases
 - `gcloud` with access to the GE GCP project, for the development database
 - Read access to `harbor-patches`
