@@ -3062,7 +3062,11 @@ def test_a_manifest_name_that_is_not_utf8_is_cut_from_the_listing() -> None:
 def test_fixture_files_are_not_group_writable_whatever_the_host_umask(
     tmp_path: Path,
 ) -> None:
-    """The safety checks refuse group-writable artifacts, so fixtures must not be."""
+    """The safety checks refuse group-writable artifacts, so fixtures must not be.
+
+    Red only on a 002-umask host by design: the bug is that host umask leaking in, and a
+    child pytest forcing 002 is the pattern #638 drops for timing out the gate.
+    """
     path = tmp_path / "reward-details.json"
     path.write_text("{}")
 
