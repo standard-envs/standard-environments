@@ -506,6 +506,17 @@ def test_a_locked_terraform_url_for_another_version_fails(tmp_path: Path) -> Non
     assert "macos-arm64 url" not in result.stderr
 
 
+def test_a_prerelease_terraform_pin_matches_its_own_urls(tmp_path: Path) -> None:
+    """A release-candidate pin's URLs carry its suffix, so they name the pin."""
+    _write_valid_repository(tmp_path)
+    _write_terraform(tmp_path, mise="1.17.0-rc1", required=["= 1.17.0-rc1"])
+    (tmp_path / "mise.lock").write_text(_lock("1.17.0-rc1"))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_a_mise_lock_with_no_platform_entries_fails(tmp_path: Path) -> None:
     """With no platform tables at all, locked mode can install nothing anywhere."""
     _write_valid_repository(tmp_path)
