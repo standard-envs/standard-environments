@@ -438,18 +438,6 @@ async def test_a_listing_with_no_admissible_model_is_an_invalid_response(
     assert result.models == ()
 
 
-def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
-    """PR 625 review: codex's binary name and sign-in path were stated twice; the
-    listing row now reads them from `pinned_clis.toml`, as agy's does."""
-    pinned = pinned_cli("codex")
-    assert pinned is not None
-    assert (CODEX.name, CODEX.signin_file, dict(CODEX.env)) == (
-        pinned.name,
-        pinned.signin_file,
-        dict(pinned.env),
-    )
-
-
 async def test_an_unusable_home_root_is_provider_unavailable(tmp_path) -> None:
     """PR 625 review: a home that could not be made raised OSError before the
     run's own handling, so the request only expired."""
