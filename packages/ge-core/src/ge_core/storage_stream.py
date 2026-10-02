@@ -150,6 +150,14 @@ class HashingReader(io.RawIOBase):
         return base64.b64encode(self._md5.digest()).decode("ascii")
 
 
+def drain(reader: IO[bytes]) -> None:
+    """Read *reader* to its end in chunks and close it, so a verifying reader
+    checks the whole object without holding it."""
+    with reader:
+        while reader.read(STREAM_CHUNK_BYTES):
+            pass
+
+
 def read_exactly(source: IO[bytes], size: int) -> bytes:
     """Read *size* bytes from *source*, refusing a short or long stream; a raw
     reader returns one chunk per `read`, so this keeps reading until done."""

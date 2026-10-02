@@ -500,6 +500,74 @@ def bundle_storage(tmp_path: Path):
     return LocalFileStorage(tmp_path / "blobs")
 
 
+#: Audit events that change the filesystem (SN-U14); `open` counts only when
+#: its mode or flags write. https://docs.python.org/3/library/audit_events.html
+_WRITE_EVENTS = frozenset(
+    {
+        "os.mkdir",
+        "os.rename",
+        "os.remove",
+        "os.rmdir",
+        "os.symlink",
+        "os.link",
+        "os.truncate",
+        "shutil.rmtree",
+        "tempfile.mkstemp",
+        "tempfile.mkdtemp",
+    }
+)
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+_disk_writes: list[str] | None = None
+_disk_allowed: tuple[str, ...] = ()
+_audit_hooked = False
+
+
+def _written_path(event: str, args: tuple[Any, ...]) -> str | None:
+    """The path *event* writes, or None when it writes nothing."""
+    if event == "open":
+        path, mode, flags = args
+        writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+            isinstance(flags, int) and flags & _WRITE_FLAGS
+        )
+        return None if not writes or isinstance(path, int) else os.fsdecode(path)
+    if event in _WRITE_EVENTS and args and isinstance(args[0], (str, bytes, Path)):
+        return os.fsdecode(args[0])
+    return None
+
+
+def _record_disk_write(event: str, args: tuple[Any, ...]) -> None:
+    """Audit hook: note a write outside the allowed roots while recording is on."""
+    if _disk_writes is None:
+        return
+    path = _written_path(event, args)
+    if path is None or "__pycache__" in path:
+        return
+    real = os.path.realpath(path)
+    if not any(
+        real == root or real.startswith(root + os.sep) for root in _disk_allowed
+    ):
+        _disk_writes.append(f"{event} {real}")
+
+
+@contextmanager
+def recorded_disk_writes(*stores: Path) -> Iterator[list[str]]:
+    """Every filesystem write made inside the block, in any thread, outside the
+    test's object-store roots *stores*; bytecode caches are not the app's writes."""
+    global _disk_writes, _disk_allowed, _audit_hooked
+    if not _audit_hooked:
+        import sys
+
+        sys.addaudithook(_record_disk_write)  # hooks cannot be removed
+        _audit_hooked = True
+    writes: list[str] = []
+    _disk_allowed = tuple(os.path.realpath(store) for store in stores)
+    _disk_writes = writes
+    try:
+        yield writes
+    finally:
+        _disk_writes, _disk_allowed = None, ()
+
+
 class WholeBundleGuard:
     """A real store that fails on any whole-bundle copy (an unselected
     `materialise_dir`, or `extract_dir`) and records every object read."""
