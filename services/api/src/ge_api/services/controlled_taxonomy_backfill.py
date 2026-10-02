@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
 )
+from ge_api.services.application_taxonomy_budget import TaxonomyBudgetExhausted
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.controlled_taxonomy_reports import (
@@ -437,6 +438,7 @@ async def backfill_controlled_taxonomy(
     resume_tasks: tuple[ControlledBackfillTaskReport, ...] = (),
     rollout_operation_id: UUID | None = None,
 ) -> ControlledBackfillReport:
+    """Honor requested concurrency and stop new work at the recorded cost threshold."""
     if limit < 1 or concurrency < 1:
         raise ControlledBackfillInvalidSelection(
             "limit and concurrency must be positive"
@@ -738,9 +740,7 @@ async def backfill_controlled_taxonomy(
             evidence_task.cancel()
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
         raise
-    # Serialize budgeted decisions because exact cost is known only after completion.
-    classifier_concurrency = 1 if max_cost_usd is not None else concurrency
-    semaphore = asyncio.Semaphore(classifier_concurrency)
+    semaphore = asyncio.Semaphore(concurrency)
     pending: dict[
         str,
         asyncio.Task[_ResolvedDecision | None],
@@ -923,7 +923,10 @@ async def backfill_controlled_taxonomy(
         async with semaphore:
             if max_cost_usd is not None and scheduled_cost >= max_cost_usd:
                 return None
-            decision = await classify_one(candidate)
+            try:
+                decision = await classify_one(candidate)
+            except TaxonomyBudgetExhausted:
+                return None
             if not decision.cost_complete and max_cost_usd is not None:
                 scheduled_cost = max_cost_usd
             else:

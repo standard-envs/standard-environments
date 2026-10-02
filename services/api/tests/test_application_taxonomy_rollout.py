@@ -25,6 +25,7 @@ from ge_core.task_taxonomy import ClassifierResponse, ClassifierUsage, TaxonomyE
     [
         (None, 3),
         ("budget", 5),
+        ("budget_empty", 5),
         ("accounting", 7),
         ("unresolved", 4),
         ("retryable", 75),
@@ -88,6 +89,8 @@ async def test_application_stages_reuse_sampled_calls_without_provider_cap(
         )
         if failure == "budget":
             raise rollout.TaxonomyBudgetExhausted()
+        if failure == "budget_empty":
+            return ControlledBackfillReport(apply, 0, 0, 0, 0, 0, 0)
         if failure == "retryable":
             raise rollout.ControlledBackfillRetryableError(
                 "retry", retry_after_seconds=1
@@ -162,7 +165,7 @@ async def test_application_stages_reuse_sampled_calls_without_provider_cap(
                 "--budget-ledger",
                 str(tmp_path / "budget.jsonl"),
                 "--total-cost-usd",
-                "10",
+                "0.1" if failure == "budget_empty" else "10",
                 "--max-cost-usd",
                 "1",
                 "--max-tasks",

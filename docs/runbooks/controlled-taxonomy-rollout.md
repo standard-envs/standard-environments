@@ -15,7 +15,8 @@ Run from a separate merged checkout, leaving `~/ge-release` to the dataset worke
 
 Pass the same `--budget-ledger` and `--total-cost-usd 10` to every stage. Each stage
 keeps its own `--report-json` and `--max-cost-usd`; request-level costs in the shared
-ledger enforce the cumulative allowance across sampling, retries and restarts.
+ledger stop new paid calls at the cumulative allowance across sampling, retries
+and restarts. Already-started calls finish and can exceed that allowance.
 Only accepted tasks consume a stage's task quota; unresolved attempts remain
 pending. Resumes process fresh tasks first; `--retry-unresolved` retries prior
 unresolved tasks after fresh work is exhausted. Cached answers retain provenance
@@ -51,8 +52,15 @@ resume. After establishing the exact request charge, rerun the same stage with
 `--reconcile-request <ledger-request-id> --reconciled-cost-usd <known-cost>` and
 `--reconciliation-evidence <receipt-reference>`. The CLI appends the evidence and
 charge before resuming; it refuses changes to already-known costs. Shared-key usage cannot establish that
-request's charge. Budget exhaustion stops scheduling, with at most the cost of the
-already-started decision beyond the allowance. Report any overshoot.
+request's charge. Budget exhaustion stops new paid calls and lets in-flight
+classifications finish. Report the final charges, including any overshoot.
+
+`--concurrency 100` admits up to 100 classifications at once. The ledger lock
+covers intent and completion writes, not provider waits. Identical in-flight
+evidence on the same route shares one provider call. To allow 100 concurrent
+Luna fallbacks too, set `GE_API_TAXONOMY_SUBSCRIPTION_MAX_CONCURRENCY=100`.
+Changing concurrency or the merged commit requires a new stage report; retain
+the same budget ledger, prior reports and cumulative charges.
 
 The dedicated capped-key instructions below apply to the default `provider` mode.
 
@@ -262,11 +270,11 @@ primary domains and 95% of reviewed primary capabilities are correct and no
 systematic error remains. Use the measured per-task cost to set the canary and
 full-rollout caps.
 
-`--concurrency` bounds evidence materialization. When a spend stop is active,
-the classifier admits one task decision at a time. The exact response cost is
-known only after that decision completes. The dedicated provider key's hard cap
-therefore limits the cost of the single task in flight when the spend stop is
-reached.
+`--concurrency` bounds both evidence materialization and classification. A
+spend stop prevents new decisions after recorded costs reach the threshold;
+already-started decisions can finish beyond it. The exact response cost is
+known only after each call completes. The dedicated provider key's hard cap
+remains the external limit in provider mode.
 The command refuses a batch when the key's reported remaining hard cap exceeds
 the remaining `--max-cost-usd` budget. Response cost can appear before the key
 usage endpoint reflects it. If that blocks a later batch, wait for key usage to

@@ -1,5 +1,6 @@
 """Shared-key taxonomy accounting survives interruption and stage changes."""
 
+import asyncio
 import json
 from dataclasses import replace
 from decimal import Decimal
@@ -39,6 +40,129 @@ class Answer:
 def evidence(name: str = "one") -> TaxonomyEvidence:
     """Build distinct deterministic evidence for accounting tests."""
     return TaxonomyEvidence(task_id=name, benchmark_id="sample", instructions=name)
+
+
+async def test_budget_allows_100_inflight_calls_and_records_overshoot(tmp_path):
+    """Started calls finish after the threshold; new paid calls stop afterward."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class ConcurrentAnswer(Answer):
+        """Hold responses until all 100 provider calls have started."""
+
+        async def classify(self, request):
+            """Signal actual overlap before returning a known charge."""
+            self.calls += 1
+            if self.calls == 100:
+                entered.set()
+            await release.wait()
+            return self.response
+
+    path = tmp_path / "budget.jsonl"
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    answer = ConcurrentAnswer(
+        ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.02")))
+    )
+    wrapper = BudgetedTaxonomyClassifier(answer, budget, route="jev", paid=True)
+    tasks = [
+        asyncio.create_task(wrapper.classify(evidence(str(index))))
+        for index in range(100)
+    ]
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert len(budget.pending) == 100
+        assert budget.spent == 0
+    finally:
+        release.set()
+        responses = await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert all(isinstance(response, ClassifierResponse) for response in responses)
+    assert budget.spent == Decimal(2)
+    assert not budget.pending
+    with pytest.raises(TaxonomyBudgetExhausted):
+        await wrapper.classify(evidence("after-cap"))
+    assert answer.calls == 100
+    restored = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity={})
+    assert restored.spent == Decimal(2)
+    assert not restored.pending
+    assert (await wrapper.classify(evidence("0"))).replayed
+
+
+async def test_parallel_duplicate_evidence_uses_one_paid_call(tmp_path):
+    """Concurrent requests for the same evidence reuse the first durable answer."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class DelayedAnswer(Answer):
+        """Keep the first answer in flight while a duplicate is submitted."""
+
+        async def classify(self, request):
+            """Wait for release after recording the provider invocation."""
+            self.calls += 1
+            entered.set()
+            await release.wait()
+            return self.response
+
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "budget.jsonl", limit=Decimal(1), identity={}
+    )
+    answer = DelayedAnswer(
+        ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.1")))
+    )
+    wrapper = BudgetedTaxonomyClassifier(answer, budget, route="jev", paid=True)
+    first = asyncio.create_task(wrapper.classify(evidence()))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    second = asyncio.create_task(wrapper.classify(evidence()))
+    release.set()
+    responses = await asyncio.gather(first, second)
+    assert answer.calls == 1
+    assert budget.spent == Decimal("0.1")
+    assert [response.replayed for response in responses] == [False, True]
+
+
+async def test_subscription_can_finish_while_paid_request_is_inflight(tmp_path):
+    """An awaiting Jev call does not hold the shared ledger lock over fallback."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class DelayedAnswer(Answer):
+        """Hold a paid response while the subscription route completes."""
+
+        async def classify(self, request):
+            """Expose the provider wait separately from ledger updates."""
+            entered.set()
+            await release.wait()
+            return self.response
+
+    budget = ApplicationTaxonomyBudget(
+        tmp_path / "budget.jsonl", limit=Decimal(1), identity={}
+    )
+    paid = BudgetedTaxonomyClassifier(
+        DelayedAnswer(
+            ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.1")))
+        ),
+        budget,
+        route="jev",
+        paid=True,
+    )
+    subscription = BudgetedTaxonomyClassifier(
+        Answer(ClassifierResponse()),
+        budget,
+        route="codex/gpt-6-luna:medium",
+        paid=False,
+    )
+    pending = asyncio.create_task(paid.classify(evidence("paid")))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        response = await asyncio.wait_for(
+            subscription.classify(evidence("free")), timeout=2
+        )
+        assert response.usage.cost_usd == 0
+        assert len(budget.pending) == 1
+    finally:
+        release.set()
+        await pending
+    assert budget.spent == Decimal("0.1")
 
 
 async def test_shared_budget_survives_stages_and_replays_completed_requests(tmp_path):
