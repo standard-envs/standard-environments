@@ -180,9 +180,7 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
         secret_ref = started.secret_ref
         if result.rotated_signin is not None:
             try:
-                secret_ref = await _publish(
-                    deps, claim, started, result.rotated_signin
-                )
+                secret_ref = await _publish(deps, claim, started, result.rotated_signin)
             except CredentialUnusable:
                 return True  # replaced or revoked meanwhile; that path re-lists
         await _write(sessions, claim, result, secret_ref=secret_ref)
