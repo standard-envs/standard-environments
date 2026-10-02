@@ -434,3 +434,5 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 ## Verified runner adoption
 
 The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The caller binds its callback through `runner_launch_preparation`. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
+
+A preparation wait releases an unrecorded deterministic reservation recovered after a crash between reserve and create, before persisting the phase pause.

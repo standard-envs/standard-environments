@@ -5696,6 +5696,42 @@ async def test_a_missing_configured_image_adopts_a_verified_publication(
     assert h.runner.runner_image_reference == tag
 
 
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+async def test_preparation_wait_releases_a_crashed_reserve_before_create(
+    tmp_path, phase
+):
+    """A recovered phase releases its unrecorded reservation before an image wait."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    if phase is BatchPhase.GRADER:
+        typed = _typed(handle)
+        typed.agent.output_digest = "sha256:" + "a" * 64
+        typed = await h.runner._advance_to_grader(typed)
+        h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+    name = f"{batch_job_id(spec.job_id, phase)}-res"
+    h.reservations.held[name] = ("us-east1-b", "e2-standard-4")  # type: ignore[attr-defined]
+    h.runner._handle_path(spec.job_id).unlink()
+
+    async def pending():
+        """The runner publication is still being built."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    assert held.status is RunStatus.RUNNING
+    assert _typed(held).live().runner_preparation_held_at == h.now
+    assert h.batch.requests == []
+    assert h.reservations.released == [name]  # type: ignore[attr-defined]
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
 async def test_gcp_new_phase_waits_before_reserving_capacity(tmp_path):
     """A pending publication gates a new phase without requesting its VM."""
     from ge_core.runner_images import (
