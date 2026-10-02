@@ -9,6 +9,7 @@
  */
 
 import {
+  type QueryClient,
   useMutation,
   useQueries,
   useQuery,
@@ -40,6 +41,7 @@ import {
   type CardPick,
   cardRowKey,
   listingPollInterval,
+  stalledIfOverdue,
   withListingWait,
   withoutListingWait,
 } from "@/lib/harness-versions";
@@ -657,9 +659,27 @@ export interface PickedAgentRows {
   readonly rowErrors: ReadonlyMap<string, Error>;
 }
 
-/** The picker's roster: the verdict list for options, and each picked card's
- *  full row, read at its picked release, for the card and the launch gate. Model
- *  lists are read fresh on every pick, and polled while the main VM lists them. */
+/** One card's full row at its release, stamped with its wait on the main VM; a read
+ *  that fails past the deadline still marks that wait stalled, then rethrows. */
+async function readCardRow(
+  queryClient: QueryClient,
+  devUserId: string,
+  pick: CardPick,
+  signal: AbortSignal,
+): Promise<AgentRosterEntry> {
+  const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
+  try {
+    const row = await api.fetchAgentModels(pick.harness, signal, pick.harnessVersion);
+    return withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+  } catch (error) {
+    const stalled = stalledIfOverdue(queryClient.getQueryData(queryKey), Date.now());
+    if (stalled) queryClient.setQueryData(queryKey, stalled);
+    throw error;
+  }
+}
+
+/** The picker's roster: verdicts for options, and each picked card's full row at its
+ *  release for the card and launch gate, read on every pick and polled while listing. */
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
   const list = useAgentRoster(devUserId);
   const queryClient = useQueryClient();
@@ -689,12 +709,8 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
       return {
         queryKey,
-        queryFn: async ({ signal }: { signal: AbortSignal }) =>
-          withListingWait(
-            await api.fetchAgentModels(pick.harness, signal, pick.harnessVersion),
-            queryClient.getQueryData<AgentRosterEntry>(queryKey),
-            Date.now(),
-          ),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          readCardRow(queryClient, devUserId, pick, signal),
         staleTime: 0,
         // The pick has just read this row; observing it must not read it again.
         refetchOnMount: false,
@@ -710,7 +726,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
     (name: string) =>
       queryClient.fetchQuery({
         queryKey: queryKeys.agentModels(devUserId, name),
-        queryFn: ({ signal }) => api.fetchAgentModels(name, signal),
+        queryFn: ({ signal }) => readCardRow(queryClient, devUserId, { harness: name }, signal),
         staleTime: 0,
       }),
     [devUserId, queryClient],

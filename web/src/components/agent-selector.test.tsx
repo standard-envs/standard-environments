@@ -4515,6 +4515,18 @@ describe("stored CLI lists (main VM)", () => {
     );
   });
 
+  it("shows no stall on a card whose own list is fresh while another sign-in waits (L5 review #2)", () => {
+    renderCard(
+      codex(
+        { freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] },
+        { listingWait: { since: 0, stalled: true } },
+      ),
+    );
+
+    expect(screen.queryByText(/has not listed this sign-in/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh codex models" })).toBeNull();
+  });
+
   it("shows a failed list's reason with a refresh action", async () => {
     const view = renderCard(
       codex({ freshness: "unavailable", reason: "listing_timed_out", models: [] }),

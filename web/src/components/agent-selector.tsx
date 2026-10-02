@@ -1400,7 +1400,9 @@ export function AgentSelector({
           // A stored CLI list (main VM): past the poll deadline, or failed, the
           // card says so and offers to list the sign-in again.
           const listedCatalog = agent.modelCatalog.userListed ? agent.modelCatalog : undefined;
-          const listingStalled = Boolean(listedCatalog && rosterAgent.listingWait?.stalled);
+          // The row's wait may be another sign-in's; only this card's own listing stalls it.
+          const listingStalled =
+            listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
           const relistCredentialId = target.credentialId ?? agent.satisfyingCredentialId;
           const relistable =
             onRelist !== undefined &&

@@ -58,6 +58,7 @@ export function listingStalledMessage(harness: string): string {
   return `The main VM has not listed this sign-in's ${harness} models yet.`;
 }
 
+/** True when the row's own catalog or any credential choice's is still being listed. */
 function rowIsListing(row: AgentRosterEntry): boolean {
   return (
     row.modelCatalog.reason === "listing" ||
@@ -78,9 +79,26 @@ export function withListingWait(
   return { ...bare, listingWait: { since, stalled: now - since >= LISTING_DEADLINE_MS } };
 }
 
-/** The per-agent query's refetch interval: poll while listing, until stalled. */
-export function listingPollInterval(row: AgentRosterEntry | undefined): number | false {
-  return row?.listingWait && !row.listingWait.stalled ? LISTING_POLL_MS : false;
+/** The wait marked stalled once its deadline has passed, for a read that failed. */
+export function stalledIfOverdue(
+  row: AgentRosterEntry | undefined,
+  now: number,
+): AgentRosterEntry | undefined {
+  const wait = row?.listingWait;
+  if (!row || !wait || wait.stalled || now - wait.since < LISTING_DEADLINE_MS) return undefined;
+  return { ...row, listingWait: { since: wait.since, stalled: true } };
+}
+
+/** The per-agent query's refetch interval: poll while listing, until the deadline,
+ *  which ends the poll whether or not the last read succeeded. */
+export function listingPollInterval(
+  row: AgentRosterEntry | undefined,
+  now: number = Date.now(),
+): number | false {
+  const wait = row?.listingWait;
+  return wait && !wait.stalled && now - wait.since < LISTING_DEADLINE_MS
+    ? LISTING_POLL_MS
+    : false;
 }
 
 /** Group i takes each harness's i-th card: one run group never holds two

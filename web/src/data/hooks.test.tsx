@@ -3910,6 +3910,78 @@ describe("usePickerRoster", () => {
     ).toBeGreaterThan(0);
   });
 
+  const listingRow = () => ({
+    ...row("codex"),
+    modelCatalog: {
+      state: "credential_derived" as const,
+      choices: [],
+      freshness: "unavailable" as const,
+      reason: "listing" as const,
+      userListed: true,
+    },
+  });
+
+  it("keeps a card's listing wait when a pick re-reads the same row (L5 review #1)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue(listingRow() as never);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    // The card has waited since 0; a re-read must neither drop nor restart that wait.
+    client.setQueryData(queryKeys.agentModels("dev-contributor", "codex"), {
+      ...listingRow(),
+      listingWait: { since: 0, stalled: false },
+    });
+    const mounted = renderHook(
+      () => usePickerRoster("dev-contributor", [{ harness: "codex" }]),
+      { wrapper: Wrapper },
+    );
+
+    await act(async () => {
+      await mounted.result.current.loadAgentModels("codex");
+    });
+
+    expect(mounted.result.current.rows.get("codex")?.listingWait?.since).toBe(0);
+  });
+
+  it("stalls and stops polling at the deadline even when reads keep failing (L5 review #3)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+        verdicts: [verdict("codex")],
+        unreadable: [],
+      });
+      const models = vi
+        .spyOn(api, "fetchAgentModels")
+        .mockResolvedValueOnce(listingRow() as never)
+        .mockRejectedValue(new Error("api unreachable"));
+      const { Wrapper } = wrapper({ gcTime: 600_000 });
+      const mounted = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex" }]),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
+      );
+
+      for (let elapsed = 0; elapsed < 130_000; elapsed += 3_100) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3_100);
+        });
+      }
+
+      expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+      const settled = models.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(models).toHaveBeenCalledTimes(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("polls a card every 3 s while the main VM lists it, and stops once listed", async () => {
     vi.useFakeTimers();
     try {

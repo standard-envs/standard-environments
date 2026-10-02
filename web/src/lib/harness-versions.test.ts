@@ -9,6 +9,7 @@ import {
   carryHarnessVersions,
   harnessVersionsFor,
   listingPollInterval,
+  stalledIfOverdue,
   resolvedHarnessVersion,
   withListingWait,
   siblingRunGroups,
@@ -223,7 +224,25 @@ describe("withListingWait and listingPollInterval", () => {
 
     expect(first.listingWait).toEqual({ since: 1_000, stalled: false });
     expect(later.listingWait).toEqual({ since: 1_000, stalled: false });
-    expect(listingPollInterval(later)).toBe(3_000);
+    expect(listingPollInterval(later, 61_000)).toBe(3_000);
+  });
+
+  it("ends the poll at the deadline even when no read stamped it stalled (L5 review #3)", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+
+    expect(listingPollInterval(first, 1_000 + LISTING_DEADLINE_MS - 1)).toBe(3_000);
+    expect(listingPollInterval(first, 1_000 + LISTING_DEADLINE_MS)).toBe(false);
+  });
+
+  it("marks an overdue wait stalled for a failed read, and leaves others alone", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+
+    expect(stalledIfOverdue(first, 1_000 + LISTING_DEADLINE_MS)?.listingWait).toEqual({
+      since: 1_000,
+      stalled: true,
+    });
+    expect(stalledIfOverdue(first, 2_000)).toBeUndefined();
+    expect(stalledIfOverdue(listed, 1_000 + LISTING_DEADLINE_MS)).toBeUndefined();
   });
 
   it("stops polling once the wait passes the deadline, and says so", () => {
