@@ -543,6 +543,13 @@ async def test_completion_caps_a_subscription_round_at_the_launcher_default(
     subscription = _oauth_credential(label="codex subscription", default=True)
     session.add(subscription)
     await session.commit()
+    await _listed_codex(
+        session,
+        str(subscription.credential_id),
+        # As the main VM lists: its baked CLI's version, read for the 0.155.0 pick.
+        version="0.159.3",
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
     dataset_id, _, _ = await _round_source(
         client, session, fake_catalogs, credential_id=str(subscription.credential_id)
     )
@@ -563,7 +570,7 @@ async def test_completion_leaves_an_api_key_round_uncapped(
 ) -> None:
     """An API-key round keeps no default cap; the caller may still set one."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
 
     plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 

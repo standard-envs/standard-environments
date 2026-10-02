@@ -2236,14 +2236,15 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
         credential_id=UUID(credential_id),
         version="0.159.3",
         models=[],
-        reason="provider_unavailable",
+        # A dead sign-in replaces the list; a transient failure would keep it.
+        reason="credential_unusable",
         reported_version=None,
     )
     down = await client.get("/agents", headers=as_user(users["contributor"]))
     codex = next(item for item in down.json()["items"] if item["name"] == "codex")
     assert codex["model_catalog"]["choices"] == []
     assert codex["model_catalog"]["freshness"] == CatalogFreshness.UNAVAILABLE.value
-    assert codex["model_catalog"]["reason"] == "provider_unavailable"
+    assert codex["model_catalog"]["reason"] == "credential_unusable"
 
 
 #: The real `agy models` output, measured against the principal's account on
