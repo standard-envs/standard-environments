@@ -96,6 +96,10 @@ A pending VM row also needs a completed runner preparation marker and its verifi
 
 Queued rows share an in-flight fresh readiness probe and retain transient registry verdicts for one second; the probe returns its task-local digest with its reasons. Each running phase checks fresh metadata without this coalescing, and rejected candidates never change the shared adapter.
 
+RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
+
+A phase preparation failure is committed under the owning workflow fence before provider cancellation. The activity then re-locks ownership before that side effect; a replacement owner prevents cancellation. A later cancelled provider handle is classified as preparation failure only when the durable preparation cause exists.
+
 ## Waking and timers
 
 Rows are the outbox: an `after_commit` listener in `ge_api.db.session` signals

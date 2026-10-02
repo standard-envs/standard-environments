@@ -42,6 +42,7 @@ def preparation(monkeypatch):
         runner_image_digest=None,
         runner_image_error=None,
         status=RunStatus.PENDING,
+        workflow_run_id="owning-job-workflow",
     )
     runner = GcpBatchRunner.__new__(GcpBatchRunner)
     runner._settings = SimpleNamespace(runner_image=request.repository + ":main")
@@ -70,7 +71,9 @@ def preparation(monkeypatch):
     monkeypatch.setattr(service, "_runner_for", lambda _: runner)
     monkeypatch.setattr(service, "_images_client", lambda: client)
     monkeypatch.setattr("ge_worker.service.build_request", lambda *_: request)
-    return service, job, runner, client, SimpleNamespace(flush=AsyncMock()), request
+    monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
+    session = SimpleNamespace(flush=AsyncMock(), commit=AsyncMock())
+    return service, job, runner, client, session, request
 
 
 @pytest.mark.parametrize(
@@ -865,6 +868,19 @@ async def test_coalesced_success_returns_the_probe_tasks_digest(preparation):
     service, job, runner, client, session, _ = preparation
     job.runner_image_run_id = None
     entered, release = asyncio.Event(), asyncio.Event()
+    joined = asyncio.Event()
+    original_probe = service._runner_image_reasons
+    probes = 0
+
+    async def overlapping_probe(adapter, *, queued):
+        """Signal the second caller before it joins the still-blocked probe task."""
+        nonlocal probes
+        probes += 1
+        if probes == 2:
+            joined.set()
+        return await original_probe(adapter, queued=queued)
+
+    service._runner_image_reasons = overlapping_probe
 
     async def compatible(*, refresh):
         """Block the shared registry read while both callers join the same task."""
@@ -879,7 +895,7 @@ async def test_coalesced_success_returns_the_probe_tasks_digest(preparation):
     first = asyncio.create_task(service._prepare_runner_image(session, first_job))
     await entered.wait()
     second = asyncio.create_task(service._prepare_runner_image(session, second_job))
-    await asyncio.sleep(0)
+    await asyncio.wait_for(joined.wait(), timeout=5)
     release.set()
     assert await asyncio.gather(first, second) == [None, None]
     digest = client.runner_image_result.return_value

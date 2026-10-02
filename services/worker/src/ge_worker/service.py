@@ -3850,7 +3850,15 @@ class JobService:
                 except RunnerPreparationPending:
                     return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
                 except RunnerPreparationFailed as exc:
+                    owner = job.workflow_run_id
                     job.runner_image_error = str(exc)
+                    job.last_error = str(exc)
+                    await session.flush()
+                    await session.commit()
+                    current_job = await self._relock_owned(session, job.job_id, owner)
+                    if current_job is None:
+                        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+                    job = current_job
                     try:
                         stopped = await self._runner_cancel(job, handle)
                     except Exception:  # noqa: BLE001 -- retain the preparation cause while cancellation retries
@@ -3870,6 +3878,8 @@ class JobService:
                             job_id=job.job_id, status=RunStatus.RUNNING, error=str(exc)
                         )
                     current = stopped
+            except store.StaleRun:
+                raise
             except Exception as exc:  # noqa: BLE001
                 logger.exception("status check failed for job %s", job.job_id)
                 # Visible on the row, not only in this process's log.
@@ -4477,10 +4487,10 @@ class JobService:
                 # its kind: a VM another kind holds is still one of the deployment's.
                 vm_lanes = sorted(VM_LANES)
                 running_vms = await store.running_count(session, environments=vm_lanes)
-                # fr39K: a no-job quota wait holds no VM, so one contributor's
-                # paced group cannot starve the shared ceiling.
+                # A quota or preparation hold with no allocation holds no VM;
+                # count overlapping holds once while retaining group concurrency.
                 running_vms -= await store.quota_waiting_count(
-                    session, environments=vm_lanes
+                    session, environments=vm_lanes, include_runner_preparation=True
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
                 cap_remote = cap_vms if shared_remote else 0

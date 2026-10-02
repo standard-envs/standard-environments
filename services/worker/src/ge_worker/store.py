@@ -481,9 +481,9 @@ async def quota_waiting_count(
     *,
     kinds: list[str] | None = None,
     environments: Sequence[str] | None = None,
+    include_runner_preparation: bool = False,
 ) -> int:
-    """RUNNING rows holding no Batch job while globally quota-paced (fr39K):
-    they wait on the project cap, not on a lane slot."""
+    """Count no-VM quota waits, optionally including runner preparation holds."""
     handle = sa.cast(JobSubmission.external_ref, JSONB)
     # fsSLK: the live phase's record carries the wait -- grader after the agent.
     live = sa.type_coerce(
@@ -493,12 +493,22 @@ async def quota_waiting_count(
         ),
         JSONB,
     )
+    held: sa.ColumnElement[bool] = live["quota_held_at"].astext.is_not(None)
+    if include_runner_preparation:
+        held = sa.and_(
+            live["reservation"].astext.is_(None),
+            sa.or_(
+                live["reservation_state"].astext.is_(None),
+                live["reservation_state"].astext == "released",
+            ),
+            sa.or_(held, live["runner_preparation_held_at"].astext.is_not(None)),
+        )
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.terminal_status.is_(None),
         JobSubmission.external_ref.is_not(None),
         live["job_name"].astext.is_(None),
-        live["quota_held_at"].astext.is_not(None),
+        held,
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
