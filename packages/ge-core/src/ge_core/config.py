@@ -26,6 +26,7 @@ import json
 import re
 from enum import StrEnum
 from functools import lru_cache
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -691,7 +692,7 @@ class Ec2InstanceType(BaseModel):
 
 
 #: The lane's sizes and disk cap; `infra/aws-ec2` bounds its IAM policy by this file.
-EC2_LANE = json.loads(Path(__file__).with_name("ec2_lane.json").read_text())
+EC2_LANE = json.loads(files("ge_core").joinpath("ec2_lane.json").read_text())
 
 
 class Ec2Settings(BaseModel):
