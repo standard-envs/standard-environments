@@ -163,6 +163,46 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
   expect(workspace.task.canEdit).toBe(false);
+  // A server that predates the continuation default leaves the toggle unknown.
+  expect(workspace.task.continueUntilBudget).toBeNull();
+});
+
+it("carries the task's continuation default to the launch toggle", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "proximal-evals",
+          name: "flash-fs",
+          version: 1,
+          digest: `sha256:${"a".repeat(64)}`,
+          state: "accepted",
+          provenance: "benchmark_reference",
+          visibility: "benchmark",
+          contributor_id: "dev-admin",
+          title: "Crash-proof flash filesystem",
+          domain: null,
+          task_format_version: "1.3",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-10-02T12:00:00Z",
+          validity_gate: null,
+          author_run_status: "not_applicable",
+        },
+        validity_gate: null,
+        instruction: "Build it.",
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: false,
+        continue_until_budget: true,
+      }),
+    ),
+  );
+
+  const workspace = await loadTaskPreviewWorkspace(TASK_ID);
+
+  expect(workspace.task.continueUntilBudget).toBe(true);
 });
 
 // Code review, PR 577: TaskRead always carries visibility; a read without it is a
@@ -226,6 +266,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "baseImageId",
     "baseTaskId",
     "config",
+    "continueUntilBudget",
     "contributorId",
     "criteria",
     "diagnostics",

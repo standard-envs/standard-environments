@@ -85,6 +85,8 @@ export function Workbench({
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
+    continueUntilBudget,
+    setContinueUntilBudget,
     judgeBackend,
     pickJudgeBackend,
     judgeModel,
@@ -485,6 +487,8 @@ export function Workbench({
               onPickSandbox={setSandboxProvider}
               sandboxDiskGb={sandboxDiskGb}
               onPickSandboxDiskGb={setSandboxDiskGb}
+              continueUntilBudget={continueUntilBudget ?? task.continueUntilBudget ?? false}
+              onPickContinueUntilBudget={setContinueUntilBudget}
               lanes={lanes}
               lanesLoading={executionLanes.isPending}
               lanesError={executionLanes.error}

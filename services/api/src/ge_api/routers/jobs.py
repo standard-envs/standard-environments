@@ -54,6 +54,7 @@ from ge_api.schemas import (
     JobSubmissionRead,
     JobSubmitRequest,
 )
+from ge_api.services.continuation import read_task_continuation
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -296,6 +297,12 @@ async def create_job(
             environment_kwargs = exc.environment_kwargs
         if refusal := services.settings.runner.lane_refusal(environment):
             raise JobSubmissionRefused(refusal)
+        try:
+            continuation = await read_task_continuation(
+                services.storage, subject.archive_digest
+            )
+        except ValueError as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
         job = await submit_task_job(
             session,
             subject,
@@ -342,6 +349,8 @@ async def create_job(
                 pending.workflow_id if pending is not None else None
             ),
             may_spend_platform=may_spend_platform(principal, services.settings),
+            task_continuation=continuation,
+            continue_until_budget=body.continue_until_budget,
         )
     except SpendRefused as exc:
         raise HTTPException(

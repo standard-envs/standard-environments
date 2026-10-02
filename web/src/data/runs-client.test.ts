@@ -216,6 +216,21 @@ describe("fetchRuns", () => {
     });
   });
 
+  it("maps a continuation record and leaves a single-turn run without one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([
+      runWire({ continuation: { applied: ["codex"], unsupported: ["aider"] } }),
+      runWire({}),
+    ])));
+
+    const result = await fetchRuns();
+
+    expect(result?.items[0]?.continuation).toEqual({
+      applied: ["codex"],
+      unsupported: ["aider"],
+    });
+    expect(result?.items[1]?.continuation).toBeUndefined();
+  });
+
   it("accepts a job held on its image pre-flight stages (427 Codex)", async () => {
     // Red before: the wire enum refused these stages and the page failed to parse.
     vi.stubGlobal(

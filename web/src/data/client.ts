@@ -108,6 +108,9 @@ export type StartRunInput = RunSubject & {
   readonly env?: Record<string, string>;
   /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
+  /** Keep a supporting agent working until its time budget; absent takes the
+   *  task's own default (long-horizon tasks continue). */
+  readonly continueUntilBudget?: boolean;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
   readonly sandboxDiskGb?: number;
 };
@@ -676,6 +679,9 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       ...(input.env ? { env: input.env } : {}),
       ...(input.sandbox
         ? { sandbox: sandboxBody(input.sandbox, input.sandboxDiskGb) }
+        : {}),
+      ...(input.continueUntilBudget !== undefined
+        ? { continue_until_budget: input.continueUntilBudget }
         : {}),
     }),
   });

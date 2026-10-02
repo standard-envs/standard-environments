@@ -1750,6 +1750,35 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0]).toMatchObject({ run: { maxConcurrency: 3 } });
   });
 
+  it("leaves continuation to each task by default and sends an explicit pick", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ nAttempts: 1 }));
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    const toggle = screen.getByRole("combobox", {
+      name: "Keep agent working until time budget",
+    });
+    expect(toggle).toHaveValue("");
+
+    await user.selectOptions(toggle, "off");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      run: { continueUntilBudget: false },
+    });
+  });
+
   it("pre-fills the cap from the judge credential's own registry default, with no roster listing it (442)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

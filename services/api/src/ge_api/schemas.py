@@ -654,6 +654,9 @@ class JobSubmitRequest(BaseModel):
     )
     #: Alias for `agent_options[<effort kwarg>]`, kept one release for callers.
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Keep each supporting agent working until its time budget; None takes the
+    #: task's default (`[metadata.ge] continue_until_budget`, else long-horizon).
+    continue_until_budget: bool | None = None
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
@@ -780,6 +783,8 @@ class RunGroupLaunchRequest(BaseModel):
         default_factory=dict, max_length=16
     )
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Same as `JobSubmitRequest`; None takes each task's own default.
+    continue_until_budget: bool | None = None
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
@@ -2849,6 +2854,13 @@ class SelfHostedReasoningRead(BaseModel):
     default_effort: str | None = None
 
 
+class RunContinuationRead(BaseModel):
+    """A continue-until-budget run: harnesses given kwargs, and those without."""
+
+    applied: list[str] = Field(default_factory=list)
+    unsupported: list[str] = Field(default_factory=list)
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -2911,6 +2923,8 @@ class RunRead(BaseModel):
     #: A self-hosted run's build and stated reasoning, frozen on its gateway route.
     model_quantization: str | None = None
     model_reasoning: SelfHostedReasoningRead | None = None
+    #: Set when the run asked to continue until budget; None is single-turn.
+    continuation: RunContinuationRead | None = None
 
     submitted_by: str | None = None
     submitted_at: datetime | None = None

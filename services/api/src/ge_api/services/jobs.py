@@ -65,6 +65,11 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.schemas import JudgeSelectorsRead
+from ge_api.services.continuation import (
+    CONTINUATION_CONFIG_KEY,
+    ContinuationPlan,
+    plan_continuation,
+)
 from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
@@ -114,6 +119,7 @@ from ge_core.adapters.cheaperinference_catalog import (
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.harness_releases import harness_release, pinned_version
@@ -2392,6 +2398,7 @@ def task_job_config(
     agent_kwargs: Mapping[str, Any] | None = None,
     harness_versions: Mapping[str, str] | None = None,
     release_digests: Mapping[str, str] | None = None,
+    continuation: ContinuationPlan | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2448,6 +2455,9 @@ def task_job_config(
         for entry in entries:
             entry["kwargs"] = dict(agent_kwargs)
     for entry in entries:
+        mapped = continuation.kwargs.get(entry["name"]) if continuation else None
+        if mapped:
+            entry.setdefault("kwargs", {}).update(mapped)
         version = (harness_versions or {}).get(entry["name"])
         release = harness_release(entry["name"])
         if version is not None and release is not None:
@@ -2463,6 +2473,8 @@ def task_job_config(
     }
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
+    if continuation is not None and (record := continuation.record()) is not None:
+        config[CONTINUATION_CONFIG_KEY] = record
     return config
 
 
@@ -2504,11 +2516,14 @@ async def submit_task_job(
     harness_versions: Mapping[str, str] | None = None,
     picked_harnesses: Collection[str] | None = None,
     may_spend_platform: bool = True,
+    task_continuation: TaskContinuation | None = None,
+    continue_until_budget: bool | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
     `image_publish_workflow_id` holds the job on the publish submit started
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
+    `continue_until_budget` overrides `task_continuation`'s default when set.
     """
     normalized_targets = tuple(targets or ())
     if (
@@ -2968,10 +2983,11 @@ async def submit_task_job(
         digests = await release_digests(session, harness_versions or {})
     except HarnessVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
+    launched_agents = effective_agents if gateway_model is not None else agents
     config = task_job_config(
         bundle_root,
         task,
-        agents=effective_agents if gateway_model is not None else agents,
+        agents=launched_agents,
         models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
@@ -2979,6 +2995,11 @@ async def submit_task_job(
         agent_kwargs=agent_kwargs,
         harness_versions=harness_versions,
         release_digests=digests,
+        continuation=plan_continuation(
+            task_continuation,
+            continue_until_budget,
+            [target.harness for target in normalized_targets] or launched_agents,
+        ),
     )
     if active is not None:
         incompatible = _incompatible_active_fields(

@@ -235,6 +235,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
     if not body.run.harness_versions:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
+    if body.run.continue_until_budget is None:
+        run.pop("continue_until_budget", None)  # the task default keeps older digests
     options = dict(run.get("agent_options") or {})
     targets = body.run.targets or []
     harness = (

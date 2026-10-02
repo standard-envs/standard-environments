@@ -47,6 +47,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     require_one_task_source,
 )
+from ge_api.services.continuation import read_task_continuations
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -360,6 +361,13 @@ async def _fan_out_group(
                 for agent in body.run.agents
                 for model in model_choices
             ]
+    try:
+        continuations = await read_task_continuations(
+            services.storage,
+            (selected.task.archive_digest for selected in prepared.tasks),
+        )
+    except ValueError as exc:
+        raise RunGroupRefused(str(exc)) from exc
     for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
         pending: ImagePublishPending | None = None
         preflight_pending = False
@@ -429,6 +437,8 @@ async def _fan_out_group(
                     ),
                     sandbox_preflight_pending=preflight_pending,
                     harness_versions=frozen_versions,
+                    task_continuation=continuations[selected.task.archive_digest],
+                    continue_until_budget=launch.continue_until_budget,
                 )
                 jobs.append(job)
                 job_slots.append((target_ordinal, sample_ordinal))
