@@ -33,7 +33,6 @@ implements:
 supersedes:
   - ".notes/runbooks/worker-loop.md"
 covers:
-  - "scripts/prune_batch_run_trees.py"
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
@@ -204,9 +203,9 @@ reports a folder holding credential material as a failure, as the real run would
 digest, it removes the folder once `exists(digest)` re-confirms the upload and
 reports bytes freed per job and in total; `--dry-run` reports what it would free
 and frees nothing; a job with no row, no folder, or a digest this bucket does not
-hold is skipped. Trees an older build left behind are
-listed, with sizes, by `scripts/prune_batch_run_trees.py` (dry run unless
-`--apply`; terminal, ingested jobs whose trees have a recorded digest only). `.ge-live/meta.json`
+hold is skipped. No worker extracts batch phase trees since SN-U11, so
+`scripts/prune_batch_run_trees.py` is deleted; trees an older build left on the data disk
+go with that disk (SN-U15). `.ge-live/meta.json`
 carries `live_tier` so the console can say whether the steps are parsed or a
 text floor.
 

@@ -239,7 +239,13 @@ async def get_harness_registry(request: Request) -> HarnessRegistryView:
     """This image's registry row, rebuilt off the event loop once it expires; one
     rebuild per process at a time, and every replica reads the row (SN-U13)."""
     seed = get_settings().registry.smoke_proof_seed
-    key, proofs_digest = await asyncio.to_thread(_harness_registry_identity, seed)
+    try:
+        key, proofs_digest = await asyncio.to_thread(_harness_registry_identity, seed)
+    except Exception as exc:  # noqa: BLE001 -- no key to keep a row under
+        logger.warning(
+            "harness registry has no identity: %s: %s", type(exc).__name__, exc
+        )
+        return HarnessRegistryView.unavailable(f"{type(exc).__name__}: {exc}")
     store = _harness_registry_snapshots(request)
     stored = await store.load(key)
     if (view := _admissible(stored, proofs_digest, _utcnow())) is not None:

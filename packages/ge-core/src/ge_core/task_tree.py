@@ -130,6 +130,8 @@ class LazyFiles(Mapping[str, bytes]):
         max_read: int,
         budget: int,
     ) -> None:
+        """Files by path from *sources*; none read past *max_read* bytes, and at
+        most *budget* bytes of them kept."""
         self._sources = sources
         self._max_read = max_read
         self._budget = budget
@@ -142,9 +144,7 @@ class LazyFiles(Mapping[str, bytes]):
         if path in self._kept:
             self._kept.move_to_end(path)
             return self._kept[path]
-        storage, entry = self._source(path)
-        if (entry.size or 0) > self._max_read:
-            raise FileTooLarge(f"{path} is {entry.size} bytes, over {self._max_read}")
+        storage, entry = self._capped(path)
         with self._reader(storage, entry) as reader:
             data = _verified(lambda: read_exactly(reader, entry.size or 0), path)
         if len(data) <= self._budget:
@@ -164,12 +164,22 @@ class LazyFiles(Mapping[str, bytes]):
         return len(self._sources)
 
     def stream(self, path: str) -> BinaryIO:
-        """A forward-only reader of one file, for `open("rb")`; nothing is kept."""
-        storage, entry = self._source(path)
+        """A forward-only reader of one file, for `open("rb")`; nothing is kept,
+        and `FileTooLarge` over the cap as for a whole read."""
+        storage, entry = self._capped(path)
         stream = _VerifiedStream(self._reader(storage, entry), path, entry.size or 0)
         return io.BufferedReader(stream)
 
+    def _capped(self, path: str) -> tuple[ObjectStorage, LayerEntry]:
+        """The file's source, refused with `FileTooLarge` before any transfer when
+        the manifest says it is over the cap."""
+        storage, entry = self._source(path)
+        if (entry.size or 0) > self._max_read:
+            raise FileTooLarge(f"{path} is {entry.size} bytes, over {self._max_read}")
+        return storage, entry
+
     def _source(self, path: str) -> tuple[ObjectStorage, LayerEntry]:
+        """The (store, entry) of a file path; `KeyError` for a directory."""
         storage, entry = self._sources[path]
         if entry.directory or entry.digest is None:
             raise KeyError(path)
@@ -177,11 +187,13 @@ class LazyFiles(Mapping[str, bytes]):
 
     @staticmethod
     def _reader(storage: ObjectStorage, entry: LayerEntry) -> BinaryIO:
+        """The verifying reader of *entry*'s object."""
         assert entry.digest is not None
         return storage.open_reader(entry.digest, expected_size=entry.size or 0)
 
 
 def _verified(read: Callable[[], bytes], path: str) -> bytes:
+    """*read*'s bytes, a digest mismatch raised as `StoredTreeCorrupt` for *path*."""
     try:
         return read()
     except CorruptObject as exc:
@@ -193,6 +205,7 @@ class _VerifiedStream(io.RawIOBase):
     and bytes are skipped then, so a tail read never holds the whole file."""
 
     def __init__(self, reader: BinaryIO, path: str, size: int) -> None:
+        """Read *path*'s *size* bytes forward from *reader*."""
         self._reader = reader
         self._path = path
         self._size = size
@@ -234,6 +247,7 @@ class _VerifiedStream(io.RawIOBase):
         return len(data)
 
     def _read(self, size: int) -> bytes:
+        """Up to *size* verified bytes, counted as consumed."""
         data = _verified(lambda: self._reader.read(size), self._path)
         self._consumed += len(data)
         return data

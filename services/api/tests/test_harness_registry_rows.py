@@ -214,3 +214,29 @@ async def test_expired_registry_is_not_admissible_during_refresh(
         follower.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
     release_refresh.set()
     await retrier
+
+
+async def test_an_unreadable_harbor_pin_is_an_unavailable_registry_not_a_500(
+    isolated_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (layer 5): the image's registry key is derived from the Harbor pin,
+    so a pin fault answers "unavailable" as any other registry fault does."""
+    from ge_api import deps
+    from ge_api.main import create_app
+    from ge_core.harbor.pin import PinUnreadable
+
+    def unreadable(_digest):
+        """The harbor and rewardkit pins disagree."""
+        raise PinUnreadable("harbor is not installed")
+
+    monkeypatch.setattr(deps, "harness_registry_source_key", unreadable)
+    app = create_app()
+    app.state.sessionmaker = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    deps._harness_registry_identity.cache_clear()  # memoised for the process
+    try:
+        view = await deps.get_harness_registry(Request({"type": "http", "app": app}))
+    finally:
+        deps._harness_registry_identity.cache_clear()
+
+    assert view.freshness == "unavailable"
+    assert view.error == "PinUnreadable: harbor is not installed"

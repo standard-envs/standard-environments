@@ -81,6 +81,22 @@ async def test_an_over_cap_file_is_refused_before_any_transfer(tmp_path: Path) -
     assert counting.opened == []
 
 
+async def test_a_streamed_over_cap_file_is_refused_before_any_transfer(
+    tmp_path: Path,
+) -> None:
+    """Review (layer 5): `open("rb")` honours the per-file cap too, so a huge
+    verifier stdout reads as unreadable instead of pulling the whole object."""
+    from ge_core.harbor.attempt_outcome import collect_verifier_stdout
+    from ge_core.task_tree import FileTooLarge
+
+    root, counting = await _lazy(tmp_path, max_read=1024, budget=1 << 20)
+
+    with pytest.raises(FileTooLarge):
+        (root / "verifier" / "test-stdout.txt").open("rb")
+    assert collect_verifier_stdout(root) is None
+    assert counting.opened == []
+
+
 async def test_a_file_is_transferred_once_while_it_fits_the_budget(
     tmp_path: Path,
 ) -> None:
@@ -94,9 +110,9 @@ async def test_a_file_is_transferred_once_while_it_fits_the_budget(
 
 async def test_a_tail_read_seeks_to_the_end_then_back(tmp_path: Path) -> None:
     """`collect_verifier_stdout` seeks to the end for the size, then back to
-    the tail; a forward-only stream must still answer it."""
+    the tail; a forward-only stream must still answer it, keeping nothing."""
     from ge_core.harbor.attempt_outcome import collect_verifier_stdout
 
-    root, _ = await _lazy(tmp_path, max_read=16, budget=0)
+    root, _ = await _lazy(tmp_path, max_read=1 << 20, budget=0)
 
     assert collect_verifier_stdout(root).endswith("the tail\n")
