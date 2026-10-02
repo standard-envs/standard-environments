@@ -9,7 +9,7 @@ tags:
   - ec2
   - terraform
   - identity
-timestamp: "2026-10-02T05:20:02Z"
+timestamp: "2026-10-02T05:24:34Z"
 status: draft
 sources:
   - "infra/aws-ec2/main.tf"
@@ -27,9 +27,9 @@ sources:
   - "services/api/src/ge_api/services/run_group_lanes.py"
 verified:
   by: "claude/aws-ec2-lane"
-  at: "2026-10-02T04:37:20Z"
-  method: "EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
-  details: "EC2 lane layer 2 (2026-10-02): the note gains the lane code: row and settings, admission sizing, Ec2HarborRunner binding, GeEc2Environment, reaper, readiness and EC2 attestation."
+  at: "2026-10-02T05:24:34Z"
+  method: "Restack (2026-10-02): read against config.py (EC2_LANE, Ec2Settings defaults), adapters/ec2_lane.py (MANAGED_TAG, MANAGED_VALUE) and infra/aws-ec2/main.tf (local.lane: LaunchOnlyTaggedLaneSizes, LaunchOnlyBoundedVolumes, TerminateOnlyLaneInstances); test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file red then green; #617's terraform test 2 passed. Earlier: EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
+  details: "Restack onto #617's Codex round (2026-10-02): Ec2Settings' size rows and disk cap and the lane tag default from ec2_lane.json, the file #617's IAM policy reads."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -99,8 +99,9 @@ state (`terraform_remote_state`), not restated here.
   `ships_phase_output=False`. Harbor and the output tree live on the worker, which counts
   each job against the VM ceiling and ingests results as for Docker. `Ec2Settings`
   (`GE_EC2__*`) carries the four estate outputs, the AMI parameter, a VM lifetime cap
-  (360 minutes) and the `instance_types` rows (m7i-flex, 2 to 32 vCPUs, read from
-  `DescribeInstanceTypes`). The next size is a row.
+  (360 minutes), the disk cap and the `instance_types` rows (m7i-flex, 2 to 32 vCPUs, read
+  from `DescribeInstanceTypes`). Rows, cap and the `ge:managed` tag default from
+  `ec2_lane.json`, the file the IAM policy is bounded by, so the next size is one row there.
 - **Admission** (`sandbox._ec2_sandbox`). Images are frozen to central-registry digests as
   for Docker. The task's size comes from `task_resources`, with disk sized by the recorded
   image bytes (frozen digests size by identity, so a task with no id yet is sized too), and

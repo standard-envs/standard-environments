@@ -22,6 +22,7 @@ Nested settings use a double underscore:
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from enum import StrEnum
 from functools import lru_cache
@@ -689,17 +690,8 @@ class Ec2InstanceType(BaseModel):
     memory_mib: int = Field(ge=512)
 
 
-#: Read from DescribeInstanceTypes in us-east-2 (probe 2026-10-02-ec2-lane).
-_M7I_FLEX = tuple(
-    Ec2InstanceType(name=f"m7i-flex.{size}", vcpus=vcpus, memory_mib=vcpus * 4096)
-    for size, vcpus in (
-        ("large", 2),
-        ("xlarge", 4),
-        ("2xlarge", 8),
-        ("4xlarge", 16),
-        ("8xlarge", 32),
-    )
-)
+#: The lane's sizes and disk cap; `infra/aws-ec2` bounds its IAM policy by this file.
+EC2_LANE = json.loads(Path(__file__).with_name("ec2_lane.json").read_text())
 
 
 class Ec2Settings(BaseModel):
@@ -719,8 +711,10 @@ class Ec2Settings(BaseModel):
     #: A VM's own shutdown timer, so a dead worker never leaves it billing.
     max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
     #: A task author's `storage_mb` sizes the root volume; this bounds what it can buy.
-    max_disk_gib: int = Field(default=500, ge=100, le=16384)
-    instance_types: tuple[Ec2InstanceType, ...] = _M7I_FLEX
+    max_disk_gib: int = Field(default=EC2_LANE["max_disk_gib"], ge=100, le=16384)
+    instance_types: tuple[Ec2InstanceType, ...] = tuple(
+        Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]
+    )
 
     _REQUIRED = (
         "security_group_id",

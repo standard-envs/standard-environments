@@ -16,13 +16,15 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import Ec2Settings, RunnerEnvironment
+from ge_core.config import EC2_LANE, Ec2Settings, RunnerEnvironment
 from ge_core.harbor.local_image_staging import frozen_images
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.ports.runner import JobSpec
 
 IMPORT_PATH = "ge_core.harbor.ec2_environment:GeEc2Environment"
-MANAGED_TAG = "ge:managed"
+#: The tag IAM lets the worker launch and terminate under (`ec2_lane.json`).
+MANAGED_TAG = EC2_LANE["managed_tag"]["key"]
+MANAGED_VALUE = EC2_LANE["managed_tag"]["value"]
 DEPLOYMENT_TAG = "ge:deployment"
 JOB_TAG = "ge:job_id"
 #: States in which an instance still bills or can start billing again.
@@ -154,7 +156,7 @@ class Ec2Lane:
             },
             "instance_initiated_shutdown_behavior": "terminate",
             "tags": {
-                MANAGED_TAG: RunnerEnvironment.EC2.value,
+                MANAGED_TAG: MANAGED_VALUE,
                 DEPLOYMENT_TAG: self.deployment,
                 JOB_TAG: str(spec.job_id),
             },
@@ -189,7 +191,7 @@ class Ec2Lane:
         ec2 = self.session().client("ec2", region_name=self.settings.region)
         report = Ec2ReconcileReport()
         filters = [
-            {"Name": f"tag:{MANAGED_TAG}", "Values": [RunnerEnvironment.EC2.value]},
+            {"Name": f"tag:{MANAGED_TAG}", "Values": [MANAGED_VALUE]},
             {"Name": f"tag:{DEPLOYMENT_TAG}", "Values": [self.deployment]},
             {"Name": "instance-state-name", "Values": _LIVE_STATES},
         ]

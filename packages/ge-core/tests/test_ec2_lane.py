@@ -330,3 +330,20 @@ def test_a_failed_ami_lookup_leaves_no_key_behind(tmp_path: Path) -> None:
         runner._render_config(spec)  # noqa: SLF001
 
     assert not (runner.job_dir(spec.job_id) / "secrets").exists()
+
+
+def test_the_lane_tag_sizes_and_disk_cap_come_from_the_shared_file() -> None:
+    """Codex PR 617: Terraform's policy and the worker read one ec2_lane.json."""
+    source = Path(__file__).parents[1] / "src/ge_core"
+    shared = json.loads((source / "ec2_lane.json").read_text())
+    assert "m7i-flex" not in (source / "config.py").read_text()
+    assert '"ge:managed"' not in (source / "adapters/ec2_lane.py").read_text()
+    defaults = Ec2Settings()
+    assert [row.model_dump() for row in defaults.instance_types] == shared[
+        "instance_types"
+    ]
+    assert defaults.max_disk_gib == shared["max_disk_gib"]
+    from ge_core.adapters import ec2_lane
+
+    assert shared["managed_tag"]["key"] == ec2_lane.MANAGED_TAG
+    assert RunnerEnvironment.EC2.value == shared["managed_tag"]["value"]
