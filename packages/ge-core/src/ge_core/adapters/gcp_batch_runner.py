@@ -756,9 +756,11 @@ class GcpBatchRunner:
                 f"job {typed.job_id} keeps its trees in the shared CAS "
                 f"({location.bucket}) and this worker has no client for it"
             )
-        if await clients.tree_cas.exists(digest):
-            return clients.tree_cas
-        return clients.batch_cas
+        # The batch bucket first: a legacy tree there is whole, while a mid-copy CAS
+        # can hold its root before its leaves; U9 trees are never in the batch bucket.
+        if await clients.batch_cas.exists(digest):
+            return clients.batch_cas
+        return clients.tree_cas
 
     async def _ensure_secret(
         self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]

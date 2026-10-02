@@ -242,11 +242,12 @@ async def run_phase(
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
-        # A regrade's source may be a pre-U9 tree still in the batch bucket.
+        # A regrade's source may be a pre-U9 tree, whole in the batch bucket while a
+        # mid-copy CAS may hold only its root, so the batch bucket is read first.
         source_cas = (
-            tree_cas
-            if await tree_cas.exists(manifest.source_output_digest)
-            else batch_cas
+            batch_cas
+            if await batch_cas.exists(manifest.source_output_digest)
+            else tree_cas
         )
         await source_cas.materialise_dir(manifest.source_output_digest, source_root)
         source_job = (

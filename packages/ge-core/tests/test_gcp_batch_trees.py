@@ -195,3 +195,47 @@ def test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched() -> N
 
     assert upgraded.schema_version == 3 and upgraded.trees is None
     assert (upgraded.agent.attempt, upgraded.agent.region) == (2, "us-west4")
+
+
+async def test_a_legacy_source_mid_copy_is_read_from_the_batch_bucket(
+    tmp_path: Path,
+) -> None:
+    """Codex PR 620: mid-copy the CAS can hold a legacy tree's root before its leaves,
+    so the complete batch-bucket copy wins whenever it holds the digest."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
+
+    h = Harness(tmp_path)
+    source_job_id = uuid4()
+    legacy = await h.ship_done(source_job_id, BatchPhase.AGENT)
+    assert legacy.output_digest is not None
+    await h.tree_cas.put_bytes(await h.cas.get_bytes(legacy.output_digest))
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": (
+                            f"{TASK_PATH_SCHEME}{legacy.output_digest}:{source_job_id}"
+                        ),
+                    }
+                ],
+            }
+        }
+    )
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+
+    handle = await h.runner.status(handle)
+
+    typed = _typed(handle)
+    assert typed.trees == CAS and typed.materialised
+    agent_tree = h.runner.job_dir(spec.job_id) / BatchPhase.AGENT.value
+    assert (agent_tree / "jobs" / str(source_job_id) / "result.json").is_file()
