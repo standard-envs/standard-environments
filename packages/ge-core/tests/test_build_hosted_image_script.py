@@ -397,6 +397,8 @@ def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
     monkeypatch.setattr(script, "workspace_members", lambda _export: [])
     monkeypatch.setattr(script, "control_plane_export", lambda *_extra: "")
     monkeypatch.setattr(script, "_stage_runner_code", lambda _context: None)
+    # The CLI rows resolve from npm and GitHub; their own tests cover that call
+    monkeypatch.setattr(script, "_stage_clis", lambda _context: None)
 
     script._stage_control_plane(tmp_path)
 
