@@ -496,6 +496,69 @@ async def test_first_fresh_tag_resolution_seeds_the_launch_cache():
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("first_completed", [0, 1])
+async def test_each_overlapping_fresh_resolution_seeds_the_launch_cache(
+    first_completed,
+):
+    """Every fresh completion replaces the cache, regardless of HEAD start order."""
+    import asyncio
+
+    started = [asyncio.Event(), asyncio.Event()]
+    finish = [asyncio.Event(), asyncio.Event()]
+    digests = [DIGEST, "sha256:" + "e" * 64]
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Hold both tag HEADs until the test chooses their completion order."""
+        nonlocal calls
+        ordinal = calls
+        calls += 1
+        started[ordinal].set()
+        await finish[ordinal].wait()
+        return httpx.Response(200, headers={"Docker-Content-Digest": digests[ordinal]})
+
+    resolver = _resolver(handler)
+    lookups = [asyncio.create_task(resolver.fresh_digest_for(REF))]
+    await started[0].wait()
+    lookups.append(asyncio.create_task(resolver.fresh_digest_for(REF)))
+    await started[1].wait()
+    for ordinal in (first_completed, 1 - first_completed):
+        finish[ordinal].set()
+        fresh = await lookups[ordinal]
+        assert await resolver.digest_for(REF) == fresh
+    assert calls == 2
+
+
+async def test_forget_fences_a_fresh_resolution_but_not_its_replacement():
+    """A forgotten fresh HEAD cannot overwrite a later verified replacement."""
+    import asyncio
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Let a post-forget probe complete before the forgotten probe."""
+        nonlocal calls
+        calls += 1
+        ordinal = calls
+        if ordinal == 1:
+            started.set()
+            await finish.wait()
+        digest = DIGEST if ordinal == 1 else "sha256:" + "e" * 64
+        return httpx.Response(200, headers={"Docker-Content-Digest": digest})
+
+    resolver = _resolver(handler)
+    forgotten = asyncio.create_task(resolver.fresh_digest_for(REF))
+    await started.wait()
+    resolver.forget(REF)
+    replacement = await resolver.fresh_digest_for(REF)
+    finish.set()
+    assert await forgotten != replacement
+    assert await resolver.digest_for(REF) == replacement
+    assert calls == 2
+
+
 def test_missing_manifest_exception_is_public():
     """Callers can import the typed manifest-absence exception publicly."""
     from ge_core.gcp_batch import registry

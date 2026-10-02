@@ -101,7 +101,9 @@ class RegistryImageResolver:
         self._cache: dict[str, tuple[float, str]] = {}
         self._generation: dict[
             str, int
-        ] = {}  # bumped by forget(); fences in-flight lookups
+        ] = {}  # cache writes and forget() fence ordinary in-flight lookups
+        # Only explicit forget() fences a fresh probe; sibling probes may all cache.
+        self._invalidation_generation: dict[str, int] = {}
         #: 187/233a: OCI config labels per resolved digest reference, cached
         #: forever -- a digest is content-addressed, so labels never change.
         self._config_cache: dict[str, dict[str, Any]] = {}
@@ -129,6 +131,9 @@ class RegistryImageResolver:
         """Drop the cached tag resolution (233c-2: a rebuilt tag must re-resolve)."""
         self._cache.pop(reference, None)
         self._generation[reference] = self._generation.get(reference, 0) + 1
+        self._invalidation_generation[reference] = (
+            self._invalidation_generation.get(reference, 0) + 1
+        )
 
     async def digest_for(self, reference: str) -> str:
         if "@sha256:" in reference:
@@ -158,11 +163,11 @@ class RegistryImageResolver:
             return reference
         host, path, tag = split_reference(reference)
         async with self._lock:
-            generation = self._generation.get(reference, 0)
+            invalidation = self._invalidation_generation.get(reference, 0)
         resolved = f"{host}/{path}@{await self._head(host, path, tag)}"
         async with self._lock:
-            if self._generation.get(reference, 0) == generation:
-                self._generation[reference] = generation + 1
+            if self._invalidation_generation.get(reference, 0) == invalidation:
+                self._generation[reference] = self._generation.get(reference, 0) + 1
                 self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
