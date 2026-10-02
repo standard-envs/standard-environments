@@ -10,7 +10,15 @@ from ge_core.config import (
     MeterSettings,
     RetiredLiteLlmGatewaySettings,
     Settings,
+    TemporalSettings,
 )
+
+
+def test_runner_signing_queue_is_separate_from_catalog_queue():
+    """Trusted build activities cannot share a queue with catalog script activities."""
+    assert TemporalSettings().runner_image_task_queue == "ge-runner-images"
+    with pytest.raises(ValueError, match="runner_image_task_queue"):
+        TemporalSettings(dataset_task_queue="same", runner_image_task_queue="same")
 
 
 def _settings_from_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:

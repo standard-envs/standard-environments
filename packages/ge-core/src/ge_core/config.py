@@ -260,6 +260,7 @@ class TemporalSettings(BaseModel):
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"
     dataset_task_queue: str = "ge-dataset-publish"
+    runner_image_task_queue: str = Field(default="ge-runner-images", min_length=1)
     # Off by default: auto image publish runs a dataset's build.sh on the build
     # host, so an operator opts in only once builds are isolated (ticket 175).
     dataset_auto_publish_images: bool = False
@@ -272,8 +273,18 @@ class TemporalSettings(BaseModel):
 
     @model_validator(mode="after")
     def _client_identity_is_whole(self) -> TemporalSettings:
+        """Require the certificate and key to be configured together."""
         if (self.tls_cert_file is None) != (self.tls_key_file is None):
             raise ValueError("tls_cert_file and tls_key_file are set together")
+        return self
+
+    @model_validator(mode="after")
+    def _runner_queue_is_separate(self) -> TemporalSettings:
+        """Catalog scripts and trusted signing must never share an activity queue."""
+        if self.runner_image_task_queue == self.dataset_task_queue:
+            raise ValueError(
+                "runner_image_task_queue must differ from dataset_task_queue"
+            )
         return self
 
 
@@ -786,6 +797,15 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+class RunnerPublicationSettings(BaseModel):
+    """Runtime verification trust and the build worker's separate signing key."""
+
+    public_key_file: Path | None = None
+    signing_key_file: Path | None = None
+    docker_host: str | None = Field(default=None, min_length=1)
+    build_work_dir: Path = Path(".ge-data/runner-builds")
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -810,6 +830,9 @@ class Settings(BaseSettings):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     identity: IdentitySettings = Field(default_factory=IdentitySettings)
     runner: RunnerSettings = Field(default_factory=RunnerSettings)
+    runner_publication: RunnerPublicationSettings = Field(
+        default_factory=RunnerPublicationSettings
+    )
     queue: QueueSettings = Field(default_factory=QueueSettings)
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
