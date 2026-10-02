@@ -162,6 +162,9 @@ class RegistryImageResolver:
         registry fault (unreadable), never an exception out of submit or status."""
         if not host.endswith(ARTIFACT_REGISTRY_SUFFIX):
             # The token is the worker's cloud-platform credential: Google's hosts only.
+            # Hosts come from operator env (`GE_GCPBATCH__*_IMAGE`), not users; a URL-
+            # crafted host needs write access to the worker's env, which already holds
+            # this credential, so the suffix check is not a boundary against that.
             raise ImageResolveError(
                 f"{what}: {host} is not Artifact Registry, so no credential is sent"
             )

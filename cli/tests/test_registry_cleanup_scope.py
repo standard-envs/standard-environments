@@ -35,7 +35,7 @@ def test_no_cleaned_package_is_pinned_by_digest_in_infra() -> None:
 def _pins_a_cleaned_package(text: str, packages: list[str]) -> bool:
     """A digest pin on any package the policy's prefixes match, as Terraform does."""
     return any(
-        re.search(rf"/{re.escape(package)}[^/@\s\"']*@sha256:", text)
+        re.search(rf"/{re.escape(package)}[^@\s\"']*@sha256:", text)
         for package in packages
     )
 
@@ -56,7 +56,7 @@ def test_the_pin_scan_matches_packages_the_way_the_policy_does() -> None:
     """Codex PR 616: the policy matches by prefix, so `batch-runner-env@sha256:` is
     as much at risk as `batch-runner@sha256:`; the scan must see both."""
     digest = "sha256:" + "a" * 64
-    for package in ("batch-runner", "batch-runner-env"):
+    for package in ("batch-runner", "batch-runner-env", "batch-runner/x"):
         text = f'image = "us-east1-docker.pkg.dev/p/ge/{package}@{digest}"'
         assert _pins_a_cleaned_package(text, ["batch-runner"])
     assert not _pins_a_cleaned_package(
