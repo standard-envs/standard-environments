@@ -136,11 +136,12 @@ class Ec2Lane:
         if not isinstance(instance_type, str) or not instance_type:
             raise ValueError(f"ec2 job {spec.job_id} froze no instance type")
         resources = frozen.get("resources") or {}
+        ami_id = self._ami_id()  # before the key, so a failed lookup leaves none
         key_path, public_key = write_job_key(secrets_dir)
         settings = self.settings
         return {
             "region": settings.region,
-            "ami_id": self._ami_id(),
+            "ami_id": ami_id,
             "instance_type": instance_type,
             "security_group_ids": [settings.security_group_id],
             "ssh_key_path": str(key_path),

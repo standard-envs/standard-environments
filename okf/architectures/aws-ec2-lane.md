@@ -18,11 +18,18 @@ sources:
   - "infra/aws-ec2/tests/ec2.tftest.hcl"
   - "cli/tests/test_aws_ec2_estate.py"
   - "packages/ge-core/src/ge_core/ec2_lane.json"
+  - "packages/ge-core/src/ge_core/adapters/ec2_lane.py"
+  - "packages/ge-core/src/ge_core/harbor/ec2_environment.py"
+  - "packages/ge-core/src/ge_core/aws_federation.py"
+  - "packages/ge-core/src/ge_core/ec2_session_probe.py"
+  - "packages/ge-core/src/ge_core/harbor_plugin_shim.py"
+  - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/run_group_lanes.py"
 verified:
-  by: "claude/u4-aws-ec2-infra"
-  at: "2026-10-02T05:20:02Z"
-  method: "Codex round (2026-10-02): read against infra/aws-ec2/main.tf (local.lane from ec2_lane.json; LaunchOnlyBoundedVolumes, LaunchOnlyTaggedLaneSizes, TerminateOnlyLaneInstances), outputs.tf managed_tag; terraform test 2 passed; test_the_lane_tag_and_bounds_come_from_the_shared_file red then green. Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
-  details: "Codex round (2026-10-02): the worker policy's tag, instance types and volume cap come from ge_core/ec2_lane.json; managed_tag is an output."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-02T04:37:20Z"
+  method: "EC2 lane layer 2 (2026-10-02): read against ec2_lane.py, ec2_environment.py, aws_federation.py, ec2_session_probe.py, harbor_plugin_shim.py (_agent_session_state), evidence.py (_SUPPORTED_ENVIRONMENT_TYPES), sandbox._ec2_sandbox and run_group_lanes._ec2_reasons; test_ec2_lane.py 16, test_ec2_environment.py 7, test_sandbox_ec2.py 7 and test_harbor_ec2_attestation.py green (the attestation tests failed before the shim change). Earlier: U4 (2026-10-02): read against infra/aws-ec2/*.tf; terraform test 2 passed with mock providers; cli/tests/test_aws_ec2_estate.py 2 passed; the default VPC (vpc-0e46b83c82a71766b) was created with aws ec2 create-default-vpc and a RunInstances/TerminateInstances round trip into it is recorded under .notes/plans/probes/2026-10-02-ec2-lane/."
+  details: "EC2 lane layer 2 (2026-10-02): the note gains the lane code: row and settings, admission sizing, Ec2HarborRunner binding, GeEc2Environment, reaper, readiness and EC2 attestation."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -38,14 +45,21 @@ covers:
   - "infra/aws-ec2/**"
   - "packages/ge-core/src/ge_core/ec2_lane.json"
   - "cli/tests/test_aws_ec2_estate.py"
+  - "packages/ge-core/src/ge_core/adapters/ec2_lane.py"
+  - "packages/ge-core/src/ge_core/harbor/ec2_environment.py"
+  - "packages/ge-core/src/ge_core/aws_federation.py"
+  - "packages/ge-core/src/ge_core/ec2_session_probe.py"
+  - "packages/ge-core/tests/test_ec2_*.py"
+  - "packages/ge-core/tests/data/ec2/**"
+  - "services/api/tests/test_sandbox_ec2.py"
+  - "services/worker/tests/test_harbor_ec2_attestation.py"
 ---
 
 # AWS EC2 Lane
 
 The lane runs each trial on its own EC2 VM through Harbor's `EC2Environment`, driven by
 the worker on the main VM over SSH. Only free definitions persist in AWS, so nothing
-bills while no trial runs. Lane code (settings, runner, reaper) follows in the next PR;
-this note covers the estate it needs.
+bills while no trial runs. Status stays draft until the first live acceptance run.
 
 ## Estate (`infra/aws-ec2`)
 
@@ -78,3 +92,48 @@ token the account mints for any other audience is refused. The role's policy all
 
 The egress address and the service account are read from control-plane
 state (`terraform_remote_state`), not restated here.
+
+## Lane code
+
+- **Row and settings.** `RunnerEnvironment.EC2` with a `LaneSpec` of `HOST`, `uses_vm=True`,
+  `ships_phase_output=False`. Harbor and the output tree live on the worker, which counts
+  each job against the VM ceiling and ingests results as for Docker. `Ec2Settings`
+  (`GE_EC2__*`) carries the four estate outputs, the AMI parameter, a VM lifetime cap
+  (360 minutes) and the `instance_types` rows (m7i-flex, 2 to 32 vCPUs, read from
+  `DescribeInstanceTypes`). The next size is a row.
+- **Admission** (`sandbox._ec2_sandbox`). Images are frozen to central-registry digests as
+  for Docker. The task's size comes from `task_resources`, with disk sized by the recorded
+  image bytes, and `instance_type` is the smallest row that holds it. These land in
+  `environment_kwargs` (`resources` fills the `sandbox_*` columns), and a task no row
+  holds is refused at submit.
+- **Runner.** `Ec2HarborRunner` is `LocalHarborRunner` with an `Ec2Lane` binding.
+  - The binding supplies the import path `GeEc2Environment` and each job's kwargs: AMI
+    from SSM, the frozen size, root volume, the trial group, IMDSv2 hop 1, terminate on
+    shutdown, and tags `ge:managed=ec2`, `ge:deployment`, `ge:job_id`.
+  - Each job gets a fresh ed25519 key, written 0600 into the job's `secrets/` folder that
+    `discard_secrets` already removes. Its public half reaches the VM through cloud-init
+    `user_data`, which also schedules `shutdown -h +<lifetime>`.
+  - No subnet and no key pair are sent.
+  - Frozen images are staged on the VM, never on the worker's daemon.
+- **`GeEc2Environment`.** It checks task Compose (`validate_compose_networks`) before any
+  AWS call, and opens its EC2 client on the keyless role (`aws_federation.session`, which
+  re-assumes it before the hour ends), never through an AWS profile, key file or env var.
+  In `_before_compose` it:
+  - mints a 30-minute reader-only token by impersonating `ge-registry-puller`;
+  - pipes it to `docker login --password-stdin`;
+  - pulls and tags each frozen digest;
+  - logs out, even after a failed pull.
+- **Reaper.** `Ec2HarborRunner.reconcile` runs in the worker's lane sweep. It describes
+  this deployment's live `ge:managed=ec2` instances and terminates those whose job this
+  database has finished. An instance whose job id no row explains belongs to another
+  database sharing the tag: it is reported, not killed, and its own shutdown timer bounds it.
+- **Readiness** (`run_group_lanes._ec2_reasons`). It names unset settings or a missing
+  worker, then checks with one `DescribeSecurityGroups` that the trial group admits this
+  host's external /32, read from the GCE metadata server. A laptop has no such address, so
+  the lane is refused there.
+- **Attestation.** The evidence plugin's rotation and the worker's topology gate accept
+  `ec2` as well as `docker` (`_SUPPORTED_ENVIRONMENT_TYPES`), still only for a separate
+  verifier. Before rotating, the stdlib-only shim runs `python -m ge_core.ec2_session_probe`
+  with only `PATH` in its environment. Rotation proceeds only when AWS reports no
+  unterminated instance tagged `harbor:session=<trial>__env`. A worker-side `docker ps`
+  could never see an EC2 session, so it proves nothing here.

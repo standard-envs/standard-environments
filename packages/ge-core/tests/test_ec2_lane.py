@@ -1,4 +1,4 @@
-"""The EC2 lane: its row, size rows, per-job Harbor environment, reaper and readiness."""
+"""The EC2 lane: its row, size rows, per-job environment, reaper and readiness."""
 
 from __future__ import annotations
 
@@ -240,7 +240,7 @@ def test_frozen_images_are_staged_on_the_vm_not_the_worker(
 
 
 async def test_the_reaper_terminates_a_finished_jobs_vm_only() -> None:
-    """Against the recorded reply: finished terminates, active and foreign stay (AE2)."""
+    """On the recorded reply: finished terminates, active and foreign stay (AE2)."""
     for active, known, terminated, report_field in (
         (set(), {PROBE_JOB}, [PROBE_INSTANCE], "deleted_jobs"),
         ({PROBE_JOB}, {PROBE_JOB}, [], "kept_jobs"),
@@ -292,3 +292,41 @@ def test_the_lane_is_registered_only_once_configured(tmp_path: Path) -> None:
     runner = build_ec2_runner(configured)
     assert isinstance(runner, Ec2HarborRunner)
     assert runner._lane.deployment == configured.environment_name  # noqa: SLF001
+
+
+def test_only_the_lanes_own_kwargs_reach_harbor(tmp_path: Path) -> None:
+    """A stray `launch_mode: attach` or instance profile in the stored config never
+    reaches Harbor: an EC2 job's kwargs are exactly the lane's."""
+    runner = Ec2HarborRunner(tmp_path / "work", lane=_lane())
+    spec = _spec().model_copy(
+        update={
+            "harbor_job_config": {
+                "agents": [{"name": "claude-code"}],
+                "environment": {
+                    "kwargs": {"launch_mode": "attach", "iam_instance_profile": "x"}
+                },
+            }
+        }
+    )
+    runner.job_dir(spec.job_id).mkdir(parents=True)
+
+    kwargs = runner._render_config(spec)["environment"]["kwargs"]  # noqa: SLF001
+
+    assert "launch_mode" not in kwargs and "iam_instance_profile" not in kwargs
+
+
+def test_a_failed_ami_lookup_leaves_no_key_behind(tmp_path: Path) -> None:
+    class _NoSsm(_Session):
+        def client(self, service: str, **_: Any) -> Any:
+            if service == "ssm":
+                raise RuntimeError("ssm unreachable")
+            return super().client(service)
+
+    runner = Ec2HarborRunner(tmp_path / "work", lane=_lane(_NoSsm()))
+    spec = _spec()
+    runner.job_dir(spec.job_id).mkdir(parents=True)
+
+    with pytest.raises(RuntimeError, match="ssm unreachable"):
+        runner._render_config(spec)  # noqa: SLF001
+
+    assert not (runner.job_dir(spec.job_id) / "secrets").exists()

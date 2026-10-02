@@ -590,13 +590,11 @@ class LocalHarborRunner:
         )
         bound = self._environment_binding
         if bound is not None:
+            # Exactly the binding's kwargs: nothing stored on the job widens the launch.
             environment["import_path"] = bound.import_path
-            environment["kwargs"] = {
-                **(environment.get("kwargs") or {}),
-                **bound.environment_kwargs(
-                    spec, self.job_dir(spec.job_id) / _SECRETS_SUBDIR
-                ),
-            }
+            environment["kwargs"] = bound.environment_kwargs(
+                spec, self.job_dir(spec.job_id) / _SECRETS_SUBDIR
+            )
         elif self._source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)

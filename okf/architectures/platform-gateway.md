@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-02T02:52:10Z"
+timestamp: "2026-10-02T04:37:20Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -32,10 +32,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:41:43Z"
-  details: "AWS Batch retired (2026-10-02): the AWS image-sizing and AWS registry-origin wording is removed; gateway controls are unchanged."
-  method: "AWS Batch retired (2026-10-02): re-read the two sandbox-attestation paragraphs against sandbox.py (no AWS admission) and the source-build registry paragraph against source_client.py; no gateway code changed. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: Attestation only (agy release pins, 2026-10-02): config.py is byte-identical to origin/main on this branch (git diff empty); one commit moved harness_version_window and a later one reverted it, so no claim here moved."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-02T04:37:20Z"
+  details: "EC2 lane layer 2 (2026-10-02): the submit-time gateway refusal names the refusing lane instead of always saying GCP Batch VMs."
+  method: "EC2 lane layer 2 (2026-10-02): read against sandbox.gateway_reach_reasons and MeterSettings.cloud_unreachable_host; the worker's claim check already applied to every non-docker lane. Earlier: AWS Batch retired (2026-10-02): re-read the two sandbox-attestation paragraphs against sandbox.py (no AWS admission) and the source-build registry paragraph against source_client.py; no gateway code changed. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: Attestation only (agy release pins, 2026-10-02): config.py is byte-identical to origin/main on this branch (git diff empty); one commit moved harness_version_window and a later one reverted it, so no claim here moved."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -147,7 +147,7 @@ It is checked twice, and both refusals name the env key that fixes them:
 
 | Where | Trigger | Outcome |
 | --- | --- | --- |
-| Submit (`resolve_sandbox`, `resolve_run_group_sandboxes`, `gateway="litellm"`) | gcpbatch selection with an unreachable host | `JobSubmissionRefused("gcpbatch refused at submit: gateway address … is not reachable from GCP Batch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for gcpbatch")` |
+| Submit (`resolve_sandbox`, `resolve_run_group_sandboxes`, `gateway="litellm"`) | gcpbatch selection with an unreachable host | `JobSubmissionRefused("gcpbatch refused at submit: gateway address … is not reachable from gcpbatch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for gcpbatch")` (the message names whichever cloud lane refused, `ec2` included) |
 | Claim (`JobService._gateway_runtime`, any non-docker lane) | same, before a key is minted | `GatewayUnreachableFromLane` → `fail_unstarted_launch(failure_reason="environment_configuration", failure_retryable=False)` |
 
 The claim-time check exists because retries clone the source job's environment
