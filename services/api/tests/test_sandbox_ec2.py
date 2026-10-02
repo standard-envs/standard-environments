@@ -486,3 +486,27 @@ async def test_a_refused_ec2_task_waits_out_its_siblings(
         )
 
     assert settled == ["slow"]
+
+
+async def test_an_ec2_task_built_from_source_is_refused(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Codex PR 618 security: Harbor would build the task's Dockerfile on the VM, whose
+    group allows all egress, so its declared build network could not be enforced."""
+    task = await _bundle(session, monkeypatch, tmp_path, "")
+    approved = {"python:3.12": f"{REPOSITORY}@{DIGEST}"}
+    monkeypatch.setattr(
+        "ge_api.services.sandbox._admission_sources", lambda _root, _lane: object()
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox._approved_sources", lambda *_a, **_k: dict(approved)
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="build network"):
+        await resolve_sandbox(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=session,
+        )

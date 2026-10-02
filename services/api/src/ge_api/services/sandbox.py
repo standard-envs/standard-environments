@@ -308,6 +308,12 @@ async def _ec2_sandbox(
         raise JobSubmissionRefused(f"{EC2} refused at submit: " + "; ".join(reasons))
     assert storage is not None and session is not None and task.archive_digest
     async with _admission(storage, task.archive_digest, EC2) as root:
+        if _admission_sources(root, EC2) is not None:
+            # Harbor would build it on the VM, whose group allows all egress.
+            raise JobSubmissionRefused(
+                f"{EC2} refused at submit: a source-built task image needs its build "
+                "network enforced, which this lane cannot do; run it on gcpbatch"
+            )
         async with catalog or contextlib.nullcontext():
             kwargs = await _docker_images_from(root, task, session, lane=EC2)
             # Frozen digests size by identity, so a task with no id yet is sized too.
