@@ -103,9 +103,11 @@ state (`terraform_remote_state`), not restated here.
   `DescribeInstanceTypes`). The next size is a row.
 - **Admission** (`sandbox._ec2_sandbox`). Images are frozen to central-registry digests as
   for Docker. The task's size comes from `task_resources`, with disk sized by the recorded
-  image bytes, and `instance_type` is the smallest row that holds it. These land in
-  `environment_kwargs` (`resources` fills the `sandbox_*` columns), and a task no row
-  holds is refused at submit.
+  image bytes (frozen digests size by identity, so a task with no id yet is sized too), and
+  `instance_type` is the smallest row that holds it. These land in `environment_kwargs`
+  (`resources` fills the `sandbox_*` columns). A task no row holds, or one asking for
+  more disk than `GE_EC2__MAX_DISK_GIB` (500), is refused at submit, as is a legacy
+  tarball bundle.
 - **Runner.** `Ec2HarborRunner` is `LocalHarborRunner` with an `Ec2Lane` binding.
   - The binding supplies the import path `GeEc2Environment` and each job's kwargs: AMI
     from SSM, the frozen size, root volume, the trial group, IMDSv2 hop 1, terminate on

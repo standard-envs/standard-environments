@@ -53,6 +53,7 @@ class GeEc2Environment(EC2Environment):
         token_source: Callable[[str], str] = registry_token,
         **kwargs: Any,
     ) -> None:
+        """Harbor's EC2 environment plus the images to stage and the role to use."""
         super().__init__(*args, **kwargs)
         if not (aws_role_arn and aws_web_identity_audience):
             raise ValueError("the EC2 lane needs its worker role and identity audience")

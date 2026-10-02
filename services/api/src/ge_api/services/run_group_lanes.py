@@ -119,6 +119,7 @@ _EC2_READINESS_SECONDS = 10.0
 
 
 async def _ec2_reasons(services: Services, session: AsyncSession) -> list[str]:
+    """Why the EC2 lane cannot run now: settings, a worker, then the SSH admission."""
     del session
     settings = services.settings.ec2
     if missing := settings.missing():

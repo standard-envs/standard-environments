@@ -213,6 +213,7 @@ class Ec2HarborRunner(LocalHarborRunner):
     """`LocalHarborRunner` for `ec2` jobs, plus the reaper the worker sweep calls."""
 
     def __init__(self, work_dir: Path, *, lane: Ec2Lane, **kwargs: Any) -> None:
+        """A Harbor runner whose every job launches through `lane`."""
         super().__init__(
             work_dir,
             environment=RunnerEnvironment.EC2.value,

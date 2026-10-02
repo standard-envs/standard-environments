@@ -38,7 +38,10 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
         # The docker lane serves gke: Harbor runs on this worker either way.
         LaneSpec(RunnerEnvironment.GKE, QueueScope.HOST, False, False),
         LaneSpec(RunnerEnvironment.GCPBATCH, QueueScope.SHARED, True, True),
-        # Harbor runs on this worker and drives each trial's VM over SSH (KTD4).
+        # Harbor runs on this worker and drives each trial's VM over SSH (KTD4). Review
+        # finding: the VM ceiling counts this job once though its trials run several
+        # VMs; gcpbatch counts the same way, so changing the unit is a ceiling-wide
+        # decision, not this lane's.
         LaneSpec(RunnerEnvironment.EC2, QueueScope.HOST, True, False),
     )
 }

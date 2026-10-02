@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from pydantic import ValidationError
 
 from ge_api.db.tables.catalog import EnvironmentImage
@@ -187,3 +188,66 @@ async def test_readiness_reports_the_ssh_admission_check(
         "the EC2 trial group does not admit SSH from this host (1.2.3.4)"
     ]
     assert calls == [CONFIGURED]
+
+
+async def test_the_root_volume_covers_the_recorded_image_bytes(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review finding: the frozen digests are sized even for a task with no id yet, so
+    a 200 GiB image never lands on the default 100 GiB disk."""
+    task = await _bundle(session, monkeypatch, tmp_path, "")
+    row = await session.scalar(
+        sa.select(EnvironmentImage).where(EnvironmentImage.reference == "x-env:1")
+    )
+    row.size_bytes = 200 * 1024**3
+    await session.flush()
+
+    _, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="ec2"),
+        settings=_settings(),
+        storage=object(),
+        task=task,
+        session=session,
+    )
+
+    assert kwargs["resources"]["disk_gib"] == 420
+
+
+async def test_a_task_asking_for_more_disk_than_the_cap_is_refused(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review finding: a task author's `storage_mb` cannot buy a multi-TiB disk."""
+    task = await _bundle(session, monkeypatch, tmp_path, "storage_mb = 4000000\n")
+
+    with pytest.raises(JobSubmissionRefused, match="GE_EC2__MAX_DISK_GIB"):
+        await resolve_sandbox(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=session,
+        )
+
+
+async def test_a_legacy_tarball_is_refused_by_name_on_ec2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review finding: the lane's refusal contract, not a raw `LegacyTarballBundle`."""
+    from ge_core.bundle import LegacyTarballBundle
+
+    @asynccontextmanager
+    async def legacy(_storage: Any, _digest: str):
+        raise LegacyTarballBundle("sha256:archive is a put_dir tarball")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", legacy)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    with pytest.raises(JobSubmissionRefused, match="ec2 refused at submit"):
+        await resolve_sandbox(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=object(),
+        )

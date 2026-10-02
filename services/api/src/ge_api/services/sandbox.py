@@ -304,19 +304,21 @@ async def _ec2_sandbox(
     if reasons:
         raise JobSubmissionRefused(f"{EC2} refused at submit: " + "; ".join(reasons))
     assert storage is not None and session is not None and task.archive_digest
-    async with admission_view(storage, task.archive_digest) as root:
+    async with _admission(storage, task.archive_digest, EC2) as root:
         kwargs = await _docker_images_from(root, task, session, lane=EC2)
-        image_bytes = (
-            await _recorded_image_bytes(
-                session, list(kwargs.get("images", {}).values()), task_id=task.task_id
-            )
-            if task.task_id is not None
-            else 0
+        # Frozen digests size by identity, so a task with no id yet is sized too.
+        image_bytes = await _recorded_image_bytes(
+            session, list(kwargs.get("images", {}).values()), task_id=task.task_id
         )
         try:
             resources = task_resources(root, image_bytes=image_bytes)
         except ValueError as exc:
             raise JobSubmissionRefused(f"{EC2} refused at submit: {exc}") from exc
+    if resources.disk_gib > settings.ec2.max_disk_gib:
+        raise JobSubmissionRefused(
+            f"{EC2} refused at submit: the task needs a {resources.disk_gib} GiB disk, "
+            f"more than GE_EC2__MAX_DISK_GIB ({settings.ec2.max_disk_gib})"
+        )
     size = settings.ec2.size_for(resources.vcpus, resources.memory_mib)
     if size is None:
         raise JobSubmissionRefused(
@@ -848,7 +850,7 @@ async def _unmapped_reasons(
 
 
 async def _recorded_image_bytes(
-    session: AsyncSession | None, references: Sequence[str], *, task_id: UUID
+    session: AsyncSession | None, references: Sequence[str], *, task_id: UUID | None
 ) -> int:
     """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
     so a VM lane's disk reservation covers what the host will actually pull."""

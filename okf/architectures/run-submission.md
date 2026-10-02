@@ -675,7 +675,8 @@ The `ec2` row (2026-10-02, [AWS EC2 lane](aws-ec2-lane.md)) is a host lane: admi
 (`sandbox._ec2_sandbox`) freezes images exactly as Docker does (`_docker_images_from`,
 whose refusals now name the lane), plus `resources` (`task_resources`, disk sized by the
 recorded image bytes) and `instance_type`, the smallest `GE_EC2__INSTANCE_TYPES` row that
-holds them; nothing fitting is refused at submit. Shared-verifier tasks are admitted
+holds them; nothing fitting, or a disk above `GE_EC2__MAX_DISK_GIB` (500), is refused at
+submit. Shared-verifier tasks are admitted
 (OQ2), unlike `gcpbatch`. Readiness names unset `GE_EC2__*` settings, a missing worker,
 or a trial security group that does not admit this host's /32. An EC2 launch failure
 (`InsufficientInstanceCapacity`, `VcpuLimitExceeded`) reaches the trial as Harbor's

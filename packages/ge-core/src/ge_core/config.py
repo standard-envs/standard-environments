@@ -718,6 +718,8 @@ class Ec2Settings(BaseModel):
     )
     #: A VM's own shutdown timer, so a dead worker never leaves it billing.
     max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
+    #: A task author's `storage_mb` sizes the root volume; this bounds what it can buy.
+    max_disk_gib: int = Field(default=500, ge=100, le=16384)
     instance_types: tuple[Ec2InstanceType, ...] = _M7I_FLEX
 
     _REQUIRED = (

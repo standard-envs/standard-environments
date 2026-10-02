@@ -493,6 +493,7 @@ def _agent_provider_session(event) -> str:
 
 
 def _environment_type(event):
+    """The trial lock's Harbor environment type, as its plain string value."""
     environment = event.lock.environment
     return getattr(environment.type, "value", environment.type)
 

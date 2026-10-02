@@ -212,3 +212,27 @@ def test_the_worker_accepts_an_ec2_topology_and_still_refuses_others(
 
     assert harbor_evidence._confirms_supported_topology(pinned) is supported  # noqa: SLF001
     assert harbor_evidence._declares_unsupported_topology(pinned) is not supported  # noqa: SLF001
+
+
+def test_the_shim_and_the_probe_agree_on_the_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review finding: the argv the shim sends is the argv the probe parses, so a
+    renamed flag cannot silently turn every EC2 verifier into `unknown`."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=b"absent\n")
+
+    monkeypatch.setattr(shim.subprocess, "run", run)
+    shim._FilesystemOps().ec2_session_state("trial__env", EC2_KWARGS)  # noqa: SLF001
+    client = _Client({"Reservations": []})
+    monkeypatch.setattr(
+        "ge_core.aws_federation.session",
+        lambda _settings: SimpleNamespace(client=lambda *_a, **_k: client),
+    )
+
+    assert ec2_session_probe.main(calls[0][3:]) == 0
+    assert capsys.readouterr().out == "absent\n"
+    assert client.filters[0] == {"Name": "tag:harbor:session", "Values": ["trial__env"]}
