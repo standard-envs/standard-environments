@@ -146,11 +146,11 @@ def runner_contract_digest() -> str | None:
     requirements = requirements_ingredient()
     if requirements is None:
         return None
+    # Activate the recipe with automatic preparation to preserve early rollout.
     return contract_digest(
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
         bootstrap=bootstrap_ingredient(),
-        recipe=recipe_ingredient(),
     )
 
 
@@ -168,7 +168,6 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
         harbor_commit=harbor_commit,
         requirements=requirements,
         bootstrap=bootstrap,
-        recipe=str(labels.get(RECIPE_LABEL) or ""),
     )
 
 

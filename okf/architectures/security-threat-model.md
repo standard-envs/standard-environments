@@ -551,4 +551,4 @@ Every app page and bridged call needs a WorkOS session, so no API route, `/docs`
 
 ## Runner contract foundation (2026-10-02)
 
-Runner contracts include executable Docker recipe inputs alongside the Harbor pin, requirements and bootstrap. Catalog-sync stage changes and ordinary comments do not invalidate runner images; provider entrypoints and Docker parser directives remain covered. Hosted workers read the baked contract descriptor and reject a missing or invalid contract instead of silently skipping compatibility checks.
+The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.
