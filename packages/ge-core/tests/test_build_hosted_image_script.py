@@ -134,6 +134,13 @@ def test_runner_code_is_staged_with_a_manifest_the_worker_reads(
 
     staged = runner_code.read_manifest(tmp_path / "runner-code")
     assert [w.filename for w in staged] == ["ge_core-0.1.0-py3-none-any.whl"]
+    from ge_core.runner_contract import runner_contract_digest
+
+    metadata = json.loads(
+        (tmp_path / "runner-code" / "runner-contract.json").read_text()
+    )
+    assert metadata["contract"] == runner_contract_digest()
+    assert len(metadata["source_commit"]) == 40
 
 
 def test_the_control_plane_image_points_the_worker_at_its_runner_code() -> None:
@@ -143,6 +150,20 @@ def test_the_control_plane_image_points_the_worker_at_its_runner_code() -> None:
 
     assert "COPY runner-code /opt/ge/runner-code" in dockerfile
     assert "GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code" in dockerfile
+    assert "GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json" in dockerfile
+
+
+def test_hosted_build_refuses_an_unknown_runner_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed lock export must stop the build before invalid metadata is staged."""
+    script = _load()
+    monkeypatch.setattr(script, "build_wheels", lambda _root, _out: ())
+    monkeypatch.setattr(script, "runner_contract_digest", lambda: None)
+
+    with pytest.raises(ValueError, match="runner contract is unavailable"):
+        script._stage_runner_code(tmp_path)
+    assert not (tmp_path / "runner-code" / "runner-contract.json").exists()
 
 
 def test_json_ends_with_the_pushed_reference_the_deploy_payload_reads(
