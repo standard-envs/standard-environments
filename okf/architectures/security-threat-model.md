@@ -564,6 +564,8 @@ The recipe ingredient covers executable runner inputs, including provider entryp
 
 Each completed fresh registry probe seeds the mutable tag cache, including overlapping probes that return different digests. Explicit cache invalidation prevents earlier probes from repopulating it; a fresh completion also prevents older ordinary lookups from overwriting its digest.
 
+Catalog registry isolation follows Artifact Registry repository IAM boundaries (`host/project/repository`), including when runner image names contain nested paths. Sibling images inside that repository cannot become catalog build destinations.
+
 ## Signed runner publication authority (2026-10-02)
 
 `RunnerImagePublication` v2 binds the provider, repository, contract, committed source, external key authority and immutable digest in an Ed25519 signature. Verification rejects altered or unsigned receipts. The key-generation helper refuses replacement and prints paths and the public fingerprint; private material is written with mode 0600.
