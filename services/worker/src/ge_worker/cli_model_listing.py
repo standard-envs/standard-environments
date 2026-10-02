@@ -1,5 +1,5 @@
 """The main VM's `cli-model-listing` sweep: claim requested listings, list each
-with the user's own sign-in at the picked version, and write the entry back."""
+with the CLI the image baked and the user's own sign-in, and save the entry."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import HarnessReleaseRow, UserCredential
+from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -33,7 +33,7 @@ from ge_core.cli_listing import (
     ListingKind,
     ListingResult,
     ListingRow,
-    install_release,
+    baked_binary,
     list_anthropic_models,
     list_with_cli,
     listing_row,
@@ -45,7 +45,6 @@ from ge_core.credentials.oauth_refresh import (
 )
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.pinned_clis import DigestMismatch
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -53,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["LISTING_LEASE", "ListingDeps", "run_listing_sweep"]
 
-#: How long a claimed listing may take (install included) before another sweep
+#: How long a claimed listing may take before another sweep
 #: may take it over; two expired leases record the listing failed (KTD3).
 LISTING_LEASE = timedelta(minutes=10)
 #: Rotate a Codex token expiring this soon before the CLI runs with it, so the
@@ -63,14 +62,13 @@ REFRESH_LEAD = timedelta(hours=1)
 
 @dataclass(frozen=True)
 class ListingDeps:
-    """What the sweep needs from the worker; tests pass a fake `install`."""
+    """What the sweep needs from the worker; tests pass a fake `binary_for`."""
 
     engine: AsyncEngine
     store: SecretStore
-    data_dir: Path
     home_root: Path
     http: httpx.AsyncClient
-    install: Callable[..., Path] = install_release
+    binary_for: Callable[[ListingRow], Path | None] = baked_binary
 
 
 @dataclass(frozen=True)
@@ -136,26 +134,11 @@ async def _list_one(
         return False
     binary: Path | None = None
     if row.kind is ListingKind.CLI:
-        async with sessions() as session:
-            release = await session.get(
-                HarnessReleaseRow, (claim.harness, claim.version)
-            )
-        if release is None or release.artifact is None:
+        binary = deps.binary_for(row)
+        if binary is None:
+            # This host's image bakes no such CLI; only the main VM lists.
             await _write(
                 sessions, claim, _failed(CatalogUnavailableReason.LISTING_UNSUPPORTED)
-            )
-            return False
-        try:
-            binary = await asyncio.to_thread(
-                deps.install,
-                row,
-                version=claim.version,
-                artifact=release.artifact,
-                data_dir=deps.data_dir,
-            )
-        except (DigestMismatch, OSError, RuntimeError, ValueError, KeyError):
-            await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
             )
             return False
     refreshable = (credential.provider, credential.kind) in REFRESHABLE
@@ -220,7 +203,7 @@ async def _list(
     kind: CredentialKind,
     started: _Started,
 ) -> ListingResult:
-    """Run `row`'s listing with the sign-in: the CLI at its version, or the API."""
+    """Run `row`'s listing with the sign-in: the baked CLI, or the API."""
     provider = MODEL_PROVIDERS[row.provider_id]
     if row.kind is ListingKind.ANTHROPIC_MODELS_API:
         return await list_anthropic_models(
@@ -293,7 +276,9 @@ async def _write(
             user_id=claim.user_id,
             harness=claim.harness,
             credential_id=claim.credential_id,
-            version=claim.version,
+            # The baked CLI's own version names the list; a card on another
+            # version reads it as the newest list (plan revision 2026-10-02).
+            version=result.reported_version or claim.version,
             models=[model_to_json(model) for model in result.models],
             reason=None if result.reason is None else result.reason.value,
             reported_version=result.reported_version,

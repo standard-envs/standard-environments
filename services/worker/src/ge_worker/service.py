@@ -4030,7 +4030,6 @@ class JobService:
                 ListingDeps(
                     engine=engine,
                     store=self._services.secrets,
-                    data_dir=settings.data_dir,
                     home_root=settings.cli_home_root,
                     http=http,
                 ),

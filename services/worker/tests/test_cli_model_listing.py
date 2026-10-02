@@ -16,7 +16,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import HarnessReleaseRow, User, UserCredential
+from ge_api.db.tables import User, UserCredential
 from ge_api.services.credentials import register_credential, revoke_credential
 from ge_api.services.user_cli_models import (
     claim_listings,
@@ -51,17 +51,6 @@ AGY_TOKEN = json.dumps(
         "token_type": "Bearer",
     }
 )
-AGY_ARTIFACT = {
-    "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/"
-    "1.2.14/agy_cli_linux_x64.tar.gz",
-    "digest": "sha256:68cf4d221cb62e0289245439d3d37f599bdc8e0c4e1e3dae03f326463a0c26dc",
-    "member": "antigravity",
-}
-CODEX_ARTIFACT = {
-    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.3-linux-x64.tgz",
-    "digest": "sha512:" + "c" * 128,
-    "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
-}
 
 
 def _jwt(exp: int) -> str:
@@ -98,11 +87,11 @@ def _access_expiry(secret: str) -> datetime | None:
 
 
 class FakeCli:
-    """Stands in for `install_release`: records each install and hands back a
+    """Stands in for the image's baked CLI: records each lookup and hands back a
     script that replays `listing` for any argv but `--version`."""
 
     def __init__(self, tmp_path: Path, listing: str, version: str) -> None:
-        self.calls: list[tuple[str, str, dict]] = []
+        self.calls: list[str] = []
         self.path = tmp_path / "bin" / "cli"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(
@@ -112,8 +101,9 @@ class FakeCli:
         )
         self.path.chmod(0o755)
 
-    def __call__(self, row, *, version, artifact, data_dir, fetch=None) -> Path:
-        self.calls.append((row.harness, version, dict(artifact)))
+    def __call__(self, row) -> Path:
+        """The baked binary for `row`, as `baked_binary` finds it on `PATH`."""
+        self.calls.append(row.harness)
         return self.path
 
 
@@ -150,10 +140,9 @@ def _deps(isolated_engine, store, tmp_path, install, http) -> ListingDeps:
     return ListingDeps(
         engine=isolated_engine,
         store=store,
-        data_dir=tmp_path / "data",
         home_root=tmp_path / "homes",
         http=http,
-        install=install,
+        binary_for=install,
     )
 
 
@@ -163,7 +152,6 @@ async def _seed(
     *,
     harness: str,
     version: str,
-    artifact: dict | None,
     provider: CredentialProvider,
     secret: str,
     user_id: str = "lister",
@@ -185,19 +173,6 @@ async def _seed(
             # As registration records it: the access token's own expiry.
             expires_at=_access_expiry(secret),
         )
-        if artifact is not None:
-            now = datetime.now(UTC)
-            session.add(
-                HarnessReleaseRow(
-                    harness=harness,
-                    version=version,
-                    published_at=now,
-                    source="test",
-                    first_seen_at=now,
-                    last_seen_at=now,
-                    artifact=artifact,
-                )
-            )
         if request:
             await request_listing(
                 session,
@@ -215,7 +190,6 @@ async def _agy(sessions, store, **kwargs) -> UUID:
         store,
         harness="antigravity-cli",
         version="1.2.14",
-        artifact=AGY_ARTIFACT,
         provider=CredentialProvider.ANTIGRAVITY,
         secret=AGY_TOKEN,
         **kwargs,
@@ -233,7 +207,7 @@ async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
     )
 
     assert listed == 1
-    assert cli.calls == [("antigravity-cli", "1.2.14", AGY_ARTIFACT)]
+    assert cli.calls == ["antigravity-cli"]
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     entry = row.versions["1.2.14"][str(credential_id)]
@@ -400,7 +374,6 @@ async def test_a_codex_listing_that_rotated_its_sign_in_publishes_it(
         store,
         harness="codex",
         version="0.159.3",
-        artifact=CODEX_ARTIFACT,
         provider=CredentialProvider.OPENAI,
         secret=_codex_auth(),
     )
@@ -475,7 +448,6 @@ async def test_claude_lists_over_anthropics_models_api(
         store,
         harness="claude-code",
         version="*",
-        artifact=None,
         provider=CredentialProvider.ANTHROPIC,
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
@@ -498,28 +470,47 @@ async def test_claude_lists_over_anthropics_models_api(
     assert row.requested == []
 
 
-async def test_a_version_the_catalog_never_recorded_is_refused_unrun(
+async def test_the_baked_clis_version_names_the_list_whatever_was_asked(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
+    """Plan revision 2026-10-02: a card on 1.1.28 asks; the VM lists with the 1.2.14
+    it baked, so the list lands under 1.2.14 and the request is cleared."""
     credential_id = await _seed(
         sessions,
         store,
         harness="antigravity-cli",
-        version="9.9.9",
-        artifact=None,
+        version="1.1.28",
         provider=CredentialProvider.ANTIGRAVITY,
         secret=AGY_TOKEN,
     )
-    cli = FakeCli(tmp_path, _agy_listing(), "9.9.9")
+    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
 
     await run_listing_sweep(
         _deps(isolated_engine, store, tmp_path, cli, http), limit=2, enabled=True
     )
 
-    assert cli.calls == []
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    assert row.versions["9.9.9"][str(credential_id)]["reason"] == "listing_unsupported"
+    assert set(row.versions) == {"1.2.14"}
+    assert row.versions["1.2.14"][str(credential_id)]["models"]
+    assert row.requested == []
+
+
+async def test_a_host_whose_image_bakes_no_cli_records_it_unrun(
+    isolated_engine, sessions, store, tmp_path, http
+) -> None:
+    """A laptop never lists; a worker without the CLI says so instead of hanging."""
+    credential_id = await _agy(sessions, store)
+
+    await run_listing_sweep(
+        _deps(isolated_engine, store, tmp_path, lambda row: None, http),
+        limit=2,
+        enabled=True,
+    )
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    assert row.versions["1.2.14"][str(credential_id)]["reason"] == "listing_unsupported"
     assert row.requested == []
 
 
