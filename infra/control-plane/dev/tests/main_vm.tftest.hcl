@@ -24,6 +24,13 @@ override_resource {
   values          = { id = "projects/test/secrets/ge-main-awsbatch-credentials" }
 }
 
+# A known reserved address at plan, so a test can say the VM egresses from it.
+override_resource {
+  target          = google_compute_address.main_vm_egress
+  override_during = plan
+  values          = { address = "203.0.113.7" }
+}
+
 override_resource {
   target          = google_secret_manager_secret.main_vm_env
   override_during = plan
@@ -69,8 +76,13 @@ run "main_vm_security_contract" {
   }
 
   assert {
-    condition     = length(google_compute_instance.main_vm["ge-dev-main"].network_interface[0].access_config) == 0
-    error_message = "The main VM has no external IP; egress is Cloud NAT and ingress IAP only."
+    condition = (
+      length(google_compute_instance.main_vm["ge-dev-main"].network_interface[0].access_config) == 1
+      && google_compute_instance.main_vm["ge-dev-main"].network_interface[0].access_config[0].nat_ip == "203.0.113.7"
+      && google_compute_address.main_vm_egress["ge-dev-main"].address_type == "EXTERNAL"
+      && output.main_vm_egress_ip == "203.0.113.7"
+    )
+    error_message = "The main VM egresses from one reserved address (ADR-0011, 2026-10-02), the /32 the EC2 security group admits; ingress stays IAP only."
   }
 
   assert {
