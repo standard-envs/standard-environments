@@ -1196,3 +1196,21 @@ async def test_liveness_via_the_dataset_queue_fails_open_when_beast_is_away(
     assert check is not None
     assert await check({f"{REGISTRY}/a@{DIGEST}"}) == set()
     assert di._SUBMIT_PROBES.active == 0
+
+
+@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+def test_nested_runner_paths_protect_the_whole_artifact_registry_repository(provider):
+    """Catalog writes cannot target a sibling image inside the runner IAM repository."""
+    image = REGISTRY + "/nested/batch-runner:main"
+    core = Settings(
+        gcpbatch={"runner_image": image if provider == "gcpbatch" else None},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+        awsbatch={
+            "enabled": provider == "awsbatch",
+            "regions": [_runner_region("us-east-2", image)]
+            if provider == "awsbatch"
+            else [],
+        },
+    )
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=REGISTRY + "/datasets"), core)
