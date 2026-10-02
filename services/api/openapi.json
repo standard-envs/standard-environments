@@ -17418,7 +17418,7 @@
     },
     "/bundles": {
       "post": {
-        "description": "Store a bundle under its content digest and index it.\n\nThe digest is computed from a *re-packed* archive, not from the upload as\nreceived, so two contributors packing the same tree get the same digest.\nSee `services.bundles` for why that is load-bearing.",
+        "description": "Store a bundle under its content digest and index it.\n\nThe `.tar.gz` part is stored file by file as it arrives (no spool file, no\nunpack directory); identity is Harbor's per-file digest, so two contributors\npacking the same tree get the same digest however they packed it.",
         "operationId": "ingest",
         "requestBody": {
           "content": {

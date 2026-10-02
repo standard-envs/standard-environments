@@ -8,6 +8,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -39,6 +40,8 @@ _PROJECTION_DIGEST_KEYS = ("private_snapshot_digest", "public_snapshot_digest")
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 #: How many unreferenced digests a report keeps as examples, per class.
 REPORT_SAMPLE_SIZE = 50
+#: A staging object older than this belongs to a write that died (SN-KTD2).
+STAGING_SWEEP_AGE = timedelta(days=1)
 _TERMINAL = frozenset({RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED})
 
 #: Digest columns the schema does not `digest_check` (they predate it or wrap the
@@ -139,9 +142,10 @@ async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozens
     """*digest*'s file blobs when it is a layer manifest in *storage*; empty
     when absent, an archive, or past `MAX_MANIFEST_BYTES`."""
     try:
-        if await storage.stat(digest) > MAX_MANIFEST_BYTES:
+        raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
+        if len(raw) > MAX_MANIFEST_BYTES:
             return frozenset()
-        entries = decode_layer_manifest(await storage.get_bytes(digest))
+        entries = decode_layer_manifest(raw)
     except (FileNotFoundError, LayerManifestError, UnicodeDecodeError, ValueError):
         return frozenset()
     return frozenset(
@@ -205,6 +209,8 @@ class SweepReport:
     deleted: list[str] = field(default_factory=list)
     deleted_bytes: int = 0
     truncated: bool = False
+    #: Crash-left `put_stream` staging objects removed (delete runs only).
+    staging_deleted: int = 0
 
 
 class SweepRefused(RuntimeError):
@@ -291,6 +297,10 @@ async def sweep_content_store(
             if await storage.delete(digest):
                 report.deleted.append(digest)
                 report.deleted_bytes += size
+    if delete:
+        report.staging_deleted = await storage.sweep_staging(
+            older_than=STAGING_SWEEP_AGE
+        )
     return report
 
 

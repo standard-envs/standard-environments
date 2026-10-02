@@ -6,11 +6,11 @@ import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any
 
 from ge_core.bundle import COMPOSE_FILES
 from ge_core.harbor.image_sources import image_policy, inspect_image_sources
+from ge_core.task_tree import TaskPath
 
 _FROM = re.compile(
     r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
@@ -32,7 +32,7 @@ def _registry_digest_reference(reference: str) -> bool:
 
 
 def inspect_image_references(
-    root: Path, raw: dict[str, Any] | None = None, *, include_pinned: bool = False
+    root: TaskPath, raw: dict[str, Any] | None = None, *, include_pinned: bool = False
 ) -> tuple[str, ...]:
     """Collect mutable or local image names from a task directory."""
     if raw is None:
@@ -55,7 +55,7 @@ def inspect_image_references(
     )
 
 
-def _dockerfile_texts(root: Path) -> dict[str, str]:
+def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
     """Each role's Dockerfile, keyed by the directory Harbor builds it from."""
     return {
         role: path.read_text(encoding="utf-8")
@@ -64,7 +64,7 @@ def _dockerfile_texts(root: Path) -> dict[str, str]:
     }
 
 
-def _compose_texts(root: Path) -> list[str]:
+def _compose_texts(root: TaskPath) -> list[str]:
     return [
         (root / name).read_text(encoding="utf-8")
         for name in COMPOSE_FILES
@@ -138,7 +138,7 @@ def image_references(
     )
 
 
-def inspect_task_runtime(root: Path) -> TaskRuntimeRequirements:
+def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
     """Read the small task files needed to admit remote execution."""
     task_toml = (root / "task.toml").read_text(encoding="utf-8")
     requirements = inspect_task_runtime_files(

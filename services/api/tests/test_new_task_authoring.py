@@ -719,7 +719,7 @@ async def test_post_drafts_refuses_unsupported_storage_before_database_state(
 class _FailingLayeredStorage:
     async def put_dir_layered(self, source: Path):
         del source
-        raise OSError("object store unavailable")
+        raise AssertionError("a new draft is stored from memory, never a directory")
 
     async def get_bytes(self, digest: str) -> bytes:
         del digest
@@ -731,7 +731,7 @@ class _FailingLayeredStorage:
 
     async def put_bytes(self, data: bytes, *, content_type: str | None = None):
         del data, content_type
-        raise AssertionError("new draft should use put_dir_layered")
+        raise OSError("object store unavailable")
 
     async def put_file(
         self, source: Path, *, expected_digest: str, content_type: str | None = None
@@ -744,8 +744,8 @@ class _FailingLayeredStorage:
 
 
 class _BuggyLayeredStorage(_FailingLayeredStorage):
-    async def put_dir_layered(self, source: Path):
-        del source
+    async def put_bytes(self, data: bytes, *, content_type: str | None = None):
+        del data, content_type
         raise TypeError("adapter implementation bug")
 
 

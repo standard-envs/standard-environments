@@ -154,13 +154,10 @@ async def _read_visible_manifest(
         raise TaskTreeNotFound(f"no task {task_id}")
     if task.archive_digest is None:
         raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
-    get_bytes = getattr(storage, "get_bytes", None)
-    if not callable(get_bytes):
-        raise TaskTreeUnavailable(
-            "reading a task tree requires object storage that can serve raw bytes"
-        )
     try:
-        raw = await get_bytes(task.archive_digest)
+        # One byte past the cap, so an oversized object is refused without
+        # transferring it whole (a legacy tarball digest included).
+        raw = await storage.get_prefix(task.archive_digest, MAX_MANIFEST_BYTES + 1)
     except (FileNotFoundError, OSError) as exc:
         raise TaskTreeUnavailable("task bundle is unavailable") from exc
     return await asyncio.to_thread(

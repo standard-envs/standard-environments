@@ -513,6 +513,12 @@ async def test_corrupt_materialised_revision_is_refused_without_enqueue(
             data = await bundle_storage.get_bytes(digest)
             return data if data.startswith(b"{") else b"different bytes\n"
 
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            data = await bundle_storage.get_prefix(digest, max_bytes)
+            if max_bytes == 1 or data.startswith(b"{"):
+                return data
+            return b"different bytes\n"
+
     api_app.dependency_overrides[get_object_storage] = lambda: _CorruptingStorage()
 
     response = await client.post(

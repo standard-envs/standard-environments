@@ -15,7 +15,6 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -46,6 +45,7 @@ from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ GCPBATCH = RunnerEnvironment.GCPBATCH.value
 @asynccontextmanager
 async def _admission(
     storage: ObjectStorage, archive_digest: str, lane: str
-) -> AsyncIterator[Path]:
+) -> AsyncIterator[TaskPath]:
     """`admission_view` for a batch lane: a legacy tarball is refused by name."""
     try:
         async with admission_view(storage, archive_digest) as root:
@@ -160,12 +160,12 @@ class StoredRunSubject(Protocol):
     def state(self) -> ReviewState: ...
 
 
-def local_image_references(root: Path) -> list[str]:
+def local_image_references(root: TaskPath) -> list[str]:
     """Every bundle image that a VM cannot pull as written."""
     return list(inspect_image_references(root))
 
 
-def _admission_sources(root: Path, provider: str) -> ImageSources | None:
+def _admission_sources(root: TaskPath, provider: str) -> ImageSources | None:
     try:
         sources = inspect_image_sources(root)
         if sources is not None:
@@ -178,7 +178,7 @@ def _admission_sources(root: Path, provider: str) -> ImageSources | None:
 
 
 def _approved_sources(
-    root: Path,
+    root: TaskPath,
     sources: ImageSources,
     task: StoredRunSubject,
     provider: str,
@@ -378,7 +378,7 @@ async def resolve_sandbox(
 
 
 def _retain_runtime(
-    task: StoredRunSubject, root: Path
+    task: StoredRunSubject, root: TaskPath
 ) -> tuple[str | None, bool | None, list[str] | None]:
     """Index one task's runtime facts from its admission files and retain them."""
     try:
@@ -404,7 +404,7 @@ def _retain_runtime(
 _FROZEN_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
 
 
-def _compose_pull_policies(root: Path) -> dict[str, str]:
+def _compose_pull_policies(root: TaskPath) -> dict[str, str]:
     """`service -> pull_policy` for every compose service that would re-pull."""
     import yaml
 
@@ -482,7 +482,7 @@ async def _docker_frozen_images(
 
 
 async def _docker_images_from(
-    root: Path, task: StoredRunSubject, session: AsyncSession
+    root: TaskPath, task: StoredRunSubject, session: AsyncSession
 ) -> dict[str, Any]:
     policies = _compose_pull_policies(root)
     if policies:

@@ -198,14 +198,16 @@ async def test_draft_workspace_reads_near_limit_concurrently_and_refuses_overflo
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
-        async def get_bytes(self, digest: str) -> bytes:
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            if max_bytes == 1:
+                return await bundle_storage.get_prefix(digest, max_bytes)
             self.reads += 1
             self.digests.append(digest)
             self.active += 1
             self.peak = max(self.peak, self.active)
             try:
                 await asyncio.sleep(0.01)
-                return await bundle_storage.get_bytes(digest)
+                return await bundle_storage.get_prefix(digest, max_bytes)
             finally:
                 self.active -= 1
 
@@ -270,8 +272,8 @@ async def test_draft_workspace_storage_failure_is_private_categorical_and_read_o
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
-        async def get_bytes(self, digest: str) -> bytes:
-            del digest
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            del digest, max_bytes
             self.reads += 1
             raise FileNotFoundError("secret object-store bucket path")
 
@@ -494,9 +496,11 @@ async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
             del source, expected_digest, content_type
             raise AssertionError("put_file is not expected in this test")
 
-        async def get_bytes(self, digest: str) -> bytes:
-            data = await bundle_storage.get_bytes(digest)
-            return data if data.startswith(b"{") else b"corrupted after storage\n"
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            data = await bundle_storage.get_prefix(digest, max_bytes)
+            if max_bytes == 1 or data.startswith(b"{"):
+                return data
+            return b"corrupted after storage\n"
 
     api_app.dependency_overrides[get_object_storage] = _CorruptingStorage
     try:

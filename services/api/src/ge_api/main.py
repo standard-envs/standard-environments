@@ -18,6 +18,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import restless
 from fastapi import FastAPI, Request, status
@@ -525,7 +526,25 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(endpoints_router.router)
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
+    _publish_streamed_body_schemas(app)
     return app
+
+
+def _publish_streamed_body_schemas(app: FastAPI) -> None:
+    """Add the request-body schemas of routes that read the raw stream, so the
+    contract is unchanged (FastAPI's "Extending OpenAPI" hook)."""
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is None:
+            schema = generate()
+            schema.setdefault("components", {}).setdefault("schemas", {}).update(
+                bundles.STREAMED_BODY_SCHEMAS
+            )
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 fastapi_app = create_app()

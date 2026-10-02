@@ -15,24 +15,27 @@ reassembling that from form parts would mean re-implementing tar badly.
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
-from typing import Annotated
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from python_multipart.multipart import MultipartParser, parse_options_header
 
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.deps import Contributor, DbSession, Storage
 from ge_api.schemas import BundleIngestResponse, ValidityGateRead
+from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
     BundleError,
     TaskIdentityInAuthoring,
-    extract_upload_file,
-    ingest_bundle,
+    index_prepared_bundle,
+    prepare_stored_bundle,
 )
 from ge_api.services.task_reads import task_read
 from ge_api.services.visibility import visible_to
+from ge_core.bundle import LegacyTarballBundle
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
 
@@ -40,13 +43,40 @@ router = APIRouter(prefix="/bundles", tags=["bundles"])
 #: seed data; anything past this is either a mistake or an image that should
 #: have been a registry component (SPEC 8.4).
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
-UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
+#: The multipart body the route reads from the raw stream, published unchanged.
+STREAMED_BODY_SCHEMAS: dict[str, Any] = {
+    "Body_ingest": {
+        "properties": {
+            "bundle": {
+                "contentMediaType": "application/octet-stream",
+                "description": "Task bundle as .tar.gz",
+                "title": "Bundle",
+                "type": "string",
+            }
+        },
+        "required": ["bundle"],
+        "title": "Body_ingest",
+        "type": "object",
+    }
+}
+#: Room for the multipart envelope (boundaries, part headers) around the bundle.
+_MULTIPART_OVERHEAD_BYTES = 64 * 1024
 
 
 @router.post(
     "",
     response_model=BundleIngestResponse,
     status_code=status.HTTP_201_CREATED,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "multipart/form-data": {
+                    "schema": {"$ref": "#/components/schemas/Body_ingest"}
+                }
+            },
+            "required": True,
+        }
+    },
     responses={
         409: {
             "description": "Task identity has an open new-task draft",
@@ -59,7 +89,15 @@ UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
                     }
                 }
             },
-        }
+        },
+        422: {
+            "description": "Validation Error",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/HTTPValidationError"}
+                }
+            },
+        },
     },
     summary="Ingest a task bundle",
 )
@@ -67,43 +105,40 @@ async def ingest(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
+    request: Request,
     response: Response,
-    bundle: Annotated[UploadFile, File(description="Task bundle as .tar.gz")],
 ) -> BundleIngestResponse:
     """Store a bundle under its content digest and index it.
 
-    The digest is computed from a *re-packed* archive, not from the upload as
-    received, so two contributors packing the same tree get the same digest.
-    See `services.bundles` for why that is load-bearing.
+    The `.tar.gz` part is stored file by file as it arrives (no spool file, no
+    unpack directory); identity is Harbor's per-file digest, so two contributors
+    packing the same tree get the same digest however they packed it.
     """
-    with tempfile.TemporaryDirectory(prefix="ge-bundle-") as tmp:
-        archive = Path(tmp) / "bundle.tar.gz"
-        size = 0
-        with archive.open("wb") as staged:
-            while chunk := await bundle.read(UPLOAD_READ_CHUNK_BYTES):
-                size += len(chunk)
-                if size > MAX_BUNDLE_BYTES:
-                    raise HTTPException(
-                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                        detail=f"bundle exceeds {MAX_BUNDLE_BYTES} bytes",
-                    )
-                staged.write(chunk)
-        if size == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
-            )
-        try:
-            root = extract_upload_file(archive, Path(tmp) / "unpacked")
-            result = await ingest_bundle(session, storage, principal, root)
-        except TaskIdentityInAuthoring as exc:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="task identity is unavailable for immutable ingest",
-            ) from exc
-        except BundleError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-            ) from exc
+    try:
+        streamed = await store_streamed_bundle(
+            storage, _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
+        )
+        prepared = await prepare_stored_bundle(
+            storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
+        )
+        result = await index_prepared_bundle(session, principal, prepared)
+    except _UploadTooLarge as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)
+        ) from exc
+    except _EmptyUpload as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
+        ) from exc
+    except TaskIdentityInAuthoring as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="task identity is unavailable for immutable ingest",
+        ) from exc
+    except (UploadRefused, BundleError, LegacyTarballBundle) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
     if not result.created:
         response.status_code = status.HTTP_200_OK
@@ -116,6 +151,87 @@ async def ingest(
         created=result.created,
         validity_gate=ValidityGateRead.model_validate(result.gate),
     )
+
+
+class _UploadTooLarge(ValueError):
+    """The request body passed `MAX_BUNDLE_BYTES`."""
+
+
+class _EmptyUpload(ValueError):
+    """The `bundle` part was absent or empty."""
+
+
+@dataclass
+class _PartState:
+    """The multipart part being parsed: its name and headers so far."""
+
+    name: bytes = b""
+    header_name: bytes = b""
+    header_value: bytes = b""
+    headers: dict[bytes, bytes] = field(default_factory=dict)
+
+
+async def _bundle_part(request: Request, *, max_bytes: int) -> AsyncIterator[bytes]:
+    """The bytes of the multipart `bundle` part, yielded as the body arrives;
+    the compressed size is enforced on the wire, before the body ends."""
+    content_type, options = parse_options_header(request.headers.get("content-type"))
+    boundary = options.get(b"boundary")
+    if content_type != b"multipart/form-data" or not boundary:
+        raise UploadRefused("upload must be multipart/form-data with a bundle part")
+    pending: list[bytes] = []
+    part = _PartState()
+
+    def on_part_begin() -> None:
+        part.name, part.headers = b"", {}
+
+    def on_header_field(data: bytes, start: int, end: int) -> None:
+        part.header_name += data[start:end]
+
+    def on_header_value(data: bytes, start: int, end: int) -> None:
+        part.header_value += data[start:end]
+
+    def on_header_end() -> None:
+        part.headers[part.header_name.lower()] = part.header_value
+        part.header_name, part.header_value = b"", b""
+
+    def on_headers_finished() -> None:
+        disposition = part.headers.get(b"content-disposition", b"")
+        part.name = parse_options_header(disposition)[1].get(b"name", b"")
+
+    def on_part_data(data: bytes, start: int, end: int) -> None:
+        if part.name == b"bundle":
+            pending.append(data[start:end])
+
+    parser = MultipartParser(
+        boundary,
+        {
+            "on_part_begin": on_part_begin,
+            "on_header_field": on_header_field,
+            "on_header_value": on_header_value,
+            "on_header_end": on_header_end,
+            "on_headers_finished": on_headers_finished,
+            "on_part_data": on_part_data,
+        },
+    )
+    received = 0
+    sent = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > max_bytes + _MULTIPART_OVERHEAD_BYTES:
+            raise _UploadTooLarge(f"bundle exceeds {max_bytes} bytes")
+        parser.write(chunk)
+        while pending:
+            data = pending.pop(0)
+            sent += len(data)
+            if sent > max_bytes:
+                raise _UploadTooLarge(f"bundle exceeds {max_bytes} bytes")
+            yield data
+    parser.finalize()
+    for data in pending:
+        sent += len(data)
+        yield data
+    if sent == 0:
+        raise _EmptyUpload("empty upload")
 
 
 @router.get(

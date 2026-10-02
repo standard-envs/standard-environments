@@ -100,6 +100,12 @@ weight = 2.0
         headers=as_user(users["contributor"]),
     )
 
+    if not layered:
+        # A `--no-layers` tarball cannot be read file by file; it is refused by
+        # name with the command that re-stores it (SN-U4).
+        assert response.status_code == 422, response.text
+        assert "restore-layered" in response.json()["detail"]
+        return
     assert response.status_code == 200, response.text
     assert response.json() == {
         "task": expected_task,
@@ -422,11 +428,50 @@ async def test_malformed_workspace_criteria_are_a_private_bounded_error(
     assert response.headers["cache-control"] == "private, no-store"
 
 
-async def _no_fast_path(*args: object, **kwargs: object) -> None:
-    """Pin a test to the materialise path: these tests assert slow-path
-    properties (snapshot hygiene, whole-tree digest attestation, thread
-    offloading) that the layered fast path legitimately skips."""
-    return None
+class _TaskSession:
+    """The two session reads `read_task_workspace` makes, without a database."""
+
+    def __init__(self, task) -> None:
+        self.task = task
+
+    async def scalar(self, statement):
+        del statement
+        return self.task
+
+    async def get(self, model, key):
+        del model, key
+        return None
+
+
+class _GatedStorage:
+    """The real store, with every task-manifest read held until *release*."""
+
+    def __init__(self, inner, manifests: set[str], *, threshold: int = 1) -> None:
+        self._inner = inner
+        self._manifests = manifests
+        self._threshold = threshold
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.manifest_reads = 0
+        self.active = 0
+        self.peak = 0
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        if digest not in self._manifests or max_bytes == 1:
+            return await self._inner.get_prefix(digest, max_bytes)
+        self.manifest_reads += 1
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        if self.active >= self._threshold:
+            self.started.set()
+        try:
+            await self.release.wait()
+            return await self._inner.get_prefix(digest, max_bytes)
+        finally:
+            self.active -= 1
 
 
 async def test_workspace_bounds_test_tree_entries_before_projection(
@@ -437,7 +482,6 @@ async def test_workspace_bounds_test_tree_entries_before_projection(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "bounded-workspace")
     for index in range(3):
         (root / "tests" / f"irrelevant-{index}.txt").write_text("x")
@@ -477,12 +521,8 @@ async def test_workspace_storage_failure_is_private_and_categorical(
     ).task
 
     class _UnavailableStorage:
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            del digest, target
-            raise OSError("storage offline")
-
-        async def extract_dir(self, digest: str, target: Path) -> None:
-            del digest, target
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            del digest, max_bytes
             raise OSError("storage offline")
 
     api_app.dependency_overrides[get_object_storage] = _UnavailableStorage
@@ -496,214 +536,48 @@ async def test_workspace_storage_failure_is_private_and_categorical(
     assert response.headers["cache-control"] == "private, no-store"
 
 
-async def test_workspace_private_projection_is_cleaned_on_success(
-    session,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_workspace_same_revision_requests_share_one_read(
+    session, users, bundle_storage, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
-    root = write_bundle(tmp_path / "temporary-workspace-success")
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    projection_root = tmp_path / "success-projections"
-
-    workspace = await task_workspace_service.read_task_workspace(
-        session,
-        bundle_storage,
-        projection_root,
-        owner,
-        task.task_id,
-    )
-
-    assert workspace.task_toml == (root / "task.toml").read_text()
-    assert projection_root.is_dir()
-    assert list(projection_root.iterdir()) == []
-
-
-async def test_workspace_private_projection_is_cleaned_on_storage_and_digest_failure(
-    session,
-    monkeypatch,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
-    root = write_bundle(tmp_path / "temporary-workspace-failure")
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-
-    class _UnavailableStorage:
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            del digest
-            (target / "partial-private-bytes").write_bytes(b"partial")
-            raise OSError("storage offline")
-
-        async def extract_dir(self, digest: str, target: Path) -> None:
-            del digest, target
-            raise OSError("storage offline")
-
-    storage_root = tmp_path / "storage-failure-projections"
-    with pytest.raises(task_workspace_service.AuthoringStorageUnavailable):
-        await task_workspace_service.read_task_workspace(
-            session,
-            _UnavailableStorage(),
-            storage_root,
-            owner,
-            task.task_id,
-        )
-    assert storage_root.is_dir()
-    assert list(storage_root.iterdir()) == []
-
-    digest_root = tmp_path / "digest-failure-projections"
-    monkeypatch.setattr(
-        task_workspace_service,
-        "harbor_content_digest",
-        lambda path, **kwargs: "sha256:" + "0" * 64,
-    )
-    with pytest.raises(task_workspace_service.AuthoringValidationError):
-        await task_workspace_service.read_task_workspace(
-            session,
-            bundle_storage,
-            digest_root,
-            owner,
-            task.task_id,
-        )
-    assert digest_root.is_dir()
-    assert list(digest_root.iterdir()) == []
-
-
-async def test_workspace_private_projection_is_cleaned_on_cancellation(
-    session,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-) -> None:
-    root = write_bundle(tmp_path / "temporary-workspace-cancel")
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    class _BlockingStorage:
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            del digest
-            (target / "live-private-bytes").write_bytes(b"live")
-            started.set()
-            await release.wait()
-
-        async def extract_dir(self, digest: str, target: Path) -> None:
-            del digest, target
-            raise AssertionError("layered materialisation unexpectedly fell back")
-
-    projection_root = tmp_path / "cancelled-projections"
-    request = asyncio.create_task(
-        task_workspace_service.read_task_workspace(
-            session,
-            _BlockingStorage(),
-            projection_root,
-            owner,
-            task.task_id,
-        )
-    )
-    await started.wait()
-    request.cancel()
-    await asyncio.sleep(0)
-    assert not request.done()
-    release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await request
-
-    assert projection_root.is_dir()
-    assert list(projection_root.iterdir()) == []
-
-
-async def test_workspace_same_key_misses_share_one_threaded_materialisation(
-    session,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-) -> None:
+    """Concurrent requests for one task revision share a single in-flight read,
+    and cancelling one requester does not cancel the read the other awaits."""
     root = write_bundle(tmp_path / "single-flight-workspace")
+    (root / "instruction.md").write_text(f"Single flight {uuid4()}.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     task = (
         await ingest_bundle(session, bundle_storage, owner, root, layered=True)
     ).task
-    started = threading.Event()
-    release = threading.Event()
-    calls = 0
-    counter_lock = threading.Lock()
-
-    class _TaskSession:
-        async def scalar(self, statement):
-            del statement
-            return task
-
-        async def get(self, model, key):
-            del model, key
-            return None
-
-    class _SlowStorage:
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            await asyncio.to_thread(self._materialise, digest, target)
-
-        def _materialise(self, digest: str, target: Path) -> None:
-            nonlocal calls
-            with counter_lock:
-                calls += 1
-            started.set()
-            assert release.wait(timeout=5)
-            bundle_storage._materialise_sync(digest, target)
-
-        async def extract_dir(self, digest: str, target: Path) -> None:
-            del digest, target
-            raise AssertionError("layered materialisation unexpectedly fell back")
-
-    projection_root = tmp_path / "single-flight-projections"
+    gated = _GatedStorage(bundle_storage, {task.archive_digest})
     requests = [
         asyncio.create_task(
             task_workspace_service.read_task_workspace(
-                _TaskSession(), _SlowStorage(), projection_root, owner, task.task_id
+                _TaskSession(task), gated, owner, task.task_id
             )
         )
         for _ in range(2)
     ]
-    assert await asyncio.to_thread(started.wait, 2)
+    await asyncio.wait_for(gated.started.wait(), 2)
+    await asyncio.sleep(0.05)
     requests[0].cancel()
     await asyncio.sleep(0.05)
     try:
-        assert calls == 1
-        assert not requests[0].done()
+        assert gated.manifest_reads == 1
     finally:
-        release.set()
+        gated.release.set()
         results = await asyncio.gather(*requests, return_exceptions=True)
 
     assert isinstance(results[0], asyncio.CancelledError)
     assert isinstance(results[1], task_workspace_service.TaskWorkspace)
-    assert projection_root.is_dir()
-    assert list(projection_root.iterdir()) == []
 
 
-async def test_workspace_distinct_key_misses_obey_global_threaded_bound(
-    session,
-    monkeypatch,
-    users,
-    bundle_storage,
-    tmp_path: Path,
+async def test_workspace_distinct_revisions_obey_the_concurrency_bound(
+    session, monkeypatch, users, bundle_storage, tmp_path: Path
 ) -> None:
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     tasks = []
     for index in range(3):
         root = write_bundle(
-            tmp_path / f"bounded-materialisation-{index}",
-            name=f"acme/bounded-{index}",
+            tmp_path / f"bounded-workspace-{index}", name=f"acme/bounded-{index}"
         )
         tasks.append(
             (
@@ -711,147 +585,33 @@ async def test_workspace_distinct_key_misses_obey_global_threaded_bound(
             ).task
         )
     monkeypatch.setattr(
-        task_workspace_service,
-        "MAX_CONCURRENT_PROJECTIONS",
-        2,
-        raising=False,
+        task_workspace_service, "MAX_CONCURRENT_PROJECTIONS", 2, raising=False
     )
-    started = threading.Event()
-    release = threading.Event()
-    counter_lock = threading.Lock()
-    active = 0
-    peak = 0
-
-    class _TaskSession:
-        def __init__(self, task) -> None:
-            self.task = task
-
-        async def scalar(self, statement):
-            del statement
-            return self.task
-
-        async def get(self, model, key):
-            del model, key
-            return None
-
-    class _SlowStorage:
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            await asyncio.to_thread(self._materialise, digest, target)
-
-        def _materialise(self, digest: str, target: Path) -> None:
-            nonlocal active, peak
-            with counter_lock:
-                active += 1
-                peak = max(peak, active)
-                if active >= 2:
-                    started.set()
-            try:
-                assert release.wait(timeout=5)
-                bundle_storage._materialise_sync(digest, target)
-            finally:
-                with counter_lock:
-                    active -= 1
-
-        async def extract_dir(self, digest: str, target: Path) -> None:
-            del digest, target
-            raise AssertionError("layered materialisation unexpectedly fell back")
-
-    projection_root = tmp_path / "bounded-projections"
+    gated = _GatedStorage(
+        bundle_storage, {task.archive_digest for task in tasks}, threshold=2
+    )
     requests = [
         asyncio.create_task(
             task_workspace_service.read_task_workspace(
-                _TaskSession(task),
-                _SlowStorage(),
-                projection_root,
-                owner,
-                task.task_id,
+                _TaskSession(task), gated, owner, task.task_id
             )
         )
         for task in tasks
     ]
-    assert await asyncio.to_thread(started.wait, 2)
+    await asyncio.wait_for(gated.started.wait(), 2)
     await asyncio.sleep(0.05)
     try:
-        assert peak == 2
+        assert gated.peak == 2
     finally:
-        release.set()
+        gated.release.set()
         results = await asyncio.gather(*requests, return_exceptions=True)
 
     assert all(
         isinstance(result, task_workspace_service.TaskWorkspace) for result in results
     )
-    assert list(projection_root.iterdir()) == []
 
 
-async def test_cancelled_workspace_waits_for_thread_then_cleans_and_caches_exact_value(
-    session,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-) -> None:
-    root = write_bundle(tmp_path / "cancelled-thread-workspace")
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    started = threading.Event()
-    release = threading.Event()
-    finished = threading.Event()
-
-    class _TaskSession:
-        async def scalar(self, statement):
-            del statement
-            return task
-
-        async def get(self, model, key):
-            del model, key
-            return None
-
-    class _SlowStorage:
-        async def materialise_dir(self, digest: str, target: Path) -> None:
-            await asyncio.to_thread(self._materialise, digest, target)
-
-        def _materialise(self, digest: str, target: Path) -> None:
-            started.set()
-            try:
-                assert release.wait(timeout=5)
-                bundle_storage._materialise_sync(digest, target)
-            finally:
-                finished.set()
-
-        async def extract_dir(self, digest: str, target: Path) -> None:
-            del digest, target
-            raise AssertionError("layered materialisation unexpectedly fell back")
-
-    projection_root = tmp_path / "cancelled-thread-projections"
-    request = asyncio.create_task(
-        task_workspace_service.read_task_workspace(
-            _TaskSession(), _SlowStorage(), projection_root, owner, task.task_id
-        )
-    )
-    assert await asyncio.to_thread(started.wait, 2)
-    request.cancel()
-    await asyncio.sleep(0.05)
-    waited_for_worker = not request.done()
-    release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await request
-    assert await asyncio.to_thread(finished.wait, 2)
-
-    assert waited_for_worker
-    assert list(projection_root.iterdir()) == []
-
-    class _StorageMustNotBeCalled:
-        def __getattr__(self, name: str):
-            raise AssertionError(f"verified cache touched storage through {name}")
-
-    cached = await task_workspace_service.read_task_workspace(
-        _TaskSession(), _StorageMustNotBeCalled(), projection_root, owner, task.task_id
-    )
-    assert cached.task_toml == (root / "task.toml").read_text()
-
-
-async def test_workspace_reuses_verified_value_without_rematerialising(
+async def test_workspace_reads_storage_on_every_request(
     api_app,
     client,
     session,
@@ -859,120 +619,36 @@ async def test_workspace_reuses_verified_value_without_rematerialising(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
-    root = write_bundle(tmp_path / "corrupt-workspace")
-    (root / "instruction.md").write_text(f"Original immutable instruction {uuid4()}.\n")
+    """No process cache: a second request reads the store again, so every
+    replica answers from the same source (red before SN-U4: it was cached)."""
+    root = write_bundle(tmp_path / "uncached-workspace")
+    (root / "instruction.md").write_text(f"Uncached instruction {uuid4()}.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     task = (
         await ingest_bundle(session, bundle_storage, owner, root, layered=True)
     ).task
     path = f"/tasks/{task.task_id}/workspace"
+    reads: list[str] = []
 
+    class _CountingStorage:
+        def __getattr__(self, name: str):
+            return getattr(bundle_storage, name)
+
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            reads.append(digest)
+            return await bundle_storage.get_prefix(digest, max_bytes)
+
+    api_app.dependency_overrides[get_object_storage] = _CountingStorage
     first = await client.get(path, headers=as_user(users["contributor"]))
     assert first.status_code == 200, first.text
+    after_first = reads.count(task.archive_digest)
 
-    class _StorageMustNotBeCalled:
-        def __getattr__(self, name: str):
-            raise AssertionError(f"cached workspace touched storage through {name}")
+    second = await client.get(path, headers=as_user(users["contributor"]))
 
-    api_app.dependency_overrides[get_object_storage] = _StorageMustNotBeCalled
-
-    response = await client.get(path, headers=as_user(users["contributor"]))
-
-    assert response.status_code == 200, response.text
-    assert response.json() == first.json()
-
-
-async def test_workspace_returns_only_bytes_captured_before_digest_attestation(
-    client,
-    monkeypatch,
-    session,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
-    root = write_bundle(tmp_path / "task-toml-mutation-window")
-    expected_task_toml = (root / "task.toml").read_text()
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    real_digest = task_workspace_service.harbor_content_digest
-
-    def mutate_after_hash(path: Path, **kwargs) -> str:
-        digest = real_digest(path, **kwargs)
-        (path / "task.toml").write_text('name = "attacker/replaced"\n')
-        return digest
-
-    monkeypatch.setattr(
-        task_workspace_service,
-        "harbor_content_digest",
-        mutate_after_hash,
-    )
-
-    response = await client.get(
-        f"/tasks/{task.task_id}/workspace",
-        headers=as_user(users["contributor"]),
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["task_toml"] == expected_task_toml
-    assert "attacker/replaced" not in response.text
-
-
-async def test_workspace_digest_attests_captured_bytes_when_disk_is_restored(
-    client,
-    monkeypatch,
-    session,
-    users,
-    bundle_storage,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
-    root = write_bundle(tmp_path / "restored-task-toml")
-    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
-    task = (
-        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
-    ).task
-    real_read = task_workspace_service._read_text
-    real_digest = task_workspace_service.harbor_content_digest
-    captured: dict[str, object] = {}
-
-    def swap_for_read(path: Path, *, label: str) -> str:
-        if label != "task.toml":
-            return real_read(path, label=label)
-        original = path.read_bytes()
-        attacker = original.replace(b"acme/widget", b"acme/gadget", 1)
-        assert attacker != original and len(attacker) == len(original)
-        path.write_bytes(attacker)
-        captured["path"] = path
-        captured["original"] = original
-        return real_read(path, label=label)
-
-    def restore_before_hash(path: Path, **kwargs) -> str:
-        task_toml = captured["path"]
-        assert isinstance(task_toml, Path)
-        original = captured["original"]
-        assert isinstance(original, bytes)
-        task_toml.write_bytes(original)
-        return real_digest(path, **kwargs)
-
-    monkeypatch.setattr(task_workspace_service, "_read_text", swap_for_read)
-    monkeypatch.setattr(
-        task_workspace_service,
-        "harbor_content_digest",
-        restore_before_hash,
-    )
-
-    response = await client.get(
-        f"/tasks/{task.task_id}/workspace",
-        headers=as_user(users["contributor"]),
-    )
-
-    assert response.status_code == 422
-    assert response.json()["detail"] == (
-        "stored task bundle does not match its Harbor digest"
-    )
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+    assert after_first > 0
+    assert reads.count(task.archive_digest) == 2 * after_first
 
 
 async def test_workspace_refuses_excess_criterion_files_before_reading_them(
@@ -1015,7 +691,6 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "threaded-workspace")
     (root / "instruction.md").write_text(f"Threaded workspace {uuid4()}.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
@@ -1026,7 +701,7 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
     hash_threads: list[int] = []
     real_digest = task_workspace_service.harbor_content_digest
 
-    def observed_digest(path: Path, **kwargs) -> str:
+    def observed_digest(path, **kwargs) -> str:
         hash_threads.append(threading.get_ident())
         return real_digest(path, **kwargs)
 
@@ -1045,7 +720,7 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
     assert hash_threads and request_thread not in hash_threads
 
 
-async def test_layered_workspace_reads_blobs_without_materialising(
+async def test_layered_workspace_reads_blobs_without_writing_a_tree(
     api_app,
     client,
     session,
@@ -1054,23 +729,21 @@ async def test_layered_workspace_reads_blobs_without_materialising(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The browse path must not pull the whole bundle (principal, 2026-08-26:
-    gigabytes of transfer to display kilobytes of text). A layered bundle's
-    projection comes from per-blob reads, each verified by its manifest
-    digest, so materialise_bundle must never run for it."""
+    """The browse path reads the displayed files only and writes nothing
+    (principal, 2026-08-26 and 2026-10-01)."""
+    import tempfile
+
     root = write_bundle(tmp_path / "fast-path-workspace")
-    (root / "instruction.md").write_text(
-        "# unique instruction so the projection cache cannot serve a prior "
-        "test's bundle\n"
-    )
+    (root / "instruction.md").write_text("# unique instruction\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     ingested = await ingest_bundle(session, bundle_storage, owner, root, layered=True)
     await session.flush()
 
     def refuse(*args: object, **kwargs: object) -> object:
-        raise AssertionError("materialise_bundle must not run for a layered read")
+        raise AssertionError("the workspace must not create a directory")
 
-    monkeypatch.setattr(task_workspace_service, "materialise_bundle", refuse)
+    monkeypatch.setattr(tempfile, "mkdtemp", refuse)
+    monkeypatch.setattr(tempfile, "mkstemp", refuse)
 
     response = await client.get(
         f"/tasks/{ingested.task.task_id}/workspace",
@@ -1081,20 +754,18 @@ async def test_layered_workspace_reads_blobs_without_materialising(
     assert response.json()["instruction"].startswith("# unique instruction")
 
 
-async def test_fast_path_ignores_dot_and_dunder_dirs_as_dimensions(
+async def test_workspace_ignores_dot_and_dunder_dirs_as_dimensions(
     api_app,
     client,
     session,
     users,
     bundle_storage,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """apex bundles ship tests/.lib/; treating it as a criteria dimension
-    suppressed every top-level tests/*.py criterion on the fast path while
-    the materialise path kept them — the browsed projection must match."""
+    """apex bundles ship tests/.lib/; treating it as a criteria dimension would
+    suppress every top-level tests/*.py criterion."""
     root = write_bundle(tmp_path / "dot-dir-fast-path")
-    (root / "instruction.md").write_text("# dot-dir fast path uniqueness\n")
+    (root / "instruction.md").write_text("# dot-dir uniqueness\n")
     rubric = root / "tests" / "quality" / "rubric.toml"
     rubric.parent.mkdir(parents=True)
     rubric.write_text(
@@ -1109,18 +780,12 @@ weight = 2.0
     )
     lib = root / "tests" / ".lib"
     lib.mkdir(parents=True)
-    # Poisoned on purpose: if .lib were treated as a dimension, this file
-    # would be read as a criteria source and its unsupported rewardkit import
-    # would fail the projection — the fixed path never opens it.
+    # Poisoned on purpose: read as a criteria source, its unsupported
+    # rewardkit import would fail the projection.
     (lib / "helper.py").write_text("import rewardkit.evil\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     ingested = await ingest_bundle(session, bundle_storage, owner, root, layered=True)
     await session.flush()
-
-    def refuse(*args: object, **kwargs: object) -> object:
-        raise AssertionError("materialise_bundle must not run for a layered read")
-
-    monkeypatch.setattr(task_workspace_service, "materialise_bundle", refuse)
 
     response = await client.get(
         f"/tasks/{ingested.task.task_id}/workspace",
@@ -1128,9 +793,7 @@ weight = 2.0
     )
 
     assert response.status_code == 200, response.text
-    payload = response.json()
-    # The bundle's real top-level criteria survive; nothing under .lib leaks.
-    paths = [c["path"] for c in payload["criteria"]["criteria"]]
+    paths = [c["path"] for c in response.json()["criteria"]["criteria"]]
     assert paths == ["tests/quality/rubric.toml"], paths
 
 

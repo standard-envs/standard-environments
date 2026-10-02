@@ -909,9 +909,44 @@ class GcsStorage:
             digest = hashing.digest
             await self._publish_staged(staging, digest, size, hashing.md5_base64)
         finally:
+            # By generation: in a versioned bucket a plain delete keeps the bytes
+            # as a noncurrent version indefinitely.
             with suppress(NotFound, FileNotFoundError):
-                await self._call(staging.delete, timeout=_TIMEOUT, retry=None)
+                await self._call(
+                    staging.delete,
+                    generation=staging.generation,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
+
+    async def sweep_staging(self, *, older_than: timedelta) -> int:
+        """Delete every version of `staging/` objects older than *older_than*
+        that a crashed `put_stream` left; returns how many were deleted."""
+        cutoff = time.time() - older_than.total_seconds()
+
+        def stale() -> list[Any]:
+            blobs = self._client.list_blobs(
+                self._bucket, prefix="staging/", versions=True, timeout=_TIMEOUT
+            )
+            return [
+                blob
+                for blob in blobs
+                if blob.time_created is not None
+                and blob.time_created.timestamp() < cutoff
+            ]
+
+        deleted = 0
+        for blob in await self._call(stale):
+            with suppress(NotFound, FileNotFoundError):
+                await self._call(
+                    blob.delete,
+                    generation=blob.generation,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+                deleted += 1
+        return deleted
 
     async def _publish_staged(
         self, staging: Any, digest: str, size: int, md5: str

@@ -16,6 +16,8 @@ from typing import Any
 
 import yaml
 
+from ge_core.task_tree import TaskPath
+
 POLICY = "on_demand"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
@@ -183,7 +185,7 @@ def image_policy(raw: dict[str, Any]) -> str | None:
     return policy
 
 
-def contained(root: Path, path: Path) -> Path:
+def contained[P: TaskPath](root: P, path: P) -> P:
     resolved = path.resolve()
     if not resolved.is_relative_to(root.resolve()):
         raise ImageSourceError(f"build path escapes task bundle: {path.name}")
@@ -297,7 +299,7 @@ class ImageSources:
     external_images: tuple[str, ...]
     image_services: dict[str, str] = field(default_factory=dict)
     image_service_platforms: dict[str, str] = field(default_factory=dict)
-    task_root: Path | None = None
+    task_root: TaskPath | None = None
 
     @property
     def base_images(self) -> tuple[str, ...]:
@@ -373,7 +375,7 @@ def declared_build_files(compose: dict[str, str]) -> set[str]:
     return paths
 
 
-def inspect_image_sources(root: Path) -> ImageSources | None:
+def inspect_image_sources(root: TaskPath) -> ImageSources | None:
     try:
         return _inspect_image_sources(root)
     except ImageSourceError:
@@ -382,7 +384,7 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
         raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
 
 
-def _inspect_image_sources(root: Path) -> ImageSources | None:
+def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
     from ge_core.gcp_batch.egress import require_workload_image_names
 
     raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))

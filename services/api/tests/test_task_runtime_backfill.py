@@ -28,7 +28,6 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     )
     dockerfile = b"FROM verifier:latest\n"
     compose = b"services:\n  sql-tools:\n    image: sql-tools:latest\n"
-    archive_digest = _digest("archive")
     manifest = encode_layer_manifest(
         [
             LayerEntry(
@@ -46,6 +45,8 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
             ),
         ]
     )
+    # Production stores a manifest under its own content address.
+    archive_digest = digest_bytes(manifest)
     payloads = {
         archive_digest: manifest,
         digest_bytes(task_toml): task_toml,
@@ -130,7 +131,6 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(session, users) 
     task_toml = (
         b'[task]\nname = "example/paged"\n[verifier]\nenvironment_mode = "shared"\n'
     )
-    archive = _digest("paged-archive")
     manifest = encode_layer_manifest(
         [
             LayerEntry(
@@ -138,6 +138,7 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(session, users) 
             )
         ]
     )
+    archive = digest_bytes(manifest)
     payloads = {archive: manifest, digest_bytes(task_toml): task_toml}
 
     class Storage:

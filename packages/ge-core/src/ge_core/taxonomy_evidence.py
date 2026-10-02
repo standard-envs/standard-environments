@@ -7,11 +7,12 @@ import os
 import stat
 import tomllib
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from typing import cast
 
 from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.layer_manifest import digest_bytes
 from ge_core.task_taxonomy import TaxonomyEvidence
+from ge_core.task_tree import ManifestPath, TaskPath
 
 MAX_TAXONOMY_EVIDENCE_FILE_BYTES = 32_768
 _MAX_LIST_ITEMS = 32
@@ -32,13 +33,19 @@ class TaxonomyEvidenceError(ValueError):
         self.code = code
 
 
-def _regular_prefix(path: Path, limit: int) -> tuple[bytes, bool]:
+def _regular_prefix(path: TaskPath, limit: int) -> tuple[bytes, bool]:
+    """At most *limit* leading bytes of a regular file, and whether it was longer."""
+    if isinstance(path, ManifestPath):
+        if not path.is_file():
+            raise FileNotFoundError(path.as_posix())
+        data = path.read_bytes()
+        return data[:limit], len(data) > limit
     flags = os.O_RDONLY | os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     descriptor: int | None = None
     try:
-        descriptor = os.open(path, flags)
+        descriptor = os.open(cast("os.PathLike[str]", path), flags)
         metadata = os.fstat(descriptor)
         if not stat.S_ISREG(metadata.st_mode):
             raise OSError("taxonomy evidence is not a regular file")
@@ -57,7 +64,7 @@ def _regular_prefix(path: Path, limit: int) -> tuple[bytes, bool]:
     return raw[:limit], metadata.st_size > limit or len(raw) > limit
 
 
-def _bounded_text(path: Path, *, required: bool = False) -> str:
+def _bounded_text(path: TaskPath, *, required: bool = False) -> str:
     try:
         raw, truncated = _regular_prefix(path, MAX_TAXONOMY_EVIDENCE_FILE_BYTES)
     except FileNotFoundError as exc:
@@ -73,7 +80,7 @@ def _bounded_text(path: Path, *, required: bool = False) -> str:
 
 
 def taxonomy_evidence_from_bundle(
-    bundle: Path,
+    bundle: TaskPath,
     *,
     task_id: str,
     benchmark_id: str,

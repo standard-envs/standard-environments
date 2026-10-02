@@ -1,0 +1,411 @@
+"""A stored task as a read-only path tree, with no directory on disk.
+
+`ManifestPath` answers the `pathlib.Path` calls task readers make (`/`,
+`is_file`, `rglob`, `read_text`, ...) from a layer manifest's entries plus the
+few files a registry row fetched, the way `zipfile.Path` serves an archive.
+Listing and existence come from entries; content exists only for fetched files,
+and asking for any other file's bytes raises `NotFetched`. Edits are recorded in
+memory so a derived bundle can be stored from them.
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from pathlib import PurePath, PurePosixPath
+from typing import TYPE_CHECKING, Any, Protocol, Self
+
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    read_layer_manifest,
+)
+from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_entry
+
+if TYPE_CHECKING:
+    from ge_core.ports.storage import ObjectStorage
+
+
+class TaskPath(Protocol):
+    """The `pathlib.Path` calls task readers make; `Path` and `ManifestPath` both
+    satisfy it, as `importlib.resources.abc.Traversable` does for packages."""
+
+    def __truediv__(self, other: Any) -> Self: ...
+    def __lt__(self, other: Any) -> bool: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def suffix(self) -> str: ...
+    @property
+    def parent(self) -> Self: ...
+    @property
+    def parts(self) -> tuple[str, ...]: ...
+    def exists(self) -> bool: ...
+    def is_file(self) -> bool: ...
+    def is_dir(self) -> bool: ...
+    def is_symlink(self) -> bool: ...
+    def stat(self) -> Any: ...
+    def iterdir(self) -> Iterator[Self]: ...
+    def rglob(self, pattern: Any) -> Iterator[Self]: ...
+    def glob(self, pattern: Any) -> Iterator[Self]: ...
+    def relative_to(self, other: Any) -> PurePath: ...
+    def is_relative_to(self, other: Any) -> bool: ...
+    def as_posix(self) -> str: ...
+    def resolve(self) -> Self: ...
+    def read_bytes(self) -> bytes: ...
+    def read_text(self, *args: Any, **kwargs: Any) -> str: ...
+    def open(self, *args: Any, **kwargs: Any) -> Any: ...
+    def write_bytes(self, data: Any) -> int: ...
+    def write_text(self, *args: Any, **kwargs: Any) -> int: ...
+
+
+class NotFetched(LookupError):
+    """A reader asked for the bytes of a file its view did not fetch."""
+
+
+@dataclass(frozen=True)
+class _Stat:
+    st_size: int
+    st_mode: int
+    #: A manifest has no links, so a path is its own identity.
+    st_ino: int = 0
+    st_dev: int = 0
+
+
+@dataclass
+class ManifestTree:
+    """A manifest's entries plus the bytes of the files that were fetched."""
+
+    entries: tuple[LayerEntry, ...]
+    files: dict[str, bytes]
+    edits: dict[str, bytes] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self._by_path = {entry.path: entry for entry in self.entries}
+        children: dict[str, list[str]] = {}
+        for entry in self.entries:
+            parent = PurePosixPath(entry.path).parent.as_posix()
+            children.setdefault("" if parent == "." else parent, []).append(entry.path)
+        self._children = children
+
+    @property
+    def root(self) -> ManifestPath:
+        """The tree's root directory."""
+        return ManifestPath(self, "")
+
+    def entry(self, relative: str) -> LayerEntry | None:
+        """The manifest entry at *relative*, or None."""
+        return self._by_path.get(relative)
+
+    def changes(self) -> dict[str, bytes]:
+        """Edited files whose bytes now differ from the stored ones."""
+        return {
+            path: data
+            for path, data in self.edits.items()
+            if self.files.get(path) != data
+        }
+
+
+def _clean(relative: str) -> str:
+    """Normalise like `Path.resolve` in a chroot whose `/` is the tree root;
+    a path that climbs above the root keeps its leading `..` and exists nowhere."""
+    parts: list[str] = []
+    for part in relative.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts and parts[-1] != "..":
+                parts.pop()
+            else:
+                parts.append("..")
+            continue
+        parts.append(part)
+    return "/".join(parts)
+
+
+class ManifestPath:
+    """One path in a `ManifestTree`; the subset of `pathlib.Path` task readers use."""
+
+    __slots__ = ("_tree", "_relative")
+
+    def __init__(self, tree: ManifestTree, relative: str) -> None:
+        self._tree = tree
+        self._relative = _clean(relative)
+
+    # -- naming --------------------------------------------------------------
+
+    def __truediv__(self, other: str | PurePosixPath) -> ManifestPath:
+        text = str(other)
+        if text.startswith("/"):
+            return ManifestPath(self._tree, text)
+        joined = f"{self._relative}/{text}" if self._relative else text
+        return ManifestPath(self._tree, joined)
+
+    def joinpath(self, *others: str) -> ManifestPath:
+        """`self / a / b ...`."""
+        path = self
+        for other in others:
+            path = path / other
+        return path
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, ManifestPath)
+            and other._tree is self._tree
+            and other._relative == self._relative
+        )
+
+    def __hash__(self) -> int:
+        return hash((id(self._tree), self._relative))
+
+    def __lt__(self, other: ManifestPath) -> bool:
+        return self._relative < other._relative
+
+    def __repr__(self) -> str:
+        return f"ManifestPath({self._relative!r})"
+
+    def __str__(self) -> str:
+        return f"/{self._relative}"
+
+    @property
+    def tree(self) -> ManifestTree:
+        """The tree this path belongs to."""
+        return self._tree
+
+    @property
+    def name(self) -> str:
+        """The final path component."""
+        return PurePosixPath(self._relative).name
+
+    @property
+    def suffix(self) -> str:
+        """The final component's suffix."""
+        return PurePosixPath(self._relative).suffix
+
+    @property
+    def stem(self) -> str:
+        """The final component without its suffix."""
+        return PurePosixPath(self._relative).stem
+
+    @property
+    def parent(self) -> ManifestPath:
+        """The containing directory."""
+        parent = PurePosixPath(self._relative).parent.as_posix()
+        return ManifestPath(self._tree, "" if parent == "." else parent)
+
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The path's components relative to the tree root."""
+        return PurePosixPath(self._relative).parts
+
+    def as_posix(self) -> str:
+        """The path relative to the tree root."""
+        return self._relative
+
+    def resolve(self) -> ManifestPath:
+        """Itself: a manifest path is already canonical and holds no links."""
+        return self
+
+    def relative_to(self, other: ManifestPath) -> PurePosixPath:
+        """This path relative to *other*, an ancestor in the same tree."""
+        if not isinstance(other, ManifestPath) or other._tree is not self._tree:
+            raise ValueError("relative_to needs a path in the same tree")
+        return PurePosixPath(self._relative).relative_to(other._relative or ".")
+
+    def is_relative_to(self, other: ManifestPath) -> bool:
+        """Whether *other* is this path or one of its ancestors."""
+        try:
+            self.relative_to(other)
+        except ValueError:
+            return False
+        return True
+
+    def full_match(self, pattern: str) -> bool:
+        """Glob-match the path relative to the tree root."""
+        return PurePosixPath(self._relative).full_match(pattern)
+
+    # -- existence -----------------------------------------------------------
+
+    def _entry(self) -> LayerEntry | None:
+        if self._relative.startswith(".."):
+            return None
+        return self._tree.entry(self._relative)
+
+    def exists(self) -> bool:
+        """Whether the manifest (or an edit) holds this path."""
+        return self.is_dir() or self.is_file()
+
+    def is_dir(self) -> bool:
+        """Whether this is a directory, the root included."""
+        if not self._relative:
+            return True
+        entry = self._entry()
+        if entry is not None:
+            return entry.directory
+        return self._relative in self._tree._children
+
+    def is_file(self) -> bool:
+        """Whether this is a regular file."""
+        entry = self._entry()
+        if entry is not None:
+            return not entry.directory
+        return self._relative in self._tree.edits
+
+    def is_symlink(self) -> bool:
+        """Always False: a layer manifest cannot hold a link."""
+        return False
+
+    def stat(self) -> _Stat:
+        """Size and mode from the manifest entry."""
+        entry = self._entry()
+        identity = hash(self._relative)
+        if self._relative in self._tree.edits:
+            size = len(self._tree.edits[self._relative])
+            return _Stat(size, 0o100644, identity)
+        if entry is None:
+            raise FileNotFoundError(self._relative)
+        if entry.directory:
+            return _Stat(0, 0o040755, identity)
+        return _Stat(entry.size or 0, 0o100000 | (entry.mode or 0o644), identity)
+
+    # -- listing -------------------------------------------------------------
+
+    def iterdir(self) -> Iterator[ManifestPath]:
+        """The direct children of this directory."""
+        if not self.is_dir():
+            raise NotADirectoryError(self._relative)
+        for child in sorted(self._tree._children.get(self._relative, ())):
+            yield ManifestPath(self._tree, child)
+
+    def _descendants(self) -> Iterator[str]:
+        prefix = f"{self._relative}/" if self._relative else ""
+        for entry in self._tree.entries:
+            if entry.path.startswith(prefix) and entry.path != self._relative:
+                yield entry.path
+        for path in self._tree.edits:
+            if path.startswith(prefix) and path not in self._tree._by_path:
+                yield path
+
+    def rglob(self, pattern: str) -> Iterator[ManifestPath]:
+        """Every descendant whose name matches *pattern* (a `*`-style glob)."""
+        for path in sorted(set(self._descendants())):
+            if fnmatchcase(PurePosixPath(path).name, pattern):
+                yield ManifestPath(self._tree, path)
+
+    def glob(self, pattern: str) -> Iterator[ManifestPath]:
+        """Descendants matching *pattern* relative to this directory."""
+        recursive = pattern.startswith("**/")
+        tail = pattern[3:] if recursive else pattern
+        for path in sorted(set(self._descendants())):
+            relative = path[len(self._relative) + 1 :] if self._relative else path
+            if recursive:
+                if fnmatchcase(PurePosixPath(relative).name, tail):
+                    yield ManifestPath(self._tree, path)
+            elif PurePosixPath(relative).full_match(tail):
+                yield ManifestPath(self._tree, path)
+
+    def walk(self) -> Iterator[tuple[ManifestPath, list[str], list[str]]]:
+        """`Path.walk`, top down."""
+        if not self.is_dir():
+            return
+        children = list(self.iterdir())
+        dirs = [child.name for child in children if child.is_dir()]
+        files = [child.name for child in children if child.is_file()]
+        yield self, dirs, files
+        for name in dirs:
+            yield from (self / name).walk()
+
+    # -- content -------------------------------------------------------------
+
+    def read_bytes(self) -> bytes:
+        """The fetched (or edited) bytes; `NotFetched` for any other file."""
+        edits = self._tree.edits
+        if self._relative in edits:
+            return edits[self._relative]
+        if not self.is_file():
+            raise FileNotFoundError(self._relative)
+        try:
+            return self._tree.files[self._relative]
+        except KeyError:
+            raise NotFetched(
+                f"{self._relative} was not fetched by this view; add it to the "
+                "view's file set"
+            ) from None
+
+    def read_text(
+        self, encoding: str | None = "utf-8", errors: str | None = None
+    ) -> str:
+        """`read_bytes`, decoded."""
+        return self.read_bytes().decode(encoding or "utf-8", errors or "strict")
+
+    def open(self, mode: str = "r", encoding: str | None = None, **_: Any) -> Any:
+        """A read-only in-memory file over `read_bytes`."""
+        if any(flag in mode for flag in "wax+"):
+            raise PermissionError("a manifest tree is written through write_text")
+        data = self.read_bytes()
+        if "b" in mode:
+            return io.BytesIO(data)
+        return io.StringIO(data.decode(encoding or "utf-8"))
+
+    def write_bytes(self, data: bytes) -> int:
+        """Record an edit; it reaches storage only through `derive_bundle`."""
+        if self.is_dir():
+            raise IsADirectoryError(self._relative)
+        if len(data) > SMALL_OBJECT_BYTES:
+            raise ValueError(f"an edit to {self._relative} exceeds the 2 MiB cap")
+        self._tree.edits[self._relative] = bytes(data)
+        return len(data)
+
+    def write_text(self, text: str, encoding: str | None = "utf-8") -> int:
+        """`write_bytes` of *text* encoded."""
+        return self.write_bytes(text.encode(encoding or "utf-8"))
+
+
+def _matcher(patterns: Iterable[str]) -> Callable[[str], bool]:
+    globs = tuple(patterns)
+    return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
+
+
+async def load_manifest_tree(
+    storage: ObjectStorage,
+    digest: str,
+    patterns: Iterable[str],
+    *,
+    caps: Mapping[str, int] | None = None,
+    expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+) -> ManifestTree:
+    """The tree of a stored bundle with the files matching *patterns* fetched,
+    each refused before transfer when its entry exceeds its cap."""
+    raw = await read_layer_manifest(storage, digest)
+    entries = decode_layer_manifest(raw)
+    files = await _fetch(storage, entries, _matcher(patterns), caps)
+    if expand is not None:
+        named = expand(files) - set(files)
+        files.update(await _fetch(storage, entries, named.__contains__, caps))
+    return ManifestTree(tuple(entries), files)
+
+
+def _cap_for(path: str, caps: Mapping[str, int] | None) -> int:
+    if caps:
+        for pattern, cap in caps.items():
+            if PurePosixPath(path).full_match(pattern):
+                return cap
+    return SMALL_OBJECT_BYTES
+
+
+async def _fetch(
+    storage: ObjectStorage,
+    entries: Iterable[LayerEntry],
+    wanted: Callable[[str], bool],
+    caps: Mapping[str, int] | None,
+) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for entry in entries:
+        if entry.directory or entry.digest is None or not wanted(entry.path):
+            continue
+        files[entry.path] = await read_entry(
+            storage, entry, cap=_cap_for(entry.path, caps)
+        )
+    return files

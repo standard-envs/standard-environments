@@ -519,8 +519,10 @@ class WholeBundleGuard:
         return await self._inner.get_bytes(digest)
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
-        """Record and forward a bounded read, with its cap."""
+        """Record and forward a bounded read; a 1-byte format check reads no content."""
         self.bounded_reads.append((digest, max_bytes))
+        if max_bytes > 1:
+            self.reads.append(digest)
         return await self._inner.get_prefix(digest, max_bytes)
 
     def open_reader(self, digest: str, **kwargs: Any) -> Any:

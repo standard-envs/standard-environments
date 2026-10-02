@@ -1613,10 +1613,12 @@ async def test_controlled_backfill_materializes_evidence_concurrently(
             self.both_started = asyncio.Event()
 
         async def get_prefix(self, digest, max_bytes):
-            self.calls += 1
-            if self.calls == 2:
-                self.both_started.set()
-            await self.both_started.wait()
+            # Each task's view starts with one 1-byte format check.
+            if max_bytes == 1:
+                self.calls += 1
+                if self.calls == 2:
+                    self.both_started.set()
+                await self.both_started.wait()
             return await bundle_storage.get_prefix(digest, max_bytes)
 
         async def get_bytes(self, digest):
