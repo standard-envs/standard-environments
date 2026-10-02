@@ -4336,7 +4336,7 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
 async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
     """Sweep the Batch estate against the queue. Names only, never values."""
     settings = get_settings()
-    runner = build_gcp_batch_runner(settings, build_secret_store(settings))
+    runner = build_gcp_batch_runner(settings)
     if runner is None:
         print(
             "error: gcpbatch is not configured here: "

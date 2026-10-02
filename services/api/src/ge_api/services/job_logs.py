@@ -367,7 +367,7 @@ def lane_output_storage_for(
     return open_phase
 
 
-def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayStore:
+def live_relay_store_for(settings: Settings) -> LiveRelayStore:
     """445: `phase_named_store` as the trial stream's opener; same rule as
     `lane_output_storage_for`: None for a lane with no relay, loud for a foreign one."""
 
@@ -392,7 +392,6 @@ def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayS
 async def relayed_log_tail(
     job: JobSubmission,
     settings: Settings,
-    secrets: SecretStore,
     scrub_log: Callable[[str], str] = scrub,
 ) -> JobLogRead:
     """445: the agent VM's `harbor.log` tail, read from the bucket the VM pushes
@@ -547,7 +546,7 @@ async def read_job_logs(
     result = []
     streaming_agent = running and not digests.get("agent")
     if streaming_agent:
-        result.append(await relayed_log_tail(job, settings, secrets, scrub_log))
+        result.append(await relayed_log_tail(job, settings, scrub_log))
     for phase, digest in sorted(digests.items()):
         if not digest:
             if phase == "agent" and streaming_agent:

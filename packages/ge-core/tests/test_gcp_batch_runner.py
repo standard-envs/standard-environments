@@ -1225,10 +1225,6 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
         async def close(self) -> None:
             closed.append(self.name)
 
-    class Secrets:
-        async def get(self, ref: str) -> str:
-            raise AssertionError(f"OQ4: the worker reads no key from the vault ({ref})")
-
     worker = object()
     impersonated: list[str] = []
     secret_kwargs: list[dict] = []
@@ -1275,7 +1271,7 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
         ),
         gcpbatch=batch_settings(reserve_first=True, zones=["us-east1-b"]),
     )
-    runner = build_gcp_batch_runner(settings, Secrets())  # type: ignore[arg-type]
+    runner = build_gcp_batch_runner(settings)
     assert runner is not None
 
     await runner.ensure_ready()

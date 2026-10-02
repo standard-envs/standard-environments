@@ -137,7 +137,6 @@ async def gcp_worker_credentials(settings: Settings) -> Any:
 
 def build_gcp_batch_runner(
     settings: Settings,
-    secrets: SecretStore,
     *,
     handles: HandleStore | None = None,
 ) -> GcpBatchRunner | None:
@@ -350,7 +349,7 @@ def build_services(
     secrets = build_secret_store(resolved)
     storage = build_object_storage(resolved)
     runners: dict[str, JobRunner] = {}
-    gcpbatch = build_gcp_batch_runner(resolved, secrets, handles=handle_store)
+    gcpbatch = build_gcp_batch_runner(resolved, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
     if (ec2 := build_ec2_runner(resolved)) is not None:

@@ -142,7 +142,7 @@ def get_live_relay_store(request: Request) -> LiveRelayStore:
     if cached is not None:
         return cast(LiveRelayStore, cached)
     services = get_services(request)
-    live_relay_store = live_relay_store_for(services.settings, services.secrets)
+    live_relay_store = live_relay_store_for(services.settings)
     request.app.state.live_relay_store = live_relay_store
     return live_relay_store
 
