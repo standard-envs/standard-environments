@@ -9,7 +9,7 @@ tags:
   - credentials
   - harness-versions
   - main-vm
-timestamp: "2026-10-02T13:00:00Z"
+timestamp: "2026-10-02T15:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/cli_listing.py"
@@ -23,8 +23,9 @@ sources:
   - "images/control-plane/Dockerfile"
 verified:
   by: "claude/cli-model-lists"
-  at: "2026-10-02T13:00:00Z"
-  method: "Written with the stack (2026-10-02, plan revision of the same day): each decision read against cli_listing.py (LISTING_ROWS, baked_binary, list_with_cli, list_anthropic_models), baked_clis.py (baked_rows, newest_release), build_hosted_image.py _stage_clis and the control-plane Dockerfile CLI layer, cli_model_listing.py (run_listing_sweep, _refresh_lock), user_cli_models.py (request_listing, claim_listings, record_listing, request_relisting, drop_credential_listings), model_catalogs.py (listing_key, user_listed_catalog) and adapters/model_catalogs.py build_model_catalog_service; the baked rows were resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  at: "2026-10-02T15:00:00Z"
+  method: "agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
+  details: "Earlier: Written with the stack (2026-10-02, plan revision of the same day): each decision read against cli_listing.py (LISTING_ROWS, baked_binary, list_with_cli, list_anthropic_models), baked_clis.py (baked_rows, newest_release), build_hosted_image.py _stage_clis and the control-plane Dockerfile CLI layer, cli_model_listing.py (run_listing_sweep, _refresh_lock), user_cli_models.py (request_listing, claim_listings, record_listing, request_relisting, drop_credential_listings), model_catalogs.py (listing_key, user_listed_catalog) and adapters/model_catalogs.py build_model_catalog_service; the baked rows were resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 stale_after: "2027-04-01"
 related:
@@ -89,7 +90,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to
    the vault. A sign-in's entries are dropped when it is revoked or replaced.
 6. **The next CLI is a row.** `LISTING_ROWS` in `ge_core/cli_listing.py` names each
-   harness's command, parser, sign-in file and whether it lists per release.
+   harness's command, parser, sign-in file and whether it lists per release; a
+   provider row's `effort_suffix_pattern` folds a CLI that lists one slug per tier
+   into one base with those tiers (agy, 2026-10-02).
 
 ## Consequences
 
