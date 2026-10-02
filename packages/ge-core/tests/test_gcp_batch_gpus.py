@@ -213,6 +213,16 @@ async def test_t4_hold_carries_its_accelerator_and_recovers_with_it() -> None:
     assert found is not None and found.machine_type == T4
 
 
+def test_a_recovered_g2_hold_keeps_its_plain_shape() -> None:
+    """Compute may list a G2 hold's implied L4s; the shape stays `g2-standard-4`."""
+    from ge_core.gcp_batch.client import _held_shape
+
+    l4 = SimpleNamespace(accelerator_type="nvidia-l4", accelerator_count=1)
+    properties = SimpleNamespace(machine_type=L4, guest_accelerators=[l4])
+    assert _held_shape(properties) == L4
+    assert gpu_of(_held_shape(properties)) is not None
+
+
 # --- placement: quota and zones ---------------------------------------------------
 
 

@@ -520,6 +520,8 @@ def _held_shape(properties: Any) -> str:
     """A recovered hold's shape, its attached accelerator spelled back on, so a
     crash between reserve and create never recreates the VM without its GPU."""
     machine_type = str(properties.machine_type)
+    if gpu_of(machine_type) is not None:
+        return machine_type  # a G2 type implies its L4s, listed or not
     for accelerator in properties.guest_accelerators or []:
         return attached_shape(
             machine_type, accelerator.accelerator_type, accelerator.accelerator_count
