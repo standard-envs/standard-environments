@@ -1,5 +1,5 @@
 # The main VM (KTD1): production's API, web, worker and identity sync under
-# compose, on the app VPC with no external IP; Cloudflare's tunnel is the edge.
+# compose, on the app VPC egressing from one reserved address; Cloudflare's tunnel is the edge.
 
 locals {
   main_vm           = var.main_vm_enabled ? toset(["ge-dev-main"]) : toset([])
@@ -172,10 +172,9 @@ resource "google_compute_instance" "main_vm" {
     device_name = "ge-data"
   }
 
-  # No access_config: no external IP. Egress is Cloud NAT, ingress IAP only.
+  # Egress from the reserved address below; the VPC admits ingress only from IAP (app_iap_ssh).
   network_interface {
     subnetwork = google_compute_subnetwork.app.id
-    # Egress only: the VPC admits nothing but IAP SSH (`app_iap_ssh`).
     access_config {
       nat_ip = google_compute_address.main_vm_egress[each.key].address
     }
