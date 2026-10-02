@@ -505,6 +505,7 @@ class WholeBundleGuard:
     `materialise_dir`, or `extract_dir`) and records every object read."""
 
     def __init__(self, inner: Any) -> None:
+        """Wrap the store *inner*, recording what is read."""
         self._inner = inner
         self.reads: list[str] = []
         self.bounded_reads: list[tuple[str, int]] = []

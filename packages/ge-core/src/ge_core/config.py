@@ -105,6 +105,8 @@ class SecretsBackend(StrEnum):
 
 
 class StorageSettings(BaseModel):
+    """Object storage backend, bucket and upload settings."""
+
     backend: StorageBackend = StorageBackend.LOCAL
     #: Unset means "under `data_dir`" -- read it through `Settings.storage_root`
     #: so moving `data_dir` moves everything with it.

@@ -30,10 +30,12 @@ MIB = 1024 * 1024
 
 @pytest.fixture(params=["local", "gcs"])
 def storage_case(request) -> str:
+    """Each test runs on the local store and on the GCS adapter."""
     return request.param
 
 
 def _storage(case: str, tmp_path: Path) -> tuple[ObjectStorage, FakeBucket | None]:
+    """The store for *case*, and the fake bucket behind it for GCS."""
     if case == "local":
         return LocalFileStorage(tmp_path / "local-cas"), None
     client = FakeStorageClient()
@@ -43,10 +45,12 @@ def _storage(case: str, tmp_path: Path) -> tuple[ObjectStorage, FakeBucket | Non
 
 
 def _payload(size: int) -> bytes:
+    """*size* bytes of repeating random data."""
     return (os.urandom(4096) * (size // 4096 + 1))[:size]
 
 
 def _read_all(reader: io.RawIOBase | io.BufferedIOBase) -> bytes:
+    """Everything *reader* yields, read a MiB at a time."""
     parts = []
     while chunk := reader.read(MIB):
         parts.append(chunk)
@@ -56,6 +60,7 @@ def _read_all(reader: io.RawIOBase | io.BufferedIOBase) -> bytes:
 async def test_open_reader_streams_identical_bytes(
     storage_case: str, tmp_path: Path
 ) -> None:
+    """A streamed write reads back byte for byte."""
     storage, _bucket = _storage(storage_case, tmp_path)
     data = _payload(3 * MIB + 17)
     stored = await storage.put_stream(io.BytesIO(data), size=len(data))
@@ -67,6 +72,7 @@ async def test_open_reader_streams_identical_bytes(
 async def test_open_reader_refuses_altered_bytes_at_end_of_stream(
     tmp_path: Path,
 ) -> None:
+    """Altered bytes raise CorruptObject when the stream ends."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
     data = _payload(3 * MIB)
@@ -78,6 +84,7 @@ async def test_open_reader_refuses_altered_bytes_at_end_of_stream(
 
 
 async def test_open_reader_refuses_a_short_object(tmp_path: Path) -> None:
+    """An object shorter than recorded raises CorruptObject."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
     data = _payload(2 * MIB)
@@ -91,6 +98,7 @@ async def test_open_reader_refuses_a_short_object(tmp_path: Path) -> None:
 async def test_put_stream_publishes_through_a_deleted_staging_object(
     tmp_path: Path,
 ) -> None:
+    """A large stream is staged, copied to its digest, and the staging deleted."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
     data = _payload(20 * MIB)
@@ -107,6 +115,7 @@ async def test_put_stream_publishes_through_a_deleted_staging_object(
 async def test_put_stream_of_a_present_object_settles_and_still_cleans_up(
     tmp_path: Path,
 ) -> None:
+    """A stream of a stored object copies nothing and leaves no staging object."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
     data = _payload(4 * MIB)
@@ -120,6 +129,7 @@ async def test_put_stream_of_a_present_object_settles_and_still_cleans_up(
 async def test_put_stream_refuses_a_stream_of_the_wrong_length(
     storage_case: str, tmp_path: Path
 ) -> None:
+    """A stream longer or shorter than declared is refused and cleaned up."""
     storage, bucket = _storage(storage_case, tmp_path)
     data = _payload(3 * MIB)
     with pytest.raises((CorruptObject, ValueError)):
@@ -129,6 +139,7 @@ async def test_put_stream_refuses_a_stream_of_the_wrong_length(
 
 
 async def test_a_small_stream_is_one_ordinary_put(tmp_path: Path) -> None:
+    """A stream under the small-object size is one ordinary upload."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
     data = _payload(MIB)
@@ -137,7 +148,24 @@ async def test_a_small_stream_is_one_ordinary_put(tmp_path: Path) -> None:
     assert bucket.rewrite_calls == []
 
 
+async def test_a_small_object_copies_from_one_store_to_another(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """A verifying reader yields one chunk per read; a put under the small-object
+    size still takes the whole object from it, as `storage_sync` does."""
+    source = LocalFileStorage(tmp_path / "source")
+    target, _bucket = _storage(storage_case, tmp_path)
+    data = _payload(MIB + MIB // 2)
+    stored = await source.put_bytes(data)
+
+    reader = source.open_reader(stored.digest, expected_size=len(data))
+    copied = await target.put_stream(reader, size=len(data))
+
+    assert copied.digest == stored.digest
+
+
 async def test_every_upload_blob_carries_the_chunk_size(tmp_path: Path) -> None:
+    """Every resumable upload uses the configured chunk size."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
     await storage.put_bytes(b"small")
@@ -147,6 +175,7 @@ async def test_every_upload_blob_carries_the_chunk_size(tmp_path: Path) -> None:
 
 
 def test_a_chunk_size_google_refuses_is_rejected_at_load() -> None:
+    """A chunk size GCS refuses fails when the adapter is built."""
     with pytest.raises(ValueError, match="256 KiB"):
         validate_upload_chunk(1_000_000)
     client = FakeStorageClient()
@@ -172,17 +201,23 @@ async def test_a_put_after_another_process_deleted_the_object_uploads_again(
 
 
 async def test_put_stream_holds_one_chunk_not_the_object(tmp_path: Path) -> None:
+    """A 64 MiB stream is stored holding about one chunk in memory."""
     storage = LocalFileStorage(tmp_path / "cas")
     size = 64 * MIB
 
     class Source(io.RawIOBase):
+        """An endless-looking 64 MiB source of x bytes."""
+
         def __init__(self) -> None:
+            """Start with *size* bytes left."""
             self.left = size
 
         def readable(self) -> bool:
+            """This source only reads."""
             return True
 
         def readinto(self, target) -> int:  # type: ignore[no-untyped-def]
+            """Fill *target* with x bytes until none are left."""
             count = min(len(target), self.left)
             target[:count] = b"x" * count
             self.left -= count
@@ -198,6 +233,7 @@ async def test_put_stream_holds_one_chunk_not_the_object(tmp_path: Path) -> None
 
 
 def test_storage_settings_refuse_a_chunk_size_google_rejects() -> None:
+    """StorageSettings refuses a chunk size GCS refuses."""
     from pydantic import ValidationError
 
     from ge_core.config import StorageSettings

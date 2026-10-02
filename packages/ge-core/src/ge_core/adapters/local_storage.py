@@ -237,6 +237,7 @@ class LocalFileStorage:
     def _put_stream_sync(
         self, reader: IO[bytes], size: int, content_type: str | None
     ) -> StoredObject:
+        """Copy *reader* to a temp file in the store and publish it at its digest."""
         staging = self._root / "tmp"
         staging.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(dir=staging, suffix=".tmp")
@@ -267,6 +268,7 @@ class LocalFileStorage:
         size: int,
         content_type: str | None = None,
     ) -> StoredObject:
+        """Store *size* bytes read from *reader* at their content address."""
         if size < 0:
             raise ValueError("size must not be negative")
         return await asyncio.to_thread(
@@ -559,11 +561,13 @@ class LocalFileStorage:
         expected_size: int,
         chunk_bytes: int = STREAM_CHUNK_BYTES,
     ) -> BinaryIO:
+        """A blocking verified stream of one stored object."""
         path = self._path_for(digest)
         if not path.exists():
             raise FileNotFoundError(f"no object for {digest}")
 
         def fetch(start: int, end: int) -> bytes:
+            """Bytes *start* through *end* of the object file."""
             with path.open("rb") as source:
                 source.seek(start)
                 return source.read(end - start + 1)

@@ -1,8 +1,5 @@
-"""Verified streaming reads and hashed streaming writes over object storage.
-
-A content address is checked while the bytes flow, so no caller has to hold an
-object whole or stage it on disk to know it is the object it asked for.
-"""
+"""Verified streaming reads and hashed streaming writes over object storage: the
+content address is checked as bytes flow, so nothing is held whole or staged."""
 
 from __future__ import annotations
 
@@ -53,6 +50,7 @@ class VerifyingReader(io.RawIOBase):
         size: int,
         chunk_bytes: int = STREAM_CHUNK_BYTES,
     ) -> None:
+        """Read *size* bytes of *digest* through *fetch*, *chunk_bytes* per request."""
         super().__init__()
         self._fetch = fetch
         self._digest = digest
@@ -90,6 +88,7 @@ class VerifyingReader(io.RawIOBase):
         return count
 
     def _finish(self) -> None:
+        """Verify the whole stream once, at its end."""
         if self._verified:
             return
         actual = f"sha256:{self._hasher.hexdigest()}"
@@ -102,6 +101,7 @@ class HashingReader(io.RawIOBase):
     """Passes reads through from *source*, counting and hashing what was read."""
 
     def __init__(self, source: IO[bytes], *, md5: bool = False) -> None:
+        """Wrap *source*; hash MD5 as well when *md5* is set."""
         super().__init__()
         self._source = source
         self.size = 0
@@ -151,11 +151,17 @@ class HashingReader(io.RawIOBase):
 
 
 def read_exactly(source: IO[bytes], size: int) -> bytes:
-    """Read *size* bytes from *source*, refusing a short stream."""
-    data = source.read(size)
+    """Read *size* bytes from *source*, refusing a short or long stream; a raw
+    reader returns one chunk per `read`, so this keeps reading until done."""
+    data = bytearray()
+    while len(data) < size:
+        chunk = source.read(size - len(data))
+        if not chunk:
+            break
+        data += chunk
     if len(data) != size or source.read(1):
         raise CorruptObject("stream length does not match its declared size")
-    return data
+    return bytes(data)
 
 
 async def read_entry(storage: ObjectStorage, entry: LayerEntry, *, cap: int) -> bytes:

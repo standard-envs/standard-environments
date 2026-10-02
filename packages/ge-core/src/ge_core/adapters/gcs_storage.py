@@ -223,6 +223,8 @@ def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
 
 
 class GcsStorage:
+    """Content-addressed objects in one GCS bucket, read as verified streams."""
+
     def __init__(
         self,
         bucket: str,
@@ -235,6 +237,7 @@ class GcsStorage:
         upload_concurrency: int = 32,
         upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES,
     ) -> None:
+        """Open the bucket; *upload_chunk_bytes* must be a multiple GCS accepts."""
         if not bucket.strip():
             raise ValueError("GCS bucket must be nonempty")
         if not project.strip():
@@ -494,6 +497,7 @@ class GcsStorage:
     async def _upload_bytes(
         self, digest: str, data: bytes, content_type: str | None
     ) -> bool:
+        """Upload *data* at *digest* unless already there; True if written."""
         blob = self._upload_blob(_key_for(digest))
 
         async def md5_when_present() -> str:
@@ -531,6 +535,7 @@ class GcsStorage:
     async def _upload_file(
         self, digest: str, source: Path, size: int, content_type: str | None
     ) -> bool:
+        """Upload *source* at *digest* unless already there; True if written."""
         blob = self._upload_blob(_key_for(digest))
 
         async def md5_when_present() -> str:
@@ -862,6 +867,7 @@ class GcsStorage:
         expected_size: int,
         chunk_bytes: int = STREAM_CHUNK_BYTES,
     ) -> BinaryIO:
+        """A blocking verified stream of one object, fetched a range at a time."""
         key = _key_for(digest)
         reader = VerifyingReader(
             lambda start, end: self._fetch_range(key, digest, start, end),
@@ -878,6 +884,7 @@ class GcsStorage:
         size: int,
         content_type: str | None = None,
     ) -> StoredObject:
+        """Store *size* bytes of *reader* via a staging object, no local file."""
         if size < 0:
             raise ValueError("size must not be negative")
         if size <= SMALL_OBJECT_BYTES:
@@ -914,6 +921,7 @@ class GcsStorage:
         target = self._bucket.blob(_key_for(digest))
 
         async def staged_md5() -> str:
+            """The MD5 the staged upload already computed."""
             return md5
 
         if await self._already_present(target, digest, size, staged_md5):

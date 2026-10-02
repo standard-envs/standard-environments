@@ -62,7 +62,10 @@ class FakeObject:
 
 
 class FakeBlob:
+    """One fake GCS object: its bytes, metadata and generation."""
+
     def __init__(self, bucket: FakeBucket, name: str) -> None:
+        """A blob named *name* in *bucket*."""
         self._bucket = bucket
         self.name = name
         self.chunk_size: int | None = None
@@ -172,6 +175,7 @@ class FakeBlob:
         if_generation_match: int | None,
         kwargs: dict[str, Any],
     ) -> None:
+        """Store *data* honouring the generation precondition, as GCS does."""
         bucket = self._bucket
         bucket._enter_remote("upload", kwargs)
         try:
@@ -344,7 +348,10 @@ class FakePageIterator:
 
 
 class FakeBucket:
+    """An in-memory GCS bucket that records uploads, reads and rewrites."""
+
     def __init__(self, name: str, *, delay_seconds: float = 0.0) -> None:
+        """An empty bucket named *name*."""
         self.name = name
         self.delay_seconds = delay_seconds
         self.page_size = 100
