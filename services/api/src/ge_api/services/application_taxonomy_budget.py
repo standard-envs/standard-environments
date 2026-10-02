@@ -91,6 +91,8 @@ class ApplicationTaxonomyBudget:
         self.limit = limit
         self.spent = Decimal(0)
         self.lock = asyncio.Lock()
+        self.active_requests: set[str] = set()
+        self.request_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self.responses = path.with_name(path.name + ".responses")
         if self.responses.is_symlink():
             raise ControlledTaxonomyAccountingBlocked("unsafe taxonomy response path")
@@ -212,7 +214,7 @@ class ApplicationTaxonomyBudget:
 
     def start(self, digest: str, route: str, *, paid: bool) -> dict[str, Any]:
         """Record request intent before any provider call."""
-        if self.pending:
+        if self.pending.keys() - self.active_requests:
             raise ControlledTaxonomyAccountingBlocked(
                 "taxonomy request charge is unknown"
             )
@@ -342,7 +344,7 @@ class ApplicationTaxonomyBudget:
         self.reconciliation_receipts[request["id"]] = receipt
 
     def finish(self, request: dict[str, Any], response: ClassifierResponse) -> None:
-        """Record the known charge before the next request can start."""
+        """Record every completed charge, including calls in flight at the cap."""
         cost = self.cost(request, response)
         append_record(
             self.path, {"type": "completed", "id": request["id"], "cost_usd": str(cost)}
@@ -353,7 +355,7 @@ class ApplicationTaxonomyBudget:
 
 
 class BudgetedTaxonomyClassifier:
-    """Serialize request accounting and replay durable responses."""
+    """Account for concurrent requests and replay durable responses."""
 
     def __init__(
         self,
@@ -378,39 +380,50 @@ class BudgetedTaxonomyClassifier:
         self.max_spend_usd = max_spend_usd
 
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
-        """Replay a response or finish recording its cost before releasing the lock."""
-        async with self.budget.lock:
-            digest = taxonomy_evidence_digest(request)
-            cached = self.budget.cached.get((self.route, digest))
-            if cached is not None:
-                response = self.budget.read_response(cached)
-                usage = response.usage or ClassifierUsage()
-                return replace(
-                    response,
-                    usage=replace(
-                        usage,
-                        input_tokens=0,
-                        output_tokens=0,
-                        cost_usd=Decimal(0),
-                        request_id=None,
-                    ),
-                    replayed=True,
-                )
-            if (
-                self.paid
-                and self.max_spend_usd is not None
-                and self.budget.spent >= self.max_spend_usd
-            ):
-                raise TaxonomyBudgetExhausted("taxonomy stage spend ceiling exhausted")
-            intent = self.budget.start(digest, self.route, paid=self.paid)
-            response = await self.classifier.classify(request)
-            if not self.paid:
-                response = replace(
-                    response,
-                    usage=replace(
-                        response.usage or ClassifierUsage(), cost_usd=Decimal(0)
-                    ),
-                )
-            self.budget.write_response(intent, response)
-            self.budget.finish(intent, response)
-            return response
+        """Lock ledger writes and coalesce identical requests during provider waits."""
+        digest = taxonomy_evidence_digest(request)
+        request_lock = self.budget.request_locks.setdefault(
+            (self.route, digest), asyncio.Lock()
+        )
+        async with request_lock:
+            async with self.budget.lock:
+                cached = self.budget.cached.get((self.route, digest))
+                if cached is not None:
+                    response = self.budget.read_response(cached)
+                    usage = response.usage or ClassifierUsage()
+                    return replace(
+                        response,
+                        usage=replace(
+                            usage,
+                            input_tokens=0,
+                            output_tokens=0,
+                            cost_usd=Decimal(0),
+                            request_id=None,
+                        ),
+                        replayed=True,
+                    )
+                if (
+                    self.paid
+                    and self.max_spend_usd is not None
+                    and self.budget.spent >= self.max_spend_usd
+                ):
+                    raise TaxonomyBudgetExhausted(
+                        "taxonomy stage spend ceiling exhausted"
+                    )
+                intent = self.budget.start(digest, self.route, paid=self.paid)
+                self.budget.active_requests.add(intent["id"])
+            try:
+                response = await self.classifier.classify(request)
+                if not self.paid:
+                    response = replace(
+                        response,
+                        usage=replace(
+                            response.usage or ClassifierUsage(), cost_usd=Decimal(0)
+                        ),
+                    )
+                async with self.budget.lock:
+                    self.budget.write_response(intent, response)
+                    self.budget.finish(intent, response)
+                return response
+            finally:
+                self.budget.active_requests.discard(intent["id"])

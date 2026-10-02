@@ -367,6 +367,11 @@ async def run_application_taxonomy_rollout(
                     exit_status = TaxonomyExit.UNRESOLVED
                     break
                 if not report.selected:
+                    if (
+                        budget.remaining <= 0
+                        or budget.spent - starting_cost >= args.max_cost_usd
+                    ):
+                        exit_status = TaxonomyExit.BUDGET_EXHAUSTED
                     break
             except TaxonomyBudgetExhausted:
                 exit_status = TaxonomyExit.BUDGET_EXHAUSTED
