@@ -129,6 +129,20 @@ async def test_wrong_signature_and_algorithm_cannot_authenticate(signing_key):
     repository.resolve.assert_not_awaited()
 
 
+async def test_non_canonical_signature_encoding_cannot_authenticate(signing_key):
+    """A validly signed token re-encoded with set padding bits is refused.
+
+    PyJWT before 2.14.0 decoded it leniently, giving one signature many spellings.
+    """
+    identity, repository, _ = setup_identity(signing_key)
+    header, payload, signature = token(signing_key).split(".")
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    malleated = signature[:-1] + alphabet[alphabet.index(signature[-1]) ^ 1]
+    encoded = f"{header}.{payload}.{malleated}"
+    assert await identity.authenticate({"authorization": f"Bearer {encoded}"}) is None
+    repository.resolve.assert_not_awaited()
+
+
 async def test_development_headers_and_missing_auth_never_fallback(signing_key):
     identity, repository, requests = setup_identity(signing_key)
     for headers in [

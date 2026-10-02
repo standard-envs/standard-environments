@@ -79,7 +79,7 @@ dependencies = [
     "jsonschema==4.26.0",
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",
-    "pyjwt[crypto]==2.13.0",
+    "pyjwt[crypto]==2.14.0",
     "pyyaml==6.0.3",
     "requests==2.34.2",
     "tomlkit==0.13.3",
