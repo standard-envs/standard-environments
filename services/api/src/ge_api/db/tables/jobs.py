@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
@@ -174,6 +174,44 @@ class JobSandboxImage(Base):
     registry_reference: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
     job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
+
+
+class JobSandboxGpu(Base):
+    """The GPUs one phase of a gcpbatch job's task declares; no row: none."""
+
+    __tablename__ = "job_sandbox_gpus"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    phase: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: Acceptable types in the task's preference order; empty: any.
+    gpu_types: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+
+    job: Mapped[JobSubmission] = relationship(back_populates="sandbox_gpus")
+
+    @classmethod
+    def rows(cls, gpus: dict[str, Any] | None) -> list[JobSandboxGpu]:
+        """Rows for the `gpus` sandbox kwarg admission wrote (phase -> request)."""
+        return [
+            cls(phase=phase, count=int(r["count"]), gpu_types=list(r.get("types", ())))
+            for phase, r in (gpus or {}).items()
+        ]
+
+    @classmethod
+    def copies(cls, rows: list[JobSandboxGpu]) -> list[JobSandboxGpu]:
+        """Fresh rows for a retry, equal to `rows`."""
+        return cls.rows(cls.kwarg(rows))
+
+    @staticmethod
+    def kwarg(rows: list[JobSandboxGpu]) -> dict[str, Any]:
+        """The `gpus` sandbox kwarg these rows hold; empty for a CPU job."""
+        return {r.phase: {"count": r.count, "types": list(r.gpu_types)} for r in rows}
 
 
 class JobProviderPhase(Base):
@@ -381,8 +419,6 @@ class JobSubmission(Base):
     sandbox_vcpus: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_disk_gib: Mapped[int | None] = mapped_column(sa.Integer)
-    #: gcpbatch: phase -> the GPUs its task declares (`{"count", "types"}`); NULL: none.
-    sandbox_gpus: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     #: Object-storage prefix holding a remote lane's bulk output (121).
     artifact_ref: Mapped[str | None] = mapped_column(sa.Text)
     harbor_job_config: Mapped[dict[str, Any]] = mapped_column(
@@ -469,6 +505,9 @@ class JobSubmission(Base):
     sandbox_images: Mapped[list[JobSandboxImage]] = relationship(
         back_populates="job", cascade="all, delete-orphan", lazy="selectin"
     )
+    sandbox_gpus: Mapped[list[JobSandboxGpu]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", lazy="selectin"
+    )
     provider_phases: Mapped[list[JobProviderPhase]] = relationship(
         back_populates="job", cascade="all, delete-orphan", lazy="selectin"
     )
@@ -509,7 +548,7 @@ class JobSubmission(Base):
         if self.sandbox_disk_gib:
             kwargs["disk_gb"] = self.sandbox_disk_gib
         if self.sandbox_gpus:
-            kwargs["gpus"] = self.sandbox_gpus
+            kwargs["gpus"] = JobSandboxGpu.kwarg(self.sandbox_gpus)
         if self.sandbox_images:
             kwargs["images"] = {
                 row.reference: row.registry_reference for row in self.sandbox_images

@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     GcpZoneStockout,
+    JobSandboxGpu,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -1542,8 +1543,10 @@ async def test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types(
     settles on G2, and every sibling submits that shape, not `e2-standard-4`."""
     gpus = {"agent": {"count": 1, "types": ["T4", "L4"]}}
     group_id, jobs = await _seed_group(session, count=3)
-    for job in jobs:
-        job.sandbox_gpus = gpus
+    session.add_all(
+        JobSandboxGpu(job_id=job.job_id, phase="agent", count=1, gpu_types=["T4", "L4"])
+        for job in jobs
+    )
     await session.commit()
     capacity = FakeCapacity(
         {

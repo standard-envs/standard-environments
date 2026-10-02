@@ -111,6 +111,7 @@ from ge_api.db.tables.jobs import (
     JobLogRedactionContext,
     JobLogRedactionCredential,
     JobProviderPhase,
+    JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
 )
@@ -242,6 +243,7 @@ __all__ = [
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",
+    "JobSandboxGpu",
     "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",

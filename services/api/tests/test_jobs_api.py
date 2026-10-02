@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobGatewayRoute,
+    JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
     Task,
@@ -4747,7 +4748,9 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     source.sandbox_region = "us-central1"
     source.sandbox_machine_type = "e2-standard-4"
     source.sandbox_disk_gib = 120
-    source.sandbox_gpus = {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    source.sandbox_gpus = JobSandboxGpu.rows(
+        {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    )
     source.harbor_job_config = {
         **source.harbor_job_config,
         "agents": [{"name": "nop"}],
@@ -4776,7 +4779,9 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     assert replacement.sandbox_region == "us-central1"
     assert replacement.sandbox_machine_type == "e2-standard-4"
     assert replacement.sandbox_disk_gib == 120  # CodeRabbit PR 394 r2
-    assert replacement.sandbox_gpus == source.sandbox_gpus
+    assert JobSandboxGpu.kwarg(replacement.sandbox_gpus) == {
+        "agent": {"count": 1, "types": ["T4", "L4"]}
+    }
     assert "agents" not in replacement.harbor_job_config
     assert "n_attempts" not in replacement.harbor_job_config
     assert replacement.harbor_job_config["source_jobs"] == [
@@ -7276,7 +7281,7 @@ async def test_a_gcpbatch_job_keeps_its_tasks_declared_gpus(
         environment_kwargs={"project_id": "p", "region": "r", "gpus": gpus},
     )
 
-    assert job.sandbox_gpus == gpus
+    assert JobSandboxGpu.kwarg(job.sandbox_gpus) == gpus
     assert job.environment_kwargs["gpus"] == gpus
 
 

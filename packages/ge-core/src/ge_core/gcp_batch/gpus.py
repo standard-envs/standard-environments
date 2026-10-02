@@ -11,8 +11,6 @@ import tomllib
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
-from harbor.models.task.config import TaskConfig
-from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -180,6 +178,10 @@ def _request(environment: Any) -> GpuRequest | None:
 
 def task_gpu_requests(task_toml: str) -> dict[str, GpuRequest]:
     """Phase -> declared GPUs; the grader reads Harbor's own verifier-env choice."""
+    # Imported here: a base `ge_core` import must not need harbor.
+    from harbor.models.task.config import TaskConfig
+    from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
+
     config = TaskConfig.model_validate(tomllib.loads(task_toml))
     found = {
         BatchPhase.AGENT.value: _request(config.environment),

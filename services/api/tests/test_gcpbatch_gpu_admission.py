@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSandboxGpu, JobSubmission
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.sandbox import (
@@ -133,7 +133,7 @@ def test_the_job_row_hands_the_gpus_back_to_the_runner() -> None:
         environment="gcpbatch",
         sandbox_project_id="p",
         sandbox_region="r",
-        sandbox_gpus=WORLD_GPUS,
+        sandbox_gpus=JobSandboxGpu.rows(WORLD_GPUS),
     )
     assert job.environment_kwargs["gpus"] == WORLD_GPUS
     cpu = JobSubmission(environment="gcpbatch", sandbox_project_id="p")
