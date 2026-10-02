@@ -428,7 +428,7 @@ caps; a worker preparing local-lane jobs would too, bounded by
 generates an Ed25519 pair once and refuses to replace either existing key file.
 The private PEM has mode 0600 and stays on the trusted builder host; distribute
 only the public PEM and its printed authority fingerprint to API and worker hosts.
-Runtime `runner_publication.verification_key_file` reads that external public key;
+Runtime `runner_publication.public_key_file` reads that external public key;
 `runner_publication.signing_key_file` belongs only to the builder. The helper
 contains no key installation or deployment step.
 
