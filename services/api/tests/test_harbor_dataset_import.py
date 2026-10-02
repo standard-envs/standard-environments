@@ -20,6 +20,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+import requests
 import sqlalchemy as sa
 
 # Re-exported in the redundant-alias form (`x as x`) so a test parameter of the
@@ -725,6 +726,37 @@ async def test_publisher_receives_one_typed_validated_dataset_import(
     # The importer fail-closes the private snapshot root on every exit path,
     # including a successful publish.
     assert list(snapshot_parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("failure", ["job_budget", "disk_full"])
+async def test_limits_hit_inside_publish_still_refuse_as_resource_limit(
+    tmp_path: Path, failure: str
+) -> None:
+    root = _copy_dataset(tmp_path)
+
+    class LimitedPublisher:
+        """Runs past the job budget, or finds the staging disk full."""
+
+        async def publish(self, validated: object) -> object:
+            """Hit the chosen limit instead of publishing."""
+            if failure == "disk_full":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            await asyncio.sleep(30)
+            raise AssertionError("job budget never expired")
+
+    module = harbor_dataset_module()
+    importer = module.HarborDatasetImporter(
+        principal=_admin(),
+        reader=module.LocalManifestReader(),
+        publisher=LimitedPublisher(),
+        limits=module.ImportLimits(job_timeout_seconds=1.0),
+    )
+    report = await importer.import_harbor_dataset(
+        module.ManifestLocation(root=root), MANIFEST_DIGEST
+    )
+
+    assert report.status == "refused"
+    assert _diagnostic_codes(report) == ["resource_limit"]
 
 
 @pytest.mark.parametrize(
@@ -1909,6 +1941,39 @@ async def test_storage_failure_propagates_with_zero_relational_publication(
         await publisher.upload(canonical_app_import, precheck)
 
     assert await canonical_publication_count(session) == 0
+
+
+async def test_storage_timeout_inside_publish_propagates_as_a_retry_not_a_refusal(
+    canonical_fixture: CanonicalFixture,
+    publisher_factory: PublisherFactory,
+    session: AsyncSession,
+) -> None:
+    timeout = requests.exceptions.ReadTimeout(
+        "HTTPSConnectionPool(host='storage.googleapis.com', port=443): "
+        "Read timed out. (read timeout=30.0)"
+    )
+    failing = publisher_factory(FailingStorage(fail_on_call=2, error=timeout))
+
+    def importer(publisher: PostgresDatasetPublisher) -> HarborDatasetImporter:
+        """The orchestrator's importer shape over one publisher."""
+        return HarborDatasetImporter(
+            principal=_admin(),
+            reader=LocalManifestReader(),
+            publisher=publisher,
+            limits=ImportLimits(),
+        )
+
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        await importer(failing).import_harbor_dataset(
+            ManifestLocation(canonical_fixture.root), canonical_fixture.manifest_digest
+        )
+    assert await import_attempt_rows(session, canonical_fixture.manifest_digest) == ()
+    assert await canonical_publication_count(session) == 0
+
+    retried = await importer(publisher_factory(valid_storage())).import_harbor_dataset(
+        ManifestLocation(canonical_fixture.root), canonical_fixture.manifest_digest
+    )
+    assert retried.status == "accepted"
 
 
 async def test_object_missing_from_storage_refuses_before_any_row(

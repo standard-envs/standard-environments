@@ -629,15 +629,16 @@ class FailingStorage(RecordingStorage):
     expose a publisher writing rows as it goes.
     """
 
-    def __init__(self, *, fail_on_call: int) -> None:
+    def __init__(self, *, fail_on_call: int, error: OSError | None = None) -> None:
         super().__init__(valid_storage())
         self._fail_on_call = fail_on_call
+        self._error = error or OSError("injected storage failure")
         self._writes = 0
 
     def _next_write(self) -> None:
         self._writes += 1
         if self._writes == self._fail_on_call:
-            raise OSError("injected storage failure")
+            raise self._error
 
     async def put_bytes(
         self, data: bytes, *, content_type: str | None = None

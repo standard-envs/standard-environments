@@ -9,6 +9,8 @@ import threading
 from pathlib import Path
 
 import pytest
+import requests
+import urllib3
 from gcs_test_support import (
     FakeStorageClient,
     digest_of,
@@ -348,6 +350,72 @@ async def test_retries_are_bounded_and_every_call_has_a_finite_timeout() -> None
     with pytest.raises(Exception, match="persistent"):
         await failing_storage.put_bytes(b"never acknowledged")
     assert 1 < len(failing_bucket.upload_calls) <= 4
+
+
+def _read_timeout() -> Exception:
+    """The `ReadTimeout` requests raises when GCS stops answering an upload."""
+    return requests.exceptions.ReadTimeout(
+        urllib3.exceptions.ReadTimeoutError(
+            None,  # type: ignore[arg-type]
+            "/upload/storage/v1/b/ticket-119-cas/o",
+            "Read timed out. (read timeout=30.0)",
+        )
+    )
+
+
+def _connection_reset() -> Exception:
+    """The `ConnectionError` requests raises when GCS drops a pooled connection."""
+    return requests.exceptions.ConnectionError(
+        urllib3.exceptions.ProtocolError(
+            "Connection aborted.",
+            ConnectionResetError(104, "Connection reset by peer"),
+        )
+    )
+
+
+async def test_transport_timeouts_and_resets_are_retried_until_the_put_lands() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.failures["exists"] = [_connection_reset()]
+    bucket.failures["upload"] = [_read_timeout(), _connection_reset()]
+    storage = gcs_storage(client, BUCKET)
+
+    stored = await storage.put_bytes(b"published after a slow minute")
+
+    assert stored.digest == digest_of(b"published after a slow minute")
+    assert bucket.bytes_for(stored.digest) == b"published after a slow minute"
+    assert len(bucket.upload_calls) == 3
+
+
+async def test_upload_whose_reply_timed_out_is_settled_by_metadata_on_retry(
+    tmp_path: Path,
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    bucket.lost_upload_replies = [_read_timeout()]
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "object.bin"
+    source.write_bytes(b"committed, reply lost")
+    digest = digest_of(b"committed, reply lost")
+
+    stored = await storage.put_file(source, expected_digest=digest)
+
+    assert stored.digest == digest
+    assert [call["if_generation_match"] for call in bucket.upload_calls] == [0, 0]
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.bytes_for(digest) == b"committed, reply lost"
+
+
+async def test_transport_failures_stay_bounded_and_surface_once_exhausted() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.failures["upload"] = [_read_timeout() for _ in range(10)]
+    storage = gcs_storage(client, BUCKET)
+
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        await storage.put_bytes(b"never acknowledged")
+    assert len(bucket.upload_calls) == 4
 
 
 async def test_cancellation_withholds_ack_and_exact_retry_verifies_completion() -> None:

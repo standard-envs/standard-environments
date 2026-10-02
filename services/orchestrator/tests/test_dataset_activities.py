@@ -23,7 +23,11 @@ from ge_api.services.dataset_admission import (
     validate_dataset_admission,
 )
 from ge_api.services.harbor_dataset_curate import CurationRefused
-from ge_api.services.harbor_dataset_import import ImportLimits
+from ge_api.services.harbor_dataset_import import (
+    ImportDiagnostic,
+    ImportLimits,
+    ImportReport,
+)
 from ge_api.settings import ApiSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.layer_manifest import LayerEntry
@@ -1656,6 +1660,111 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
     # The hidden per-task byte setting reaches curation and the importer alike.
     assert curate_limits[0].max_task_bytes == 16 * 1024**3
     assert limits[0].max_task_bytes == 16 * 1024**3
+
+
+async def test_publish_refusal_names_its_code_and_detail_in_the_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            force_add=False,
+            source_published_at=None,
+            manifest_digest=None,
+            requested_by="admin",
+            publication_dataset_id=None,
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        """The fixture run, whatever the request."""
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Apply the activity's updates to the fixture run."""
+        for name, value in values.items():
+            setattr(context.run, name, value)
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the one-task fixture envelope."""
+        return _curated_fixture(Path(out_root))
+
+    class Session:
+        """An admin principal lookup."""
+
+        async def get(self, model: object, identity: object):
+            """The requesting admin."""
+            return SimpleNamespace(user_id="admin", role=Role.ADMIN, display_name="A")
+
+    @asynccontextmanager
+    async def fake_session_scope(settings):
+        """A session that only answers the principal lookup."""
+        yield Session()
+
+    class Importer:
+        """Refuses the way the importer reports an invalid manifest."""
+
+        def __init__(self, **kwargs: object) -> None:
+            """Accept the activity's importer wiring."""
+
+        async def import_harbor_dataset(self, location, expected_digest: str):
+            """The importer's refused report for a schema-invalid manifest."""
+            return ImportReport(
+                "refused",
+                expected_digest,
+                "ge.harbor-dataset-manifest/v1",
+                None,
+                0,
+                0,
+                (
+                    ImportDiagnostic(
+                        "manifest_schema_invalid",
+                        "manifest",
+                        "manifest",
+                        "dataset import refused: manifest_schema_invalid",
+                    ),
+                ),
+            )
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", fake_session_scope
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.get_settings", lambda: SimpleNamespace()
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.build_object_storage",
+        lambda settings: object(),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.PostgresDatasetPublisher",
+        lambda **kwargs: SimpleNamespace(publish_reached=True),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.HarborDatasetImporter", Importer
+    )
+    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    await activities.curate(request)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.publish(request)
+
+    assert caught.value.type == "publication_refused"
+    assert caught.value.non_retryable
+    assert caught.value.message == (
+        "manifest_schema_invalid: dataset import refused: manifest_schema_invalid"
+    )
 
 
 def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
