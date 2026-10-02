@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -19,6 +20,7 @@ from ge_core.runner_contract import (
     recipe_ingredient,
     requirements_ingredient,
 )
+from ge_core.runner_images import expected_entrypoint
 
 IMAGE = (
     "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/runner-us-east-2@sha256:"
@@ -65,6 +67,11 @@ def _current(**labels: object) -> dict[str, object]:
         RECIPE_LABEL: recipe_ingredient(),
         **labels,
     }
+
+
+def _runner_config(labels):
+    """Serve production-shaped AWS bootstrap metadata beside the test labels."""
+    return {"config": {"Labels": labels, "Entrypoint": expected_entrypoint("awsbatch")}}
 
 
 def _region(name, runner_image):
@@ -388,9 +395,7 @@ async def test_ensure_ready_fetches_the_runner_image_config_exactly_once(
         if "/blobs/" in request.url.path:
             return httpx.Response(
                 200,
-                json={
-                    "config": {"Labels": _current(**{SOURCE_COMMIT_LABEL: "abc1234"})}
-                },
+                json=_runner_config(_current(**{SOURCE_COMMIT_LABEL: "abc1234"})),
             )
         return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
 
@@ -659,7 +664,7 @@ async def test_contract_reasons_surfaces_a_behind_contract_mismatch(
     )
 
     async def fetch(url):
-        return json.dumps({"config": {"Labels": _image_labels(IMAGE_PIN)}}).encode()
+        return json.dumps(_runner_config(_image_labels(IMAGE_PIN))).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -681,7 +686,7 @@ async def test_contract_reasons_is_empty_on_a_matching_contract(
     )
 
     async def fetch(url):
-        return json.dumps({"config": {"Labels": _image_labels(SAME_PIN)}}).encode()
+        return json.dumps(_runner_config(_image_labels(SAME_PIN))).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -710,11 +715,14 @@ async def test_contract_reasons_names_one_reason_per_mismatched_region(
 
     async def respond(request):
         path = request.url.path
+        if request.method == "HEAD":
+            assert "/manifests/toolchain-" in path
+            return httpx.Response(404)
         if "/blobs/" in path:
             for image, digest in config_digest_by_image.items():
                 if digest.rpartition(":")[2] in path:
                     return httpx.Response(
-                        200, json={"config": {"Labels": labels_by_image[image]}}
+                        200, json=_runner_config(labels_by_image[image])
                     )
             pytest.fail(f"unexpected blob request: {path}")
         for image, digest in config_digest_by_image.items():
@@ -752,7 +760,7 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     )
 
     async def fetch(url):
-        return json.dumps({"config": {"Labels": _image_labels(IMAGE_PIN)}}).encode()
+        return json.dumps(_runner_config(_image_labels(IMAGE_PIN))).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -784,7 +792,7 @@ async def test_contract_reasons_probes_readiness_without_ensure_ready(
     )
 
     async def fetch(url):
-        return json.dumps({"config": {"Labels": _image_labels(IMAGE_PIN)}}).encode()
+        return json.dumps(_runner_config(_image_labels(IMAGE_PIN))).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -839,11 +847,13 @@ async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
 
     async def respond(request):
         path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(404)
         if "/blobs/" in path:
             calls["blob"] += 1
             return httpx.Response(
                 200,
-                json={"config": {"Labels": _image_labels(IMAGE_PIN)}},
+                json=_runner_config(_image_labels(IMAGE_PIN)),
             )
         calls["manifest"] += 1
         return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
@@ -865,6 +875,51 @@ async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
     assert calls == {"manifest": 2, "blob": 2}
 
 
+async def test_contract_reasons_refresh_bypasses_cached_ready_result(
+    tmp_path, monkeypatch
+) -> None:
+    """Preparation reprobes changed image labels before the readiness TTL expires."""
+    monkeypatch.setattr("ge_core.adapters.aws_batch_runner._monotonic", lambda: 1000.0)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: _contract_for(WORKER_PIN),
+    )
+    runner = _ensure_ready_runner(tmp_path)
+    labels = {"current": _image_labels(WORKER_PIN)}
+    reads = []
+
+    async def respond(request):
+        """Serve current labels and refuse any unpublished compatible tag."""
+        if request.method == "HEAD":
+            if "toolchain-" in request.url.path:
+                return httpx.Response(404)
+            return httpx.Response(
+                200, headers={"Docker-Content-Digest": IMAGE.split("@", 1)[1]}
+            )
+        if "/blobs/" in request.url.path:
+            reads.append(str(request.url))
+            return httpx.Response(200, json=_runner_config(labels["current"]))
+        return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(
+            "ge_core.adapters.aws_batch_runner.RegistryImageResolver",
+            lambda **kwargs: RegistryImageResolver(
+                token=AsyncMock(return_value="puller"), http=http
+            ),
+        )
+        assert await runner.contract_reasons() == []
+        labels["current"] = _image_labels(IMAGE_PIN)
+
+        assert await runner.contract_reasons() == []
+        assert len(reads) == 1
+        reasons = await runner.contract_reasons(refresh=True)
+        assert len(reasons) == 1 and "runner_image_behind_contract" in reasons[0]
+        assert len(reads) == 2
+        assert await runner.contract_reasons() == reasons
+        assert len(reads) == 2
+
+
 async def test_an_image_that_still_bakes_code_is_a_readiness_reason(
     tmp_path, monkeypatch
 ):
@@ -874,7 +929,7 @@ async def test_an_image_that_still_bakes_code_is_a_readiness_reason(
         _resolver(
             AsyncMock(
                 return_value=json.dumps(
-                    {"config": {"Labels": {"ge.manifest_schema": "old-schema"}}}
+                    _runner_config({"ge.manifest_schema": "old-schema"})
                 ).encode()
             )
         ),
@@ -883,3 +938,461 @@ async def test_an_image_that_still_bakes_code_is_a_readiness_reason(
     assert len(reasons) == 1
     assert reasons[0].startswith("runner_image_behind_contract:")
     assert "predates per-job runner code" in reasons[0]
+
+
+@pytest.mark.parametrize(
+    "disabled_image",
+    ["", IMAGE_B, IMAGE.replace("a" * 64, "b" * 64)],
+    ids=["empty", "different-repository", "same-repository"],
+)
+def test_runner_image_reference_uses_enabled_original_images(tmp_path, disabled_image):
+    """Disabled estates do not affect preparation or its identity after adoption."""
+    disabled = _region("us-west-2", disabled_image).model_copy(
+        update={"enabled": False}
+    )
+    runner = _runner(tmp_path, [disabled, _region("us-east-2", IMAGE)])
+
+    assert runner.settings.missing() == []
+    assert runner.runner_image_reference == IMAGE
+
+    adopted = IMAGE.replace("a" * 64, "c" * 64)
+    runner.adopt_runner_image(adopted)
+
+    assert runner.regions["us-east-2"].runner_image == adopted
+    assert runner.runner_image_reference == IMAGE
+
+
+def test_runner_image_reference_refuses_different_enabled_repositories(tmp_path):
+    """Every enabled estate must still share the preparation repository."""
+    runner = _runner(
+        tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B)]
+    )
+
+    with pytest.raises(ValueError, match="must share a runner image repository"):
+        _ = runner.runner_image_reference
+
+
+@pytest.mark.parametrize("published", [True, False])
+@pytest.mark.parametrize("trusted", [True, False])
+async def test_aws_regions_adopt_only_a_verified_provider_publication(
+    tmp_path, monkeypatch, published, trusted
+):
+    """Regions adopt verified images while retaining their configured authority."""
+    from ge_core.runner_contract import image_contract_digest
+    from ge_core.runner_images import expected_entrypoint
+
+    old = "us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "a" * 64
+    new = old.rsplit("@", 1)[0] + "@sha256:" + "b" * 64
+    labels = _current()
+    contract = image_contract_digest(labels)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: contract,
+    )
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=new),
+        labels_for=AsyncMock(return_value=labels),
+        entrypoint_for=AsyncMock(
+            side_effect=lambda ref: expected_entrypoint(
+                "awsbatch" if published and ref == new else "gcpbatch"
+            )
+        ),
+    )
+    runner = _runner(tmp_path, [_region("us-east-2", old), _region("us-west-2", old)])
+    runner.publication_verifier = AsyncMock(return_value=trusted)
+    await runner._adopt_publications(images)
+    assert {r.runner_image for r in runner.regions.values()} == {
+        new if published and trusted else old
+    }
+    assert runner.runner_image_reference == old
+    assert bool(runner._provider_reasons) is not (published and trusted)
+    images.digest_for.assert_awaited_once()
+
+
+@pytest.mark.parametrize("fault", ["labels", "provider"])
+async def test_fresh_probe_holds_on_selected_metadata_fault(
+    tmp_path, monkeypatch, fault
+):
+    """Fresh preparation never accepts unreadable selected image metadata."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.runner_images import expected_entrypoint
+
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: _contract_for(SAME_PIN),
+    )
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=IMAGE),
+        labels_for=AsyncMock(return_value=_image_labels(SAME_PIN)),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("awsbatch")),
+    )
+    images.fresh_digest_for = images.digest_for
+    _install_resolver(monkeypatch, images)
+    assert await runner.contract_reasons() == []
+    target = images.labels_for if fault == "labels" else images.entrypoint_for
+    target.side_effect = ImageResolveError(f"{fault} registry config unavailable")
+    assert await runner.contract_reasons() == []
+    reasons = await runner.contract_reasons(refresh=True)
+    assert len(reasons) == 1 and reasons[0].startswith("awsbatch_probe_failed:")
+    assert await runner.contract_reasons() == reasons
+    ordinary = _ensure_ready_runner(tmp_path / "ordinary")
+    assert await ordinary.contract_reasons() == []
+    await ordinary.ensure_ready()
+
+
+async def test_fresh_probe_holds_on_registry_token_fault(tmp_path, monkeypatch):
+    """A registry token refresh failure holds preparation."""
+    from google.auth.exceptions import RefreshError
+
+    runner = _ensure_ready_runner(tmp_path)
+    runner._token_source = AsyncMock(side_effect=RefreshError("token unavailable"))
+    assert await runner.contract_reasons() == []
+    reasons = await runner.contract_reasons(refresh=True)
+    assert len(reasons) == 1 and reasons[0].startswith("awsbatch_probe_failed:")
+
+
+async def test_fresh_probe_requires_every_enabled_distinct_digest(
+    tmp_path, monkeypatch
+):
+    """One unreadable enabled digest prevents a fresh green result across regions."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.runner_images import expected_entrypoint
+
+    disabled = _region("us-west-1", IMAGE.replace("a" * 64, "e" * 64)).model_copy(
+        update={"enabled": False}
+    )
+    runner = _runner(
+        tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B), disabled]
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: _contract_for(SAME_PIN),
+    )
+
+    async def labels(reference):
+        """The second enabled image is unreadable; disabled images are never probed."""
+        assert reference in {IMAGE, IMAGE_B}
+        if reference == IMAGE_B:
+            raise ImageResolveError("second region metadata unavailable")
+        return _image_labels(SAME_PIN)
+
+    images = SimpleNamespace(
+        digest_for=AsyncMock(side_effect=lambda ref: ref),
+        labels_for=AsyncMock(side_effect=labels),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("awsbatch")),
+    )
+    images.fresh_digest_for = images.digest_for
+    _install_resolver(monkeypatch, images)
+    reasons = await runner.contract_reasons(refresh=True)
+    assert len(reasons) == 1 and reasons[0].startswith("awsbatch_probe_failed:")
+    assert [call.args[0] for call in images.labels_for.await_args_list] == [
+        IMAGE,
+        IMAGE_B,
+    ]
+
+
+@pytest.mark.parametrize("fault", ["tag", "labels", "provider"])
+async def test_fresh_probe_holds_on_replacement_metadata_fault(
+    tmp_path, monkeypatch, fault
+):
+    """A replacement publication cannot hide unreadable tag or candidate metadata."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.runner_images import expected_entrypoint
+
+    runner = _ensure_ready_runner(tmp_path)
+    candidate = IMAGE.replace("a" * 64, "b" * 64)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: _contract_for(SAME_PIN),
+    )
+
+    async def resolve(reference):
+        """Resolve selected pins while exposing a contract tag transport failure."""
+        if ":toolchain-" in reference:
+            if fault == "tag":
+                raise ImageResolveError("publication tag unavailable")
+            return candidate
+        return reference
+
+    async def labels(reference):
+        """Read old image labels while requiring available candidate labels."""
+        if reference == candidate and fault == "labels":
+            raise ImageResolveError("candidate labels unavailable")
+        return _image_labels(IMAGE_PIN if reference == IMAGE else SAME_PIN)
+
+    async def entrypoint(reference):
+        """Require available candidate provider metadata."""
+        if reference == candidate and fault == "provider":
+            raise ImageResolveError("candidate provider unavailable")
+        return expected_entrypoint("awsbatch")
+
+    images = SimpleNamespace(
+        digest_for=AsyncMock(side_effect=resolve),
+        labels_for=AsyncMock(side_effect=labels),
+        entrypoint_for=AsyncMock(side_effect=entrypoint),
+    )
+    runner.publication_verifier = AsyncMock(return_value=True)
+    _install_resolver(monkeypatch, images)
+    reasons = await runner.contract_reasons(refresh=True)
+    assert len(reasons) == 1 and reasons[0].startswith("awsbatch_probe_failed:")
+    assert runner.regions["us-east-2"].runner_image == IMAGE
+
+
+@pytest.mark.parametrize("adopted", [False, True])
+async def test_fresh_probe_revalidates_selected_digest_availability(
+    tmp_path, monkeypatch, adopted
+):
+    """A cached immutable config cannot hide a deleted configured or adopted digest."""
+    from ge_core.runner_images import expected_entrypoint
+
+    runner = _ensure_ready_runner(tmp_path)
+    selected = IMAGE.replace("a" * 64, "b" * 64) if adopted else IMAGE
+    if adopted:
+        runner.adopt_runner_image(selected)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: _contract_for(SAME_PIN),
+    )
+    missing = [False]
+    requests = []
+
+    async def respond(request):
+        """Keep a cached config readable while deleting its immutable manifest."""
+        requests.append((request.method, request.url.path))
+        if request.method == "HEAD":
+            if "toolchain-" in request.url.path or missing[0]:
+                return httpx.Response(404)
+            return httpx.Response(
+                200, headers={"Docker-Content-Digest": selected.split("@", 1)[1]}
+            )
+        if "/blobs/" in request.url.path:
+            return httpx.Response(
+                200,
+                json={
+                    "config": {
+                        "Labels": _image_labels(SAME_PIN),
+                        "Entrypoint": expected_entrypoint("awsbatch"),
+                    }
+                },
+            )
+        return httpx.Response(200, json={"config": {"digest": "sha256:" + "c" * 64}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        images = RegistryImageResolver(
+            token=AsyncMock(return_value="puller"), http=http
+        )
+        _install_resolver(monkeypatch, images)
+        assert await runner.contract_reasons() == []
+        missing[0] = True
+        assert await runner.contract_reasons() == []
+        reasons = await runner.contract_reasons(refresh=True)
+    assert len(reasons) == 1 and reasons[0].startswith("runner_image_missing:")
+    assert (
+        "HEAD",
+        "/v2/general-envs-poc-20260824/ge/runner-us-east-2/manifests/"
+        + selected.split("@", 1)[1],
+    ) in requests
+
+
+async def test_fresh_probe_missing_provider_metadata_is_repairable(
+    tmp_path, monkeypatch
+):
+    """A vanished image stays repairable even with an unknown worker contract."""
+    from ge_core.gcp_batch.registry import ImageMissingError
+    from ge_core.runner_images import repairable
+
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest", lambda: None
+    )
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=IMAGE),
+        labels_for=AsyncMock(return_value=_image_labels(SAME_PIN)),
+        entrypoint_for=AsyncMock(side_effect=ImageMissingError("manifest disappeared")),
+    )
+    images.fresh_digest_for = images.digest_for
+    _install_resolver(monkeypatch, images)
+    reasons = await runner.contract_reasons(refresh=True)
+    assert reasons == [f"runner_image_missing: {IMAGE}"]
+    assert repairable(reasons)
+
+
+async def test_fresh_probe_adopts_a_readable_verified_replacement(
+    tmp_path, monkeypatch
+):
+    """Fresh probes release the hold when a verified replacement is available."""
+    from ge_core.runner_images import expected_entrypoint
+
+    runner = _ensure_ready_runner(tmp_path)
+    candidate = IMAGE.replace("a" * 64, "b" * 64)
+    contract = _contract_for(SAME_PIN)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: contract,
+    )
+
+    async def resolve(reference):
+        """Resolve the publication tag and verify each selected immutable reference."""
+        return candidate if ":toolchain-" in reference else reference
+
+    images = SimpleNamespace(
+        digest_for=AsyncMock(side_effect=resolve),
+        fresh_digest_for=AsyncMock(side_effect=resolve),
+        labels_for=AsyncMock(
+            side_effect=lambda ref: _image_labels(
+                IMAGE_PIN if ref == IMAGE else SAME_PIN
+            )
+        ),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("awsbatch")),
+    )
+    runner.publication_verifier = AsyncMock(return_value=True)
+    _install_resolver(monkeypatch, images)
+    assert await runner.contract_reasons(refresh=True) == []
+    assert runner.regions["us-east-2"].runner_image == candidate
+    assert [call.args[0] for call in images.fresh_digest_for.await_args_list] == [
+        IMAGE,
+        IMAGE.split("@", 1)[0] + f":toolchain-{contract}-awsbatch",
+        candidate,
+    ]
+
+
+@pytest.mark.parametrize("refusal", ["missing", "foreign"])
+async def test_fresh_probe_retains_its_refusals_during_an_interleaved_probe(
+    tmp_path, monkeypatch, refusal
+):
+    """A concurrent green probe cannot erase another pass's recorded image refusal."""
+    from ge_core.gcp_batch.registry import ImageMissingError
+    from ge_core.runner_images import expected_entrypoint
+
+    runner = _runner(
+        tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B)]
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: None if refusal == "missing" else _contract_for(SAME_PIN),
+    )
+    blocked = asyncio.Event()
+    release = asyncio.Event()
+
+    def resolver(first):
+        """The first pass pauses after recording its first region's refusal."""
+
+        async def resolve(reference):
+            """No replacement exists, and the first missing pin is absent."""
+            if ":toolchain-" in reference or (
+                first and refusal == "missing" and reference == IMAGE
+            ):
+                raise ImageMissingError("manifest absent")
+            return reference
+
+        async def labels(reference):
+            """Delay the first pass's second image while another probe completes."""
+            if first and reference == IMAGE_B:
+                blocked.set()
+                await release.wait()
+            return _image_labels(SAME_PIN)
+
+        async def entrypoint(reference):
+            """Only the first pass observes a foreign first-region provider."""
+            foreign = first and refusal == "foreign" and reference == IMAGE
+            return expected_entrypoint("gcpbatch" if foreign else "awsbatch")
+
+        return SimpleNamespace(
+            digest_for=resolve,
+            fresh_digest_for=resolve,
+            labels_for=labels,
+            entrypoint_for=entrypoint,
+        )
+
+    resolvers = iter([resolver(True), resolver(False)])
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.RegistryImageResolver",
+        lambda **kwargs: next(resolvers),
+    )
+    first = asyncio.create_task(runner.contract_reasons(refresh=True))
+    await asyncio.wait_for(blocked.wait(), timeout=5)
+    try:
+        assert await runner.contract_reasons(refresh=True) == []
+    finally:
+        release.set()
+    reasons = await first
+    expected = (
+        "runner_image_missing:"
+        if refusal == "missing"
+        else "runner_image_wrong_provider:"
+    )
+    assert len(reasons) == 1 and reasons[0].startswith(expected)
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize(
+    "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
+)
+async def test_aws_contract_gate_requires_the_exact_bootstrap(
+    tmp_path, monkeypatch, refresh, command
+):
+    """Configured AWS images use the same exact bootstrap policy as publications."""
+    from ge_core.runner_contract import image_contract_digest
+    from ge_core.runner_images import expected_entrypoint
+
+    runner = _ensure_ready_runner(tmp_path)
+    labels = _current()
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: image_contract_digest(labels),
+    )
+    expected = expected_entrypoint("awsbatch")
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=IMAGE),
+        labels_for=AsyncMock(return_value=labels),
+        entrypoint_for=AsyncMock(
+            return_value={
+                "missing": None,
+                "empty": [],
+                "custom": ["/custom-entrypoint"],
+                "wrapper": ["/custom-wrapper", *expected],
+                "direct": ["python", "-m", expected[-1]],
+                "extra": [*expected, "--custom-argument"],
+                "exact": expected,
+            }[command]
+        ),
+    )
+    images.fresh_digest_for = images.digest_for
+    _install_resolver(monkeypatch, images)
+    reasons = await runner.contract_reasons(refresh=refresh)
+    if command == "exact":
+        assert reasons == []
+    else:
+        assert len(reasons) == 1 and reasons[0].startswith(
+            "runner_image_wrong_provider:"
+        )
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("reference_kind", ["pin", "tag"])
+async def test_aws_fresh_probe_requires_fresh_resolution_capability(
+    tmp_path, monkeypatch, refresh, reference_kind
+):
+    """Compatible metadata and publication trust cannot replace a fresh resolver."""
+    reference = IMAGE if reference_kind == "pin" else IMAGE.split("@", 1)[0] + ":main"
+    runner = _runner(tmp_path, [_region("us-east-2", reference)])
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: _contract_for(SAME_PIN),
+    )
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=IMAGE),
+        labels_for=AsyncMock(return_value=_image_labels(SAME_PIN)),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("awsbatch")),
+    )
+    runner.publication_verifier = AsyncMock(return_value=True)
+    _install_resolver(monkeypatch, images)
+    reasons = await runner.contract_reasons(refresh=refresh)
+    if refresh:
+        assert len(reasons) == 1 and reasons[0].startswith("awsbatch_probe_failed:")
+        images.labels_for.assert_not_awaited()
+    else:
+        assert reasons == []
+    images.digest_for.assert_not_awaited()
+    runner.publication_verifier.assert_not_awaited()

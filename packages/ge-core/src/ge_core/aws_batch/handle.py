@@ -14,11 +14,15 @@ from ge_core.ports.runner import RunStatus
 
 
 class AwsPhaseRecord(BaseModel):
+    """Persist a phase's allocation, launch clocks, and provider completion proof."""
+
     region: str
     instance_id: str
     reserved_instance_id: str | None = None
     allocation_id: UUID
     allocation_status: Literal["acquired", "refused", "unknown"] = "unknown"
+    #: False for grader intent saved before any fleet acquisition is requested.
+    allocation_requested: bool = True
     bucket: str
     job_name: str | None = None
     uid: str | None = None
@@ -29,6 +33,8 @@ class AwsPhaseRecord(BaseModel):
     submission_name: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     staged_at: datetime | None = None
+    runner_preparation_held_at: datetime | None = None
+    startup_pause_seconds: float = Field(default=0, ge=0)
     scheduled_at: datetime | None = None
     running_at: datetime | None = None
     granted_at: datetime | None = None
