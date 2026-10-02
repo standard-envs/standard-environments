@@ -30,6 +30,7 @@ from ge_core.adapters.gcp_batch_runner import (
     preflight_reasons,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import task_reference
 from ge_core.config import GcpBatchSettings, Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
@@ -269,6 +270,28 @@ class RecoveryHarness:
 def _typed(handle: RunHandle) -> GcpBatchHandle:
     assert handle.external_ref is not None
     return GcpBatchHandle.model_validate_json(handle.external_ref)
+
+
+async def test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest(
+    tmp_path: Path,
+) -> None:
+    """SN-U9: the control plane now writes `cas:<digest>`; the VM reads the same
+    agent config as from a row written before, which named the bundle path."""
+    h = Harness(tmp_path)
+    legacy = h.spec()
+    current = h.spec()
+    current.harbor_job_config["tasks"] = [{"path": task_reference(DIGEST)}]
+    await h.launch(legacy)
+    await h.launch(current)
+
+    staged = [
+        PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+        )
+        for spec in (legacy, current)
+    ]
+    assert staged[0].harbor_job_config == staged[1].harbor_job_config
+    assert staged[0].task_archive_digests == staged[1].task_archive_digests == [DIGEST]
 
 
 async def test_submit_stages_manifests_secret_and_a_private_agent_job(

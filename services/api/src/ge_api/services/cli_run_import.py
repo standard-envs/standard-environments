@@ -55,7 +55,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
-from ge_core.bundle import digest_from_bundle_path
+from ge_core.bundle import task_reference_digest
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
@@ -1028,7 +1028,7 @@ def attach_stored_cli_artifacts(
         and trial.artifacts_digest != stored.trial_digest
     )
     current_snapshot_digest = (
-        digest_from_bundle_path(job.output_dir) if job.output_dir else None
+        task_reference_digest(job.output_dir) if job.output_dir else None
     )
     snapshot_changed = (
         current_snapshot_digest is not None
@@ -1124,7 +1124,7 @@ async def _recover_snapshot_files(
 ) -> dict[str, str] | None:
     """The previous snapshot's files and their sha256 hex digests, read from its
     stored manifest alone; None when there is none or it cannot be read."""
-    digest = digest_from_bundle_path(output_dir) if output_dir else None
+    digest = task_reference_digest(output_dir) if output_dir else None
     if digest is None:
         return None
     try:

@@ -68,6 +68,7 @@ from ge_api.services.bundles import (
 from ge_api.services.gate import (
     GATE_KIND,
     GateRunRefused,
+    bundle_path,
     materialise_bundle,
     prepare_gate_run,
 )
@@ -343,7 +344,6 @@ async def _enqueue(
     session,
     draft,
     *,
-    bundle_root: Path,
     principal: Principal = OWNER,
 ):
     contract = _draft_gate_contract()
@@ -355,7 +355,6 @@ async def _enqueue(
         expected_revision_id=draft.current_revision_id,
         principal=principal,
         meter=service._services.meter,
-        bundle_root=bundle_root,
         submitted_by=principal.user_id,
         estimated_usd=0.25,
         credential_id=credential.credential_id,
@@ -385,7 +384,6 @@ async def _drive_ladder(
     session,
     storage,
     draft,
-    bundle_root: Path,
     *,
     principal: Principal = OWNER,
     runner: _FakeRunner | None = None,
@@ -399,7 +397,6 @@ async def _drive_ladder(
         expected_revision_id=draft.current_revision_id,
         principal=principal,
         meter=service._services.meter,
-        bundle_root=bundle_root,
         submitted_by=principal.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,
@@ -457,7 +454,7 @@ async def test_public_approval_of_a_real_passing_draft_mints_one_private_task(
         session, bundle_storage, OWNER, org="runtime", name="public-approval"
     )
     await _mark_static_checks_passing(session, draft)
-    await _drive_ladder(session, bundle_storage, draft, tmp_path / "approval-bundles")
+    await _drive_ladder(session, bundle_storage, draft)
     gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
     assert gate is not None and gate.passed and gate.evidence_history_id is not None
     history = await session.get(GateHistory, gate.evidence_history_id)
@@ -573,7 +570,7 @@ async def test_regating_clears_a_passing_drafts_submission_eligibility(
         session, bundle_storage, OWNER, org="runtime", name="regate-fence"
     )
     await _mark_static_checks_passing(session, draft)
-    await _drive_ladder(session, bundle_storage, draft, tmp_path / "regate-fence")
+    await _drive_ladder(session, bundle_storage, draft)
     gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
     assert gate is not None and gate.passed
 
@@ -585,7 +582,6 @@ async def test_regating_clears_a_passing_drafts_submission_eligibility(
         expected_revision_id=draft.current_revision_id,
         principal=OWNER,
         meter=service._services.meter,
-        bundle_root=tmp_path / "regate-pending",
         submitted_by=OWNER.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,
@@ -636,7 +632,7 @@ async def test_approved_changed_successor_mints_exactly_one_next_task_version(
         session, bundle_storage, OWNER, org="runtime", name="successor"
     )
     await _mark_static_checks_passing(session, first_draft)
-    await _drive_ladder(session, bundle_storage, first_draft, tmp_path / "successor-v1")
+    await _drive_ladder(session, bundle_storage, first_draft)
     _, first_approval = await _submit_claim_and_approve(
         client, session, users, first_draft
     )
@@ -681,7 +677,7 @@ async def test_approved_changed_successor_mints_exactly_one_next_task_version(
     successor_revision = await session.get(DraftRevision, successor.current_revision_id)
     assert successor_revision is not None
     await _mark_static_checks_passing(session, successor)
-    await _drive_ladder(session, bundle_storage, successor, tmp_path / "successor-v2")
+    await _drive_ladder(session, bundle_storage, successor)
     gate = await session.get(DraftRevisionGateResult, successor.current_revision_id)
     assert gate is not None and gate.passed and gate.evidence_history_id is not None
 
@@ -740,7 +736,7 @@ async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
         )
     ).draft
     await _mark_static_checks_passing(session, fork)
-    await _drive_ladder(session, bundle_storage, fork, tmp_path / "fork-gate")
+    await _drive_ladder(session, bundle_storage, fork)
 
     _, approved = await _submit_claim_and_approve(client, session, users, fork)
 
@@ -799,9 +795,7 @@ async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
         expected_revision=successor.current_revision_id,
     )
     await _mark_static_checks_passing(session, successor)
-    await _drive_ladder(
-        session, bundle_storage, successor, tmp_path / "fork-successor-gate"
-    )
+    await _drive_ladder(session, bundle_storage, successor)
     _, successor_approved = await _submit_claim_and_approve(
         client, session, users, successor
     )
@@ -834,7 +828,7 @@ async def test_unchanged_successor_approval_conflicts_without_partial_promotion(
         session, bundle_storage, OWNER, org="runtime", name="unchanged-successor"
     )
     await _mark_static_checks_passing(session, first_draft)
-    await _drive_ladder(session, bundle_storage, first_draft, tmp_path / "unchanged-v1")
+    await _drive_ladder(session, bundle_storage, first_draft)
     _, first_approval = await _submit_claim_and_approve(
         client, session, users, first_draft
     )
@@ -852,7 +846,7 @@ async def test_unchanged_successor_approval_conflicts_without_partial_promotion(
     assert successor_response.status_code == 200, successor_response.text
     successor = await create_or_resume_draft(session, bundle_storage, OWNER, v1.task_id)
     await _mark_static_checks_passing(session, successor)
-    await _drive_ladder(session, bundle_storage, successor, tmp_path / "unchanged-v2")
+    await _drive_ladder(session, bundle_storage, successor)
     gate = await session.get(DraftRevisionGateResult, successor.current_revision_id)
     assert gate is not None and gate.evidence_history_id is not None
     history = await session.get(GateHistory, gate.evidence_history_id)
@@ -956,7 +950,6 @@ async def test_two_sessions_serialize_draft_decisions_on_submission_row(
                 setup,
                 bundle_storage,
                 draft,
-                tmp_path / "approval-race-bundles",
                 principal=contributor,
             )
             await _complete_author_run(setup, draft, contributor_id=contributor.user_id)
@@ -1162,7 +1155,6 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
                 setup,
                 bundle_storage,
                 draft,
-                tmp_path / "approval-edit-bundles",
                 principal=contributor,
             )
             await _complete_author_run(setup, draft, contributor_id=contributor.user_id)
@@ -1262,9 +1254,7 @@ async def test_direct_ingest_ignores_an_accepted_draft_reservation(
         session, bundle_storage, OWNER, org="runtime", name="accepted-reservation"
     )
     await _mark_static_checks_passing(session, draft)
-    await _drive_ladder(
-        session, bundle_storage, draft, tmp_path / "reservation-bundles"
-    )
+    await _drive_ladder(session, bundle_storage, draft)
     await _complete_author_run(session, draft)
     opened = await client.post(
         "/review/submissions",
@@ -1318,7 +1308,7 @@ description = "This rubric is pinned by submission."
         expected_revision=draft.current_revision_id,
     )
     await _mark_static_checks_passing(session, draft)
-    await _drive_ladder(session, bundle_storage, draft, tmp_path / "sealed-bundles")
+    await _drive_ladder(session, bundle_storage, draft)
     await _complete_author_run(session, draft)
     credential = await _quality_credential(session)
     opened = await client.post(
@@ -1415,7 +1405,6 @@ async def test_quality_failure_is_a_completed_nonpassing_gate_with_exact_evidenc
         session,
         bundle_storage,
         draft,
-        tmp_path / "bundles-quality-fail",
         runner=runner,
     )
 
@@ -1453,7 +1442,6 @@ async def test_malformed_quality_evidence_voids_without_sealing_history(
         session,
         bundle_storage,
         draft,
-        tmp_path / "bundles-quality-malformed",
         runner=runner,
     )
 
@@ -1485,7 +1473,6 @@ async def test_quality_trial_for_a_different_wrapper_cannot_seal_history(
         session,
         bundle_storage,
         draft,
-        tmp_path / "bundles-quality-wrong-wrapper",
         runner=runner,
     )
 
@@ -1506,7 +1493,6 @@ async def test_sealed_quality_criterion_evidence_is_database_append_only(
         session,
         bundle_storage,
         draft,
-        tmp_path / "bundles-quality-append-only",
     )
     quality = await session.scalar(
         sa.select(DraftQualityCheckRun).where(
@@ -1573,8 +1559,14 @@ async def test_enqueue_pins_expected_revision_and_is_idempotent(
         name="pinned-enqueue",
     )
 
-    first = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
-    second = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    first = await _enqueue(
+        session,
+        draft,
+    )
+    second = await _enqueue(
+        session,
+        draft,
+    )
 
     assert first.created is True
     assert second.created is False
@@ -1606,7 +1598,6 @@ async def test_pending_quality_child_is_the_idempotent_active_draft_workflow(
         expected_revision_id=draft.current_revision_id,
         principal=OWNER,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles-quality-idempotent",
         submitted_by=OWNER.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,
@@ -1654,7 +1645,6 @@ async def test_active_oracle_replay_requires_the_original_quality_allocation(
         expected_revision_id=draft.current_revision_id,
         principal=OWNER,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles-oracle-intent",
         submitted_by=OWNER.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,
@@ -1693,7 +1683,6 @@ async def test_legacy_draft_oracle_without_quality_allocation_fails_closed(
         expected_revision_id=draft.current_revision_id,
         principal=OWNER,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles-legacy-quality",
         submitted_by=OWNER.user_id,
         estimated_usd=0.25,
         credential_id=credential.credential_id,
@@ -1732,7 +1721,6 @@ async def test_enqueue_hides_foreign_draft_and_cannot_bill_its_owner(
             expected_revision_id=draft.current_revision_id,
             principal=REVIEWER,
             meter=service._services.meter,
-            bundle_root=tmp_path / "bundles",
             submitted_by=OWNER.user_id,
         )
 
@@ -1774,7 +1762,6 @@ async def test_enqueue_rejects_submitter_different_from_authorized_principal(
             expected_revision_id=draft.current_revision_id,
             principal=OWNER,
             meter=service._services.meter,
-            bundle_root=tmp_path / "bundles",
             submitted_by=REVIEWER.user_id,
         )
 
@@ -1813,7 +1800,10 @@ async def test_stale_revision_cannot_be_enqueued_after_an_edit(
     )
 
     with pytest.raises(AuthoringConflict) as caught:
-        await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+        await _enqueue(
+            session,
+            draft,
+        )
 
     assert caught.value.current_revision_id == edited.current_revision_id
     assert (
@@ -1835,7 +1825,10 @@ async def test_worker_materialises_the_pinned_old_manifest_after_a_later_edit(
     original = await read_draft_file(
         session, bundle_storage, OWNER, draft.draft_id, "instruction.md"
     )
-    queued = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    queued = await _enqueue(
+        session,
+        draft,
+    )
     edited = await write_draft_file(
         session,
         bundle_storage,
@@ -1847,7 +1840,9 @@ async def test_worker_materialises_the_pinned_old_manifest_after_a_later_edit(
     )
     assert edited.current_revision_id != draft.current_revision_id
 
-    root = await prepare_gate_run(session, queued.job, storage=bundle_storage)
+    root = await prepare_gate_run(
+        session, queued.job, storage=bundle_storage, bundle_root=tmp_path / "bundles"
+    )
 
     assert (root / "instruction.md").read_text() == original.content
     assert harbor_content_digest(root) == draft.harbor_digest
@@ -1861,7 +1856,10 @@ async def test_worker_refuses_materialised_bytes_whose_digest_changed(
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="corrupt-materialise"
     )
-    queued = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    queued = await _enqueue(
+        session,
+        draft,
+    )
 
     class _CorruptingStorage:
         def __getattr__(self, name: str):
@@ -1872,7 +1870,12 @@ async def test_worker_refuses_materialised_bytes_whose_digest_changed(
             (target / "instruction.md").write_text("different bytes\n")
 
     with pytest.raises(GateRunRefused, match="digest"):
-        await prepare_gate_run(session, queued.job, storage=_CorruptingStorage())
+        await prepare_gate_run(
+            session,
+            queued.job,
+            storage=_CorruptingStorage(),
+            bundle_root=tmp_path / "bundles",
+        )
 
 
 async def test_worker_refuses_a_manifest_whose_task_identity_disagrees_with_draft(
@@ -1908,10 +1911,18 @@ async def test_worker_refuses_a_manifest_whose_task_identity_disagrees_with_draf
         org="runtime",
         name="database-identity",
     )
-    queued = await _enqueue(session, wished, bundle_root=tmp_path / "bundles")
+    queued = await _enqueue(
+        session,
+        wished,
+    )
 
     with pytest.raises(GateRunRefused, match="identity"):
-        await prepare_gate_run(session, queued.job, storage=bundle_storage)
+        await prepare_gate_run(
+            session,
+            queued.job,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "bundles",
+        )
 
 
 async def test_ladder_propagates_draft_subject_and_replay_does_not_duplicate_history(
@@ -1922,9 +1933,7 @@ async def test_ladder_propagates_draft_subject_and_replay_does_not_duplicate_his
     )
     await _mark_static_checks_passing(session, draft)
 
-    runner, _ = await _drive_ladder(
-        session, bundle_storage, draft, tmp_path / "bundles"
-    )
+    runner, _ = await _drive_ladder(session, bundle_storage, draft)
 
     assert runner.rungs_run == ["nop", "oracle", "claude-code"]
     runs = list(
@@ -2027,7 +2036,6 @@ async def test_draft_trials_do_not_auto_resolve_an_existing_task_by_same_digest(
         expected_revision_id=draft.current_revision_id,
         principal=OWNER,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by=OWNER.user_id,
         credential_id=(await _quality_credential(session)).credential_id,
     )
@@ -2103,7 +2111,6 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                     expected_revision_id=old_revision_id,
                     principal=principal,
                     meter=meter,
-                    bundle_root=tmp_path / "race-bundles",
                     submitted_by=user_id,
                 )
             )
@@ -2199,7 +2206,10 @@ async def test_a_remote_lane_draft_gate_checks_identity_without_a_tree(
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="remote-gate"
     )
-    queued = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    queued = await _enqueue(
+        session,
+        draft,
+    )
     queued.job.environment = "gcpbatch"
 
     def refuse(*_a, **_k):
@@ -2208,9 +2218,11 @@ async def test_a_remote_lane_draft_gate_checks_identity_without_a_tree(
 
     monkeypatch.setattr(tempfile, "mkstemp", refuse)
     monkeypatch.setattr(tempfile, "mkdtemp", refuse)
-    root = await prepare_gate_run(session, queued.job, storage=bundle_storage)
+    root = await prepare_gate_run(
+        session, queued.job, storage=bundle_storage, bundle_root=tmp_path / "bundles"
+    )
 
-    assert root == Path(queued.job.harbor_job_config["tasks"][0]["path"])
+    assert root == bundle_path(tmp_path / "bundles", draft.manifest_digest)
     assert not (tmp_path / "bundles").exists()
 
 
@@ -2221,7 +2233,10 @@ async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="remote-corrupt"
     )
-    queued = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    queued = await _enqueue(
+        session,
+        draft,
+    )
     queued.job.environment = "gcpbatch"
 
     class _CorruptingStorage:
@@ -2239,7 +2254,12 @@ async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
             return b"different bytes\n"
 
     with pytest.raises(GateRunRefused):
-        await prepare_gate_run(session, queued.job, storage=_CorruptingStorage())
+        await prepare_gate_run(
+            session,
+            queued.job,
+            storage=_CorruptingStorage(),
+            bundle_root=tmp_path / "bundles",
+        )
 
 
 async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
@@ -2263,6 +2283,10 @@ async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
 
     job = SimpleNamespace(job_id=uuid4(), environment="gcpbatch", harbor_job_config={})
     with pytest.raises(GateRunRefused, match="local lane, not gcpbatch"):
-        await prepare_gate_run(_Session(), job, storage=None)  # type: ignore[arg-type]
+        await prepare_gate_run(  # type: ignore[arg-type]
+            _Session(), job, storage=None, bundle_root=Path("bundles")
+        )
     with pytest.raises(TrialAnalysisRefused, match="local lane, not gcpbatch"):
-        await prepare_trial_analysis(None, job)  # type: ignore[arg-type]
+        await prepare_trial_analysis(  # type: ignore[arg-type]
+            None, job, bundle_root=Path("bundles")
+        )

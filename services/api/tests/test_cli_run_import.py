@@ -48,7 +48,7 @@ from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import digest_from_bundle_path
+from ge_core.bundle import task_reference_digest
 from ge_core.layer_manifest import decode_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
@@ -1619,8 +1619,7 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             entry.path.startswith(f"{analysis_trial}/agent/") for entry in public
         )
         assert (
-            digest_from_bundle_path(job.output_dir)
-            == metadata["public_snapshot_digest"]
+            task_reference_digest(job.output_dir) == metadata["public_snapshot_digest"]
         )
     # Older projections did not bind the storage namespace. Replay must preserve
     # their provenance without imposing an isolated-store migration.

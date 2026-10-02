@@ -863,6 +863,7 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     wrapper = await prepare_trial_analysis(
         session,
         job,
+        bundle_root=api_app.state.services.settings.bundle_root,
         storage=api_app.state.services.storage,
         before_recovery=release_connection,
     )

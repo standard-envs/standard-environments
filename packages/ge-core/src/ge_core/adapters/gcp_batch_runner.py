@@ -27,7 +27,7 @@ from pydantic import TypeAdapter
 
 from ge_core import build_info
 from ge_core.batch_scratch import discard_phase_trees, extract_phase_tree
-from ge_core.bundle import digest_from_bundle_path
+from ge_core.bundle import task_reference_digest
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
@@ -882,7 +882,7 @@ class GcpBatchRunner:
     def _task_digests(self, config: dict[str, Any]) -> list[str]:
         digests: list[str] = []
         for task in config.get("tasks") or []:
-            digest = digest_from_bundle_path(str(task.get("path", "")))
+            digest = task_reference_digest(str(task.get("path", "")))
             if digest is None:
                 raise GcpBatchRefused(
                     "every task must be a digest-materialised bundle; "

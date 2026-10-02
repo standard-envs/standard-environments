@@ -20,6 +20,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -253,27 +254,74 @@ def bundle_path(bundle_root: Path, archive_digest: str) -> Path:
 #: `sha256-<64 hex>`, the on-disk spelling `bundle_path` produces. Anchored, so
 #: a directory that merely starts with a digest is not mistaken for one.
 _BUNDLE_DIR = re.compile(r"^(?P<algorithm>[a-z0-9]+)-(?P<hex>[0-9a-f]{32,128})$")
+#: `cas:<algorithm>:<hex>` exactly; `cas:<digest>:<job_id>` names a job's output.
+_TASK_DIGEST = re.compile(r"^(?P<algorithm>[a-z0-9]+):(?P<hex>[0-9a-f]{32,128})$")
+#: A wrapper task the local worker assembles at claim under its own `bundle_root`.
+LOCAL_TASK_SCHEME = "local:"
+_WRAPPER_NAME = re.compile(
+    r"^(?:quality|analysis)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+)
 
 
-def digest_from_bundle_path(path: Path | str) -> str | None:
-    """The archive digest a materialised bundle directory names, or None.
+def task_reference(archive_digest: str) -> str:
+    """How a control-plane row names a task: by content, never by a host path."""
+    if _TASK_DIGEST.match(archive_digest) is None:
+        raise ValueError(f"not a digest: {archive_digest!r}")
+    return f"{TASK_PATH_SCHEME}{archive_digest}"
 
-    The exact inverse of `bundle_path`, and it lives beside it so the encoding
-    and the decoding cannot drift. It exists because a job config carries a
-    *path*, not a digest: a gate job has `validity_gate_runs` to look the task
-    up in, and a plain `harbor_run` job has no such row -- but `bundle_path`
-    already promises the path is a pure function of content, so the digest is
-    recoverable from the path itself rather than from a column that would have
-    to be added and backfilled.
 
-    Returns None for anything that is not one of our directories -- a config
-    pointing at an on-disk corpus tree, say -- which is the signal to leave it
-    alone rather than to try to materialise it.
-    """
-    match = _BUNDLE_DIR.match(Path(path).name)
-    if match is None:
+def wrapper_reference(name: str) -> str:
+    """How a control-plane row names a wrapper task the local worker builds."""
+    if _WRAPPER_NAME.match(name) is None:
+        raise ValueError(f"not a wrapper name: {name!r}")
+    return f"{LOCAL_TASK_SCHEME}{name}"
+
+
+def task_reference_digest(value: Path | str) -> str | None:
+    """The archive digest a task reference names: `cas:<digest>`, or the legacy
+    `bundle_path` directory older rows hold; None for anything else."""
+    text = str(value)
+    if text.startswith(TASK_PATH_SCHEME):
+        match = _TASK_DIGEST.match(text[len(TASK_PATH_SCHEME) :])
+        return None if match is None else f"{match['algorithm']}:{match['hex']}"
+    if text.startswith(LOCAL_TASK_SCHEME):
         return None
-    return f"{match['algorithm']}:{match['hex']}"
+    match = _BUNDLE_DIR.match(Path(text).name)
+    return None if match is None else f"{match['algorithm']}:{match['hex']}"
+
+
+def resolve_task_path(value: Path | str, bundle_root: Path) -> Path:
+    """Where a task reference lives on this execution host; a legacy row's path
+    is already a host path and is returned unchanged."""
+    text = str(value)
+    if text.startswith(TASK_PATH_SCHEME):
+        digest = task_reference_digest(text)
+        if digest is None:
+            raise ValueError(f"task reference names no digest: {text!r}")
+        return bundle_path(bundle_root, digest)
+    if text.startswith(LOCAL_TASK_SCHEME):
+        name = text[len(LOCAL_TASK_SCHEME) :]
+        if _WRAPPER_NAME.match(name) is None:
+            raise ValueError(f"task reference names no wrapper: {text!r}")
+        return Path(bundle_root) / name
+    return Path(text)
+
+
+def resolve_task_references(
+    config: Mapping[str, object], bundle_root: Path
+) -> dict[str, object]:
+    """A copy of a Harbor job config whose task references are host paths under
+    *bundle_root*; what the local lane hands Harbor."""
+    resolved = dict(config)
+    tasks = config.get("tasks")
+    if isinstance(tasks, list):
+        resolved["tasks"] = [
+            {**task, "path": str(resolve_task_path(task["path"], bundle_root))}
+            if isinstance(task, dict) and isinstance(task.get("path"), str)
+            else task
+            for task in tasks
+        ]
+    return resolved
 
 
 async def materialise_bundle(
@@ -344,7 +392,7 @@ def evict_bundles(
         if candidate.name.startswith(_EVICTING):
             _rmtree(candidate)  # a sweep that crashed mid-delete
             continue
-        digest = digest_from_bundle_path(candidate)
+        digest = task_reference_digest(candidate)
         if digest is None or candidate.is_symlink() or not candidate.is_dir():
             continue
         files = [item for item in candidate.rglob("*") if item.is_file()]

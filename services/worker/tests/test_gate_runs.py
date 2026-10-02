@@ -74,6 +74,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.testing import write_bundle
+from ge_core.bundle import task_reference
 from ge_core.config import Settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import GateError, GateOutcome, GateRung
@@ -295,7 +296,6 @@ async def run_gate(
         session,
         task,
         meter=service._services.meter,
-        bundle_root=Path(kwargs.pop("bundle_root")),
         submitted_by="dev-contributor",
         estimated_usd=kwargs.pop("estimated_usd", 0.25),
         **kwargs,
@@ -363,7 +363,6 @@ async def test_completed_ladder_snapshots_exact_selected_gate_trials(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     histories = list(
@@ -394,7 +393,6 @@ async def test_terminal_gate_replay_does_not_duplicate_history(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     await _repoll_rung(
@@ -422,7 +420,6 @@ async def test_regate_appends_history_without_mutating_prior_evidence(
         first_runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
     first = await session.scalar(
         sa.select(GateHistory).where(GateHistory.task_id == gated_task.task_id)
@@ -437,7 +434,6 @@ async def test_regate_appends_history_without_mutating_prior_evidence(
         second_runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     histories = list(
@@ -482,7 +478,6 @@ async def test_distinct_regates_with_the_same_finished_at_keep_distinct_history(
             runner,
             worker_settings,
             bundle_storage=bundle_storage,
-            bundle_root=tmp_path / "same-finished-at-bundles",
         )
 
     histories = list(
@@ -525,7 +520,6 @@ async def test_delayed_nonpassing_replay_cannot_regress_newer_passing_gate(
         older,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "older-nonpassing-bundles",
     )
     older_run = await session.get(ValidityGateRun, older.submissions[0].job_id)
     assert older_run is not None and older_run.result_recorded_at is not None
@@ -542,7 +536,6 @@ async def test_delayed_nonpassing_replay_cannot_regress_newer_passing_gate(
         newer,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "newer-passing-bundles",
     )
     current = await session.get(ValidityGateResult, gated_task.task_id)
     assert current is not None
@@ -579,7 +572,6 @@ async def test_gate_job_writes_rewards_and_is_idempotent(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert runner.rungs_run == ["nop", "oracle"]  # in that order, never together
@@ -634,7 +626,6 @@ async def test_void_gate_run_records_exceptions_not_zero(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -662,7 +653,6 @@ async def test_present_empty_reward_map_is_verifier_failed_not_missing(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -694,7 +684,6 @@ async def test_malformed_sidecar_is_verifier_failed_after_ingestion(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -727,7 +716,6 @@ async def test_a_failed_nop_never_queues_the_paid_rung(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert runner.rungs_run == ["nop"]
@@ -758,7 +746,6 @@ async def test_a_clean_nop_leaves_the_verdict_open_until_oracle_answers(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -794,7 +781,6 @@ async def test_a_new_ladder_clears_the_previous_oracle_answer(
             ladder(nop=nop),
             worker_settings,
             bundle_storage=bundle_storage,
-            bundle_root=tmp_path / "bundles",
         )
 
     gate = await session.get(ValidityGateResult, gated_task.task_id)
@@ -822,7 +808,6 @@ async def test_an_unaffordable_oracle_rung_voids_the_gate(
         session,
         gated_task,
         meter=affordable._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -876,7 +861,6 @@ async def test_a_thrown_rung_is_recorded_by_its_cause(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert runner.rungs_run == ["nop", "oracle"]
@@ -916,7 +900,6 @@ async def test_an_errored_judge_dimension_voids_the_rung_without_a_false_zero(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -948,7 +931,6 @@ async def test_a_reserved_verifier_error_maps_to_verifier_failed_not_judge(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -986,7 +968,6 @@ async def test_mixed_judge_and_verifier_errors_fail_closed_to_verifier(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -1020,7 +1001,6 @@ async def test_multiple_judge_errors_choose_a_deterministic_dimension(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -1044,7 +1024,6 @@ async def test_a_rung_that_never_ran_is_not_a_score(
         runner,
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     assert gate is not None
@@ -1071,7 +1050,6 @@ async def test_gate_trials_land_in_trials_and_are_attributed(
         ladder(),
         worker_settings,
         bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
     )
 
     agents = (
@@ -1097,7 +1075,6 @@ async def test_a_pre_ladder_row_still_reads_both_rungs(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -1127,9 +1104,9 @@ async def test_a_gate_job_names_exactly_one_agent() -> None:
     that it can disqualify a task before anything billable starts.
     """
     for rung in GateRung:
-        config = gate_job_config("/bundles/sha256-abc", rung)
+        config = gate_job_config("cas:sha256:" + "a" * 64, rung)
         assert [agent["name"] for agent in config["agents"]] == [rung.value]
-        assert config["tasks"] == [{"path": "/bundles/sha256-abc"}]
+        assert config["tasks"] == [{"path": "cas:sha256:" + "a" * 64}]
         assert config["n_attempts"] == 1
 
 
@@ -1146,7 +1123,6 @@ async def test_a_gate_run_starts_on_the_free_rung(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -1164,14 +1140,12 @@ async def test_repeated_pending_nop_reuses_the_active_ladder(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
     )
     second = await enqueue_gate_run_idempotent(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
     )
 
@@ -1191,7 +1165,6 @@ async def test_full_ladder_refuses_to_reuse_legacy_nop_only_intent(
         session,
         gated_task,
         meter=meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         oracle_authorized=False,
     )
@@ -1201,7 +1174,6 @@ async def test_full_ladder_refuses_to_reuse_legacy_nop_only_intent(
             session,
             gated_task,
             meter=meter,
-            bundle_root=tmp_path / "bundles",
             submitted_by="dev-contributor",
             oracle_authorized=True,
         )
@@ -1243,7 +1215,6 @@ async def test_concurrent_sessions_create_one_pending_ladder(
                 isolated,
                 task,
                 meter=meter,
-                bundle_root=tmp_path / "bundles",
                 submitted_by=user_id,
             )
             await isolated.commit()
@@ -1276,7 +1247,6 @@ async def test_nop_only_sweep_finishes_without_chaining_oracle(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         oracle_authorized=False,
     )
@@ -1300,7 +1270,6 @@ async def test_pending_oracle_is_reused_when_nop_completion_replays(
         session,
         gated_task,
         meter=meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
     )
     nop.job.status = RunStatus.RUNNING
@@ -1308,7 +1277,6 @@ async def test_pending_oracle_is_reused_when_nop_completion_replays(
         session,
         gated_task,
         meter=meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         rung=GateRung.ORACLE,
         predecessor_job_id=nop.job.job_id,
@@ -1317,7 +1285,6 @@ async def test_pending_oracle_is_reused_when_nop_completion_replays(
         session,
         gated_task,
         meter=meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         rung=GateRung.ORACLE,
         predecessor_job_id=nop.job.job_id,
@@ -1353,7 +1320,6 @@ async def test_completed_oracle_is_reused_when_nop_cleanup_retries(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -1417,7 +1383,6 @@ async def test_durably_terminal_oracle_is_preserved_during_nop_cleanup_retry(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -1466,7 +1431,6 @@ async def test_gate_runs_are_refused_over_budget(
             session,
             gated_task,
             meter=RefusingMeter(),
-            bundle_root=tmp_path / "bundles",
             submitted_by="dev-contributor",
             estimated_usd=500.0,
         )
@@ -1488,7 +1452,6 @@ async def test_a_gate_job_is_claimable_by_kind(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -1515,7 +1478,6 @@ async def test_a_regated_task_keeps_one_row_across_two_ladders(
             ladder(nop=nop),
             worker_settings,
             bundle_storage=bundle_storage,
-            bundle_root=tmp_path / "bundles",
         )
 
     rows = (
@@ -1550,7 +1512,6 @@ async def test_a_result_is_refused_when_the_digest_moved(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
@@ -1579,8 +1540,9 @@ async def test_recording_a_non_gate_job_is_a_no_op(
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("row", ["cas_reference", "legacy_path"])
 async def test_the_bundle_is_materialised_before_harbor_is_launched(
-    session, gated_task, bundle_storage, worker_settings, tmp_path
+    session, gated_task, bundle_storage, worker_settings, tmp_path, row
 ) -> None:
     """`harbor run` needs a directory, and the store holds blobs.
 
@@ -1588,20 +1550,30 @@ async def test_the_bundle_is_materialised_before_harbor_is_launched(
     writes a tarball, and `archive_digest` is documented as an address rather
     than a format -- so the reader has to cope with a store holding a mix.
     """
-    bundle_root = tmp_path / "bundles"
     runner = ladder()
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
-    await enqueue_gate_run(
+    job = await enqueue_gate_run(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=bundle_root,
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
+    # SN-U9: the row names the task by content; only the local lane needs a path.
+    assert job.harbor_job_config["tasks"] == [
+        {"path": task_reference(gated_task.archive_digest)}
+    ]
+    root = bundle_path(
+        service._services.settings.bundle_root, gated_task.archive_digest
+    )
+    if row == "legacy_path":  # as `gate_job_config` wrote rows before SN-U9
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "tasks": [{"path": str(root)}],
+        }
+        await session.commit()
     await launch_next(service, session)
 
-    root = bundle_path(bundle_root, gated_task.archive_digest)
     assert (root / "task.toml").is_file()
     assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(root)}]
 
@@ -1703,7 +1675,6 @@ async def test_concurrent_terminal_replays_leave_gate_history_and_projection_unc
                 setup,
                 task,
                 meter=service._services.meter,
-                bundle_root=tmp_path / "concurrent-terminal-replay-bundles",
                 submitted_by=user_id,
                 estimated_usd=0.25,
             )
@@ -1912,7 +1883,6 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 setup,
                 task,
                 meter=first_service._services.meter,
-                bundle_root=tmp_path / "submission-regate-first-bundles",
                 submitted_by=user_id,
                 estimated_usd=0.25,
             )
@@ -1966,7 +1936,6 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 prepare_regate,
                 task,
                 meter=second_service._services.meter,
-                bundle_root=tmp_path / "submission-regate-second-bundles",
                 submitted_by=user_id,
                 estimated_usd=0.25,
             )

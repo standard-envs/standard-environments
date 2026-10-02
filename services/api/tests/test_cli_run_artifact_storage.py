@@ -32,7 +32,7 @@ from ge_api.services.trial_artifacts import (
     list_artifacts,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import bundle_path, digest_from_bundle_path
+from ge_core.bundle import bundle_path, task_reference
 from ge_core.layer_manifest import (
     LayerEntry,
     decode_layer_manifest,
@@ -191,7 +191,7 @@ async def test_store_cli_trial_artifacts_uploads_the_complete_snapshot_and_keeps
     assert first.trial_digest == second.trial_digest
     assert first.snapshot_digest != first.trial_digest
     assert first.output_dir == second.output_dir
-    assert digest_from_bundle_path(first.output_dir) == first.snapshot_digest
+    assert first.output_dir == task_reference(first.snapshot_digest)
     # Store-nothing: the bucket is the only copy; no cache tree is written.
     assert not cache.exists()
     assert first.snapshot_files == await _recover_snapshot_files(

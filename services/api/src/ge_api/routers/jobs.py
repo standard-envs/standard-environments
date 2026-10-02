@@ -307,7 +307,6 @@ async def create_job(
             session,
             subject,
             meter=services.meter,
-            bundle_root=services.settings.bundle_root,
             agents=body.agents,
             targets=(
                 [

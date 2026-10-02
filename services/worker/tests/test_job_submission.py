@@ -58,7 +58,7 @@ from ge_api.services.credentials import (
     register_credential,
     revoke_credential,
 )
-from ge_api.services.gate import bundle_path, digest_from_bundle_path
+from ge_api.services.gate import bundle_path
 from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
     DraftRunSubject,
@@ -68,6 +68,7 @@ from ge_api.services.jobs import (
     task_job_config,
 )
 from ge_api.testing import write_bundle
+from ge_core.bundle import task_reference
 from ge_core.config import RunnerEnvironment, Settings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
@@ -316,7 +317,6 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -328,10 +328,12 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
     # caller estimates are still bounded by the service-owned estimate in the
     # API regression dedicated to that trust boundary.
     assert job.estimated_usd == 0.0
-    # Nothing has been unpacked yet: the path is a promise about content, and
-    # the worker is what keeps it.
+    # Nothing has been unpacked yet: the row names the task by content (SN-U9),
+    # and the local worker turns that into a path at claim.
     expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
-    assert job.harbor_job_config["tasks"] == [{"path": str(expected)}]
+    assert job.harbor_job_config["tasks"] == [
+        {"path": task_reference(ingested_task.archive_digest)}
+    ]
     assert not expected.exists()
     assert runner.submissions == []
 
@@ -355,6 +357,43 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
     assert [t.agent_name for t in trials] == ["nop"]
 
 
+@pytest.mark.parametrize("row", ["cas_reference", "legacy_path"])
+async def test_a_local_claim_hands_harbor_a_host_path_for_either_row(
+    session, users, ingested_task, bundle_storage, tmp_path, row
+) -> None:
+    """SN-U9: a `cas:` row and a row written before it (the `bundle_path` the
+    API used to store) both materialise under the worker's root and reach Harbor
+    as that host path."""
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
+    if row == "legacy_path":
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "tasks": [{"path": str(expected)}],
+        }
+    await session.commit()
+
+    await drive(service)
+
+    assert (expected / "task.toml").is_file()
+    assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(expected)}]
+    await session.refresh(job)
+    if row == "cas_reference":  # the claim never writes a host path into the row
+        assert job.harbor_job_config["tasks"] == [
+            {"path": task_reference(ingested_task.archive_digest)}
+        ]
+
+
 async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
@@ -376,7 +415,6 @@ async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -459,7 +497,6 @@ async def test_a_finished_local_job_sweeps_the_bundle_cache(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "data" / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -492,7 +529,6 @@ async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -508,7 +544,7 @@ async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     assert local_runner.submissions == []
     assert [spec.job_id for spec in batch_runner.submissions] == [job.job_id]
     assert batch_runner.submissions[0].harbor_job_config["tasks"] == [
-        {"path": str(expected)}
+        {"path": task_reference(ingested_task.archive_digest)}
     ]
 
 
@@ -524,7 +560,6 @@ async def _submit_pending_gcpbatch_job(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -1344,7 +1379,6 @@ async def _submit_pending_sandbox_preflight_job(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -1582,7 +1616,6 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -1595,7 +1628,6 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -1662,7 +1694,6 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2047,7 +2078,6 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
             session,
             ingested_task,
             meter=service._services.meter,
-            bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
             agents=[],
             targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
@@ -2061,7 +2091,6 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
@@ -2213,7 +2242,6 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "deepseek/deepseek-flash")],
@@ -2306,7 +2334,6 @@ async def test_cheaperinference_admission_refuses_a_foreign_credential(
             session,
             ingested_task,
             meter=service._services.meter,
-            bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
             agents=[],
             targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
@@ -2349,7 +2376,6 @@ async def test_cheaperinference_admission_refuses_a_revoked_credential(
             session,
             ingested_task,
             meter=service._services.meter,
-            bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
             agents=[],
             targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
@@ -2390,7 +2416,6 @@ async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
             session,
             ingested_task,
             meter=service._services.meter,
-            bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
             agents=[],
             targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
@@ -2420,7 +2445,6 @@ async def test_gateway_activation_refuses_a_replaced_job_lease(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2479,7 +2503,6 @@ async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2524,7 +2547,6 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2572,7 +2594,6 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2628,7 +2649,6 @@ async def test_gateway_transport_fails_after_retry_budget_exhausted(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2692,7 +2712,6 @@ async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrappe
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2765,7 +2784,6 @@ async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_bud
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2819,7 +2837,6 @@ async def test_gateway_transport_retry_budget_survives_a_worker_handoff(
         session,
         ingested_task,
         meter=first._services.meter,
-        bundle_root=first._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2870,7 +2887,6 @@ async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2920,7 +2936,6 @@ async def test_prelaunch_gateway_retry_keeps_no_key_copy(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -2976,7 +2991,6 @@ async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -3019,7 +3033,6 @@ async def test_gateway_contract_failure_is_not_retryable(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -3237,7 +3250,6 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -3279,7 +3291,6 @@ async def test_route_sweep_leaves_another_deployments_route_alone(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -3320,7 +3331,6 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -3425,7 +3435,6 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -3779,7 +3788,6 @@ async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence
         session,
         subject,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["codex"],
         submitted_by=CONTRIBUTOR.user_id,
@@ -3831,7 +3839,6 @@ async def test_a_held_draft_run_waits_on_its_drafts_org_publish(
             org=draft.org,
         ),
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by=CONTRIBUTOR.user_id,
@@ -3869,7 +3876,6 @@ async def test_materialising_twice_is_a_no_op(
         session,
         ingested_task,
         meter=RefusingMeterAllowing(),
-        bundle_root=bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -3921,7 +3927,6 @@ async def test_a_refused_job_leaves_nothing_in_the_queue(
             session,
             ingested_task,
             meter=service._services.meter,
-            bundle_root=tmp_path / "data" / "bundles",
             model_catalogs=[],
             agents=["nop"],
             submitted_by="dev-contributor",
@@ -3948,7 +3953,6 @@ async def test_a_task_with_no_bundle_is_refused_rather_than_queued(
             session,
             ingested_task,
             meter=RefusingMeterAllowing(),
-            bundle_root=tmp_path / "bundles",
             model_catalogs=[],
             agents=["nop"],
         )
@@ -4016,19 +4020,6 @@ async def test_a_digest_shaped_path_elsewhere_is_not_materialised_into(
     assert not elsewhere.exists()
 
 
-def test_the_bundle_path_encoding_round_trips() -> None:
-    """`digest_from_bundle_path` is the exact inverse of `bundle_path`.
-
-    Asserted rather than assumed because it is what stands in for a
-    `job_submissions.task_id` column: if the pair ever drifts, a plain job stops
-    being able to find its own bytes.
-    """
-    digest = "sha256:" + "b" * 64
-    assert digest_from_bundle_path(bundle_path(Path("/bundles"), digest)) == digest
-    assert digest_from_bundle_path(Path("/corpus/apex-agents/cw134")) is None
-    assert digest_from_bundle_path(Path("/bundles/sha256-notahexdigest")) is None
-
-
 def test_the_model_rides_on_the_agent_not_beside_it(ingested_task) -> None:
     """`JobConfig` has no `models` field, and pydantic drops what it does not know.
 
@@ -4037,12 +4028,11 @@ def test_the_model_rides_on_the_agent_not_beside_it(ingested_task) -> None:
     reports `agent_info.model_info = null`. That is how ticket 015's first
     claude-code trial ran. The model belongs on `AgentConfig.model_name`.
     """
-    config = task_job_config(Path("/bundles"), ingested_task, agents=["nop"])
+    config = task_job_config(ingested_task, agents=["nop"])
     assert "models" not in config
     assert config["agents"] == [{"name": "nop"}]
 
     with_models = task_job_config(
-        Path("/bundles"),
         ingested_task,
         agents=["claude-code"],
         models=["claude-sonnet-5"],
@@ -4061,7 +4051,6 @@ def test_agents_times_models_is_one_entry_per_pair(ingested_task) -> None:
     run (D11).
     """
     config = task_job_config(
-        Path("/bundles"),
         ingested_task,
         agents=["claude-code", "codex"],
         models=["claude-sonnet-5", "gpt-5.2"],
@@ -4101,7 +4090,6 @@ def test_the_config_survives_harbors_own_parser(ingested_task) -> None:
     from harbor.models.job.config import JobConfig
 
     config = task_job_config(
-        Path("/bundles"),
         ingested_task,
         agents=["claude-code"],
         models=["claude-sonnet-5"],
@@ -4229,7 +4217,6 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=[],
         targets=(ModelTarget("aider", "openai/gpt-4.1"),),
@@ -4399,7 +4386,6 @@ async def test_reconciliation_matches_harbors_unprefixed_model_name(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=[],
         targets=(ModelTarget("kimi-cli", "stealth/ox-alpha"),),
@@ -4507,7 +4493,6 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
             session,
             ingested_task,
             meter=service._services.meter,
-            bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
             agents=[],
             targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -4566,7 +4551,6 @@ async def test_gateway_activation_asks_the_key_for_a_cheaperinference_judge_too(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -4607,7 +4591,6 @@ async def test_a_judge_only_regrade_route_mints_a_key_for_the_judge_alone(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -4648,7 +4631,6 @@ async def _claimed_gateway_job(session, ingested_task, service, lifecycle, envir
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
         targets=[ModelTarget("goose", "openai/gpt-4.1")],
@@ -4780,7 +4762,6 @@ async def _harbor_job_with_trials(session, ingested_task, service, payloads):
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -4947,7 +4928,6 @@ async def test_a_registry_reason_stays_retryable_when_not_demoted(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -4984,7 +4964,6 @@ async def test_a_runner_reason_outside_the_registry_stays_non_retryable(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5022,7 +5001,6 @@ async def test_a_runner_reason_narrowed_false_stays_non_retryable(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5060,7 +5038,6 @@ async def test_a_registry_reason_outside_its_stage_stays_non_retryable(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5083,7 +5060,6 @@ async def test_a_registry_reason_outside_its_stage_stays_non_retryable(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5155,7 +5131,6 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5234,7 +5209,6 @@ async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5286,7 +5260,6 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5317,7 +5290,6 @@ async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5362,7 +5334,6 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -5415,7 +5386,6 @@ async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
         session,
         ingested_task,
         meter=service._services.meter,
-        bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
         submitted_by=user_id,
@@ -5582,7 +5552,6 @@ async def test_a_launch_keeps_no_key_copy_and_marks_the_run_before_submit(
             session,
             ingested.task,
             meter=service._services.meter,
-            bundle_root=service._services.settings.bundle_root,
             model_catalogs=[],
             agents=["nop"],
             submitted_by="dev-contributor",

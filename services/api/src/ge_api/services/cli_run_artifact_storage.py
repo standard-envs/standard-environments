@@ -26,7 +26,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
-from ge_core.bundle import bundle_path
+from ge_core.bundle import task_reference
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
@@ -52,7 +52,8 @@ class StoredCliTrialArtifacts:
 
     snapshot_digest: str
     trial_digest: str
-    output_dir: Path
+    #: `cas:<snapshot_digest>`: rows name a snapshot by content (SN-U9).
+    output_dir: str
     snapshot_files: dict[str, str] | None = None
     historical_aggregate_details: frozenset[str] = frozenset()
     #: `historical_aggregate_payload` of each snapshot directory holding a
@@ -520,8 +521,8 @@ async def store_cli_trial_artifacts(
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 ) -> StoredCliTrialArtifacts:
-    """Upload the complete artifact tree for one projected job; its job row names
-    it by `bundle_path(snapshot_root, digest)`, and nothing is kept on disk."""
+    """Upload the complete artifact tree for one projected job, staged under
+    *snapshot_root*'s parent; its job row names it `cas:<digest>`."""
     if evidence_policy not in {"full", "numeric-grading-v1"}:
         raise ValueError("unknown evidence policy")
     if evidence_policy != "full" and evidence_role not in {"real_agent", "analysis"}:
@@ -721,7 +722,7 @@ async def store_cli_trial_artifacts(
         private_storage_scope=scope,
         evidence_policy=evidence_policy,
         trial_digest=trial_digest,
-        output_dir=bundle_path(snapshot_root, stored.digest),
+        output_dir=task_reference(stored.digest),
         snapshot_files=snapshot_files,
         historical_aggregate_details=historical_aggregate_details,
         historical_aggregate_payloads=historical_aggregate_payloads,

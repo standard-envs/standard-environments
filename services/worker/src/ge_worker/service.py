@@ -138,7 +138,12 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.bundle import admission_view, digest_from_bundle_path, evict_bundles
+from ge_core.bundle import (
+    admission_view,
+    evict_bundles,
+    resolve_task_references,
+    task_reference_digest,
+)
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -1358,7 +1363,12 @@ class JobService:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
-                await prepare_gate_run(session, job, storage=self._services.storage)
+                await prepare_gate_run(
+                    session,
+                    job,
+                    storage=self._services.storage,
+                    bundle_root=self._services.settings.bundle_root,
+                )
             elif job.kind == TRIAL_ANALYZE_KIND:
 
                 async def commit_analysis_claim() -> None:
@@ -1372,6 +1382,7 @@ class JobService:
                 await prepare_trial_analysis(
                     session,
                     job,
+                    bundle_root=self._services.settings.bundle_root,
                     storage=self._services.storage,
                     lane_output_storage=self._lane_output_storage,
                     before_recovery=commit_analysis_claim,
@@ -1550,7 +1561,14 @@ class JobService:
             return job
         spec = JobSpec(
             job_id=job.job_id,
-            harbor_job_config=job.harbor_job_config,
+            # Rows name tasks by reference; only the local lane needs host paths.
+            harbor_job_config=(
+                job.harbor_job_config
+                if job.environment in REMOTE_PHASE_LANES
+                else resolve_task_references(
+                    job.harbor_job_config, self._services.settings.bundle_root
+                )
+            ),
             environment=job.environment,
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
@@ -1871,7 +1889,7 @@ class JobService:
         digest: str | None = None
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
-            digest = digest_from_bundle_path(raw) if raw else None
+            digest = task_reference_digest(raw) if raw else None
             if digest:
                 break
         local_refs: list[str] = []
@@ -1929,7 +1947,7 @@ class JobService:
             for tasks in paths
             for entry in tasks or []
             if isinstance(entry, dict)
-            and (digest := digest_from_bundle_path(str(entry.get("path") or "")))
+            and (digest := task_reference_digest(str(entry.get("path") or "")))
         }
         api_settings = get_api_settings()
         try:

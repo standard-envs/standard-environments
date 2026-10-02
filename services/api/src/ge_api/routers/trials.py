@@ -1003,7 +1003,6 @@ async def analyze_trial(
             model=body.model,
             credential_id=body.credential_id,
             submitted_by=principal.user_id,
-            bundle_root=services.settings.bundle_root,
             environment=services.settings.runner.environment.value,
         )
     except TrialAnalysisRefused as exc:
