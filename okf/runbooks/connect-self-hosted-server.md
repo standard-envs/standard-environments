@@ -18,9 +18,10 @@ sources:
   - "services/api/src/ge_api/routers/endpoints.py"
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
-  by: "roster-verdict-split"
-  at: "2026-09-30T15:04:05Z"
-  method: "Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:41:44Z"
+  details: "OKF sweep (2026-10-02): The launcher no longer blocks Launch run group on an unloaded Studio target; it reads Load and run and blocks only during a manual load or on unresolved endpoints."
+  method: "OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -173,8 +174,10 @@ platform default, so the first load of a given model always asks. GGUF
 variant, KV cache type, speculative decoding, GPU memory mode, and extra
 llama.cpp arguments are optional. Press **Load** to start it; the form polls
 progress (phase and percent) until the server reports loaded or failed, and
-**Unload** appears once it is. The launcher blocks **Launch run group** on an
-unloaded Studio target and points back at this control.
+**Unload** appears once it is. The launcher does not block **Launch run group**
+on an unloaded Studio target: the button reads "Load and run" and loads the
+model first. It blocks only while a manual load is in flight or the endpoints
+are unresolved (`studioLoadRefusal` in `web/src/lib/harness-routing.ts`).
 
 ## Edit
 

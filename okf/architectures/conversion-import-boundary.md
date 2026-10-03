@@ -17,9 +17,10 @@ sources:
   - ".notes/planning/116-m3-private-apps-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:10Z"
+  details: "OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed."
+  method: "OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -55,7 +56,7 @@ The dataset ingestion pipeline in `general-environments` enforces a strict, deco
 +-------------------------------------------------------------------+---------+
                                                                     |
                                         CANONICAL ARTIFACT SEAM     |
-                                        (Signed Manifest + Digests) |
+                                        (Manifest + Digests)        |
                                                                     v
 +-----------------------------------------------------------------------------+
 |                               IMPORT MODULE                                 |
@@ -75,15 +76,15 @@ The Conversion Module operates out-of-band as an asynchronous pipeline orchestra
 - **Input Ingestion**: Ingests raw benchmark sources across varying formats (Hugging Face datasets, Git repositories, raw JSON/YAML specifications, or legacy APEX task graphs).
 - **Transformation & Normalization**: Transforms heterogeneous source representations into standardized Harbor task directories containing `task.toml`, `instruction.md`, `environment/`, `solution/`, and `tests/`.
 - **Content Addressing & Blob Emission**: Writes every generated file into Content-Addressed Storage (CAS) keyed by SHA-256 digests (`blobs/sha256/..`).
-- **Seam Artifact Generation**: Synthesizes the canonical signed artifact: `harbor-dataset-manifest.v1.json`.
-- **Isolation Guarantee**: The conversion engine executes in isolated worker sandboxes with zero direct write permissions to the production PostgreSQL database.
+- **Seam Artifact Generation**: Synthesizes the canonical artifact: `harbor-dataset-manifest.v1.json`.
+- **Isolation Guarantee**: The conversion stages run in isolated worker sandboxes and write no dataset or task rows; they update only the pipeline run's own state row. Catalog rows are written only by the publish stage described below.
 
 ### 2. Import Module (Lightweight, Synchronous, Fail-Closed)
 
-The Import Module (`packages/ge-core/src/ge_core/dataset_pipeline.py` and `services/api/src/ge_api/routers/datasets.py`) is the sole gateway to the relational database:
+The Import Module is `HarborDatasetImporter` (`services/api/src/ge_api/services/harbor_dataset_import.py`, which validates the manifest) and `PostgresDatasetPublisher` (`services/api/src/ge_api/services/harbor_dataset_publish.py`, which writes the rows). The `publish` activity in `services/orchestrator/src/ge_orchestrator/dataset_activities.py` calls them, and they are the only path that writes catalog rows:
 
 - **Manifest Ingestion**: Consumes exclusively valid, content-addressed `harbor-dataset-manifest.v1.json` payloads.
-- **Fast Integrity Verification**: Verifies the manifest schema, validates cryptographic signatures, and asserts that all referenced task bundle digests exist in CAS.
+- **Fast Integrity Verification**: Verifies the manifest schema, rejects unknown fields (every model is closed), snapshots each declared object and checks its SHA-256 digest, and checks storage's receipt for every uploaded digest. Manifests carry digests, not signatures.
 - **Idempotent Atomic Commits**: Executes an atomic transaction writing dataset records, task rows, version indices, and app registrations into Postgres.
 - **Fail-Closed Behavior**: If any digest is missing in CAS, any schema constraint fails, or duplicate task identities with conflicting hashes are detected, the entire import aborts with zero side effects.
 
@@ -91,32 +92,7 @@ The Import Module (`packages/ge-core/src/ge_core/dataset_pipeline.py` and `servi
 
 The seam between Conversion and Import is strictly mediated by the v1 manifest schema defined in [harbor-dataset-manifest-v1.md](../schemas/harbor-dataset-manifest-v1.md).
 
-```json
-{
-  "manifest_version": "v1",
-  "dataset_id": "apex-agents-v1",
-  "version": "1.0.0",
-  "source_revision": {
-    "repo_url": "https://github.com/general-environments/apex-eval",
-    "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
-    "tree_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  },
-  "converter": {
-    "name": "ge-adapter-apex",
-    "version": "0.4.2"
-  },
-  "tasks": [
-    {
-      "ordinal": 0,
-      "source_task_id": "apex-001",
-      "harbor_name": "task-apex-001__aBcDeF",
-      "bundle_digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-      "bundle_manifest_digest": "sha256:5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
-      "app_identities": ["app-sqlite-tools"]
-    }
-  ]
-}
-```
+The manifest is one closed JSON document (`HarborDatasetManifestV1`, `services/api/src/ge_api/services/harbor_dataset_import.py`). Its top-level keys are `format_version` (`ge.harbor-dataset-manifest/v1`), `dataset`, `converter`, `harbor`, `provenance`, `tasks`, `apps`, `objects` and `conversion_failures`. Every field is defined in the schema note above.
 
 ## Private App and BYO-MCP Ringfencing
 
@@ -128,6 +104,6 @@ To support novel benchmark environments containing custom Model Context Protocol
 
 ## Operational & Reliability Invariants
 
-1. **Zero Database Polling for Conversion**: Conversion tasks execute as stateful Temporal workflows; workers do not maintain open database connections during multi-hour conversions.
-2. **Strict Idempotency**: Re-submitting an identical manifest results in a `304 Not Modified` response with 0 rows altered.
+1. **Zero Database Polling for Conversion**: Conversion tasks execute as stateful Temporal workflows; a conversion holds no database connection while it runs. Activities open a short session only to read or update the pipeline run's state, and the publish stage opens its own transaction.
+2. **Strict Idempotency**: Re-importing a manifest whose digest matches the stored publication for the same dataset name, version and source revision returns an import report with status `duplicate` and writes no dataset or task rows, only the attempt receipt (`record_terminal`); the preflight detects it before any upload, and the locked re-check inside the publish transaction repeats the test.
 3. **Replay Reproducibility**: Because all bundle files and layered manifests reside in CAS, any historical task state can be reconstructed bit-for-bit without querying the original upstream data source.

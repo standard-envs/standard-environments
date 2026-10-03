@@ -19,10 +19,10 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
-  by: "store-nothing"
-  at: "2026-10-02T20:00:48Z"
-  method: "Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
-  details: "Earlier: Store nothing, layer 3 (SN-U7, 2026-10-02): new paragraph says stored .ge-live control files are read under LIVE_CONTROL_CAPS and parsed by parse_authoritative, parse_step_records and steps_of without a directory. Read against live_trajectory.py and trial_stream.py. Earlier: Store nothing, layer 2 (SN-U4, 2026-10-02): the task bundle inspector paragraph says the manifest is read with get_prefix one byte past MAX_MANIFEST_BYTES, so no whole-object read; read against services/task_tree.py. Earlier: PR 577 sixteenth review round (2026-10-01): Submit is hidden on every version of the owner's private task (ownsPrivately), Edit only on the current one (editsPrivately), read against tasks/[id]/workbench.tsx. Earlier: PR 577 review round (2026-10-01): corrected the Submit claim; the owner's current private version shows Edit in place of Submit, read against tasks/[id]/workbench.tsx editsPrivately. Earlier: PR 577 second review round (2026-09-30): My tasks refetches its benchmark list after a create and shows Retry on a failed load; Edit invalidates the draft list; read against tasks/page.tsx and tasks/[id]/workbench.tsx. Earlier: PR 577 review round (2026-09-30): Edit requires the workspace can_edit (authoring-client carries it); the draft action waits for its base task; read against tasks/[id]/workbench.tsx and tasks/drafts/[id]/workbench.tsx. Earlier: Custom benchmarks, layer 3 benchmark pages (2026-09-30): a saved private version is draft (layer 1 review fix); its task page now offers Edit in place of Submit (editsPrivately), read against tasks/[id]/workbench.tsx.py open_submission; re-read against tasks/page.tsx (Create custom benchmark, My benchmarks), tasks/[id]/workbench.tsx (Edit) and tasks/drafts/[id]/workbench.tsx (Save version keyed on the draft's base task). Earlier: Custom benchmarks, layer 3 benchmark pages (2026-09-30): re-read against tasks/page.tsx (Create custom benchmark, My benchmarks), tasks/[id]/workbench.tsx (Edit) and tasks/drafts/[id]/workbench.tsx (Save version keyed on the draft's base task). Earlier: PR 576 third review round (2026-09-30): the Forks list reads by lineage and shows Retry on failure; read against tasks/page.tsx. Earlier: Custom benchmarks, layer 2 fork UI (2026-09-30): re-read against benchmark-detail.tsx (row Fork, Fork selected), fork-dialog.tsx and tasks/page.tsx (no Fork, a Forks list). Earlier: PR 576 third review round (2026-09-30): routers/tasks.py gains the forked lineage filter, read against the router and test_my_forks_list_by_lineage_whatever_their_visibility. Earlier: Invite friends (2026-09-25): read against routers/tasks.py, routers/authoring.py and authoring_schemas.py; the three lane tests in test_credentials, test_draft_gate_api and test_app_selection_mutation fail before and pass after. Earlier: Controlled taxonomy (2026-09-22): task routes now apply the same bounded canonical taxonomy projection used by dataset reads; task visibility and bundle file inspection behavior remain unchanged. Re-read routers/tasks.py and task_reads.py; focused API reads and the full 1,799-test web suite pass. Earlier: Ticket 450 (2026-09-22, controller): the stream-contract bullet now names the `reset` event (448) and the relay-only `restart` field ticket 450 adds to `LiveStepBatch`, marking a dead retry's boundary object; the console's own `step`/`reset` handling is unchanged; re-read against hooks.ts and live_trajectory.py. Earlier: ticket 445 second half: the stream-contract and Logs-tab bullets now say the batch lanes' steps and log tail are read from the lane's bucket, not pulled by the worker; the events the console receives are unchanged; re-read against routers/trials.py relay_events. Earlier: 414 layer 4: transcript viewer rebuilt from the approved prototype (one row per tool call with wrench, brain, person, document and speech marks; results inline; sticky turn headers with the live dot; follow-and-jump; steps merged and sorted by step_id; lane/phase/tier strip; attempt-failure and terminal-error strip; streaming job logs); browser-side codex/grok projectors deleted; the tail stamps arrival time on steps; web type-check, eslint, vitest 1636 green; ge-core tail, publisher and VM suites green; then as before: Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:44:17Z"
+  details: "OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages."
+  method: "OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -58,16 +58,16 @@ The user interface of `general-environments` (`web/`) is built on Next.js (App R
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
 |  | Task Authoring Workbench  |  | App & Base Selector (Ticket 113)       |  |
-|  | - Live TOML projection    |  | - Verified platform catalog browser    |  |
-|  | - Natural language prompt |  | - Auto-rewrite task.toml to composed   |  |
-|  | - In-browser AST validator|  |   images: ge-composed:<sha256>         |  |
+|  | - Schema-driven form      |  | - Verified platform catalog browser    |  |
+|  | - Read-only task.toml     |  | - Apply selection; the server builds   |  |
+|  | - Server-side validation  |  |   the ge-composed:<digest> image       |  |
 |  +---------------------------+  +----------------------------------------+  |
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
-|  | Live Trajectory Streamer  |  | Dataset Catalog Admin Console (117)    |  |
-|  | - Multi-agent SSE feed    |  | - Beast-native import dashboard        |  |
-|  | - Tool call inspections   |  | - Temporal workflow inspection         |  |
-|  | - Real-time reward scoring|  | - Private MCP app promotion gates      |  |
+|  | Live Trajectory Streamer  |  | Dataset Imports (Settings, 117)        |  |
+|  | - Multi-agent SSE feed    |  | - Catalog snapshot sync                |  |
+|  | - Tool call inspections   |  | - Pipeline runs: start, cancel         |  |
+|  | - Real-time reward scoring|  | - /catalog, /review: route stubs       |  |
 |  +---------------------------+  +----------------------------------------+  |
 +-----------------------------------------------------------------------------+
 ```
@@ -76,20 +76,21 @@ The user interface of `general-environments` (`web/`) is built on Next.js (App R
 
 ### 1. Task Authoring Workbench (Ticket 131)
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
-- **Bi-Directional TOML Projection**: Changes in UI form controls (memory limits, timeouts, artifact arrays) reflect immediately in an embedded code editor projection of `task.toml`.
-- **Markdown Prompt Editor**: Dedicated editing surface for `instruction.md` with preview and variable injection hints.
-- **Client-Side Schema Validation**: Validates syntax, required sections (`[task]`, `[environment]`, `[verifier]`), and link references before saving drafts.
+- **Schema-driven config form and read-only `task.toml` preview**: `HarborAuthoringEditor` (`tasks/drafts/[id]/harbor-authoring-editor.tsx`) builds its controls from the server's authoring schema and stages edits as config operations; the `task.toml` section is a read-only `<pre>` of the previewed result, and a staged change is written only by the compile call. A text-file editor handles the draft's other files.
+- **Instruction editor**: the `instruction-editor` module (`web/src/modules/instruction-editor/module.tsx`) is a plain textarea for `instruction.md`. It autosaves after a short delay and on blur, with a canary-GUID provenance hint and an unsaved-changes warning; it has no preview or variable hints.
+- **Server-side validation**: the editor sends staged operations to `previewDraftAuthoring` (debounced 350 ms) and shows the returned diagnostics. Compile is disabled until the preview is valid. The browser runs no schema or AST validator.
 - **Fork lineage filter**: `GET /tasks?forked=true` returns only tasks with a `forked_from_digest` (`false` excludes them), so a list of forks follows lineage and keeps a fork its author later shared.
 
 ### 2. App & Base Selection Interface (Ticket 113 / 133)
 Allows benchmark engineers to select certified software bases (e.g., Python 3.12, Node 20, Ubuntu 24.04) and compose them with reviewed catalog applications (e.g., SQLite tools, PostgreSQL client, browser automation servers):
-- **Deterministic Image Rewriting**: When an app bundle is selected, the workbench computes the resulting OCI image digest and updates `task.toml` to reference `ge-composed:<digest>`.
-- **Capability Matrix Filtering**: Disables incompatible tool combinations based on target agent architecture.
+- **Deterministic Image Rewriting**: When an app bundle is selected, the selector calls `onApply` with the base image and app ids, and the server derives the spec digest (`services/image_spec.py`, `COMPOSED_REPOSITORY = "ge-composed"`) that names the composed image; the browser computes no digest.
+- **Domain filter and credential block**: `AppSelector` (`tasks/drafts/[id]/app-selector.tsx`) filters apps by domain and disables an app that needs per-run credentials. It does not filter by agent architecture.
 
-### 3. Dataset Catalog Admin Console (Ticket 117)
-Enables administrators to inspect, manage, and promote benchmark datasets:
-- **Conversion Monitor**: Visualizes running Temporal dataset conversion workflows, error logs, and task extraction statistics.
-- **Private MCP Promotion Gate**: Lists newly imported private MCP servers and provides approval buttons to promote them to the global public catalog.
+### 3. Dataset Imports Console (Ticket 117)
+The admin-audience "Dataset imports" section of Settings (`web/src/app/(app)/settings/dataset-imports.tsx`) publishes catalog datasets through the Temporal pipeline:
+- **Catalog snapshot**: "Sync catalog" reads the configured local catalog file and reports active and blocked counts and the catalog digest.
+- **Definitions and runs**: a paged definition table (readiness, source, blockers) starts a publication run, and a paged run table shows status and offers Cancel or Retry cancel.
+- **Route stubs**: `/catalog` and `/review` under `web/src/app/(app)/` are `RouteStub` pages that describe the intended surface; no console sits behind them, and the web has no private-MCP promotion control.
 
 ### 4. Streaming Trajectory Console (Tickets 137, 414)
 Provides real-time tool telemetry for active evaluation trials on every lane:

@@ -1,23 +1,24 @@
 ---
 type: schema
-title: "Schema: CTRF and RewardKit Evaluation Results Specification"
-description: "Data contracts and JSON schemas for CTRF test result reports, reward.json summary output, and reward-details.json multi-criterion breakdowns."
-resource: "packages/ge-core/src/ge_core/models/grading.py"
+title: "Schema: RewardKit Verifier Output Files (no CTRF report)"
+description: "The reward.json, reward-details.json and reward-errors.json files ge-rewardkit writes; no CTRF report is produced."
+resource: "packages/ge-criteria/src/ge_criteria/verifier.py"
 tags:
   - schema
-  - ctrf
   - rewardkit
   - evaluation-results
-  - test-reports
-timestamp: "2026-08-29T12:00:00Z"
+  - verifier-output
+timestamp: "2026-10-03T03:46:52Z"
 status: stable
 sources:
-  - ".notes/Research/ticket-143-metadata-capture-design.md"
-  - "docs/beast-wheel-validation.md"
+  - "packages/ge-criteria/src/ge_criteria/verifier.py"
+  - "images/verifier/README.md"
+  - "services/api/tests/test_reward_details.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:14Z"
+  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected."
+  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -29,66 +30,51 @@ supersedes:
   - ".notes/Research/ticket-143-metadata-capture-design.md"
 ---
 
-# Schema: CTRF and RewardKit Evaluation Results Specification
+# Schema: RewardKit Verifier Output Files (no CTRF report)
 
 ## Results Model Overview
 
-Evaluation scoring in `general-environments` standardizes on two complementary structured JSON outputs emitted by the RewardKit verifier engine:
+No CTRF (Common Test Report Format) report is produced anywhere in the code; the file name is kept because other notes link to it. The verifier entry point `ge-rewardkit` (`packages/ge-criteria/src/ge_criteria/verifier.py`) writes three JSON files next to its `--output` path, by default `/logs/verifier/`:
 
-1. **`reward.json`**: Top-level summary score consumed by workers and database ingest.
-2. **`reward-details.json` / CTRF**: Granular criterion-level test results following the Common Test Report Format (CTRF).
+1. **`reward.json`**: the numeric scores, read by Harbor.
+2. **`reward-details.json`**: the per-dimension breakdown that dataset ingest reads.
+3. **`reward-errors.json`**: the dimensions that errored.
 
-## `reward.json` Schema
+## `reward.json`
+
+A flat object from reward name to a float. Harbor requires every value to be numeric, so a dimension whose judge failed is omitted rather than written as a score.
 
 ```json
-{
-  "overall_reward": 1.0,
-  "status": "PASSED",
-  "duration_ms": 4120,
-  "error": null,
-  "evidence_authority": "batch_attested"
-}
+{ "mean_score": 0.5, "reward": 0.5 }
 ```
 
-## `reward-details.json` Schema
+## `reward-details.json`
+
+An object keyed by reward name. Each value has `status` (`scored` or `errored`), `criteria` and `kind` (`programmatic`, `llm` or `agent`); a scored one has `score`, an errored one has `error`. A judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
 
 ```json
 {
-  "version": "1.0",
-  "judge_mode": "llm_rubric",
-  "judge_model": "openai/gpt-4o",
-  "overall_reward": 1.0,
-  "criteria": [
-    {
-      "id": "crit-01",
-      "name": "SQLite Query Accuracy",
-      "weight": 0.40,
-      "score": 1.0,
-      "passed": true,
-      "reasoning": "The query accurately joined customers and orders tables and returned expected totals."
-    },
-    {
-      "id": "crit-02",
-      "name": "Report Markdown Formatting",
-      "weight": 0.60,
-      "score": 1.0,
-      "passed": true,
-      "reasoning": "Markdown summary table matches requested headers and formatting constraints."
-    }
-  ],
-  "raw_judge_output": "...",
-  "ctrf": {
-    "reportVersion": "1.0.0",
-    "summary": {
-      "tests": 2,
-      "passed": 2,
-      "failed": 0,
-      "pending": 0,
-      "skipped": 0,
-      "other": 0,
-      "start": 1724932800000,
-      "stop": 1724932804120
-    }
+  "mean_score": {
+    "status": "scored",
+    "score": 0.5,
+    "criteria": [
+      { "id": "ver_alpha", "name": "states_alpha", "value": 1, "raw": "yes",
+        "weight": 2, "description": "States alpha", "reasoning": "kept" },
+      { "id": "ver_timeout", "name": "states_gamma", "value": 0, "weight": 1,
+        "error": "LLM judge timed out after 900 seconds" }
+    ],
+    "kind": "agent",
+    "judge": { "agent": "codex", "model": "gpt-5.4-mini" }
   }
 }
 ```
+
+A criterion entry may also carry `negate` or `optional`. A grouped reward has `kind: "group"` with `aggregation` and `components`.
+
+## `reward-errors.json`
+
+An object keyed by dimension name, with `status` (`errored`), `kind` (the judge kind, `aggregate`, `pending` or `verifier`), `error` and `attempts`. It is `{}` when every dimension scored. A reward that depends on an errored dimension is recorded as `aggregate` with zero attempts.
+
+## Ingest
+
+The API reads `reward-details.json` per criterion, keeping each exact `id` and its outcome. `services/api/tests/test_reward_details.py` holds the accepted shape. All three files are scrubbed of credential values before they are written.
