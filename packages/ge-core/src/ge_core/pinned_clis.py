@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
+from typing import Protocol
 
 ROWS_PATH = Path(__file__).with_name("pinned_clis.toml")
 #: Every per-call home is `<root>/ge-cli-*`; the sweep removes only these.
@@ -54,6 +55,25 @@ class VersionMismatch(RuntimeError):
     """An installed binary does not report the version its row pins."""
 
 
+class RunsInHome(Protocol):
+    """What a per-call home needs from a CLI: its name, sign-in path and env."""
+
+    @property
+    def name(self) -> str:
+        """The command name, which also names the home."""
+        ...
+
+    @property
+    def signin_file(self) -> str | None:
+        """Where the CLI reads its sign-in under HOME, if it needs one."""
+        ...
+
+    @property
+    def env(self) -> Mapping[str, str]:
+        """Extra environment the CLI runs with."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class Artifact:
     """One platform's release archive: its url, its digest, and the binary inside."""
@@ -87,8 +107,9 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
         c in "0123456789abcdef" for c in hexdigest
     ):
         raise ValueError(f"{cli} {target}: digest must be sha256:<hex> or sha512:<hex>")
-    if not member or "/" in member:
-        raise ValueError(f"{cli} {target}: member must name one file in the archive")
+    parts = PurePosixPath(member).parts
+    if not member or member.startswith("/") or ".." in parts:
+        raise ValueError(f"{cli} {target}: member must be a path inside the archive")
     return Artifact(url=url, digest=digest, member=member)
 
 
@@ -235,7 +256,7 @@ def _mkdir_private(path: Path) -> None:
         directory.chmod(0o700)
 
 
-def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
+def make_home(root: Path, cli: RunsInHome, secret: str | None = None) -> Path:
     """A fresh 0700 home under the declared `root`, holding only `cli`'s sign-in
     file when `secret` is given; the caller removes it."""
     root = root.resolve()  # HOME and TMPDIR must not depend on the child's cwd
@@ -257,7 +278,7 @@ def make_home(root: Path, cli: PinnedCli, secret: str | None = None) -> Path:
     return home
 
 
-def child_env(cli: PinnedCli, home: Path) -> dict[str, str]:
+def child_env(cli: RunsInHome, home: Path) -> dict[str, str]:
     """The whole environment `cli` runs with: the allowlisted parent variables,
     `HOME` and `TMPDIR` inside its own home, then the row's own settings."""
     env = {name: os.environ[name] for name in INHERITED_ENV if name in os.environ}

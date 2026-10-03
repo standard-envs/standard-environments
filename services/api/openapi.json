@@ -353,6 +353,17 @@
               }
             ]
           },
+          "listed_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed Release"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AgentCatalogModelRead"
@@ -416,6 +427,11 @@
           "truncated": {
             "default": false,
             "title": "Truncated",
+            "type": "boolean"
+          },
+          "user_listed": {
+            "default": false,
+            "title": "User Listed",
             "type": "boolean"
           }
         },
@@ -2375,7 +2391,9 @@
           "cache_expired",
           "platform_key_missing",
           "listing_unsupported",
-          "platform_key_unusable"
+          "platform_key_unusable",
+          "listing",
+          "listing_timed_out"
         ],
         "title": "CatalogUnavailableReason",
         "type": "string"
@@ -2414,6 +2432,25 @@
           "REWARDKIT_MODEL"
         ],
         "title": "ClaudeModelJobEnvSelectors",
+        "type": "object"
+      },
+      "CliListingRead": {
+        "description": "One CLI version a sign-in's list is being refreshed at.",
+        "properties": {
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "version"
+        ],
+        "title": "CliListingRead",
         "type": "object"
       },
       "CodexJobEnvSelectors": {
@@ -2909,6 +2946,23 @@
           "total"
         ],
         "title": "CredentialModelsRead",
+        "type": "object"
+      },
+      "CredentialModelsRefreshRead": {
+        "description": "The listings a refresh queued for one sign-in on the main VM.",
+        "properties": {
+          "requested": {
+            "items": {
+              "$ref": "#/components/schemas/CliListingRead"
+            },
+            "title": "Requested",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requested"
+        ],
+        "title": "CredentialModelsRefreshRead",
         "type": "object"
       },
       "CredentialOptionRead": {
@@ -8591,6 +8645,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
           },
           "source": {
             "enum": [
@@ -17080,7 +17139,7 @@
     },
     "/agents": {
       "get": {
-        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full once it is picked.",
+        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full, its lists read at `version`.",
         "operationId": "listAgents",
         "parameters": [
           {
@@ -17140,6 +17199,23 @@
               "default": false,
               "title": "Defer Models",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
             }
           }
         ],
@@ -23090,6 +23166,50 @@
           }
         },
         "summary": "List one of your own credentials' priced account catalog",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/{credential_id}/models/refresh": {
+      "post": {
+        "description": "Ask the main VM to list this sign-in again; a good list serves until it lands.",
+        "operationId": "refreshCredentialModels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialModelsRefreshRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Re-list one of your own sign-ins' models at every listed CLI version",
         "tags": [
           "settings"
         ]

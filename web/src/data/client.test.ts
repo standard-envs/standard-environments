@@ -634,6 +634,114 @@ function agentRosterWire(name: string) {
 }
 
 describe("fetchAgentModels", () => {
+  it("reads a picked release with ?version and keeps the listing state it reports", async () => {
+    const row = {
+      name: "codex",
+      state: "available",
+      credential_provider: "openai",
+      credential_kinds: ["oauth_subscription", "api_key"],
+      satisfying_credential_id: null,
+      satisfying_credential_source: null,
+      reason: null,
+      routing: {
+        classification: "subscription-cli",
+        routing_mechanism: "resolved_model_connection",
+        accepted_providers: ["openai"],
+        model_name_separator: "/",
+        credential_channel: "model_connection",
+        source_sha256: null,
+        gateway_blocker: null,
+        gateway_smoke_proven: false,
+        gateway_smoke_model: null,
+        evidence_freshness: "fresh",
+        evidence_error: null,
+      },
+      // The shape `_native_catalog_for` sends for a list the main VM is producing.
+      model_catalog: {
+        state: "credential_derived",
+        choices: [],
+        freshness: "unavailable",
+        reason: "listing",
+        models: [],
+        observed_at: null,
+        fresh_until: null,
+        stale_until: null,
+        provider_total: 0,
+        truncated: false,
+        user_listed: true,
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ items: [row], total: 1, limit: 50, offset: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const item = await client.fetchAgentModels("codex", undefined, "1.2.13");
+
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), "http://local");
+    expect(url.searchParams.get("version")).toBe("1.2.13");
+    expect(url.searchParams.get("agent")).toBe("codex");
+    expect(item.listedVersion).toBe("1.2.13");
+    expect(item.modelCatalog).toMatchObject({
+      freshness: "unavailable",
+      reason: "listing",
+      userListed: true,
+    });
+  });
+
+  it("keeps the release a stored list was taken at when the pick has none", async () => {
+    const row = {
+      ...agentRosterWire("codex"),
+      // `user_listed_catalog`'s fallback: picked 0.157.1, newest list from 0.159.3.
+      model_catalog: {
+        state: "credential_derived",
+        choices: ["openai/gpt-6.1-sol"],
+        freshness: "fresh",
+        reason: null,
+        models: [],
+        observed_at: "2026-10-02T06:00:00Z",
+        fresh_until: null,
+        stale_until: null,
+        provider_total: 1,
+        truncated: false,
+        user_listed: true,
+        listed_release: "0.159.3",
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({ items: [row], total: 1, limit: 50, offset: 0 }),
+      ),
+    );
+
+    const item = await client.fetchAgentModels("codex", undefined, "0.157.1");
+
+    expect(item.listedVersion).toBe("0.157.1");
+    expect(item.modelCatalog).toMatchObject({ userListed: true, listedRelease: "0.159.3" });
+  });
+
+  it("asks the main VM to re-list a sign-in and returns what it queued", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ requested: [{ harness: "codex", version: "0.159.3" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const queued = await client.refreshCredentialModels("cred-1");
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(
+      /\/settings\/credentials\/cred-1\/models\/refresh$/,
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+    expect(queued).toEqual([{ harness: "codex", version: "0.159.3" }]);
+  });
+
   it("maps credential-scoped BYOK routes without exposing a deployment alias", async () => {
     const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
     const row = {
@@ -2805,6 +2913,7 @@ describe("credentials", () => {
     // same shape `fetchOpenRouterModelSearch` already returns -- no secret field.
     // `credentialSourceWireSchema` (430) validates the four-value billing-tier
     // enum other wire schemas share -- a closed string enum, never a secret.
+    // `refreshCredentialModels` returns the harness/version pairs it queued.
     expect(names.sort()).toEqual([
       "addCredential",
       "credentialFromWire",
@@ -2813,6 +2922,7 @@ describe("credentials", () => {
       "fetchCredentialModels",
       "fetchCredentialOptions",
       "fetchCredentials",
+      "refreshCredentialModels",
       "revokeCredential",
       "setDefaultCredential",
       "updateCredential",

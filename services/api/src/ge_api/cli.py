@@ -4162,7 +4162,6 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                     secret_store=secrets,
                     catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
                     catalog_keys=resolved_catalog_keys(api_settings),
-                    cli_home_root=settings.cli_home_root,
                 ),
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(

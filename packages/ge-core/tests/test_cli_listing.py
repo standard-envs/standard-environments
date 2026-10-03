@@ -1,0 +1,694 @@
+"""Listing rows, parsers, the per-version CLI store and the listing run (plan U5).
+Fake CLIs replay the bodies recorded live on the main VM on 2026-10-01 (U1)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from ge_core import cli_listing
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.cli_listing import (
+    LISTING_ROWS,
+    baked_binary,
+    list_anthropic_models,
+    list_with_cli,
+    model_from_json,
+    model_to_json,
+    parse_codex_models_json,
+    parse_tab_separated,
+    pinned_signin,
+)
+from ge_core.models.credential import CredentialKind
+from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.pinned_clis import PinnedCli, pinned_cli
+from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+FIXTURES = Path(__file__).parent / "fixtures" / "cli_listing"
+CODEX = LISTING_ROWS["codex"]
+AGY = LISTING_ROWS["antigravity-cli"]
+CLAUDE = LISTING_ROWS["claude-code"]
+
+
+def _subscription_auth(refresh_token: str = "rt-seeded") -> str:
+    """A ChatGPT-mode `auth.json` with the field layout codex writes."""
+    return json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "id",
+                "access_token": "at",
+                "refresh_token": refresh_token,
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-09-30T00:00:00Z",
+        }
+    )
+
+
+def _fake_cli(tmp_path: Path, name: str, listing: str, version: str) -> Path:
+    """An executable answering `--version` with `version` and anything else with
+    the shell snippet `listing`, run with the row's HOME and env."""
+    path = tmp_path / "bin" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$1" = "--version" ]; then echo {shlex.quote(version)}; exit 0; fi\n'
+        f"{listing}\n"
+    )
+    path.chmod(0o755)
+    return path
+
+
+async def _list(
+    row,
+    binary: Path,
+    tmp_path: Path,
+    *,
+    secret: str | None,
+    kind: CredentialKind = CredentialKind.OAUTH_SUBSCRIPTION,
+    **limits,
+):
+    """List."""
+    return await list_with_cli(
+        row,
+        binary=binary,
+        provider=MODEL_PROVIDERS[row.provider_id],
+        secret=secret,
+        kind=kind,
+        home_root=tmp_path / "homes",
+        **limits,
+    )
+
+
+# -- parsers ----------------------------------------------------------------
+
+
+def test_the_recorded_codex_account_listing_parses_to_its_listed_models() -> None:
+    """The recorded codex account listing parses to its listed models."""
+    body = (FIXTURES / "codex-0.159.3-debug-models-account.json").read_bytes()
+    models = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    slugs = [m.provider_model_id for m in models]
+    assert "gpt-6.1-sol" in slugs
+    assert len(slugs) == len(set(slugs))
+    sol = next(m for m in models if m.provider_model_id == "gpt-6.1-sol")
+    assert sol.display_name == "GPT-6.1-Sol"
+    assert sol.default_effort == "low"
+    assert set(sol.efforts) <= set(MODEL_PROVIDERS["codex"].effort_values)
+    raw = json.loads(body)["models"]
+    hidden = {m["slug"] for m in raw if m.get("visibility") != "list"}
+    assert hidden and not hidden & set(slugs)
+
+
+def test_the_recorded_agy_listing_parses_in_cli_order() -> None:
+    """The recorded agy listing parses in CLI order, one base per tiered model."""
+    body = (FIXTURES / "agy-1.2.14-models.tsv").read_bytes()
+    models = parse_tab_separated(body, MODEL_PROVIDERS["agy"])
+
+    assert [m.provider_model_id for m in models][:3] == [
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+    ]
+    assert models[0].display_name == "Gemini 3.8 Flash"
+    assert models[0].efforts == ("high", "medium", "low")
+
+
+def test_a_repeated_agy_slug_is_refused() -> None:
+    """A repeated agy slug is refused."""
+    body = (FIXTURES / "agy-1.2.14-models.tsv").read_bytes()
+    first = body.splitlines(keepends=True)[0]
+
+    with pytest.raises(ValueError, match="repeated"):
+        parse_tab_separated(body + first, MODEL_PROVIDERS["agy"])
+
+
+def test_a_stored_model_round_trips() -> None:
+    """A stored model round trips."""
+    body = (FIXTURES / "codex-0.159.3-debug-models-account.json").read_bytes()
+    model = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])[0]
+
+    assert model_from_json(json.loads(json.dumps(model_to_json(model)))) == model
+
+
+# -- the listing run --------------------------------------------------------
+
+
+async def test_agy_lists_with_the_sign_in_seeded_at_its_path(tmp_path) -> None:
+    """Agy lists with the sign in seeded at its path."""
+    tsv = FIXTURES / "agy-1.2.14-models.tsv"
+    binary = _fake_cli(
+        tmp_path,
+        "agy",
+        f'test "$(cat "$HOME/{AGY.signin_file}")" = "tok" || exit 9\n'
+        f'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 || exit 8\n'
+        f"cat {shlex.quote(str(tsv))}",
+        "1.2.14",
+    )
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+
+    assert result.reason is None
+    assert result.reported_version == "1.2.14"
+    assert result.models[0].provider_model_id == "gemini-3.8-flash"
+    assert not list((tmp_path / "homes").iterdir()), "the home is removed"
+
+
+async def test_a_sign_in_refusal_on_stderr_is_credential_unusable(tmp_path) -> None:
+    """A sign-in refusal on stderr is credential unusable."""
+    stderr = FIXTURES / "agy-1.2.14-models-signed-out.stderr"
+    binary = _fake_cli(
+        tmp_path, "agy", f"cat {shlex.quote(str(stderr))} >&2; exit 1", "1.2.14"
+    )
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.models == ()
+
+
+async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
+    """A run past the timeout kills its process group."""
+    pidfile = tmp_path / "child.pid"
+    binary = _fake_cli(
+        tmp_path, "agy", f"sleep 30 & echo $! > {pidfile}; wait", "1.2.14"
+    )
+
+    result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=0.5)
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+    pid = int(pidfile.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_output_past_the_cap_is_response_too_large(tmp_path) -> None:
+    """Output past the cap is response too large."""
+    binary = _fake_cli(tmp_path, "agy", "head -c 5000 /dev/zero", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok", max_output_bytes=1024)
+
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+
+
+def _codex_listing(*, rotate: str | None, cache: bool = True) -> str:
+    """A fake `codex debug models` that prints the recorded account body and, like
+    codex, may write `models_cache.json` and rewrite `auth.json`."""
+    body = FIXTURES / "codex-0.159.3-debug-models-account.json"
+    lines = []
+    if cache:
+        lines.append('echo {} > "$HOME/.codex/models_cache.json"')
+    if rotate is not None:
+        rotated = _subscription_auth(rotate)
+        lines.append(f'printf %s {shlex.quote(rotated)} > "$HOME/.codex/auth.json"')
+    lines.append(f"cat {shlex.quote(str(body))}")
+    return "\n".join(lines)
+
+
+async def test_a_codex_run_that_rotated_its_sign_in_returns_it(tmp_path) -> None:
+    """A codex run that rotated its sign-in returns it."""
+    binary = _fake_cli(
+        tmp_path, "codex", _codex_listing(rotate="rt-new"), "codex-cli 0.159.3"
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is None
+    assert result.reported_version == "0.159.3"
+    assert result.rotated_signin is not None
+    assert json.loads(result.rotated_signin)["tokens"]["refresh_token"] == "rt-new"
+
+
+async def test_a_codex_run_that_rotated_then_failed_still_returns_the_sign_in(
+    tmp_path,
+) -> None:
+    """Review finding (2026-10-02): the refreshed token was dropped on failure, so
+    the vault kept a refresh token the provider had already invalidated."""
+    rotate = _codex_listing(rotate="rt-new").rsplit("\n", 1)[0]
+    binary = _fake_cli(tmp_path, "codex", f"{rotate}\nexit 1", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert result.rotated_signin is not None
+    assert json.loads(result.rotated_signin)["tokens"]["refresh_token"] == "rt-new"
+
+
+async def test_an_unrotated_codex_sign_in_returns_nothing(tmp_path) -> None:
+    """An unrotated codex sign in returns nothing."""
+    binary = _fake_cli(
+        tmp_path, "codex", _codex_listing(rotate=None), "codex-cli 0.159.3"
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is None and result.models
+    assert result.rotated_signin is None
+
+
+async def test_a_codex_subscription_that_wrote_no_cache_is_a_dead_sign_in(
+    tmp_path,
+) -> None:
+    """U1: a dead refresh token exits 0 with the bundled list and no cache file."""
+    binary = _fake_cli(
+        tmp_path,
+        "codex",
+        _codex_listing(rotate=None, cache=False),
+        "codex-cli 0.159.3",
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.models == ()
+
+
+async def test_a_codex_api_key_is_seeded_in_auth_json_form(tmp_path) -> None:
+    """U1: the key lists as `{"OPENAI_API_KEY": ...}`; the CLI prints the version's
+    bundled list for it and writes no cache, which is not a refusal."""
+    body = FIXTURES / "codex-0.159.3-debug-models-bundled.json"
+    binary = _fake_cli(
+        tmp_path,
+        "codex",
+        'grep -q \'"OPENAI_API_KEY": "sk-test-key"\' "$HOME/.codex/auth.json" '
+        f"|| exit 7\ncat {shlex.quote(str(body))}",
+        "codex-cli 0.159.3",
+    )
+
+    result = await _list(
+        CODEX, binary, tmp_path, secret="sk-test-key", kind=CredentialKind.API_KEY
+    )
+
+    assert result.reason is None
+    assert result.models
+    assert result.rotated_signin is None
+
+
+async def test_a_listing_that_is_not_json_is_an_invalid_response(tmp_path) -> None:
+    """A listing that is not JSON is an invalid response."""
+    binary = _fake_cli(
+        tmp_path,
+        "codex",
+        'echo {} > "$HOME/.codex/models_cache.json"; echo not-json',
+        "codex-cli 0.159.3",
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+# -- the baked CLI ---------------------------------------------------------
+
+
+def test_listing_runs_the_cli_the_image_baked_on_path(tmp_path, monkeypatch) -> None:
+    """Plan revision 2026-10-02: no release is installed at listing time; the
+    sweep runs the image's own CLI and records the version it reports."""
+    binary = _fake_cli(tmp_path, "agy", "true", "1.2.14")
+    monkeypatch.setenv("PATH", str(binary.parent))
+
+    assert baked_binary(AGY) == binary
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert baked_binary(AGY) is None
+
+
+# -- Claude over Anthropic's models API -------------------------------------
+
+
+async def test_claude_lists_over_the_models_api_with_the_oauth_headers(
+    tmp_path,
+) -> None:
+    """Claude lists over the models api with the oauth headers."""
+    body = (FIXTURES / "anthropic-v1-models-oauth-2026-10-01.json").read_bytes()
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Respond."""
+        seen.append(request)
+        return httpx.Response(200, content=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        result = await list_anthropic_models(
+            MODEL_PROVIDERS[CLAUDE.provider_id],
+            secret="sk-ant-oat01-test",
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            credential_id=uuid4(),
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=http,
+        )
+
+    assert result.reason is None
+    assert "claude-sonnet-5-5" in {m.provider_model_id for m in result.models}
+    assert seen[0].headers["authorization"] == "Bearer sk-ant-oat01-test"
+    assert seen[0].headers["anthropic-beta"] == "oauth-2025-04-20"
+    assert not CLAUDE.per_version
+
+
+async def test_a_rejected_anthropic_token_is_credential_unusable(tmp_path) -> None:
+    """A rejected anthropic token is credential unusable."""
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(401))
+    ) as http:
+        result = await list_anthropic_models(
+            MODEL_PROVIDERS[CLAUDE.provider_id],
+            secret="sk-ant-oat01-dead",
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            credential_id=uuid4(),
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=http,
+        )
+
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+def test_each_row_names_its_provider_row_and_a_listable_release() -> None:
+    """Each row names its provider row and a listable release."""
+    from ge_core.harbor.harness_releases import harness_release
+
+    for harness, row in LISTING_ROWS.items():
+        assert row.harness == harness
+        assert MODEL_PROVIDERS[row.provider_id].harness == harness
+        release = harness_release(harness)
+        if row.per_version and release is not None:
+            assert release.artifact is not None
+
+
+def test_agy_lists_with_the_sign_in_its_pinned_row_states() -> None:
+    """Review finding (2026-10-02): agy's sign-in path, refusal and env were stated
+    twice; the listing row now reads them from `pinned_clis.toml`."""
+    row = LISTING_ROWS["antigravity-cli"]
+    pinned = pinned_cli("agy")
+    assert pinned is not None
+    assert (row.name, row.signin_file, row.signin_refusal, dict(row.env)) == (
+        pinned.name,
+        pinned.signin_file,
+        pinned.signin_refusal,
+        dict(pinned.env),
+    )
+    moved = PinnedCli(
+        name="agy",
+        version="9.9.9",
+        artifacts={},
+        signin_file=".agy/token",
+        signin_refusal="sign in again",
+    )
+    assert pinned_signin(moved)["signin_file"] == ".agy/token"
+    assert pinned_signin(moved)["signin_refusal"] == "sign in again"
+
+
+# -- PR 625 review ----------------------------------------------------------
+
+
+def test_a_codex_model_with_null_reasoning_levels_lists_without_tiers() -> None:
+    """PR 625 review: `supported_reasoning_levels: null` raised TypeError past the
+    reasons `list_with_cli` maps, so the request only expired."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-5.4-mini",
+                    "visibility": "list",
+                    "supported_reasoning_levels": None,
+                }
+            ]
+        }
+    ).encode()
+
+    (model,) = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert (model.provider_model_id, model.efforts) == ("gpt-5.4-mini", ())
+
+
+async def test_a_listing_with_no_admissible_model_is_an_invalid_response(
+    tmp_path,
+) -> None:
+    """PR 625 review: an empty agy listing recorded as a success replaced the last
+    good list; as a failure reason, `record_listing` keeps it."""
+    binary = _fake_cli(tmp_path, "agy", "true", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="token")
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert result.models == ()
+
+
+async def test_an_unusable_home_root_is_provider_unavailable(tmp_path) -> None:
+    """PR 625 review: a home that could not be made raised OSError before the
+    run's own handling, so the request only expired."""
+    binary = _fake_cli(tmp_path, "agy", "true", "1.2.14")
+    (tmp_path / "homes").write_text("a file where the home root should be")
+
+    result = await _list(AGY, binary, tmp_path, secret="token")
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+
+async def test_an_oversized_listing_is_reaped_without_waiting_out_the_pipes(
+    tmp_path,
+) -> None:
+    """PR 625 review: cancelling the capped readers left a paused pipe, so `wait()`
+    sat out its 5 s timeout on every oversized listing; the pipes are drained now."""
+    import time
+
+    binary = _fake_cli(tmp_path, "agy", "yes", "1.2.14")
+
+    started = time.monotonic()
+    result = await _list(AGY, binary, tmp_path, secret="token")
+
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    assert time.monotonic() - started < 4
+
+
+async def test_malformed_codex_output_without_a_cache_is_an_invalid_response(
+    tmp_path,
+) -> None:
+    """PR 625 review: schema-drift output with no cache was read as a dead sign-in,
+    which replaces the last good list; it parses first now."""
+    binary = _fake_cli(tmp_path, "codex", "echo not-json", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_deeply_nested_json_is_an_invalid_response(tmp_path) -> None:
+    """PR 625 review: nesting past the parser's recursion limit raised RecursionError
+    out of `list_with_cli` instead of returning a failed result."""
+    nested = "[" * 20_000 + "]" * 20_000
+    binary = _fake_cli(tmp_path, "codex", f"echo '{nested}'", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_a_deeply_nested_sign_in_still_returns_a_failed_result(tmp_path) -> None:
+    """The rotation check reads a sign-in nested past the parser's recursion limit as
+    unparseable, so the listing still returns its failure reason."""
+    nested = "[" * 20_000 + "]" * 20_000
+    binary = _fake_cli(tmp_path, "codex", "echo not-json", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=nested)
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+def test_a_codex_effort_that_is_not_a_string_is_skipped() -> None:
+    """A reasoning level whose `effort` is an array is schema drift, not a tier."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-5.4-mini",
+                    "visibility": "list",
+                    "supported_reasoning_levels": [
+                        {"effort": ["high"]},
+                        {"effort": "low"},
+                    ],
+                }
+            ]
+        }
+    ).encode()
+
+    (model,) = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert model.efforts == ("low",)
+
+
+async def test_an_empty_anthropic_listing_is_an_invalid_response(tmp_path) -> None:
+    """A 200 with no models is not a list: it reads `invalid_response`, so the
+    sign-in's last good Claude list is kept."""
+    empty = httpx.Response(200, json={"data": [], "has_more": False})
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: empty)
+    ) as http:
+        result = await list_anthropic_models(
+            MODEL_PROVIDERS[CLAUDE.provider_id],
+            secret="sk-ant-oat01-test",
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            credential_id=uuid4(),
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=http,
+        )
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+def _writes_signin(text: str) -> str:
+    """A fake codex listing that leaves `text` as its `auth.json`."""
+    body = FIXTURES / "codex-0.159.3-debug-models-account.json"
+    return "\n".join(
+        [
+            'echo {} > "$HOME/.codex/models_cache.json"',
+            f'printf %s {shlex.quote(text)} > "$HOME/.codex/auth.json"',
+            f"cat {shlex.quote(str(body))}",
+        ]
+    )
+
+
+async def test_a_sign_in_whose_token_is_not_a_string_is_not_a_rotation(
+    tmp_path,
+) -> None:
+    """A refresh token rewritten as an object is drift, never a vault replacement."""
+    drifted = json.loads(_subscription_auth())
+    drifted["tokens"]["refresh_token"] = {"unexpected": True}
+    binary = _fake_cli(
+        tmp_path, "codex", _writes_signin(json.dumps(drifted)), "codex-cli 0.159.3"
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is None
+    assert result.rotated_signin is None
+
+
+async def test_an_oversized_sign_in_is_not_read_as_a_rotation(tmp_path) -> None:
+    """A sign-in file past the size cap is ignored, never read whole."""
+    padded = json.loads(_subscription_auth("rt-new"))
+    padded["pad"] = "x" * 200_000
+    binary = _fake_cli(
+        tmp_path, "codex", _writes_signin(json.dumps(padded)), "codex-cli 0.159.3"
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is None
+    assert result.rotated_signin is None
+
+
+def test_a_codex_slug_that_is_not_a_string_is_skipped() -> None:
+    """A numeric slug is drift, not a model codex can launch."""
+    body = json.dumps(
+        {
+            "models": [
+                {"slug": 123, "visibility": "list"},
+                {"slug": "gpt-5.4-mini", "visibility": "list"},
+            ]
+        }
+    ).encode()
+
+    models = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert [m.provider_model_id for m in models] == ["gpt-5.4-mini"]
+
+
+def test_a_malformed_agy_line_is_refused() -> None:
+    """A line without agy's tab separator is refused, never half-parsed."""
+    with pytest.raises(ValueError, match="unparseable"):
+        parse_tab_separated(
+            b"gemini-3.8-flash-high no tab here\n", MODEL_PROVIDERS["agy"]
+        )
+
+
+def test_an_agy_listing_past_the_catalog_ceiling_is_refused(monkeypatch) -> None:
+    """A relayed catalog no account has; ported from the retired agy catalog."""
+    monkeypatch.setattr(cli_listing, "_SAFETY_CEILING", 2)
+    body = b"".join(f"gemini-3.{n}-flash-high\tG{n}\n".encode() for n in range(3))
+
+    with pytest.raises(OverflowError):
+        parse_tab_separated(body, MODEL_PROVIDERS["agy"])
+
+
+async def test_a_listing_past_the_ceiling_reads_response_too_large(
+    tmp_path, monkeypatch
+) -> None:
+    """A CLI that prints past the ceiling reads `response_too_large`."""
+    monkeypatch.setattr(cli_listing, "_SAFETY_CEILING", 2)
+    lines = "\\n".join(f"gemini-3.{n}-flash-high\\tG{n}" for n in range(3))
+    binary = _fake_cli(tmp_path, "agy", f"printf '{lines}\\n'", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+
+
+async def test_a_missing_binary_reads_provider_unavailable(tmp_path) -> None:
+    """No CLI on the host reads `provider_unavailable` and leaves no home."""
+    result = await _list(AGY, tmp_path / "no-such-agy", tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert not list((tmp_path / "homes").iterdir())
+
+
+async def test_a_failure_without_the_refusal_reads_invalid_response(tmp_path) -> None:
+    """A crash is not the sign-in's fault, so it is not `credential_unusable`."""
+    binary = _fake_cli(tmp_path, "agy", "echo boom >&2; exit 3", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_the_home_is_removed_after_a_timeout(tmp_path) -> None:
+    """Ported from the retired in-process catalog: a sign-in never outlives its run."""
+    binary = _fake_cli(tmp_path, "agy", "sleep 30", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=0.5)
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+    assert not list((tmp_path / "homes").iterdir())
+
+
+async def test_a_cancelled_listing_kills_its_group_and_removes_its_home(
+    tmp_path,
+) -> None:
+    """A worker shutdown mid-listing leaves no CLI running and no sign-in on disk."""
+    import asyncio
+
+    pidfile = tmp_path / "child.pid"
+    binary = _fake_cli(
+        tmp_path, "agy", f"sleep 30 & echo $! > {pidfile}; wait", "1.2.14"
+    )
+
+    task = asyncio.create_task(_list(AGY, binary, tmp_path, secret="tok"))
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
+    assert not list((tmp_path / "homes").iterdir())
+
+
+def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
+    """PR 625 review: codex's binary name and sign-in path were stated twice; the
+    listing row now reads them from `pinned_clis.toml`, as agy's does."""
+    pinned = pinned_cli("codex")
+    assert pinned is not None
+    assert (CODEX.name, CODEX.signin_file, dict(CODEX.env)) == (
+        pinned.name,
+        pinned.signin_file,
+        dict(pinned.env),
+    )

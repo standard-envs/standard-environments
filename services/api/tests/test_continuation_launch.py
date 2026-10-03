@@ -19,7 +19,7 @@ from ge_api.services.continuation import (
 from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.jobs import task_job_config
 from ge_api.services.runs import _continuation_read
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user, seed_cli_listing, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
@@ -240,7 +240,7 @@ async def test_a_stored_task_toml_gives_the_launch_its_facts(
 
 
 async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
-    client, api_app, session, long_task, tmp_path, fake_catalogs
+    client, api_app, session, long_task, tmp_path
 ) -> None:
     """A 20 h codex launch continues unless turned off; raw kwargs stay hidden."""
     settings = Settings(data_dir=tmp_path / "data", meter=MeterSettings())
@@ -249,7 +249,6 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
         storage=api_app.state.services.storage,
         meter=NoopCostMeter(settings.meter),
     )
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high"])])
     created = await client.post(
         "/settings/credentials",
         json={
@@ -261,6 +260,14 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    # Codex reads the sign-in's list the main VM stored (cli-model-lists L4)
+    await seed_cli_listing(
+        session,
+        created.json()["credential_id"],
+        harness="codex",
+        version="0.159.3",
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high"])],
+    )
     body = {
         "task_id": str(long_task.task_id),
         "agents": ["codex"],

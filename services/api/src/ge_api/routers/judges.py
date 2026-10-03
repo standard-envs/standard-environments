@@ -216,7 +216,8 @@ async def judge_model_catalogs(
                     if unavailable
                     else (
                         "live"
-                        if provider.catalog_source is CatalogSource.LIVE_ENUMERATED
+                        if provider.catalog_source
+                        in (CatalogSource.LIVE_ENUMERATED, CatalogSource.USER_LISTED)
                         else "static"
                     )
                 ),

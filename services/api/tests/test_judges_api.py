@@ -6,18 +6,12 @@ import json
 
 import httpx
 import pytest
-from test_agents_roster import (
-    _NoOpenRouterGateway,
-    _register,
-    _service_with_fake_claude,
-    _service_with_fake_codex,
-)
+from test_agents_roster import _register
 from test_credential_models_api import (
     _recorded_catalog_now,
     _register_cheaperinference_credential,
     _service_with_real_cheaperinference,
 )
-from test_jobs_api import _anthropic_catalogs
 
 from ge_api.testing import as_user
 from ge_core.models.model_providers import (
@@ -66,10 +60,10 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
 
 
 async def test_judges_and_roster_serve_the_same_codex_catalog(
-    api_app, client: httpx.AsyncClient, users: dict[str, str]
+    api_app, client: httpx.AsyncClient, session, users: dict[str, str]
 ) -> None:
-    """The parity acceptance: one provider row, both surfaces, same models."""
-    from ge_api.deps import get_model_catalogs
+    """The parity acceptance: one stored list, both surfaces, same models."""
+    from ge_api.testing import seed_cli_listing
 
     credential_id = await _register(
         client,
@@ -87,16 +81,16 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
         ),
     )
     slugs = ["gpt-5.6-sol", "gpt-5.4"]
-    api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_codex(
-        slugs, {"gpt-5.6-sol": "low"}
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="codex",
+        version="0.159.3",
+        slugs=[("gpt-5.6-sol", ["low", "ultra"], "low"), "gpt-5.4"],
     )
-    try:
-        judges = await client.get(
-            "/judges/models", headers=as_user(users["contributor"])
-        )
-        roster = await client.get("/agents", headers=as_user(users["contributor"]))
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    judges = await client.get("/judges/models", headers=as_user(users["contributor"]))
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
 
     assert judges.status_code == 200, judges.text
     assert roster.status_code == 200, roster.text
@@ -112,7 +106,7 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
 
     codex_run = next(row for row in roster.json()["items"] if row["name"] == "codex")
     assert codex_run["satisfying_credential_id"] == credential_id
-    # Same enumeration, run-side spelled in Harbor's provider/slug shape.
+    # Same stored list, run-side spelled in Harbor's provider/slug shape.
     row = MODEL_PROVIDERS["codex"]
     assert codex_run["model_catalog"]["choices"] == [
         row.harbor_model_name(slug) for slug in slugs
@@ -120,11 +114,11 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
 
 
 async def test_claude_oauth_judge_serves_the_live_cli_catalog(
-    api_app, client: httpx.AsyncClient, users: dict[str, str]
+    api_app, client: httpx.AsyncClient, session, users: dict[str, str]
 ) -> None:
-    from ge_api.deps import get_model_catalogs
+    from ge_api.testing import seed_cli_listing
 
-    await _register(
+    credential_id = await _register(
         client,
         users,
         provider="anthropic",
@@ -132,16 +126,15 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
         label="claude subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
-
-    api_app.dependency_overrides[get_model_catalogs] = lambda: (
-        _service_with_fake_claude(["sonnet", "haiku", "fable", "fable[1m]"])
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="claude-code",
+        version="*",
+        slugs=["sonnet", "haiku", "fable", "fable[1m]"],
     )
-    try:
-        response = await client.get(
-            "/judges/models", headers=as_user(users["contributor"])
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
 
     assert response.status_code == 200, response.text
     claude = next(
@@ -157,13 +150,16 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
 
 
 async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
-    api_app, client: httpx.AsyncClient, users: dict[str, str]
+    api_app, client: httpx.AsyncClient, session, users: dict[str, str]
 ) -> None:
-    """The API key enumerates first for the whole path; when Anthropic refuses it
-    (an unscoped organization key), the judge credential picked lists its own."""
-    from ge_api.deps import get_model_catalogs
+    """The API key is the path's pick; its listing failed (an unscoped
+    organization key), and the judge credential picked still shows its own list."""
+    from uuid import UUID
 
-    await _register(
+    from ge_api.services.user_cli_models import record_listing
+    from ge_api.testing import seed_cli_listing
+
+    key = await _register(
         client,
         users,
         provider="anthropic",
@@ -179,25 +175,38 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
         label="claude subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
-    service = _anthropic_catalogs(api_app, _NoOpenRouterGateway())
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        unselected = await client.get(
-            "/judges/models", headers=as_user(users["contributor"])
-        )
-        selected = await client.get(
-            "/judges/models",
-            params={"credential_id": subscription},
-            headers=as_user(users["contributor"]),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
+    await record_listing(
+        session,
+        user_id=users["contributor"],
+        harness="claude-code",
+        credential_id=UUID(key),
+        version="*",
+        models=[],
+        reason="credential_unusable",
+        reported_version=None,
+    )
+    await seed_cli_listing(
+        session,
+        subscription,
+        harness="claude-code",
+        version="*",
+        slugs=["claude-sonnet-5"],
+    )
+
+    unselected = await client.get(
+        "/judges/models", headers=as_user(users["contributor"])
+    )
+    selected = await client.get(
+        "/judges/models",
+        params={"credential_id": subscription},
+        headers=as_user(users["contributor"]),
+    )
 
     def claude(response: httpx.Response) -> dict:
         assert response.status_code == 200, response.text
         return next(s for s in response.json()["sources"] if s["id"] == "claude-code")
 
-    assert claude(unselected)["reason"] == "provider_unavailable"
+    assert claude(unselected)["reason"] == "credential_unusable"
     assert claude(selected)["state"] == "live"
     assert [m["slug"] for m in claude(selected)["models"]] == ["claude-sonnet-5"]
 
@@ -377,29 +386,34 @@ def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
 
 
 async def test_a_picked_codex_judge_subscription_lists_its_cli_models(
-    api_app, client: httpx.AsyncClient, users: dict[str, str]
+    api_app, client: httpx.AsyncClient, session, users: dict[str, str]
 ) -> None:
     """2026-09-30 review: the judge picker kept a subscription on the OpenAI key's
-    `/v1/models` list, the bug the roster and admission no longer have."""
+    `/v1/models` list; a picked subscription shows the list its CLI gave it."""
     from test_agents_roster import (
-        _codex_api_and_cli_service,
         _codex_cli_listed,
         _register_codex_key_and_subscription,
     )
 
-    from ge_api.deps import get_model_catalogs
+    from ge_api.testing import seed_cli_listing
 
-    subscription, _key = await _register_codex_key_and_subscription(client, users)
-    service = _codex_api_and_cli_service()
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        response = await client.get(
-            "/judges/models",
-            params={"credential_id": subscription},
-            headers=as_user(users["contributor"]),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
+    subscription, key = await _register_codex_key_and_subscription(client, users)
+    await seed_cli_listing(
+        session,
+        subscription,
+        harness="codex",
+        version="0.159.3",
+        slugs=_codex_cli_listed(),
+    )
+    await seed_cli_listing(
+        session, key, harness="codex", version="0.159.3", slugs=["gpt-5.4-mini"]
+    )
+
+    response = await client.get(
+        "/judges/models",
+        params={"credential_id": subscription},
+        headers=as_user(users["contributor"]),
+    )
 
     assert response.status_code == 200, response.text
     codex = next(s for s in response.json()["sources"] if s["id"] == "codex")

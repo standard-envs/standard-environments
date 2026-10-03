@@ -121,6 +121,15 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         on=None,
     ),
     DeploymentSwitch(
+        "core",
+        "cli_model_listing_enabled",
+        "the main VM's CLI model listing sweep",
+        SwitchIntent.PROD_ONLY,
+        reason="vendor CLIs list only on the main VM; a laptop reads the same "
+        "Cloud SQL rows and never runs one",
+        prod_value="true",
+    ),
+    DeploymentSwitch(
         "api",
         "image_liveness_via_dataset_queue",
         "image liveness probes on beast's dataset worker",

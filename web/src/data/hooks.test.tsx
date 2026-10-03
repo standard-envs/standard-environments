@@ -3721,7 +3721,7 @@ describe("usePickerRoster", () => {
     const { Wrapper } = wrapper({ gcTime: 60_000 });
     const mounted = renderHook(
       ({ picked }: { picked: readonly string[] }) =>
-        usePickerRoster("dev-contributor", picked),
+        usePickerRoster("dev-contributor", picked.map((harness) => ({ harness }))),
       { wrapper: Wrapper, initialProps: { picked: [] as readonly string[] } },
     );
     await waitFor(() => expect(mounted.result.current.verdicts).toHaveLength(2));
@@ -3762,7 +3762,7 @@ describe("usePickerRoster", () => {
     const { Wrapper } = wrapper({ gcTime: 60_000 });
     const mounted = renderHook(
       ({ picked }: { picked: readonly string[] }) =>
-        usePickerRoster("dev-contributor", picked),
+        usePickerRoster("dev-contributor", picked.map((harness) => ({ harness }))),
       { wrapper: Wrapper, initialProps: { picked: [] as readonly string[] } },
     );
     await waitFor(() => expect(mounted.result.current.verdicts).toHaveLength(2));
@@ -3792,7 +3792,7 @@ describe("usePickerRoster", () => {
       new Error("codex's roster row is unreadable (routing.classification: Invalid option)."),
     );
     const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", ["codex"]), {
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [{ harness: "codex" }]), {
       wrapper: Wrapper,
     });
 
@@ -3816,7 +3816,7 @@ describe("usePickerRoster", () => {
     const { client, Wrapper } = wrapper({ gcTime: 60_000 });
     const mounted = renderHook(
       ({ picked }: { picked: readonly string[] }) =>
-        usePickerRoster("dev-contributor", picked),
+        usePickerRoster("dev-contributor", picked.map((harness) => ({ harness }))),
       { wrapper: Wrapper, initialProps: { picked: ["codex"] as readonly string[] } },
     );
     await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
@@ -3832,5 +3832,208 @@ describe("usePickerRoster", () => {
     });
 
     expect(models).toHaveBeenCalledTimes(settled);
+  });
+
+  it("reads a picked release with its version and holds it apart from the default card (AE2)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockImplementation(async (name, _signal, version) => ({
+        ...row(name, [version ? "openai/gpt-5.4" : "openai/gpt-6.1-sol"]),
+        ...(version ? { listedVersion: version } : {}),
+      }) as never);
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      () =>
+        usePickerRoster("dev-contributor", [
+          { harness: "codex" },
+          { harness: "codex", harnessVersion: "0.158.0" },
+        ]),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(2));
+    expect(mounted.result.current.rows.get("codex")?.modelCatalog.choices).toEqual([
+      "openai/gpt-6.1-sol",
+    ]);
+    expect(mounted.result.current.rows.get("codex@0.158.0")?.modelCatalog.choices).toEqual([
+      "openai/gpt-5.4",
+    ]);
+    expect(models.mock.calls.map(([name, , version]) => [name, version ?? ""]).sort()).toEqual([
+      ["codex", ""],
+      ["codex", "0.158.0"],
+    ]);
+  });
+
+  it("relists a stalled card: asks the main VM, then waits afresh from the new read", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    const listing = {
+      ...row("codex"),
+      listedVersion: "0.158.0",
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: [],
+        freshness: "unavailable" as const,
+        reason: "listing" as const,
+        userListed: true,
+      },
+    };
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue(listing as never);
+    const refresh = vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    const pick = { harness: "codex", harnessVersion: "0.158.0" };
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const key = queryKeys.agentModels("dev-contributor", "codex", "0.158.0");
+    client.setQueryData(key, { ...listing, listingWait: { since: 0, stalled: true } });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+      wrapper: Wrapper,
+    });
+    expect(mounted.result.current.rows.get("codex@0.158.0")?.listingWait?.stalled).toBe(true);
+
+    await act(async () => {
+      await mounted.result.current.relist(pick, "cred-1");
+    });
+
+    expect(refresh).toHaveBeenCalledWith("cred-1");
+    await waitFor(() =>
+      expect(mounted.result.current.rows.get("codex@0.158.0")?.listingWait).toMatchObject({
+        stalled: false,
+      }),
+    );
+    expect(
+      mounted.result.current.rows.get("codex@0.158.0")?.listingWait?.since,
+    ).toBeGreaterThan(0);
+  });
+
+  const listingRow = () => ({
+    ...row("codex"),
+    modelCatalog: {
+      state: "credential_derived" as const,
+      choices: [],
+      freshness: "unavailable" as const,
+      reason: "listing" as const,
+      userListed: true,
+    },
+  });
+
+  it("keeps a card's listing wait when a pick re-reads the same row (L5 review #1)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue(listingRow() as never);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    // The card has waited since 0; a re-read must neither drop nor restart that wait.
+    client.setQueryData(queryKeys.agentModels("dev-contributor", "codex"), {
+      ...listingRow(),
+      listingWait: { since: 0, stalled: false },
+    });
+    const mounted = renderHook(
+      () => usePickerRoster("dev-contributor", [{ harness: "codex" }]),
+      { wrapper: Wrapper },
+    );
+
+    await act(async () => {
+      await mounted.result.current.loadAgentModels("codex");
+    });
+
+    expect(mounted.result.current.rows.get("codex")?.listingWait?.since).toBe(0);
+  });
+
+  it("stalls and stops polling at the deadline even when reads keep failing (L5 review #3)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+        verdicts: [verdict("codex")],
+        unreadable: [],
+      });
+      const models = vi
+        .spyOn(api, "fetchAgentModels")
+        .mockResolvedValueOnce(listingRow() as never)
+        .mockRejectedValue(new Error("api unreachable"));
+      const { Wrapper } = wrapper({ gcTime: 600_000 });
+      const mounted = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex" }]),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
+      );
+
+      for (let elapsed = 0; elapsed < 130_000; elapsed += 3_100) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3_100);
+        });
+      }
+
+      expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+      const settled = models.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(models).toHaveBeenCalledTimes(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls a card every 3 s while the main VM lists it, and stops once listed", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+        verdicts: [verdict("codex")],
+        unreadable: [],
+      });
+      const listing = {
+        ...row("codex"),
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: [],
+          freshness: "unavailable" as const,
+          reason: "listing" as const,
+          userListed: true,
+        },
+      };
+      const models = vi
+        .spyOn(api, "fetchAgentModels")
+        .mockResolvedValueOnce(listing as never)
+        .mockResolvedValueOnce(listing as never)
+        .mockResolvedValue(row("codex", ["openai/gpt-6.1-sol"]) as never);
+      const { Wrapper } = wrapper({ gcTime: 60_000 });
+      const mounted = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex" }]),
+        { wrapper: Wrapper },
+      );
+
+      await vi.waitFor(() =>
+        expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_100);
+      });
+      await vi.waitFor(() =>
+        expect(mounted.result.current.rows.get("codex")?.modelCatalog.choices).toEqual([
+          "openai/gpt-6.1-sol",
+        ]),
+      );
+      expect(mounted.result.current.rows.get("codex")).not.toHaveProperty("listingWait");
+      const settled = models.mock.calls.length;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(models).toHaveBeenCalledTimes(settled);
+      expect(settled).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
