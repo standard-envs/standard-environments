@@ -248,6 +248,21 @@ def _check_service_network(
     raise _refuse(f"network attachments on service {name!r} may set only aliases")
 
 
+def _check_namespace_chains(services: dict[str, Any]) -> None:
+    """Refuse network_mode service: links that loop; Compose would never start them."""
+    for start in services:
+        seen, name = {start}, start
+        while isinstance(mode := services[name].get("network_mode"), str):
+            if not mode.startswith("service:"):
+                break
+            name = mode.removeprefix("service:")
+            if name in seen:
+                raise _refuse(
+                    f"network_mode on service {start!r} loops back to {name!r}"
+                )
+            seen.add(name)
+
+
 def _plain_attachment(options: Any) -> bool:
     """Whether a service's attachment sets nothing but a list of aliases."""
     if options is None:
@@ -359,6 +374,7 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
                 raise _refuse(
                     f"{kind} on service {name!r} escapes its task directory: {source!r}"
                 )
+    _check_namespace_chains(services)
 
     resolved = _plain(tagged, apply_resets=True)
     if not isinstance(resolved, dict):

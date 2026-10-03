@@ -1,8 +1,5 @@
 """Task Compose may use bridge-safe networking, never a path to the metadata server.
-
-Every ALLOWED fixture is a published task's real Compose file (census of 2026-10-02,
-CAS blob named per entry), trimmed only of healthchecks and environment lists.
-"""
+ALLOWED fixtures are published Compose files (CAS blob named), minus healthchecks."""
 
 from unittest.mock import AsyncMock
 
@@ -297,6 +294,9 @@ REFUSED = {
     "mode_service_outside_the_file": "services:\n  main:\n"
     "    network_mode: service:harbor-docker-egress-control-sidecar\n",
     "mode_service_itself": "services:\n  main:\n    network_mode: service:main\n",
+    # Review (Sonnet, 4a4b48536): Compose refuses this cycle, so it could never start.
+    "mode_service_cycle": "services:\n  main:\n    network_mode: service:proxy\n"
+    "  proxy:\n    network_mode: service:main\n",
     "network_external": _network("    external: true\n"),
     "network_named_host": _network("    name: host\n"),
     "network_macvlan": _network("    driver: macvlan\n"),
@@ -380,6 +380,7 @@ def bundle(tmp_path, compose, role="environment"):
 
 @pytest.mark.parametrize(("role", "compose"), ALLOWED.values(), ids=list(ALLOWED))
 def test_bridge_safe_compose_is_admitted(tmp_path, role, compose):
+    """Each published bridge-safe form passes the runtime's check."""
     directory = bundle(tmp_path, compose, role)
     assert validate_compose_networks(directory / "docker-compose.yaml") is not None
 
@@ -389,6 +390,7 @@ def test_bridge_safe_compose_is_admitted(tmp_path, role, compose):
     "name", ["dealbench", "dolphinbench", "apex_swe", "arc_crm_verifier"]
 )
 def test_bridge_safe_compose_sizes_for_a_vm_lane(tmp_path, name):
+    """VM-lane sizing reads the same files without refusing them."""
     role, compose = ALLOWED[name]
     bundle(tmp_path, compose, role)
     assert task_resources(tmp_path).vcpus >= 4
@@ -396,6 +398,7 @@ def test_bridge_safe_compose_sizes_for_a_vm_lane(tmp_path, name):
 
 @pytest.mark.parametrize("name", ["tb4_nextjs_performance", "dealbench"])
 async def test_bridge_safe_compose_reaches_harbor_start(tmp_path, monkeypatch, name):
+    """GE's Harbor environment hands an allowed file on to Docker start."""
     directory = bundle(tmp_path, ALLOWED[name][1])
     start = AsyncMock()
     monkeypatch.setattr(DockerEnvironment, "start", start)
@@ -413,6 +416,7 @@ async def test_bridge_safe_compose_reaches_harbor_start(tmp_path, monkeypatch, n
 @pytest.mark.parametrize("compose", REFUSED.values(), ids=list(REFUSED))
 @pytest.mark.parametrize("role", ["environment", "tests"])
 def test_a_path_to_the_host_or_metadata_is_refused(tmp_path, compose, role):
+    """Every refused form is refused in either phase."""
     directory = bundle(tmp_path, compose, role)
     with pytest.raises(ValueError, match="task Compose"):
         validate_compose_networks(directory / "docker-compose.yaml")
@@ -422,6 +426,7 @@ def test_a_path_to_the_host_or_metadata_is_refused(tmp_path, compose, role):
 async def test_a_refused_compose_never_reaches_harbor_start(
     tmp_path, monkeypatch, compose
 ):
+    """A refused file never reaches Docker start."""
     directory = bundle(tmp_path, compose)
     start = AsyncMock()
     monkeypatch.setattr(DockerEnvironment, "start", start)

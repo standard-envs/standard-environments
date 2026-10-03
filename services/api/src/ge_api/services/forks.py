@@ -50,6 +50,7 @@ from ge_api.db.tables import (
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
+    TaskComposeRefused,
     TaskIdentityInAuthoring,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
@@ -263,9 +264,14 @@ async def fork_task(
 
     async with parse_view(storage, parent.archive_digest) as opened:
         rewrite_task_name(opened.root / "task.toml", qualified)
+        try:
+            metadata = parse_bundle(opened.root)
+        except TaskComposeRefused as exc:
+            # A task published before admission checked Compose; its fork stops here.
+            raise ForkRefused(f"{qualified} cannot be forked: {exc}") from exc
         stored, entries = await derive_bundle(storage, opened.entries, opened.changes())
         prepared = PreparedBundle(
-            metadata=parse_bundle(opened.root),
+            metadata=metadata,
             digest=harbor_content_digest_from_entries(opened.root, entries),
             stored=stored,
         )

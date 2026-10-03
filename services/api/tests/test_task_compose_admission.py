@@ -8,12 +8,15 @@ from pathlib import Path
 import pytest
 from harbor_dataset_test_support import admin_principal, write_base_fixture
 
+from ge_api.services import bundles
 from ge_api.services.bundles import (
     TaskComposeRefused,
     harbor_content_digest,
+    ingest_bundle,
     parse_bundle,
     prepare_bundle,
 )
+from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.harbor_dataset_curate import (
     MANIFEST_NAME,
     write_manifest,
@@ -26,7 +29,11 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
     RejectingDatasetPublisher,
 )
+from ge_api.testing import write_bundle
 from ge_core.layer_manifest import encode_layer_manifest, tree_entries, tree_resources
+from ge_core.ports.identity import Principal, Role
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
 # frontier-cs-algorithm's go-judge verifier as published (CAS sha256:e652b1a4...).
 PRIVILEGED_VERIFIER = """services:
@@ -114,6 +121,7 @@ async def _dry_run(root: Path, digest: str, snapshots: Path):
 
 @pytest.mark.parametrize("phase", ["environment", "tests"])
 def test_parse_refuses_a_compose_the_runtime_would_refuse(tmp_path, phase):
+    """parse_bundle raises the runtime's own reason, prefixed with the file."""
     _task(tmp_path, PRIVILEGED_VERIFIER, phase)
     with pytest.raises(TaskComposeRefused) as refused:
         parse_bundle(tmp_path)
@@ -124,17 +132,20 @@ def test_parse_refuses_a_compose_the_runtime_would_refuse(tmp_path, phase):
 
 
 def test_parse_admits_bridge_safe_networks(tmp_path):
+    """A bridge-safe file parses as before."""
     _task(tmp_path, DEALBENCH_NETWORKS)
     assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
 
 
 async def test_publish_refuses_before_storing_anything(tmp_path):
+    """prepare_bundle refuses before a byte reaches storage."""
     _task(tmp_path, PRIVILEGED_VERIFIER, "tests")
     with pytest.raises(TaskComposeRefused, match="privileged"):
         await prepare_bundle(UntouchableStorage(), tmp_path)  # type: ignore[arg-type]
 
 
 async def test_import_refuses_the_dataset_naming_the_task_and_reason(tmp_path):
+    """The importer's preflight names the code, task, file and reason."""
     root = tmp_path / "dataset"
     digest = _fixture_with_compose(root, PRIVILEGED_VERIFIER, "tests")
     snapshots = tmp_path / "snapshots"
@@ -154,6 +165,7 @@ async def test_import_refuses_the_dataset_naming_the_task_and_reason(tmp_path):
 
 
 async def test_import_admits_a_dataset_on_bridge_safe_networks(tmp_path):
+    """The same fixture on bridge-safe networks passes the preflight."""
     root = tmp_path / "dataset"
     digest = _fixture_with_compose(root, DEALBENCH_NETWORKS, "environment")
     snapshots = tmp_path / "snapshots"
@@ -162,3 +174,17 @@ async def test_import_admits_a_dataset_on_bridge_safe_networks(tmp_path):
     report = await _dry_run(root, digest, snapshots)
 
     assert report.status == "dry_run_valid", report.diagnostics
+
+
+async def test_forking_a_task_published_before_admission_is_a_refusal(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """Review (Sonnet, 4a4b48536): such a fork raised past ForkRefused into a 500."""
+    root = write_bundle(tmp_path / "parent")
+    (root / "tests" / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with monkeypatch.context() as unchecked:
+        unchecked.setattr(bundles, "validate_compose_networks", lambda path: None)
+        parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
+
+    with pytest.raises(ForkRefused, match="key 'privileged' on service 'judge'"):
+        await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="w-fork")

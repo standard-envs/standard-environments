@@ -435,6 +435,7 @@ class _Refusal(Exception):
         kind: str = "manifest",
         reason: str | None = None,
     ):
+        """`code` and `kind` are the diagnostic's; `status` the report's."""
         self.code = code
         self.status = status
         self.kind = kind
