@@ -842,6 +842,16 @@ def test_pre_push_runs_the_suites_that_read_infrastructure(tmp_path: Path, path:
     assert "<packages/ge-core/tests> <cli/tests>" in calls[-1]
 
 
+@pytest.mark.parametrize("path", ("docs/new-plan.md", "docs/spike/probe.py"))
+def test_pre_push_runs_the_tooling_suite_for_a_file_under_docs(
+    tmp_path: Path, path: str
+):
+    """docs/ is retired, so a push adding to it runs the suite holding the guard."""
+    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert calls and "<cli/tests>" in calls[-1]
+
+
 def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
     """Web files carry OKF coverage too, so a web-only push runs `contracts`."""
     calls, _output = _hook_make_calls_for_change(
