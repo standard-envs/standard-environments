@@ -538,3 +538,61 @@ async def test_an_empty_anthropic_listing_is_an_invalid_response(tmp_path) -> No
         )
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+def _writes_signin(text: str) -> str:
+    """A fake codex listing that leaves `text` as its `auth.json`."""
+    body = FIXTURES / "codex-0.159.3-debug-models-account.json"
+    return "\n".join(
+        [
+            'echo {} > "$HOME/.codex/models_cache.json"',
+            f'printf %s {shlex.quote(text)} > "$HOME/.codex/auth.json"',
+            f"cat {shlex.quote(str(body))}",
+        ]
+    )
+
+
+async def test_a_sign_in_whose_token_is_not_a_string_is_not_a_rotation(
+    tmp_path,
+) -> None:
+    """A refresh token rewritten as an object is drift, never a vault replacement."""
+    drifted = json.loads(_subscription_auth())
+    drifted["tokens"]["refresh_token"] = {"unexpected": True}
+    binary = _fake_cli(
+        tmp_path, "codex", _writes_signin(json.dumps(drifted)), "codex-cli 0.159.3"
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is None
+    assert result.rotated_signin is None
+
+
+async def test_an_oversized_sign_in_is_not_read_as_a_rotation(tmp_path) -> None:
+    """A sign-in file past the size cap is ignored, never read whole."""
+    padded = json.loads(_subscription_auth("rt-new"))
+    padded["pad"] = "x" * 200_000
+    binary = _fake_cli(
+        tmp_path, "codex", _writes_signin(json.dumps(padded)), "codex-cli 0.159.3"
+    )
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is None
+    assert result.rotated_signin is None
+
+
+def test_a_codex_slug_that_is_not_a_string_is_skipped() -> None:
+    """A numeric slug is drift, not a model codex can launch."""
+    body = json.dumps(
+        {
+            "models": [
+                {"slug": 123, "visibility": "list"},
+                {"slug": "gpt-5.4-mini", "visibility": "list"},
+            ]
+        }
+    ).encode()
+
+    models = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert [m.provider_model_id for m in models] == ["gpt-5.4-mini"]

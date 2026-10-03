@@ -54,6 +54,8 @@ __all__ = [
 
 TIMEOUT_SECONDS = 30.0
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+#: A sign-in file the CLI leaves past this size is not read back as a rotation.
+MAX_SIGNIN_BYTES = 64 * 1024
 _TAB_LINE = re.compile(r"^([^\t]+)\t(.+)$")
 
 
@@ -218,8 +220,8 @@ def parse_codex_models_json(
     for item in payload["models"]:
         if not isinstance(item, dict) or item.get("visibility") != "list":
             continue
-        slug = str(item.get("slug", ""))
-        if not provider.admits_model(slug):
+        slug = item.get("slug")
+        if not isinstance(slug, str) or not provider.admits_model(slug):
             continue
         raw_levels = item.get("supported_reasoning_levels")
         levels = [
@@ -420,12 +422,17 @@ def _rotated(row: ListingRow, home: Path, seeded: str) -> str | None:
     if not row.rotation_field or row.signin_file is None:
         return None
     path = home / row.signin_file
-    if not path.is_file():
+    if not path.is_file() or path.stat().st_size > MAX_SIGNIN_BYTES:
         return None
     after = path.read_text(encoding="utf-8")
     before_value = _field(seeded, row.rotation_field)
     after_value = _field(after, row.rotation_field)
-    if after_value is None or after_value == before_value:
+    # Only a new non-empty token string may replace the vault copy
+    if (
+        not isinstance(after_value, str)
+        or not after_value
+        or after_value == before_value
+    ):
         return None
     return after
 
