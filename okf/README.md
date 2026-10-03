@@ -17,9 +17,10 @@ generated:
   by: "process:security-threat-model-index-sync"
   at: "2026-09-03T18:47:09-04:00"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:42:53Z"
-  method: "AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
+  by: "claude/drop-archipelago-checksum"
+  at: "2026-10-03T16:01:20Z"
+  details: "Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
+  method: "Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -115,7 +116,6 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Beast RewardKit Wheel Validation](runbooks/beast-wheel-validation.md)
 - [Runbook: Task Execution through the Internal Worker Queue](runbooks/worker-loop.md)
 - [Runbook: Agent Execution, LLM Judging, and Independent Ticket Review](runbooks/agent-and-review.md)
-- [Runbook: Archipelago Skills and Tools Checksum Validation](runbooks/archipelago-checksum-validation.md)
 - [Runbook: Connect a Self-Hosted Model Server](runbooks/connect-self-hosted-server.md)
 - [Runbook: Relay Operations](runbooks/relay-operations.md)
 - [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
