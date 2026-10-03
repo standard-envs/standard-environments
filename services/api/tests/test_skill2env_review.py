@@ -62,13 +62,22 @@ async def test_skillhub_query_limit_returns_documented_422(client, users):
     assert response.status_code == 422
 
 
-async def test_configuration_efforts_match_conversion_contract(client, users):
+async def test_configuration_efforts_match_conversion_contract(
+    client, users, monkeypatch
+):
     """The UI must not offer reasoning efforts rejected by conversion admission."""
+    import ge_api.routers.skill2env as routes
     from ge_core.plugins.skill2env.contracts import GenerationOptions
 
+    monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 1024)
     response = await client.get("/skill2env/config", headers=as_user("dev-contributor"))
     assert response.status_code == 200
-    choices = response.json()["reasoning_efforts"]
+    config = response.json()
+    defaults = GenerationOptions()
+    assert config["max_upload_bytes"] == 1024
+    assert config["default_model"] == defaults.model
+    assert config["default_effort"] == defaults.reasoning_effort
+    choices = config["reasoning_efforts"]
     assert "xhigh" in choices and "ultra" not in choices
     for effort in choices:
         assert GenerationOptions(reasoning_effort=effort).reasoning_effort == effort
@@ -181,6 +190,15 @@ async def test_withdrawal_retry_preserves_first_timestamp(client, session, users
         "missing",
         "evidence",
         "later_missing",
+        "receipt_job_id",
+        "receipt_variant",
+        "receipt_archive_digest",
+        "receipt_oracle_reward",
+        "receipt_nop_reward",
+        "receipt_oracle_exceptions",
+        "receipt_nop_exceptions",
+        "receipt_schema_valid",
+        "receipt_quality_check_passed",
     ],
 )
 async def test_import_refuses_untrusted_candidates_without_portfolio_rows(
@@ -232,7 +250,23 @@ async def test_import_refuses_untrusted_candidates_without_portfolio_rows(
             )
         )
     else:
-        evidence["task_digest"] = "sha256:" + "e" * 64
+        field = (
+            fault.removeprefix("receipt_")
+            if fault.startswith("receipt_")
+            else "task_digest"
+        )
+        evidence[field] = {
+            "job_id": str(uuid4()),
+            "variant": 4,
+            "task_digest": "sha256:" + "e" * 64,
+            "archive_digest": "sha256:" + "e" * 64,
+            "oracle_reward": 0,
+            "nop_reward": 1,
+            "oracle_exceptions": 1,
+            "nop_exceptions": 1,
+            "schema_valid": False,
+            "quality_check_passed": False,
+        }[field]
         obj = await bundle_storage.put_bytes(
             json.dumps(evidence).encode(), content_type="application/json"
         )
@@ -573,15 +607,33 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
         json={**body, "model": "foreign-model"},
     )
     assert invalid.status_code == 409 and not refreshed
+    unsupported = await client.post(
+        "/skill2env/generations",
+        headers=headers,
+        json={**body, "reasoning_effort": "max"},
+    )
+    assert unsupported.status_code == 409 and not refreshed
     submitted = await client.post("/skill2env/generations", headers=headers, json=body)
     assert submitted.status_code == 201, submitted.text
     response = submitted.json()
     assert refreshed == [credential.credential_id]
+    blocked = await client.post(
+        "/skill2env/generations",
+        headers=headers,
+        json={**body, "idempotency_key": "another-request"},
+    )
+    assert blocked.status_code == 409 and refreshed == [credential.credential_id]
     replay = await client.post("/skill2env/generations", headers=headers, json=body)
     assert (
         replay.status_code == 201
         and replay.json()["generation_id"] == response["generation_id"]
     )
+    conflict = await client.post(
+        "/skill2env/generations",
+        headers=headers,
+        json={**body, "reasoning_effort": "medium"},
+    )
+    assert conflict.status_code == 409 and refreshed == [credential.credential_id]
     job = await session.get(JobSubmission, UUID(response["job_id"]))
     assert job.environment == backend
     assert (
@@ -632,6 +684,10 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
             sa.select(JobCredential).where(JobCredential.job_id == vjob.job_id)
         )
     )
+    blocked = await client.post(
+        f"/skill2env/tasks/{task.task_id}/revalidate", headers=headers
+    )
+    assert blocked.status_code == 409 and refreshed == [credential.credential_id]
 
 
 @pytest.mark.parametrize("path", ["insert", "link"])
@@ -860,3 +916,209 @@ async def test_owner_preview_is_scoped_and_consumed_once_across_sessions(
     assert "deletion preview expired" in results
     async with factory() as verify:
         assert (await verify.get(JobSubmission, job_id)).purged_at is not None
+
+
+def test_skill2env_downgrade_refuses_to_remove_generated_lineage(database_url):
+    """Rollback cannot erase a generated task's publication containment."""
+    import asyncio
+
+    from alembic import command
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from test_migrations import _alembic_config, temporary_migrated_database
+    from test_skill2env_portfolio import generated_task
+
+    from ge_api.db.tables import User
+    from ge_core.ports.identity import Role
+
+    with temporary_migrated_database(database_url, purpose="skill2env-rollback") as url:
+
+        async def seed_lineage():
+            """Persist the generated task shape used by private portfolio admission."""
+            engine = create_async_engine(url)
+            try:
+                async with async_sessionmaker(engine)() as session:
+                    session.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+                    await session.flush()
+                    await generated_task(session, None)
+                    await session.commit()
+            finally:
+                await engine.dispose()
+
+        asyncio.run(seed_lineage())
+        with pytest.raises(RuntimeError, match="Skill2Env task origins exist"):
+            command.downgrade(_alembic_config(url), "3b8d5f2a0c6e")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(
+                        sa.text("SELECT count(*) FROM skill2env_task_origins")
+                    )
+                    == 1
+                )
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.parametrize("surface", ["listing", "rfq"])
+@pytest.mark.parametrize("operation", ["insert", "update"])
+async def test_marketplace_writes_refuse_unapproved_generated_tasks(
+    session, users, surface, operation
+):
+    """Direct inserts and reassignment cannot expose an unapproved generated version."""
+    from sqlalchemy.exc import DBAPIError
+
+    from ge_api.db.tables import Listing, Rfq, RfqSubmission
+    from ge_core.models.market import LicenseKind
+
+    task = await generated_task(session, users)
+    ordinary = Task(
+        org="ordinary",
+        name="reviewed",
+        digest="sha256:" + "c" * 64,
+        title="Reviewed",
+        contributor_id=task.contributor_id,
+        state=ReviewState.ACCEPTED,
+        visibility=TaskVisibility.SHARED,
+    )
+    session.add(ordinary)
+    await session.flush()
+    if surface == "listing":
+        row = Listing(
+            task_id=ordinary.task_id,
+            contributor_id=task.contributor_id,
+            title="Reviewed",
+            price_usd_cents=100,
+            license=LicenseKind.NON_EXCLUSIVE,
+        )
+    else:
+        rfq = Rfq(
+            lab_id="dev-lab",
+            title="Review",
+            spec_markdown="Review code",
+            target_volume=1,
+            price_band_min_usd_cents=0,
+            price_band_max_usd_cents=100,
+        )
+        session.add(rfq)
+        await session.flush()
+        row = RfqSubmission(
+            rfq_id=rfq.rfq_id,
+            contributor_id=task.contributor_id,
+            task_id=ordinary.task_id,
+        )
+    if operation == "update":
+        session.add(row)
+        await session.flush()
+    with pytest.raises(DBAPIError, match="security approval"):
+        async with session.begin_nested():
+            row.task_id = task.task_id
+            session.add(row)
+            await session.flush()
+
+
+@pytest.mark.parametrize("visibility", [TaskVisibility.PRIVATE, TaskVisibility.SHARED])
+async def test_revision_successor_preserves_generated_lineage(
+    session, users, visibility
+):
+    """A revision of a generated base stays contained even when renamed."""
+    from sqlalchemy.exc import DBAPIError
+
+    from ge_api.db.tables import DraftRevision, TaskDraft
+
+    task = await generated_task(session, users)
+    revision_id, draft_id = uuid4(), uuid4()
+    digest = "sha256:" + "e" * 64
+    draft = TaskDraft(
+        draft_id=draft_id,
+        contributor_id=task.contributor_id,
+        org="renamed",
+        name="revision",
+        base_task_id=task.task_id,
+        current_revision_id=revision_id,
+    )
+    revision = DraftRevision(
+        revision_id=revision_id,
+        draft_id=draft_id,
+        sequence=1,
+        harbor_digest=digest,
+        manifest_digest="sha256:" + "d" * 64,
+        created_by=task.contributor_id,
+    )
+    session.add_all([draft, revision])
+    await session.flush()
+    successor = Task(
+        org=draft.org,
+        name=draft.name,
+        title="Revision",
+        digest=digest,
+        archive_digest=revision.manifest_digest,
+        source_draft_revision_id=revision_id,
+        contributor_id=task.contributor_id,
+        visibility=visibility,
+        state=ReviewState.DRAFT,
+    )
+    if visibility is TaskVisibility.SHARED:
+        with pytest.raises(DBAPIError, match="security approval"):
+            async with session.begin_nested():
+                session.add(successor)
+                await session.flush()
+    else:
+        session.add(successor)
+        await session.flush()
+        origin = await session.get(Skill2EnvTaskOrigin, successor.task_id)
+        assert origin.source_task_id == task.task_id
+        assert origin.validated_at is None and origin.security_approved_at is None
+
+
+def test_unused_skill2env_schema_roundtrip_removes_all_guards(database_url):
+    """An unused schema can roll back without leaving publication functions behind."""
+    from alembic import command
+    from test_migrations import _alembic_config, temporary_migrated_database
+
+    with temporary_migrated_database(
+        database_url, purpose="skill2env-roundtrip"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "3b8d5f2a0c6e")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.connect() as connection:
+                assert not connection.scalar(
+                    sa.text(
+                        "SELECT EXISTS(SELECT 1 FROM pg_proc WHERE proname IN "
+                        "('guard_skill2env_task', 'guard_skill2env_exposure'))"
+                    )
+                )
+        finally:
+            engine.dispose()
+        command.upgrade(config, "head")
+
+
+@pytest.mark.parametrize("fault", ["request_job", "request_owner", "generation_owner"])
+async def test_prepare_refuses_crossed_conversion_identities(
+    session, users, bundle_dir, bundle_storage, fault
+):
+    """Recovery refuses mismatched identities before changing durable stage."""
+    from test_skill2env_portfolio import conversion_fixture
+
+    from ge_api.services.skill2env import Skill2EnvRefused, prepare_generation
+
+    job, generation, request, _, _ = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    if fault == "generation_owner":
+        generation.owner_id = "dev-reviewer"
+    else:
+        request = request.model_copy(
+            update={
+                "job_id" if fault == "request_job" else "owner_id": uuid4()
+                if fault == "request_job"
+                else "dev-reviewer"
+            }
+        )
+        job.harbor_job_config = {"skill2env": request.model_dump(mode="json")}
+    before = generation.stage
+    with pytest.raises(Skill2EnvRefused, match="identity mismatch"):
+        await prepare_generation(session, bundle_storage, job)
+    assert generation.stage == before

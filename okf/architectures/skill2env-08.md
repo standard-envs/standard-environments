@@ -22,3 +22,5 @@ covers:
 Focused API tests exercise foreign-owner refusals, receipt/version mismatch, private lineage, sharing/purge races and credential handling. Passing runtime or security tests grants no publication approval. Executable solver probes sharing grader process state remain a limitation requiring a later independent publication review.
 
 Persisted-preview tests exercise owner quotas, foreign/admin token refusal, concurrent confirms and sharing/purge serialization. Failed revalidation tests preserve diagnostic outcomes and leave runtime authority unchanged.
+
+Security regressions cover every receipt acceptance field, mismatched recovery identities, unsupported model effort, conflicting idempotency intent and active-owner refusal. Direct listing and RFQ inserts and updates cannot expose an unapproved generated task. Renamed draft-revision successors retain lineage; rollback refuses existing origins and removes both guard functions only for an unused schema.
