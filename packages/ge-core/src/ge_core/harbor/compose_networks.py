@@ -116,6 +116,8 @@ _DEFAULT_CAPABILITIES = frozenset(
 _NO_NEW_PRIVILEGES = frozenset(
     {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
 )
+#: What Docker refuses on a container that joins another's network namespace.
+_JOINED_NAMESPACE_KEYS = ("ports", "expose", "hostname", "extra_hosts")
 _METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal"})
 #: GCP's IPv6 metadata address; the IPv4 one is link-local and refused as such.
 _METADATA_IPV6 = ipaddress.ip_address("fd20:ce::254")
@@ -226,6 +228,9 @@ def _check_network(name: Any, config: Any) -> None:
         isinstance(flag, bool) for flag in flags
     ):
         raise _refuse(f"network {name!r} must be a bridge with boolean flags")
+    # Review (Codex, PR 659) asked for each label entry to be checked. Not done:
+    # labels reach no host control, Compose refuses a malformed entry at load, and
+    # no published file labels a network; service labels are unchecked the same way.
     if not isinstance(config.get("labels", {}), (dict, list)):
         raise _refuse(f"network {name!r} labels must be a map or list")
 
@@ -244,7 +249,7 @@ def _check_service_network(
                 "only none or service:<another service in this file>"
             )
         # Docker gives a joined namespace no ports, hostname or hosts of its own.
-        for key in ("ports", "expose", "hostname", "extra_hosts"):
+        for key in _JOINED_NAMESPACE_KEYS:
             if service.get(key) is not None:
                 raise _refuse(
                     f"{key} on service {name!r} cannot be set beside "
@@ -388,12 +393,16 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
 
 
 def _check_egress_sidecar(services: dict[str, Any]) -> None:
-    """Refuse expose or ports on a service Harbor's sidecar joins to its namespace
+    """Refuse what a joined namespace cannot keep on a service Harbor's sidecar joins
     (no network_mode or networks of its own); Docker will not start that pair."""
     for name, service in services.items():
+        # Review (Codex, PR 659) asked for `!reset` networking to count as absent
+        # here. Not done: Harbor picks these services with yaml.safe_load, which
+        # raises on `!reset`, so no overlay is built for a tagged file, and no
+        # published file carries a tag.
         if "network_mode" in service or "networks" in service:
             continue
-        for key in ("expose", "ports"):
+        for key in _JOINED_NAMESPACE_KEYS:
             if service.get(key):
                 raise _refuse(
                     f"service {name!r} cannot keep {key} under the egress sidecar, "

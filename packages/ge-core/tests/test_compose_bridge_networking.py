@@ -559,3 +559,21 @@ def test_a_long_namespace_chain_is_walked_once():
     services[f"s{size}"] = {"network_mode": "none"}
     _check_namespace_chains(services)
     assert Counted.reads <= size + 1
+
+
+@pytest.mark.parametrize(
+    ("compose", "key"),
+    [
+        (RH_SWE_EXTRA_HOSTS, "extra_hosts"),
+        ("services:\n  main: {}\n  api:\n    hostname: api\n", "hostname"),
+    ],
+)
+def test_the_egress_sidecar_also_refuses_hostname_and_extra_hosts(
+    tmp_path, compose, key
+):
+    """Review (Codex, PR 659): rh-swe-bench's extra_hosts under allowlist failed
+    live with `custom host-to-IP mapping and the network mode`."""
+    path = bundle(tmp_path, compose) / "docker-compose.yaml"
+    with pytest.raises(ValueError, match=f"cannot keep {key} under the egress"):
+        validate_compose_networks(path, egress_controlled=True)
+    assert validate_compose_networks(path) is not None
