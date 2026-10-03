@@ -682,6 +682,12 @@ _LATER_COMMANDS = {
     "rm": "rm /app/analysis.json # {body}",
     "install": "install /tmp/new /app/analysis.json # {body}",
     "cp_destination": "cp /tmp/new /app/analysis.json # {body}",
+    "cp_redirected": "cp /tmp/new /app/analysis.json 2>&1 # {body}",
+    "sed_flags": "sed -E -i 's/a/b/' /app/analysis.json # {body}",
+    "sed_long": "sed --in-place 's/a/b/' /app/analysis.json # {body}",
+    "perl": "perl -pi -e 's/a/b/' /app/analysis.json # {body}",
+    "clobber": "echo x >| /app/analysis.json # {body}",
+    "compound": "cd /app && echo x > analysis.json # {body}",
 }
 
 
@@ -2868,3 +2874,36 @@ def test_heredoc_body_is_never_rewritten_and_quotes_must_match() -> None:
     command = f"cat <<'EOF' > /app/analysis.json\n{body}\nEOF"
     assert _heredoc_analysis_content(command) == body
     assert _heredoc_analysis_content(command.replace("<<'EOF'", "<<'EOF\"")) is None
+
+
+@pytest.mark.parametrize(
+    ("tool", "target_key"),
+    [("Edit", "file_path"), ("replace_file_content", "TargetFile")],
+)
+def test_a_later_edit_tool_call_on_the_analysis_file_drops_the_proof(
+    tmp_path: Path, tool: str, target_key: str
+) -> None:
+    """An edit-style tool aimed at the file drops the earlier proven report."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    edit = {
+        "source": "agent",
+        "tool_calls": [
+            {
+                "function_name": tool,
+                "arguments": {target_key: "/app/analysis.json"},
+            }
+        ],
+    }
+    steps = [_legacy_analysis_write(kept)["steps"][0], edit]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"

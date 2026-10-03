@@ -581,9 +581,12 @@ order, no delimiter line inside the body) and whose observation reports
 observation shows every line (`Showing lines 1 to N` of `Total Lines: N`, lines
 numbered 1 to N in order with no numbered line after N, `Total Bytes` equal to the reconstructed size). Each
 recognized write or whole read-back replaces what earlier ones proved, even when
-its content is not a valid report, so only the last binds. Any executed command, whatever its exit status, that names the file and may write
-it unseen (`>`, `tee`, `sed -i`, `truncate`, `rm`, `install`, `mv`, `cp` with the file as
-destination, `open(..., 'w')`) clears every earlier proof; a `cp` that only reads it does not. An unquoted delimiter,
+its content is not a valid report, so only the last binds. Any executed command or edit-tool call, whatever its exit status, that may have changed
+the file clears every earlier proof: a redirect or `tee`, `sed -i`, `perl -pi`, `truncate`, `rm`,
+`install`, `mv`, `cp` with the file as destination, `open(..., 'w')`, an `Edit` of the path, or any
+command naming the file that does not plainly start as a read (`cat`, `head`, `tail`, `jq`,
+`grep`, `python`, a source-side `cp`). The rule is conservative on purpose: a missed writer
+form costs a trial, never a wrong report. An unquoted delimiter,
 a trailing command, another or appended target, a command that did not exit 0, a
 partial, misnumbered or wrong-size read-back, and generated writes such as
 `python -c` without a complete read-back prove nothing, so those trials stay
