@@ -471,7 +471,7 @@ class GcpBatchSettings(BaseModel):
     #: the reconciler deletes them.
     job_retention_seconds: int = 7 * 24 * 3600
     #: U9: set once every pre-U9 tree in `bucket` is copied to the shared CAS, so
-    #: legacy jobs read their trees there and the purge sweep stops visiting `bucket`.
+    #: legacy jobs read their trees there; the sweep still visits `bucket` (no deletes).
     legacy_trees_migrated: bool = False
 
     _REQUIRED = (

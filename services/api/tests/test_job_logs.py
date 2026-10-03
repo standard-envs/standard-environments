@@ -1454,13 +1454,15 @@ async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
         "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
     )
     client = Mock()
+    buckets: dict[str, Mock] = {}
+    client.bucket.side_effect = lambda name: buckets.setdefault(name, Mock())
     monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
 
-    async def absent(self, digest: str) -> bool:
-        """The CAS holds no copy of the legacy source tree."""
-        return False
+    async def present(self, digest: str) -> bool:
+        """The batch bucket holds the whole legacy source tree."""
+        return True
 
-    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", absent)
+    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", present)
     job = _u9_job("project-cas")
     reference = json.loads(job.external_ref)
     reference["agent"]["output_digest"] = "sha256:" + "a" * 64
@@ -1470,8 +1472,8 @@ async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
 
     # Codex PR 620: the fallback store reuses the client, so it must still be open.
     client.close.assert_not_called()
+    assert storage._bucket is buckets["project-batch"]  # noqa: SLF001
     await storage.close()
-    client.bucket.assert_called_with("project-batch")
 
 
 async def test_a_failed_batch_probe_closes_the_client_it_opened(
