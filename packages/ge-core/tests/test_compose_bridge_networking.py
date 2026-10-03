@@ -601,17 +601,26 @@ def test_aliased_scalars_that_expand_past_the_file_cap_are_refused(tmp_path):
         validate_compose_networks(path)
 
 
-def test_aliased_binary_scalars_count_toward_the_character_cap(tmp_path):
-    """Review (Codex, PR 659): `!!binary` loads as bytes, which counted as nothing."""
-    import base64
-
-    blob = base64.b64encode(b"h" * 4000).decode()
-    shared = f"  extra_hosts: [!!binary {blob}]\n"
-    services = "".join(f"  s{i}: *shared\n" for i in range(1000))
+@pytest.mark.parametrize(
+    "value",
+    ["!!binary aGhoaA==", "!!set {a: null}", "!!omap [a: 1]", "!!pairs [a: 1]"],
+)
+def test_yaml_values_compose_has_no_type_for_are_refused(tmp_path, value):
+    """Review (Codex, PR 659): bytes, then sets, slipped past the alias caps because
+    the size count read only strings; nothing but Compose's own types now loads."""
     path = tmp_path / "docker-compose.yaml"
-    path.write_text(f"x-shared: &shared\n{shared}services:\n{services}")
-    with pytest.raises(ValueError, match="expands past 2097152 characters"):
+    path.write_text(f"services:\n  main:\n    image: a:1\n    env_file: {value}\n")
+    with pytest.raises(ValueError, match="holds a value Compose has no type for"):
         validate_compose_networks(path)
+
+
+def test_a_yaml_timestamp_still_loads(tmp_path):
+    """An unquoted date is a scalar Compose reads as a string."""
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text(
+        "services:\n  main:\n    image: a:1\n    labels: {built: 2026-10-03}\n"
+    )
+    assert validate_compose_networks(path) is not None
 
 
 def test_a_malformed_or_oversized_step_list_resolves_no_network_plan(

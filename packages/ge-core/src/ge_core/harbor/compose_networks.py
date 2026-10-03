@@ -4,6 +4,7 @@ import ipaddress
 import re
 import tomllib
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import yaml
@@ -51,7 +52,11 @@ def _plain(value: Any, *, apply_resets: bool) -> Any:
 
     def visit(item: Any, resets: bool) -> Any:
         if not isinstance(item, (_ComposeTag, dict, list)):
-            return item
+            # Bytes, sets and pairs (`!!binary`, `!!set`, `!!omap`) are not Compose
+            # types, and the size caps below count only what Compose can hold.
+            if item is None or isinstance(item, (str, int, float, date)):
+                return item
+            raise ValueError("task Compose holds a value Compose has no type for")
         identity, key = id(item), (id(item), resets)
         if identity in active or len(active) >= 128:
             raise ValueError("task Compose aliases must be acyclic and bounded")
@@ -94,7 +99,7 @@ def _expanded_size(document: Any) -> tuple[int, int]:
 
     def size(item: Any) -> tuple[int, int]:
         if not isinstance(item, (dict, list)):
-            return 1, len(item) if isinstance(item, (str, bytes)) else 0
+            return 1, len(item) if isinstance(item, str) else 0
         if id(item) not in sizes:
             keys = item if isinstance(item, dict) else ()
             values = [size(child) for child in _values(item)]
