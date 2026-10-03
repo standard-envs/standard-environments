@@ -51,8 +51,16 @@ def pin_overlay(
         if not isinstance(service, dict) or not aliases:
             continue
         image = service.get("image")
-        if service.get("build") is not None:
-            pinned[name] = {"build": {"additional_contexts": contexts}}
+        if (build := service.get("build")) is not None:
+            # A name the task gives a context of its own never reads the daemon's tag.
+            own = build.get("additional_contexts") if isinstance(build, dict) else None
+            open_names = {
+                alias: context
+                for alias, context in contexts.items()
+                if not isinstance(own, dict) or alias not in own
+            }
+            if open_names:
+                pinned[name] = {"build": {"additional_contexts": open_names}}
         elif isinstance(image, str) and image in aliases and image not in built:
             pinned[name] = {"image": aliases[image]}
     return {"services": pinned} if pinned else {}

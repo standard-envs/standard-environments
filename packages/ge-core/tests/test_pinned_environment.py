@@ -79,6 +79,27 @@ def test_a_consumer_of_a_built_tag_runs_the_build_output() -> None:
     }
 
 
+def test_a_context_the_task_names_itself_is_kept() -> None:
+    """Review (Codex, PR 666): `additional_contexts: {x-env:1: service:builder}` is
+    the task's own answer for that name; only the names it leaves open are pinned."""
+    own = BUILD | {"additional_contexts": {"x-env:1": "service:builder"}}
+    services = {
+        "child": {"build": own},
+        "full": {"build": BUILD | {"additional_contexts": PINS}},
+    }
+    assert pin_overlay(PINS, services) == {
+        "services": {
+            "child": {
+                "build": {
+                    "additional_contexts": {
+                        "oven/bun:1.2.15-debian": f"docker-image://{BUN}"
+                    }
+                }
+            }
+        }
+    }
+
+
 def test_a_malformed_service_image_is_left_for_compose_to_report() -> None:
     """Review (Sonnet): a list-valued `image` is unhashable; it pins nothing here."""
     services = {"db": {"image": ["x-env:1"]}, "ok": {"image": "x-env:1"}}
