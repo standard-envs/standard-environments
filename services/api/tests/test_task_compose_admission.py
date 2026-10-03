@@ -1,0 +1,164 @@
+"""A task whose Compose the runtime would refuse is refused at import and publish."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from harbor_dataset_test_support import admin_principal, write_base_fixture
+
+from ge_api.services.bundles import (
+    TaskComposeRefused,
+    harbor_content_digest,
+    parse_bundle,
+    prepare_bundle,
+)
+from ge_api.services.harbor_dataset_curate import (
+    MANIFEST_NAME,
+    write_manifest,
+    write_object,
+)
+from ge_api.services.harbor_dataset_import import (
+    HarborDatasetImporter,
+    ImportLimits,
+    LocalManifestReader,
+    ManifestLocation,
+    RejectingDatasetPublisher,
+)
+from ge_core.layer_manifest import encode_layer_manifest, tree_entries, tree_resources
+
+# frontier-cs-algorithm's go-judge verifier as published (CAS sha256:e652b1a4...).
+PRIVILEGED_VERIFIER = """services:
+  judge:
+    image: "frontier-cs-algorithm-judge:0.1.0"
+    privileged: true
+    cgroup: host
+"""
+
+# dealbench-100-suite's networks as published (CAS sha256:479edc1e...).
+DEALBENCH_NETWORKS = """services:
+  main:
+    networks: [agent-egress, dealbench]
+  world:
+    image: dealbench-100-suite-dealbench-075-world:0.1.0
+    networks: [dealbench]
+networks:
+  agent-egress: {}
+  dealbench:
+    internal: true
+"""
+
+
+class UntouchableStorage:
+    """Object storage that fails the test if anything reaches it."""
+
+    def __getattr__(self, name: str):
+        """Every storage call is a publish the refusal should have prevented."""
+        raise AssertionError(f"storage.{name} reached before admission refused")
+
+
+def _task(root: Path, compose: str, phase: str = "environment") -> Path:
+    """A minimal task bundle whose *phase* ships *compose*."""
+    (root / phase).mkdir(parents=True)
+    (root / "task.toml").write_text('[task]\nname = "fixture/compose"\n')
+    (root / "instruction.md").write_text("Do the thing.\n")
+    (root / phase / "docker-compose.yaml").write_text(compose)
+    return root
+
+
+def _fixture_with_compose(root: Path, compose: str, phase: str) -> str:
+    """The base canonical fixture with one Compose file added, every digest redone."""
+    write_base_fixture(root)
+    document = json.loads((root / MANIFEST_NAME).read_bytes())
+    task = document["tasks"][0]
+    task_dir = root / task["bundle_path"]
+    data = compose.encode()
+    (task_dir / phase / "docker-compose.yaml").write_bytes(data)
+    entries = tree_entries(task_dir)
+    layer = encode_layer_manifest(entries)
+    task["bundle_digest"] = harbor_content_digest(task_dir)
+    task["bundle_manifest_digest"] = write_object(root, layer)
+    task["resources"] = tree_resources(entries)
+    document["objects"] += [
+        {
+            "content_type": None,
+            "digest": write_object(root, data),
+            "kind": "blob",
+            "size_bytes": len(data),
+        },
+        {
+            "content_type": "application/vnd.ge.layer-manifest+json",
+            "digest": task["bundle_manifest_digest"],
+            "kind": "layered_manifest",
+            "size_bytes": len(layer),
+        },
+    ]
+    document["objects"].sort(key=lambda item: item["digest"])
+    return write_manifest(root, document)
+
+
+async def _dry_run(root: Path, digest: str, snapshots: Path):
+    """The importer's preflight, which every publish runs first."""
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=LocalManifestReader(),
+        publisher=RejectingDatasetPublisher(),
+        limits=ImportLimits(),
+        snapshot_parent=snapshots,
+    )
+    return await importer.import_harbor_dataset(
+        ManifestLocation(root=root), digest, dry_run=True
+    )
+
+
+@pytest.mark.parametrize("phase", ["environment", "tests"])
+def test_parse_refuses_a_compose_the_runtime_would_refuse(tmp_path, phase):
+    _task(tmp_path, PRIVILEGED_VERIFIER, phase)
+    with pytest.raises(TaskComposeRefused) as refused:
+        parse_bundle(tmp_path)
+    assert str(refused.value) == (
+        f"{phase}/docker-compose.yaml: task Compose key 'privileged' "
+        "on service 'judge' is not permitted"
+    )
+
+
+def test_parse_admits_bridge_safe_networks(tmp_path):
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+
+
+async def test_publish_refuses_before_storing_anything(tmp_path):
+    _task(tmp_path, PRIVILEGED_VERIFIER, "tests")
+    with pytest.raises(TaskComposeRefused, match="privileged"):
+        await prepare_bundle(UntouchableStorage(), tmp_path)  # type: ignore[arg-type]
+
+
+async def test_import_refuses_the_dataset_naming_the_task_and_reason(tmp_path):
+    root = tmp_path / "dataset"
+    digest = _fixture_with_compose(root, PRIVILEGED_VERIFIER, "tests")
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+
+    report = await _dry_run(root, digest, snapshots)
+
+    assert report.status == "refused"
+    assert [(d.code, d.record_kind) for d in report.diagnostics] == [
+        ("task_compose_refused", "task")
+    ]
+    assert report.diagnostics[0].detail == (
+        "dataset import refused: task_compose_refused: fixture/minimal-no-app: "
+        "tests/docker-compose.yaml: task Compose key 'privileged' on service "
+        "'judge' is not permitted"
+    )
+
+
+async def test_import_admits_a_dataset_on_bridge_safe_networks(tmp_path):
+    root = tmp_path / "dataset"
+    digest = _fixture_with_compose(root, DEALBENCH_NETWORKS, "environment")
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+
+    report = await _dry_run(root, digest, snapshots)
+
+    assert report.status == "dry_run_valid", report.diagnostics

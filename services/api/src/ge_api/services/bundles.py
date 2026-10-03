@@ -72,6 +72,8 @@ from ge_api.services.task_taxonomy import (
     resolve_taxonomy,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import COMPOSE_FILES
+from ge_core.harbor.compose_networks import validate_compose_networks
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
@@ -274,6 +276,10 @@ class TaskIdentityInAuthoring(BundleError):
     """Immutable ingest cannot mint an identity reserved by another writer."""
 
 
+class TaskComposeRefused(BundleError):
+    """A task Compose file the runtime would refuse to start; the message says why."""
+
+
 async def lock_task_identity(session: AsyncSession, org: str, name: str) -> None:
     """Serialize decisions about one Harbor ``org/name`` until transaction end.
 
@@ -393,6 +399,12 @@ def parse_bundle(
         runtime = inspect_task_runtime(root)
     except ImageSourceError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc
+    # The runtime's own check, so a task that could never start is never published.
+    for compose in COMPOSE_FILES:
+        try:
+            validate_compose_networks(root / compose)
+        except ValueError as exc:
+            raise TaskComposeRefused(f"{compose}: {exc}") from exc
     return BundleMetadata(
         org=org,
         name=name,

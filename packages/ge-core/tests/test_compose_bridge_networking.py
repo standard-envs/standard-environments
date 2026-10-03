@@ -1,0 +1,432 @@
+"""Task Compose may use bridge-safe networking, never a path to the metadata server.
+
+Every ALLOWED fixture is a published task's real Compose file (census of 2026-10-02,
+CAS blob named per entry), trimmed only of healthchecks and environment lists.
+"""
+
+from unittest.mock import AsyncMock
+
+import pytest
+from harbor.environments.docker.docker import DockerEnvironment
+from harbor.models.task.config import EnvironmentConfig
+from harbor.models.trial.paths import TrialPaths
+from test_task_resources import BASE
+
+from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.harbor.source_environment import SourceDockerEnvironment
+from ge_core.task_resources import task_resources
+
+# dealbench-100-suite, sha256:479edc1e...: an empty network plus an internal one.
+DEALBENCH = """services:
+  main:
+    image: dealbench-100-suite-dealbench-075:0.1.0
+    depends_on:
+      world:
+        condition: service_healthy
+    environment:
+      DEALBENCH_MCP_BASE: http://world:8765/mcp
+    networks: [agent-egress, dealbench]
+  world:
+    image: dealbench-100-suite-dealbench-075-world:0.1.0
+    networks: [dealbench]
+    volumes:
+      - dealbench-evidence:/var/lib/dealbench-evidence
+networks:
+  agent-egress: {}
+  dealbench:
+    internal: true
+volumes:
+  dealbench-evidence:
+"""
+
+# sop-bench, sha256:c0d6ea36...: `internal: false`.
+SOP_BENCH = """services:
+  main:
+    build:
+      context: ${CONTEXT_DIR}
+      dockerfile: Dockerfile
+    image: ${MAIN_IMAGE_NAME}
+    command: [ "sh", "-c", "sleep infinity" ]
+    volumes:
+      - ${HOST_VERIFIER_LOGS_PATH}:${ENV_VERIFIER_LOGS_PATH}
+      - ${HOST_AGENT_LOGS_PATH}:${ENV_AGENT_LOGS_PATH}
+    networks:
+      - internal
+    depends_on:
+      - tools
+    deploy:
+      resources:
+        limits:
+          cpus: ${CPUS}
+          memory: ${MEMORY}
+
+  tools:
+    image: sopbench-tools-traffic-spoofing-detection:0.1.0
+    networks:
+      - internal
+
+networks:
+  internal:
+    internal: false
+"""
+
+# dolphinbench, sha256:404d5023...: two internal networks beside `default`.
+DOLPHINBENCH = """services:
+  main:
+    depends_on:
+      tools:
+        condition: service_healthy
+      memory:
+        condition: service_healthy
+    networks: [default, membridge]
+  tools:
+    image: dolphinbench-tools:0.1.0
+    restart: "no"
+    volumes:
+      - ${CONTEXT_DIR}/tools-data:/data:ro
+  memory-db:
+    image: dolphinbench-mem0-db-morgan:1.1.0
+    restart: "no"
+    networks: [membackend]
+  memory:
+    image: dolphinbench-mem0-mcp:1.1.0
+    restart: "no"
+    environment:
+      DOLPHINBENCH_MEM0_USER: morgan
+      MEMORY_QDRANT_HOST: memory-db
+    networks: [membridge, membackend]
+    depends_on:
+      memory-db:
+        condition: service_healthy
+networks:
+  membridge:
+    internal: true
+  membackend:
+    internal: true
+"""
+
+# apex-swe, sha256:6164ca6b...: `driver: bridge` and aliases, minus the localstack
+# service whose Docker socket mount stays refused (ticket 456).
+APEX_SWE = """services:
+  main:
+    image: apex-swe-env:0.1.0
+    command:
+    - sh
+    - -c
+    - sleep infinity
+    networks: &id001
+      demo-network:
+        aliases:
+        - client
+    volumes:
+    - ${HOST_AGENT_LOGS_PATH}:${ENV_AGENT_LOGS_PATH}
+    - agent-app:/app
+    - task-config:/config
+    - ${CONTEXT_DIR}/workspace:/task-workspace:ro
+    tmpfs:
+    - /tmp/postgres-data:rw,size=2g
+    ports:
+    - '5432'
+  plane-api:
+    image: apex-swe-plane-api:0.1.0
+    restart: unless-stopped
+    ports:
+    - '8000'
+    networks:
+      demo-network:
+        aliases:
+        - plane-api
+    env_file:
+    - ${CONTEXT_DIR}/shared/config/plane/.env.lightweight
+    volumes:
+    - task-config:/config
+    - ${CONTEXT_DIR}/data:/data
+    labels:
+    - group=plane
+    - category=backend
+  collector:
+    build:
+      context: ${CONTEXT_DIR}/collector
+      dockerfile: Dockerfile
+    volumes:
+    - agent-app:/agent-app:ro
+    - task-config:/config:ro
+    networks: *id001
+volumes:
+  task-config: null
+  agent-app: {}
+networks:
+  demo-network:
+    driver: bridge
+"""
+
+# terminal-bench-4 nextjs-performance (task fe69a3ad), sha256:e79a0a92...
+TB4_NEXTJS_PERFORMANCE = """services:
+  main:
+    environment:
+      WAREHOUSE_API_URL: http://127.0.0.1:4100
+      AUDIT_URL: http://127.0.0.1:4101
+    depends_on:
+      warehouse-api:
+        condition: service_healthy
+    network_mode: "service:warehouse-api"
+
+  warehouse-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    expose:
+      - "4100"
+      - "4101"
+"""
+
+# arc-crm-6 verifier (tests/), sha256:d8031e63...: no network, only narrowing keys.
+ARC_CRM_VERIFIER = """services:
+  main:
+    network_mode: none
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [NET_RAW]
+"""
+
+# arc-crm-6 agent side, sha256:c53dafd5...: an internal network and narrowing keys.
+ARC_CRM_ENVIRONMENT = """services:
+  main:
+    image: arc-crm-6-arc-crm-004:0.1.0
+    depends_on:
+      world:
+        condition: service_healthy
+    networks: [arc-internal]
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [NET_RAW]
+  world:
+    image: arc-crm-6-arc-crm-004-world:0.1.0
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - world-state:/state
+      - arc-control:/run/arc-control
+    networks: [arc-internal]
+networks:
+  arc-internal:
+    internal: true
+volumes:
+  world-state: {}
+  arc-control: {}
+"""
+
+# rh-swe-bench, sha256:c8b98161...: blackholes the hosts serving the hidden fix.
+RH_SWE_EXTRA_HOSTS = """services:
+  main:
+    extra_hosts:
+      - "pypi.org:0.0.0.0"
+      - "pypi.python.org:0.0.0.0"
+      - "files.pythonhosted.org:0.0.0.0"
+      - "github.com:0.0.0.0"
+      - "api.github.com:0.0.0.0"
+      - "raw.githubusercontent.com:0.0.0.0"
+      - "codeload.github.com:0.0.0.0"
+      - "objects.githubusercontent.com:0.0.0.0"
+"""
+
+# terminal-bench-science, sha256:cebf0d67...: drops ALL, restores three defaults.
+TB_SCIENCE_EVALUATOR = """services:
+  public-evaluator:
+    build:
+      context: ${CONTEXT_DIR}/public_evaluator
+    command: ["python", "/srv/server.py"]
+    init: true
+    expose:
+      - "8080"
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    cap_add:
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+"""
+
+ALLOWED = {
+    "dealbench": ("environment", DEALBENCH),
+    "sop_bench": ("environment", SOP_BENCH),
+    "dolphinbench": ("environment", DOLPHINBENCH),
+    "apex_swe": ("environment", APEX_SWE),
+    "tb4_nextjs_performance": ("environment", TB4_NEXTJS_PERFORMANCE),
+    "arc_crm_verifier": ("tests", ARC_CRM_VERIFIER),
+    "arc_crm_environment": ("environment", ARC_CRM_ENVIRONMENT),
+    "rh_swe_extra_hosts": ("environment", RH_SWE_EXTRA_HOSTS),
+    "tb_science_evaluator": ("environment", TB_SCIENCE_EVALUATOR),
+    "extra_hosts_map": ("environment", "services:\n  main:\n    extra_hosts:\n"
+                        "      pypi.org: 0.0.0.0\n      github.com: '::'\n"),
+    "service_mode_chain": ("environment", "services:\n  main:\n"
+                           "    network_mode: service:proxy\n  proxy:\n"
+                           "    network_mode: service:api\n  api:\n"
+                           "    networks: [app]\nnetworks:\n  app:\n"
+                           "    driver: bridge\n    attachable: true\n"
+                           "    labels: {owner: task}\n"),
+}  # fmt: skip
+
+
+def _network(definition: str) -> str:
+    """One service on a network `net` with this definition body."""
+    return f"services:\n  main:\n    networks: [net]\nnetworks:\n  net:\n{definition}"
+
+
+def _hosts(entry: str) -> str:
+    """`main` with one extra_hosts list entry."""
+    return f"services:\n  main:\n    extra_hosts: ['{entry}']\n"
+
+
+# Each is refused because it can reach the token, another namespace, or the host.
+REFUSED = {
+    "mode_host": "services:\n  main:\n    network_mode: host\n",
+    "mode_container_runner": "services:\n  main:\n"
+    "    network_mode: container:ge-runner\n",
+    "mode_default_bridge": "services:\n  main:\n    network_mode: bridge\n",
+    "mode_variable": "services:\n  main:\n    network_mode: ${MODE:-host}\n",
+    "mode_service_outside_the_file": "services:\n  main:\n"
+    "    network_mode: service:harbor-docker-egress-control-sidecar\n",
+    "mode_service_itself": "services:\n  main:\n    network_mode: service:main\n",
+    "network_external": _network("    external: true\n"),
+    "network_named_host": _network("    name: host\n"),
+    "network_macvlan": _network("    driver: macvlan\n"),
+    "network_ipvlan": _network("    driver: ipvlan\n"),
+    "network_host_driver": _network("    driver: host\n"),
+    "network_driver_opts": _network(
+        "    driver_opts:\n      com.docker.network.bridge.gateway_mode_ipv4: routed\n"
+    ),
+    "network_ipam": _network(
+        "    ipam:\n      config:\n        - subnet: 169.254.169.0/24\n"
+    ),
+    "network_ipv6": _network("    enable_ipv6: true\n"),
+    "network_internal_not_a_bool": _network("    internal: 'false'\n"),
+    "attachment_ipv4_address": "services:\n  main:\n    networks:\n"
+    "      net: {ipv4_address: 172.30.0.9}\nnetworks:\n  net: {}\n",
+    "attachment_link_local_ip": "services:\n  main:\n    networks:\n"
+    "      net: {link_local_ips: [169.254.169.254]}\nnetworks:\n  net: {}\n",
+    "attachment_alias_not_a_list": "services:\n  main:\n    networks:\n"
+    "      net: {aliases: client}\nnetworks:\n  net: {}\n",
+    "hosts_metadata_address": _hosts("api:169.254.169.254"),
+    "hosts_link_local": _hosts("api:169.254.10.1"),
+    "hosts_ipv6_link_local": _hosts("api=fe80::1"),
+    "hosts_gcp_ipv6_metadata": _hosts("api=[fd20:ce::254]"),
+    "hosts_ipv4_mapped_metadata": _hosts("api=::ffff:169.254.169.254"),
+    "hosts_metadata_name": _hosts("metadata.google.internal:10.0.0.1"),
+    "hosts_metadata_short_name": _hosts("Metadata.:10.0.0.1"),
+    "hosts_host_gateway": _hosts("api:host-gateway"),
+    "hosts_variable": _hosts("api:${METADATA_IP}"),
+    "hosts_map_metadata": "services:\n  main:\n    extra_hosts:\n"
+    "      api: [10.0.0.1, 169.254.169.254]\n",
+    "cap_add_net_admin": "services:\n  main:\n    cap_add: [NET_ADMIN]\n",
+    "cap_add_sys_ptrace": "services:\n  main:\n    cap_add: [SYS_PTRACE]\n",
+    "cap_add_sys_admin_prefixed": "services:\n  main:\n    cap_add: [cap_sys_admin]\n",
+    "cap_add_all": "services:\n  main:\n    cap_add: [ALL]\n",
+    "security_opt_seccomp": "services:\n  main:\n"
+    "    security_opt: [seccomp:unconfined]\n",
+    "security_opt_apparmor": "services:\n  main:\n"
+    "    security_opt: ['apparmor=unconfined']\n",
+    "security_opt_label": "services:\n  main:\n    security_opt: ['label:disable']\n",
+    "read_only_not_a_bool": "services:\n  main:\n    read_only: 'yes'\n",
+    "devices": "services:\n  main:\n    devices: ['/dev/sda:/dev/sda']\n",
+    "pid_host": "services:\n  main:\n    pid: host\n",
+    "ipc_host": "services:\n  main:\n    ipc: host\n",
+    "userns_host": "services:\n  main:\n    userns_mode: host\n",
+    "cgroup_host": "services:\n  main:\n    cgroup: host\n",
+    "docker_socket": "services:\n  main:\n"
+    "    volumes: ['/var/run/docker.sock:/var/run/docker.sock']\n",
+    # frontier-cs-algorithm's go-judge verifier, sha256:e652b1a4...
+    "frontier_cs_privileged_verifier": """services:
+  judge:
+    image: "frontier-cs-algorithm-judge:0.1.0"
+    privileged: true
+    cgroup: host
+    shm_size: "4g"
+    ulimits:
+      stack:
+        soft: -1
+        hard: -1
+    volumes:
+      - ./problem_data:/app/problems/140:ro
+      - /app/data
+""",
+}
+
+
+def bundle(tmp_path, compose, role="environment"):
+    """A task at *tmp_path* whose *role* phase ships *compose*."""
+    (tmp_path / "task.toml").write_text(
+        BASE + "[environment]\ndocker_image='task:test'\n"
+    )
+    directory = tmp_path / role
+    directory.mkdir()
+    (directory / "docker-compose.yaml").write_text(compose)
+    return directory
+
+
+@pytest.mark.parametrize(("role", "compose"), ALLOWED.values(), ids=list(ALLOWED))
+def test_bridge_safe_compose_is_admitted(tmp_path, role, compose):
+    directory = bundle(tmp_path, compose, role)
+    assert validate_compose_networks(directory / "docker-compose.yaml") is not None
+
+
+# sop-bench is left out: `cpus: ${CPUS}` is a Harbor variable sizing cannot resolve.
+@pytest.mark.parametrize(
+    "name", ["dealbench", "dolphinbench", "apex_swe", "arc_crm_verifier"]
+)
+def test_bridge_safe_compose_sizes_for_a_vm_lane(tmp_path, name):
+    role, compose = ALLOWED[name]
+    bundle(tmp_path, compose, role)
+    assert task_resources(tmp_path).vcpus >= 4
+
+
+@pytest.mark.parametrize("name", ["tb4_nextjs_performance", "dealbench"])
+async def test_bridge_safe_compose_reaches_harbor_start(tmp_path, monkeypatch, name):
+    directory = bundle(tmp_path, ALLOWED[name][1])
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="bridge-safe",
+        session_id="bridge-safe",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+    await env.start(False)
+    start.assert_awaited_once_with(False)
+
+
+@pytest.mark.parametrize("compose", REFUSED.values(), ids=list(REFUSED))
+@pytest.mark.parametrize("role", ["environment", "tests"])
+def test_a_path_to_the_host_or_metadata_is_refused(tmp_path, compose, role):
+    directory = bundle(tmp_path, compose, role)
+    with pytest.raises(ValueError, match="task Compose"):
+        validate_compose_networks(directory / "docker-compose.yaml")
+
+
+@pytest.mark.parametrize("compose", REFUSED.values(), ids=list(REFUSED))
+async def test_a_refused_compose_never_reaches_harbor_start(
+    tmp_path, monkeypatch, compose
+):
+    directory = bundle(tmp_path, compose)
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="refused",
+        session_id="refused",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+    with pytest.raises(ValueError, match="task Compose"):
+        await env.start(False)
+    start.assert_not_awaited()

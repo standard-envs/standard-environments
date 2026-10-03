@@ -17,9 +17,10 @@ sources:
   - ".notes/planning/116-m3-private-apps-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude-opus-5-5"
+  at: "2026-10-03T01:28:04Z"
+  method: "Bridge-safe task Compose (2026-10-02): added the Runnable Compose bullet; read against bundles.parse_bundle (COMPOSE_FILES through validate_compose_networks) and harbor_dataset_import._validate_task_snapshot (task_compose_refused with the task name); test_task_compose_admission.py green."
+  details: "Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -86,6 +87,7 @@ The Import Module (`packages/ge-core/src/ge_core/dataset_pipeline.py` and `servi
 - **Fast Integrity Verification**: Verifies the manifest schema, validates cryptographic signatures, and asserts that all referenced task bundle digests exist in CAS.
 - **Idempotent Atomic Commits**: Executes an atomic transaction writing dataset records, task rows, version indices, and app registrations into Postgres.
 - **Fail-Closed Behavior**: If any digest is missing in CAS, any schema constraint fails, or duplicate task identities with conflicting hashes are detected, the entire import aborts with zero side effects.
+- **Runnable Compose (2026-10-02)**: `parse_bundle` runs the runtime's own Compose check on `environment/` and `tests/` Compose files, so dataset import (dry run included), publish, upload and fork refuse a task whose Compose could never start. The importer reports it as `task_compose_refused` with the task name, file and reason (`services/api/src/ge_api/services/harbor_dataset_import.py`).
 
 ## Canonical Seam Contract: `harbor-dataset-manifest.v1.json`
 

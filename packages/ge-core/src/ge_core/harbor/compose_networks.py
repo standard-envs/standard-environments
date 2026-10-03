@@ -1,5 +1,6 @@
-"""Keep task-authored Compose off host networks, namespaces, and bind mounts."""
+"""Keep task Compose on guarded bridges, off host namespaces and bind mounts."""
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -82,10 +83,34 @@ _SERVICE_KEYS = frozenset(
         "platform", "ports", "pull_policy", "restart",
         "shm_size", "stdin_open", "stop_grace_period", "stop_signal", "tmpfs", "tty",
         "user", "volumes", "working_dir",
+        # Checked by value below: networking, then keys that only narrow a container.
+        "network_mode", "extra_hosts", "cap_add", "cap_drop", "read_only",
+        "security_opt",
     }
 )  # fmt: skip
 _BUILD_KEYS = frozenset({"context", "dockerfile", "args", "target"})
 _RESOURCE_KEYS = frozenset({"cpus", "memory", "pids"})
+
+#: What a network definition may set and stay a fresh Compose bridge under DOCKER-USER;
+#: no `name`, because Compose joins any existing network so named, `host` included.
+_NETWORK_KEYS = frozenset({"internal", "driver", "attachable", "labels"})
+#: What a service's attachment may set: `ipv4_address` or `link_local_ips` may not.
+_ATTACHMENT_KEYS = frozenset({"aliases"})
+#: Docker's default capability set (CapBnd a80425fb): restoring one after cap_drop
+#: grants nothing a plain container lacks; NET_ADMIN, SYS_ADMIN and the rest stay out.
+_DEFAULT_CAPABILITIES = frozenset(
+    {
+        "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+        "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID",
+        "SYS_CHROOT",
+    }
+)  # fmt: skip
+_NO_NEW_PRIVILEGES = frozenset(
+    {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
+)
+_METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal"})
+#: GCP's IPv6 metadata address; the IPv4 one is link-local and refused as such.
+_METADATA_IPV6 = ipaddress.ip_address("fd20:ce::254")
 
 _VARIABLE_OR_COLON = re.compile(r"\$\{[^{}]*\}|:")
 #: Log and artifact folders the platform mounts by variable; a whole source only.
@@ -182,8 +207,111 @@ def _check_service_shape(name: str, service: dict[str, Any]) -> None:
         raise _refuse(f"deploy on service {name!r} may only size cpus, memory and pids")
 
 
+def _check_network(name: Any, config: Any) -> None:
+    """Refuse a network definition that is not a plain Compose-made bridge."""
+    if config is None:
+        return
+    if not isinstance(config, dict) or not set(config) <= _NETWORK_KEYS:
+        raise _refuse(f"network {name!r} may set only {sorted(_NETWORK_KEYS)}")
+    flags = (config.get("internal", False), config.get("attachable", False))
+    if config.get("driver", "bridge") != "bridge" or not all(
+        isinstance(flag, bool) for flag in flags
+    ):
+        raise _refuse(f"network {name!r} must be a bridge with boolean flags")
+    if not isinstance(config.get("labels", {}), (dict, list)):
+        raise _refuse(f"network {name!r} labels must be a map or list")
+
+
+def _check_service_network(
+    name: str, service: dict[str, Any], services: dict[str, Any]
+) -> None:
+    """Refuse a network_mode or attachment that leaves the file's own bridges."""
+    mode = service.get("network_mode")
+    if mode is not None and mode != "none":
+        sibling = mode.removeprefix("service:") if isinstance(mode, str) else None
+        # A sibling's namespace sits on this file's bridges, so the guard holds.
+        if sibling in (None, mode, name) or sibling not in services:
+            raise _refuse(
+                f"network_mode {mode!r} on service {name!r} is not permitted: "
+                "only none or service:<another service in this file>"
+            )
+    attached = service.get("networks")
+    if attached is None or (
+        isinstance(attached, list) and all(isinstance(n, str) for n in attached)
+    ):
+        return
+    if isinstance(attached, dict) and all(
+        isinstance(network, str) and _plain_attachment(options)
+        for network, options in attached.items()
+    ):
+        return
+    raise _refuse(f"network attachments on service {name!r} may set only aliases")
+
+
+def _plain_attachment(options: Any) -> bool:
+    """Whether a service's attachment sets nothing but a list of aliases."""
+    if options is None:
+        return True
+    aliases = options.get("aliases", []) if isinstance(options, dict) else None
+    return (
+        isinstance(options, dict)
+        and set(options) <= _ATTACHMENT_KEYS
+        and isinstance(aliases, list)
+        and all(isinstance(alias, str) for alias in aliases)
+    )
+
+
+def _host_entries(value: Any) -> list[tuple[str, Any]]:
+    """extra_hosts as (host, address) pairs, from its list or map spelling."""
+    if isinstance(value, dict):
+        return [(str(host), item) for host, v in value.items() for item in _listed(v)]
+    pairs = []
+    for entry in _listed(value):
+        text = str(entry)
+        host, _, address = text.partition("=" if "=" in text else ":")
+        pairs.append((host, address))
+    return pairs
+
+
+def _check_extra_hosts(name: str, value: Any) -> None:
+    """Refuse a host entry naming the metadata server or any link-local address."""
+    for host, address in _host_entries(value):
+        try:
+            ip = ipaddress.ip_address(str(address).strip().strip("[]"))
+        except ValueError:
+            raise _refuse(
+                f"extra_hosts on service {name!r} must map {host!r} to an address"
+            ) from None
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        metadata = host.strip().rstrip(".").lower() in _METADATA_HOSTS
+        if metadata or ip.is_link_local or ip == _METADATA_IPV6:
+            raise _refuse(
+                f"extra_hosts on service {name!r} may not name the metadata "
+                f"server or a link-local address: {host}={ip}"
+            )
+
+
+def _check_narrowing(name: str, service: dict[str, Any]) -> None:
+    """Admit only the values of cap_add, cap_drop, read_only and security_opt that
+    leave a container no more able than Docker's default."""
+    for cap in _listed(service.get("cap_add")):
+        if str(cap).upper().removeprefix("CAP_") not in _DEFAULT_CAPABILITIES:
+            raise _refuse(f"cap_add {cap!r} on service {name!r} is not permitted")
+    for option in _listed(service.get("security_opt")):
+        if option not in _NO_NEW_PRIVILEGES:
+            raise _refuse(
+                f"security_opt {option!r} on service {name!r} is not permitted"
+            )
+    drops = _listed(service.get("cap_drop"))
+    if not all(isinstance(cap, str) for cap in drops) or not isinstance(
+        service.get("read_only", False), bool
+    ):
+        raise _refuse(f"cap_drop or read_only on service {name!r} is malformed")
+
+
 def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
-    """The Compose file at *path* parsed, after refusing networks and host access."""
+    """The Compose file at *path* parsed, after refusing any way off its own bridges."""
     if not path.is_file():
         return None
     try:
@@ -197,9 +325,8 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
     networks = document.get("networks") or {}
     if not isinstance(services, dict) or not isinstance(networks, dict):
         raise ValueError("task Compose services and networks must be maps")
-    # Empty definitions create ordinary br-* bridges covered by host metadata rules.
-    if any(config not in (None, {}) for config in networks.values()):
-        raise ValueError("task Compose networks must use default managed bridges")
+    for name, config in networks.items():
+        _check_network(name, config)
     for key in document:
         if key not in _TOP_LEVEL_KEYS and not str(key).startswith("x-"):
             raise _refuse(f"top-level key {key!r} is not permitted")
@@ -216,9 +343,10 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
     for name, service in services.items():
         if not isinstance(service, dict) or "extends" in service:
             raise ValueError("task Compose networks cannot resolve extended services")
-        if "network_mode" in service:
-            raise ValueError("task Compose network_mode bypasses managed bridges")
         _check_service_shape(name, service)
+        _check_service_network(name, service, services)
+        _check_extra_hosts(name, service.get("extra_hosts"))
+        _check_narrowing(name, service)
         entries = _listed(service.get("volumes"))
         mounts = [("bind mount", _bind_source(entry)) for entry in entries]
         for kind, source in [*mounts, *_paths_in(service)]:
@@ -226,17 +354,6 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
                 raise _refuse(
                     f"{kind} on service {name!r} escapes its task directory: {source!r}"
                 )
-        attached = service.get("networks")
-        if attached is None:
-            continue
-        if isinstance(attached, list) and all(isinstance(n, str) for n in attached):
-            continue
-        if isinstance(attached, dict) and all(
-            isinstance(n, str) and options in (None, {})
-            for n, options in attached.items()
-        ):
-            continue
-        raise ValueError("task Compose network attachments must use default options")
 
     resolved = _plain(tagged, apply_resets=True)
     if not isinstance(resolved, dict):
