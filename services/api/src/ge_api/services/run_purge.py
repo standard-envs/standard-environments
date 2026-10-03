@@ -227,7 +227,11 @@ def _token_sha256(token: str) -> str:
 
 
 async def _store_preview(
-    session: AsyncSession, job_ids: list[UUID], filters: RunPurgeFilterValues
+    session: AsyncSession,
+    job_ids: list[UUID],
+    filters: RunPurgeFilterValues,
+    *,
+    owner_id: str | None = None,
 ) -> tuple[str, datetime]:
     """Mint a token for this preview and its expiry, dropping expired previews
     and any older than the newest `_PREVIEW_LIMIT`."""
@@ -241,6 +245,7 @@ async def _store_preview(
     session.add(
         RunPurgePreviewToken(
             token_sha256=_token_sha256(token),
+            owner_id=owner_id,
             statuses=sorted(status.value for status in filters.statuses),
             lanes=list(filters.lanes) if filters.lanes else None,
             older_than_days=filters.older_than_days,
@@ -249,6 +254,22 @@ async def _store_preview(
         )
     )
     await session.flush()
+    if owner_id is not None:
+        own = RunPurgePreviewToken.owner_id == owner_id
+        newest_owned = (
+            sa.select(RunPurgePreviewToken.token_sha256)
+            .where(own)
+            .order_by(RunPurgePreviewToken.expires_at.desc())
+            .limit(5)
+        )
+        await session.execute(
+            sa.delete(RunPurgePreviewToken).where(
+                own,
+                RunPurgePreviewToken.token_sha256.not_in(
+                    newest_owned.scalar_subquery()
+                ),
+            )
+        )
     newest = (
         sa.select(RunPurgePreviewToken.token_sha256)
         .order_by(RunPurgePreviewToken.expires_at.desc())
@@ -262,13 +283,18 @@ async def _store_preview(
     return token, expires_at
 
 
-async def _consume_preview(session: AsyncSession, token: str) -> _PreviewEntry:
+async def _consume_preview(
+    session: AsyncSession, token: str, *, owner_id: str | None = None
+) -> _PreviewEntry:
     """One-shot: a token is good for exactly one purge attempt, successful or
     not, so a stale confirm can never replay an admin's earlier preview."""
     now = await session.scalar(sa.select(sa.func.now()))
     row = await session.scalar(
         sa.delete(RunPurgePreviewToken)
-        .where(RunPurgePreviewToken.token_sha256 == _token_sha256(token))
+        .where(
+            RunPurgePreviewToken.token_sha256 == _token_sha256(token),
+            RunPurgePreviewToken.owner_id == owner_id,
+        )
         .returning(RunPurgePreviewToken)
     )
     if row is None or now is None or row.expires_at < now:

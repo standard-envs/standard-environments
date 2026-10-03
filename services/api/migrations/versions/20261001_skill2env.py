@@ -12,6 +12,7 @@ depends_on = None
 
 def upgrade() -> None:
     """Persist conversion identity and guard generated versions at the database."""
+    op.add_column("run_purge_previews", sa.Column("owner_id", sa.Text))
     op.create_table(
         "skill2env_sources",
         sa.Column(
@@ -233,6 +234,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove the isolated conversion tables and their guards."""
+    op.drop_column("run_purge_previews", "owner_id")
     for table, trigger in (
         ("tasks", "trg_skill2env_task"),
         ("task_shares", "trg_skill2env_shares"),

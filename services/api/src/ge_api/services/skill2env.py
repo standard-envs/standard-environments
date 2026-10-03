@@ -40,6 +40,7 @@ from ge_core.models.credential import (
 from ge_core.models.review import ReviewState
 from ge_core.plugins.skill2env.contracts import (
     GENERATION_KIND,
+    PASSING_VALIDATION_SUMMARY,
     UPSTREAM_REVISION,
     CandidateResult,
     GenerationInput,
@@ -357,12 +358,7 @@ async def _complete_generation(
             "archive_digest": candidate.archive_digest,
             "job_id": str(job.job_id),
             "variant": candidate.variant,
-            "oracle_reward": 1,
-            "nop_reward": 0,
-            "oracle_exceptions": 0,
-            "nop_exceptions": 0,
-            "schema_valid": True,
-            "quality_check_passed": True,
+            **PASSING_VALIDATION_SUMMARY,
         }
         if not isinstance(evidence, dict) or any(
             evidence.get(key) != value for key, value in expected.items()

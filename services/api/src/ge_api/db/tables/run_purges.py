@@ -51,13 +51,14 @@ class RunPurge(Base):
 
 
 class RunPurgePreviewToken(Base):
-    """A preview an admin may confirm once: the exact jobs it showed and its
-    filter, a row so any replica honours it (Q-SN4); dropped when used or expired."""
+    """One persisted admin or owner preview, consumed once across API replicas.
+    A null owner retains the admin scope; expiry bounds unused tokens."""
 
     __tablename__ = "run_purge_previews"
 
     #: sha256 of the token; the token itself is never stored.
     token_sha256: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    owner_id: Mapped[str | None] = mapped_column(sa.Text)
     statuses: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)
     lanes: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     older_than_days: Mapped[int] = mapped_column(sa.Integer, nullable=False)

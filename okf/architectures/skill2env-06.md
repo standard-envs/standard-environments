@@ -16,6 +16,8 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/db/tables/run_purges.py"
+  - "services/api/src/ge_api/services/run_purge.py"
   - "services/api/tests/test_skill2env_evidence.py"
   - "services/api/migrations/versions/20261001_skill2env.py"
   - "services/api/src/ge_api/db/schema_revision.py"
@@ -39,3 +41,5 @@ The migration persists source snapshots, conversion progress and exact task-vers
 Validation receipts use the bounded storage port and verify their content address before import. An adapter-specific whole-object reader is not required.
 
 Forking and owned-version append share ordinal allocation and member persistence while keeping their separate admission rules. The router describes both routes accurately. The later security acceptance layer exercises receipt refusal, replay, transactional rollback, sharing approval and exact-version benchmark membership against a local test database.
+
+Failed and infrastructure-failed revalidation preserve their reason without renewing the task origin. Owner deletion extends the existing hashed-token preview table with a nullable owner scope; admin previews retain null scope. Migration round-trip and ORM drift checks run against a local test database.
