@@ -261,3 +261,19 @@ async def test_a_handle_naming_another_cas_is_refused_not_read_from_this_one(
 
     with pytest.raises(RuntimeError, match="old-cas"):
         await h.runner._tree_store(await h._clients(), typed, "sha256:" + "a" * 64)
+
+
+async def test_a_migrated_estate_reads_legacy_trees_only_from_the_cas(
+    tmp_path: Path,
+) -> None:
+    """Once the copy is recorded complete the CAS is the one source, even though the
+    batch bucket keeps every original after the `cp -n` copy."""
+    h = Harness(tmp_path, settings=batch_settings(legacy_trees_migrated=True))
+    typed = _typed(await _as_legacy(h, await h.launch(h.spec())))
+    digest = (await h.cas.put_bytes(b"legacy tree")).digest
+    await h.tree_cas.put_bytes(b"legacy tree")
+    clients = await h._clients()  # noqa: SLF001
+
+    store = await h.runner._tree_store(clients, typed, digest)  # noqa: SLF001
+
+    assert store is clients.tree_cas
