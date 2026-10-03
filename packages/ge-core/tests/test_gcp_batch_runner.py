@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -1088,7 +1089,7 @@ async def test_status_rebuilds_the_client_bundle_after_a_network_change(
 
     current = await h.runner.status(handle)
 
-    assert current.status is RunStatus.RUNNING
+    assert current.status is RunStatus.RUNNING, current.error
     assert h.built == 2
     assert h.closed == ["stale"]
 
@@ -2242,6 +2243,62 @@ async def test_a_crash_after_advance_pending_creates_exactly_the_target(
     assert typed.agent.zone == "us-east1-c" and typed.agent.attempt == 1
     assert typed.advance_pending is None
     assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("intended_exists", [True, False])
+async def test_crash_recovery_prepares_only_if_the_intended_job_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intended_exists: bool
+) -> None:
+    """An accepted Batch job is tracked even when new launch preparation fails."""
+    from ge_core.gcp_batch.handle import AdvanceTarget, PhaseRecord
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    created = _typed(await h.launch(spec))
+    record = created.agent
+    assert record.job_name is not None and record.reservation is not None
+    h.batch.set_state(record.job_name, RUNNING)
+    before_create = created.model_copy(
+        update={
+            "agent": PhaseRecord(attempt=record.attempt),
+            "advance_pending": AdvanceTarget(
+                candidate_index=record.candidate_index,
+                region=record.region,
+                zone=record.zone,
+                machine_type=record.machine_type,
+                capacity_acquired_at=record.capacity_acquired_at,
+            ),
+        }
+    )
+    await h.runner._write_handle(before_create)
+    if not intended_exists:
+        del h.batch.jobs[record.job_name]
+    prepare = AsyncMock(side_effect=RuntimeError("preparation unavailable"))
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.prepare_before_launch", prepare
+    )
+    resumed = await h.runner.read_handle(spec.job_id)
+    assert resumed is not None
+    probes = len(h.reservations.attempts)  # type: ignore[attr-defined]
+
+    if intended_exists:
+        handle = await h.runner.status(resumed)
+        adopted = _typed(handle)
+        assert handle.status is RunStatus.RUNNING
+        assert adopted.agent.job_name == record.job_name
+        assert adopted.agent.reservation == record.reservation
+        assert adopted.advance_pending is None
+        prepare.assert_not_awaited()
+        cancelled = await h.runner.cancel(handle)
+        assert cancelled.status is RunStatus.CANCELLED
+        assert h.batch.cancelled == [record.job_name]
+    else:
+        with pytest.raises(RuntimeError, match="preparation unavailable"):
+            await h.runner.status(resumed)
+        prepare.assert_awaited_once()
+
+    assert len(h.batch.requests) == 1
+    assert len(h.reservations.attempts) == probes  # type: ignore[attr-defined]
 
 
 async def test_a_crash_inside_the_reserve_loop_keeps_the_original_clock(
@@ -4694,14 +4751,21 @@ async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
     assert h.batch.requests == []
 
 
-async def test_an_unresolved_sidecar_tag_refuses_the_submit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("missing", [False, True])
+async def test_an_unresolved_sidecar_tag_refuses_the_submit(
+    tmp_path: Path, missing: bool
+) -> None:
     """Without the staged sidecar Harbor would build it from Docker Hub on the
     VM; a tag the registry will not resolve refuses the launch instead."""
-    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
 
     class Refusing:
+        """A sidecar lookup fails with a classified registry response."""
+
         async def digest_for(self, reference: str) -> str:
-            raise ImageResolveError(f"{reference}: registry answered 403")
+            """Raise the missing or inaccessible manifest response."""
+            fault = ImageMissingError if missing else ImageResolveError
+            raise fault(f"{reference}: registry answered 404" if missing else "403")
 
     h = Harness(
         tmp_path,
@@ -4920,13 +4984,68 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
 
     for _ in range(3):
         await h.runner.contract_reason()
-    assert len(h.images.asked) == 1
-    assert h.images.label_reads == 1
+    publication = (
+        tag.rsplit(":", 1)[0] + ":toolchain-" + contract_for(WORKER_PIN) + "-gcpbatch"
+    )
+    assert h.images.asked == [tag, publication]
+    assert h.images.label_reads == 2
 
     clock["now"] += 61.0
     await h.runner.contract_reason()
-    assert len(h.images.asked) == 2
-    assert h.images.label_reads == 2
+    assert h.images.asked == [tag, publication, tag, publication]
+    assert h.images.label_reads == 4
+
+
+async def test_contract_reason_refresh_bypasses_cached_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preparation sees a changed image before the readiness TTL expires."""
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner._monotonic", lambda: 1000.0)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(WORKER_PIN),
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "a" * 64, labels=image_labels(IMAGE_PIN))
+    h.images.fresh_digest_for = h.images.digest_for
+    stale_reason = await h.runner.contract_reason()
+    assert stale_reason is not None and "runner_image_behind_contract" in stale_reason
+    h.images.digest = "sha256:" + "b" * 64
+    h.images.labels = image_labels(WORKER_PIN)
+    reads = len(h.images.asked)
+
+    assert await h.runner.contract_reason() == stale_reason
+    assert len(h.images.asked) == reads
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert len(h.images.asked) == reads + 1
+    assert await h.runner.contract_reason() is None
+    assert len(h.images.asked) == reads + 1
+
+
+async def test_contract_reason_refresh_rejects_a_repointed_ready_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new launch sees a stale image replacing a tag cached as ready."""
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner._monotonic", lambda: 1000.0)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(WORKER_PIN),
+    )
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(
+            runner_image="us-east1-docker.pkg.dev/proj/ge/runner:main"
+        ),
+    )
+    h.images = FakeImages("sha256:" + "a" * 64, labels=image_labels(WORKER_PIN))
+    h.images.fresh_digest_for = h.images.digest_for
+    assert await h.runner.contract_reason() is None
+    h.images.digest = "sha256:" + "b" * 64
+    h.images.labels = image_labels(IMAGE_PIN)
+    assert await h.runner.contract_reason() is None
+    reason = await h.runner.contract_reason(refresh=True)
+    assert reason is not None and "runner_image_behind_contract" in reason
 
 
 async def test_contract_reason_resets_on_a_new_digest(
@@ -5755,3 +5874,1643 @@ async def test_ingest_recognises_the_tree_the_runner_itself_materialised(
     assert job_dir is not None
     recorded = read_batch_handle(job_dir)
     assert recorded is not None and recorded.job_id == spec.job_id
+
+
+@pytest.mark.parametrize("published", [True, False])
+@pytest.mark.parametrize("trusted", [True, False])
+async def test_a_missing_configured_image_adopts_a_verified_publication(
+    tmp_path, published, trusted
+):
+    """A missing historical tag can use only the matching immutable toolchain."""
+    from unittest.mock import AsyncMock
+
+    from ge_core.gcp_batch.registry import ImageMissingError
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:old"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.runner.publication_verifier = AsyncMock(return_value=trusted)
+
+    class Publications(FakeImages):
+        """The old reference is gone; the contract tag may exist."""
+
+        async def digest_for(self, reference):
+            """Only a published toolchain or its immutable digest resolves."""
+            if reference == tag or ("toolchain-" in reference and not published):
+                raise ImageMissingError("manifest missing")
+            return await super().digest_for(reference)
+
+    h.images = Publications("sha256:" + "e" * 64)
+    if not published or not trusted:
+        with pytest.raises(GcpBatchRefused, match="runner_image_missing"):
+            await h.runner._runner_image()
+        return
+    digest = await h.runner._runner_image()
+    assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
+    assert h.runner._prepared_runner_image == digest
+    assert h.runner.runner_image_reference == tag
+
+
+def _restart_preparation_runner(h: Harness, work_dir: Path) -> None:
+    """A replacement host reads the same durable rows without its predecessor's disk."""
+    previous = h.runner
+    h.runner = GcpBatchRunner(
+        work_dir,
+        settings=h.settings,
+        handles=h.handles,
+        task_cas=previous._task_cas,
+        clients=h._clients,
+        n_concurrent_trials=previous._n_concurrent_trials,
+        clock=lambda: h.now,
+        code=previous._code,
+    )
+    assert h.runner._work_dir != previous._work_dir
+    assert h.runner._handles is previous._handles
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+async def test_preparation_wait_releases_a_crashed_reserve_before_create(
+    tmp_path, phase
+):
+    """A recovered phase releases its unrecorded reservation before an image wait."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    if phase is BatchPhase.GRADER:
+        typed = _typed(handle)
+        typed.agent.output_digest = "sha256:" + "a" * 64
+        typed = await h.runner._advance_to_grader(typed)
+        await h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+    name = f"{batch_job_id(spec.job_id, phase)}-res"
+    h.reservations.held[name] = ("us-east1-b", "e2-standard-4")  # type: ignore[attr-defined]
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+
+    async def pending():
+        """The runner publication is still being built."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    assert held.status is RunStatus.RUNNING
+    assert _typed(held).live().runner_preparation_held_at == h.now
+    assert h.batch.requests == []
+    assert h.reservations.released == [name]  # type: ignore[attr-defined]
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_gcp_new_phase_waits_before_reserving_capacity(tmp_path):
+    """A pending publication gates a new phase without requesting its VM."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+
+    async def pending():
+        """No verified publication has completed yet."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    assert held.status is RunStatus.RUNNING
+    assert _typed(held).live().job_name is None
+    assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+async def test_preparation_pause_survives_restart_without_spending_placement_budget(
+    tmp_path,
+    phase,
+):
+    """An image wait survives restart and preserves the remaining placement budget."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    if phase is BatchPhase.GRADER:
+        typed = _typed(handle)
+        typed.agent.output_digest = "sha256:" + "a" * 64
+        typed = await h.runner._advance_to_grader(typed)
+        await h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+    h.now += timedelta(seconds=20)
+
+    async def pending():
+        """The image build has not completed."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).live().job_name is None
+    saved = await h.runner.read_typed_handle(handle.job_id)
+    assert saved is not None
+    held_at = h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    restarted = h
+    _restart_preparation_runner(restarted, tmp_path / "replacement-host")
+    with runner_launch_preparation(pending):
+        handle = await restarted.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).live().job_name is None
+    saved = await restarted.runner.read_typed_handle(handle.job_id)
+    assert saved is not None
+    assert saved.live().runner_preparation_held_at == held_at
+    launched = await restarted.runner.status(handle)
+    resumed = _typed(launched)
+    assert launched.status is RunStatus.RUNNING
+    assert len(restarted.batch.requests) == 1
+    assert resumed.live().runner_preparation_held_at is None
+    restarted.now += timedelta(seconds=restarted.settings.placement_total_seconds - 21)
+    assert restarted.runner._budget_expired(resumed) is False
+    restarted.now += timedelta(seconds=1)
+    assert restarted.runner._budget_expired(resumed) is True
+
+
+async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
+    """Capacity already spent before the image hold remains a terminal refusal."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    h.now += timedelta(seconds=h.settings.placement_total_seconds)
+    prepare = AsyncMock()
+    with runner_launch_preparation(prepare):
+        expired = await h.runner.status(handle)
+    assert expired.status is RunStatus.FAILED
+    assert expired.failure_reason == "capacity_unavailable"
+    prepare.assert_not_awaited()
+    assert h.batch.requests == []
+
+
+async def test_preparation_and_quota_pauses_do_not_double_credit_placement(tmp_path):
+    """Overlapping quota and preparation holds credit each elapsed second once."""
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    typed = _typed(handle)
+    started = h.now
+    typed = h.runner._apply_quota_hold(typed, True)
+    h.now += timedelta(seconds=10)
+    typed = h.runner._apply_preparation_hold(typed, True)
+    h.now += timedelta(seconds=100)
+    typed = h.runner._apply_preparation_hold(typed, False)
+    assert typed.live().quota_held_at == started + timedelta(seconds=100)
+    h.now += timedelta(seconds=10)
+    typed = h.runner._apply_quota_hold(typed, False)
+    assert typed.placement_started_at == h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds)
+    assert h.runner._budget_expired(typed) is True
+
+
+async def test_fresh_contract_probe_rechecks_configured_tag_availability(
+    tmp_path, monkeypatch
+):
+    """Deleted compatible tags must not release preparation through a cached digest."""
+    from ge_core.gcp_batch.registry import ImageMissingError, RegistryImageResolver
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(SAME_PIN),
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    resolver = RegistryImageResolver(token=AsyncMock(return_value="token"))
+    resolver._head = AsyncMock(return_value="sha256:" + "e" * 64)
+    resolver.labels_for = AsyncMock(return_value=image_labels(SAME_PIN))
+    resolver.entrypoint_for = AsyncMock(
+        return_value=[
+            "python",
+            "/opt/ge/runner_bootstrap.py",
+            "ge_core.gcp_batch.runner",
+        ]
+    )
+    h.images = resolver
+    assert await h.runner.contract_reason() is None
+    resolver._head.side_effect = ImageMissingError("manifest missing")
+    reason = await h.runner.contract_reason(refresh=True)
+    assert reason is not None and "runner_image_missing" in reason
+
+
+def _fresh_probe_harness(tmp_path, monkeypatch):
+    """Warm both registry caches and expose mutable manifest availability."""
+    import httpx
+
+    from ge_core.gcp_batch.registry import RegistryImageResolver
+
+    contract = contract_for(SAME_PIN)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract,
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_images.worker_runner_contract_digest",
+        lambda: contract,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    repository = tag.rsplit(":", 1)[0]
+    old = "sha256:" + "e" * 64
+    new = "sha256:" + "f" * 64
+    statuses = {"main": 200, old: 200, f"toolchain-{contract}-gcpbatch": 404, new: 404}
+    calls = []
+
+    def handler(request):
+        """Serve compatible metadata independently of current manifest presence."""
+        calls.append(request)
+        name = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "HEAD":
+            digest = new if name.startswith("toolchain-") or name == new else old
+            return httpx.Response(
+                statuses[name], headers={"Docker-Content-Digest": digest}
+            )
+        if "/manifests/" in request.url.path:
+            return httpx.Response(200, json={"config": {"digest": name}})
+        return httpx.Response(
+            200,
+            json={
+                "config": {
+                    "Labels": image_labels(SAME_PIN),
+                    "Entrypoint": [
+                        "python",
+                        "/opt/ge/runner_bootstrap.py",
+                        "ge_core.gcp_batch.runner",
+                    ],
+                }
+            },
+        )
+
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    resolver = RegistryImageResolver(
+        token=AsyncMock(return_value="token"),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    h.images = resolver
+    h.runner.publication_verifier = AsyncMock(return_value=True)
+    return h, resolver, calls, statuses, repository, old, new, contract
+
+
+async def test_fresh_probe_rejects_deleted_adopted_digest_with_cached_metadata(
+    tmp_path, monkeypatch
+):
+    """A deleted adopted digest must reenter preparation despite cached config."""
+    h, resolver, calls, statuses, repository, old, _, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    pinned = repository + "@" + old
+    await resolver.labels_for(pinned)
+    h.runner.adopt_runner_image(pinned)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404
+    before = len(calls)
+    assert await h.runner.contract_reason() is None
+    assert len(calls) == before
+    assert "runner_image_missing" in await h.runner.contract_reason(refresh=True)
+    assert h.runner._prepared_runner_image is None
+    assert h.runner.runner_image_info is None
+    assert calls[before].method == "HEAD"
+    assert calls[before].url.path.endswith(old)
+
+
+@pytest.mark.parametrize(
+    "replacement_status", ["missing_tag", "missing_digest", "available"]
+)
+async def test_fresh_probe_checks_cached_publication_replacement_digest(
+    tmp_path, monkeypatch, replacement_status
+):
+    """A cached contract tag can adopt only an independently available digest."""
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    await resolver.digest_for(publication_tag)
+    await resolver.labels_for(repository + "@" + new)
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404
+    statuses[new] = 200 if replacement_status == "available" else 404
+    if replacement_status == "missing_tag":
+        statuses[f"toolchain-{contract}-gcpbatch"] = 404
+    reason = await h.runner.contract_reason(refresh=True)
+    if replacement_status == "available":
+        assert reason is None
+        assert h.runner._prepared_runner_image == repository + "@" + new
+    else:
+        assert "runner_image_missing" in reason
+        assert h.runner._prepared_runner_image is None
+
+
+@pytest.mark.parametrize("status", [401, 500])
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_fresh_probe_registry_faults_are_not_image_absence(
+    tmp_path, monkeypatch, status, replacement
+):
+    """Unavailable primary or replacement lookups hold launch without rebuilding."""
+    h, _, _, statuses, repository, old, _, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404 if replacement else status
+    if replacement:
+        statuses[f"toolchain-{contract}-gcpbatch"] = status
+    reason = await h.runner.contract_reason(refresh=True)
+    assert "gcpbatch_probe_failed" in reason
+    assert "runner_image_missing" not in reason
+
+
+@pytest.mark.parametrize("metadata_method", ["labels_for", "entrypoint_for"])
+async def test_fresh_probe_does_not_hide_unreadable_metadata(
+    tmp_path, monkeypatch, metadata_method
+):
+    """A fresh availability proof does not excuse unreadable compatibility metadata."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    h, resolver, _, _, repository, old, _, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        resolver, metadata_method, AsyncMock(side_effect=ImageResolveError("401"))
+    )
+    reason = await h.runner.contract_reason(refresh=True)
+    assert "gcpbatch_probe_failed" in reason
+
+
+async def test_fresh_probe_reports_publication_trust_configuration_refusal(
+    tmp_path, monkeypatch
+):
+    """Missing publication trust is an explicit configuration refusal."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    h, _, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.adopt_runner_image(repository + "@" + old)
+    assert await h.runner.contract_reason() is None
+    statuses[old] = 404
+    statuses[new] = 200
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    h.runner.publication_verifier.side_effect = RunnerPublicationConfigurationError(
+        "public key is not configured"
+    )
+    reason = await h.runner.contract_reason(refresh=True)
+    assert reason == "runner_publication_configuration: public key is not configured"
+
+
+async def test_fresh_probe_checks_replacement_after_contract_mismatch(
+    tmp_path, monkeypatch
+):
+    """A contract mismatch cannot adopt a cached but deleted replacement digest."""
+    h, resolver, calls, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    await resolver.digest_for(f"{repository}:toolchain-{contract}-gcpbatch")
+    await resolver.labels_for(repository + "@" + new)
+
+    async def labels_for(reference):
+        """The configured image is behind while the replacement matches."""
+        return image_labels(IMAGE_PIN if reference.endswith(old) else SAME_PIN)
+
+    monkeypatch.setattr(resolver, "labels_for", labels_for)
+    reason = await h.runner.contract_reason(refresh=True)
+    assert "runner_image_behind_contract" in reason
+    assert h.runner._prepared_runner_image is None
+    assert any(
+        request.method == "HEAD" and request.url.path.endswith(new) for request in calls
+    )
+    statuses[new] = 200
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert h.runner._prepared_runner_image == repository + "@" + new
+
+
+async def test_fresh_configured_tag_probe_hands_its_digest_to_the_phase_launch(
+    tmp_path, monkeypatch
+):
+    """A fresh gate and subsequent ordinary phase lookup select the same digest."""
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    resolver._head = AsyncMock(return_value=old)
+    assert await h.runner.contract_reason() is None
+    resolver._head.return_value = new
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert await h.runner._runner_image() == repository + "@" + new
+    assert resolver._head.await_count == 2
+
+
+@pytest.mark.parametrize("handoff", ["cold", "expired", "concurrent"])
+async def test_phase_launch_keeps_its_fresh_digest_during_placement(
+    tmp_path, monkeypatch, handoff
+):
+    """Placement delay or another probe cannot change the proven phase image."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    now = [0.0]
+    resolver._clock = lambda: now[0]
+    resolver._head = AsyncMock(return_value=old)
+    handle = await h.runner.submit(h.spec())
+    tag = h.settings.runner_image
+    assert tag is not None
+    resolver.forget(tag)
+    positions = h.runner._positions
+
+    async def prepare():
+        """Check the selected configured reference before the phase launches."""
+        assert await h.runner.contract_reason(refresh=True) is None
+
+    async def delayed_positions(*args, **kwargs):
+        """Repoint the tag while placement is awaiting capacity information."""
+        result = await positions(*args, **kwargs)
+        resolver._head.return_value = new
+        if handoff == "expired":
+            now[0] = 301.0
+        elif handoff == "concurrent":
+            assert (
+                await asyncio.create_task(h.runner.contract_reason(refresh=True))
+                is None
+            )
+        return result
+
+    monkeypatch.setattr(h.runner, "_positions", delayed_positions)
+    with runner_launch_preparation(prepare):
+        launched = await h.runner.status(handle)
+    assert launched.status is RunStatus.RUNNING
+    assert h.batch.requests[0].image == repository + "@" + old
+    assert h.runner._prepared_runner_image is None
+    monkeypatch.setattr(h.runner, "_positions", positions)
+    resolver.forget(tag)
+    next_handle = await h.runner.submit(h.spec())
+    with runner_launch_preparation(prepare):
+        await h.runner.status(next_handle)
+    assert h.batch.requests[1].image == repository + "@" + new
+
+
+async def test_concurrent_probe_cannot_use_another_digests_contract_result(
+    tmp_path, monkeypatch
+):
+    """An incompatible probe retains its refusal when a compatible probe finishes."""
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    resolver._head = AsyncMock(side_effect=[old, new, new, new])
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            WORKER_PIN if digest == repository + "@" + old else SAME_PIN
+        )
+    )
+    first_checked = asyncio.Event()
+    second_checked = asyncio.Event()
+    check = h.runner._check_source_commit
+
+    async def interleaved_check(reference, digest, *, refresh=False, generation=None):
+        """Allow the compatible probe to overwrite shared introspection first."""
+        result = await check(reference, digest, refresh=refresh, generation=generation)
+        if digest == repository + "@" + old:
+            first_checked.set()
+            await second_checked.wait()
+        else:
+            second_checked.set()
+        return result
+
+    monkeypatch.setattr(h.runner, "_check_source_commit", interleaved_check)
+    first = asyncio.create_task(h.runner.contract_reason(refresh=True))
+    await first_checked.wait()
+    assert await h.runner.contract_reason(refresh=True) is None
+    reason = await first
+    assert reason is not None and "runner_image_behind_contract" in reason
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize(
+    "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
+)
+async def test_gcp_contract_gate_requires_the_exact_bootstrap(
+    tmp_path, monkeypatch, refresh, command
+):
+    """Configured GCP images use the same exact bootstrap policy as publications."""
+    from ge_core.runner_images import expected_entrypoint
+
+    h, resolver, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    expected = expected_entrypoint("gcpbatch")
+    resolver.entrypoint_for = AsyncMock(
+        return_value={
+            "missing": None,
+            "empty": [],
+            "custom": ["/custom-entrypoint"],
+            "wrapper": ["/custom-wrapper", *expected],
+            "direct": ["python", "-m", expected[-1]],
+            "extra": [*expected, "--custom-argument"],
+            "exact": expected,
+        }[command]
+    )
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if command == "exact":
+        assert reason is None
+    else:
+        assert reason is not None and reason.startswith("runner_image_wrong_provider:")
+
+
+@pytest.mark.parametrize("reference_kind", ["pin", "tag"])
+@pytest.mark.parametrize(
+    "capability", ["images", "fresh_digest_for", "entrypoint_for", "labels_for"]
+)
+@pytest.mark.parametrize("refresh", [False, True])
+async def test_gcp_contract_gate_requires_metadata_capabilities_for_fresh_probes(
+    tmp_path, monkeypatch, capability, refresh, reference_kind
+):
+    """Fresh phase gates hold when the configured resolver cannot prove metadata."""
+    from types import SimpleNamespace
+
+    from ge_core.runner_images import expected_entrypoint
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(SAME_PIN),
+    )
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    reference = pinned if reference_kind == "pin" else pinned.split("@", 1)[0] + ":main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=reference))
+    images = SimpleNamespace(
+        digest_for=AsyncMock(return_value=pinned),
+        fresh_digest_for=AsyncMock(return_value=pinned),
+        labels_for=AsyncMock(return_value=image_labels(SAME_PIN)),
+        entrypoint_for=AsyncMock(return_value=expected_entrypoint("gcpbatch")),
+    )
+    if capability == "images":
+        h.images = None
+    else:
+        delattr(images, capability)
+        h.images = images
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if refresh:
+        assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+    else:
+        assert reason is None
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("fault", ["resolve", "value"])
+async def test_gcp_fresh_probe_cannot_tolerate_ordinary_resolution_failure(
+    tmp_path, monkeypatch, refresh, fault
+):
+    """An ordinary tag lookup failure cannot serve as fresh availability proof."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    error = (
+        ImageResolveError("registry denied")
+        if fault == "resolve"
+        else ValueError("invalid reference")
+    )
+    h.images = SimpleNamespace(digest_for=AsyncMock(side_effect=error))
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if refresh:
+        assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+        h.images.digest_for.assert_not_awaited()
+    else:
+        assert reason is None
+        h.images.digest_for.assert_awaited_once_with(tag)
+
+
+async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
+    tmp_path, monkeypatch
+):
+    """Shared serialized holds and credited clocks outlive both local hosts."""
+    from inspect import signature
+
+    from ge_core.runner_images import runner_launch_preparation
+
+    class HostLost(BaseException):
+        """Stop the first poll during its external preparation await."""
+
+    first = Harness(tmp_path / "first")
+    handle = await first.runner.submit(first.spec())
+    initial = _typed(handle)
+    shared = LocalNamedObjectStore(tmp_path / "shared-checkpoint")
+    key = f"jobs/{handle.job_id}/phase.json"
+
+    async def checkpoint(external_ref, preparing):
+        """Persist the provider handle in the shared store before callback return."""
+        typed = GcpBatchHandle.model_validate_json(external_ref)
+        assert (typed.live().runner_preparation_held_at is not None) == preparing
+        await shared.write(key, external_ref.encode())
+
+    async def external_wait():
+        """The build wait observes a shared hold before the original host disappears."""
+        assert await shared.exists(key)
+        saved = GcpBatchHandle.model_validate_json(await shared.read(key))
+        assert saved.live().runner_preparation_held_at == first.now
+        assert await first.runner.read_typed_handle(handle.job_id) == saved
+        await asyncio.sleep(0)
+        raise HostLost()
+
+    # Both public signatures drive the same durability assertions on baseline/fix.
+    kwargs = (
+        {"checkpoint": checkpoint}
+        if "checkpoint" in signature(runner_launch_preparation).parameters
+        else {}
+    )
+    with runner_launch_preparation(external_wait, **kwargs), pytest.raises(HostLost):
+        await first.runner.status(handle)
+    assert first.batch.requests == []
+    recovered = handle.model_copy(
+        update={"external_ref": (await shared.read(key)).decode()}
+    )
+    second = Harness(tmp_path / "second")
+    second.handles = first.handles
+    second.runner._handles = first.handles
+    second.now = first.now + timedelta(
+        seconds=first.settings.placement_total_seconds + 60
+    )
+    seen = []
+    create = second.batch.create_job
+
+    async def create_with_committed_clock(request):
+        """Observe the shared resumed clock before actual Batch creation."""
+        saved = GcpBatchHandle.model_validate_json(await shared.read(key))
+        seen.append(saved)
+        durable = await second.runner.read_typed_handle(handle.job_id)
+        assert durable is not None
+        assert durable.live().runner_preparation_held_at is None
+        assert durable.placement_started_at == saved.placement_started_at
+        assert saved.live().runner_preparation_held_at is None
+        assert saved.placement_started_at == initial.placement_started_at + (
+            second.now - first.now
+        )
+        return await create(request)
+
+    async def ready():
+        """The restarted callback sees the original hold before completing."""
+        saved = GcpBatchHandle.model_validate_json(await shared.read(key))
+        assert saved.live().runner_preparation_held_at == first.now
+
+    monkeypatch.setattr(second.batch, "create_job", create_with_committed_clock)
+    with runner_launch_preparation(ready, **kwargs):
+        resumed = await second.runner.status(recovered)
+    assert resumed.status is RunStatus.RUNNING
+    assert len(second.batch.requests) == 1 and len(seen) == 1
+    assert not second.runner._budget_expired(seen[0])
+
+
+@pytest.mark.parametrize("first_refuses", [False, True])
+async def test_newest_started_probe_owns_readiness_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_refuses: bool
+) -> None:
+    """An older completion retains its result without replacing a newer verdict."""
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    resolver._head = AsyncMock(side_effect=[old, new, new, new])
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            WORKER_PIN
+            if (digest == repository + "@" + old) == first_refuses
+            else SAME_PIN
+        )
+    )
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+    check = h.runner._check_source_commit
+
+    async def delayed_check(reference, digest, *, refresh=False, generation=None):
+        """Let the newer probe finish while the older result is suspended."""
+        result = await check(reference, digest, refresh=refresh, generation=generation)
+        if digest == repository + "@" + old:
+            arrived.set()
+            await release.wait()
+        return result
+
+    async def probe():
+        """Observe the reason and captured digest in the same probe task."""
+        reason = await h.runner.contract_reason(refresh=True)
+        return reason, h.runner._launch_runner_image.get()
+
+    monkeypatch.setattr(h.runner, "_check_source_commit", delayed_check)
+    first = asyncio.create_task(probe())
+    await asyncio.wait_for(arrived.wait(), timeout=5)
+    second_reason, second_digest = await probe()
+    release.set()
+    first_reason, first_digest = await first
+    if first_refuses:
+        assert (
+            first_reason is not None and "runner_image_behind_contract" in first_reason
+        )
+        assert first_digest is None
+        assert second_reason is None and second_digest == repository + "@" + new
+    else:
+        assert first_reason is None and first_digest == repository + "@" + old
+        assert (
+            second_reason is not None
+            and "runner_image_behind_contract" in second_reason
+        )
+        assert second_digest is None
+    calls = resolver._head.await_count
+    assert await h.runner.contract_reason() == second_reason
+    assert resolver._head.await_count == calls
+
+
+async def test_adoption_invalidates_inflight_readiness_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-adoption refusal cannot cache over a verified replacement."""
+    h, resolver, _, statuses, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    statuses[new] = 200
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            WORKER_PIN if digest == repository + "@" + old else SAME_PIN
+        )
+    )
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+    check = h.runner._check_source_commit
+
+    async def delayed_check(reference, digest, *, refresh=False, generation=None):
+        """Hold the old metadata verdict until external adoption completes."""
+        result = await check(reference, digest, refresh=refresh, generation=generation)
+        if digest == repository + "@" + old:
+            arrived.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(h.runner, "_check_source_commit", delayed_check)
+    first = asyncio.create_task(h.runner.contract_reason(refresh=True))
+    try:
+        await asyncio.wait_for(arrived.wait(), timeout=5)
+        h.runner.adopt_runner_image(repository + "@" + new)
+    finally:
+        release.set()
+    old_reason = await first
+    assert old_reason is not None and "runner_image_behind_contract" in old_reason
+    assert await h.runner.contract_reason() is None
+    assert resolver.labels_for.await_args.args == (repository + "@" + new,)
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["digest"] == repository + "@" + new
+
+
+@pytest.mark.parametrize("adopted", [False, True])
+@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize("trusted", [False, True])
+@pytest.mark.parametrize("legacy_missing", [False, True])
+async def test_missing_runner_pin_recovers_only_verified_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    adopted: bool,
+    published: bool,
+    trusted: bool,
+    legacy_missing: bool,
+) -> None:
+    """Ordinary configured or adopted pins recover only an authenticated toolchain."""
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageNotFound
+
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    pinned = repository + "@" + old
+    if adopted:
+        h.runner.adopt_runner_image(pinned)
+    else:
+        h.settings.runner_image = pinned
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200 if published else 404
+    statuses[new] = 200
+    missing = ImageNotFound if legacy_missing else ImageMissingError
+    confirm = resolver.confirm
+
+    async def confirm_pin(reference):
+        """Delete only the old pin, preserving live replacement confirmation."""
+        if reference == pinned:
+            raise missing("manifest missing")
+        await confirm(reference)
+
+    monkeypatch.setattr(resolver, "confirm", confirm_pin)
+    h.runner.publication_verifier = AsyncMock(return_value=trusted)
+    if published and trusted:
+        assert await h.runner._runner_image() == repository + "@" + new
+        assert h.runner._prepared_runner_image == repository + "@" + new
+        h.runner.publication_verifier.assert_awaited_once()
+    else:
+        with pytest.raises(GcpBatchRefused, match="runner_image_missing"):
+            await h.runner._runner_image()
+        assert h.runner._prepared_runner_image is None
+        assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("intended_exists", [False, True])
+async def test_failed_intended_adoption_preserves_preparation_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intended_exists: bool
+) -> None:
+    """A failed provider read cannot consume a durable pause or expire recovery."""
+    from ge_core.gcp_batch.handle import AdvanceTarget, PhaseRecord
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    created = _typed(await h.launch(spec))
+    record = created.agent
+    assert record.job_name is not None
+    h.batch.set_state(record.job_name, RUNNING)
+    h.now += timedelta(seconds=h.settings.placement_total_seconds - 1)
+    held_at = h.now
+    pending = created.model_copy(
+        update={
+            "agent": PhaseRecord(
+                attempt=record.attempt, runner_preparation_held_at=held_at
+            ),
+            "advance_pending": AdvanceTarget(
+                candidate_index=record.candidate_index,
+                region=record.region,
+                zone=record.zone,
+                machine_type=record.machine_type,
+                capacity_acquired_at=record.capacity_acquired_at,
+            ),
+        }
+    )
+    await h.runner._write_handle(pending)
+    if not intended_exists:
+        del h.batch.jobs[record.job_name]
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    read = h.batch.get_job
+    failed = False
+
+    async def interrupted_read(name):
+        """Fail the first recovery read after more than the remaining active budget."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            h.now += timedelta(seconds=2)
+            raise RuntimeError("provider read unavailable")
+        return await read(name)
+
+    monkeypatch.setattr(h.batch, "get_job", interrupted_read)
+    resumed = await h.runner.read_handle(spec.job_id)
+    assert resumed is not None
+    with pytest.raises(RuntimeError, match="provider read unavailable"):
+        await h.runner.status(resumed)
+    saved = await h.runner.read_typed_handle(spec.job_id)
+    assert saved is not None
+    assert saved.live().runner_preparation_held_at == held_at
+    assert saved.placement_started_at == pending.placement_started_at
+    h.now += timedelta(seconds=10)
+    assert not h.runner._budget_expired(saved)
+    recovered = await h.runner.status(resumed)
+    typed = _typed(recovered)
+    assert recovered.status is RunStatus.RUNNING
+    assert typed.advance_pending is None
+    assert typed.live().runner_preparation_held_at is None
+    assert len(h.batch.requests) == (1 if intended_exists else 2)
+    assert typed.placement_started_at == pending.placement_started_at + (
+        h.now - held_at
+    )
+    assert not h.runner._budget_expired(typed)
+
+
+async def test_preparation_wait_releases_a_recorded_quota_recreate_reservation(
+    tmp_path,
+):
+    """An image wait releases the kept reservation and reacquires on resume."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    h.batch.async_cancel = True
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer)
+    first = _typed(handle).agent
+    assert first.job_name and first.reservation
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=observer)
+    assert _typed(handle).advance_pending.skip_quota_check
+    h.batch.set_state(first.job_name, CANCELLED)
+
+    async def pending():
+        """The next image is waiting for its publication."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle, observer=observer)
+    typed = _typed(held)
+    assert typed.live().reservation is None
+    assert typed.live().runner_preparation_held_at == h.now
+    assert not typed.advance_pending.skip_quota_check
+    assert h.reservations.released == [first.reservation]
+    assert h.reservations.held == {}
+    assert len(h.batch.requests) == 1
+
+    resumed = await h.runner.status(held, observer=observer)
+    assert resumed.status is RunStatus.RUNNING
+    second = h.batch.requests[1]
+    assert second.reservation and second.reservation != first.reservation
+    assert "goog-batch-skip-quota-check" not in second.labels
+
+
+class PreparationDeleteReservations(FakeReservations):
+    """A Compute delete can time out before or after its server-side completion."""
+
+    def __init__(self, *, completed: bool) -> None:
+        """Start with one uncertain delete and optionally retain the billable hold."""
+        super().__init__({("us-east1-b", "e2-standard-4")})
+        self.completed = completed
+        self.deleting = True
+        self.delete_calls: list[str] = []
+
+    async def release(self, name: str, *, zone: str) -> None:
+        """Retrying a completed deletion confirms absence as Compute NotFound does."""
+        self.delete_calls.append(name)
+        if self.deleting:
+            if self.completed:
+                await super().release(name, zone=zone)
+                self.deleting = False
+            raise TimeoutError("Compute delete operation is still uncertain")
+        await super().release(name, zone=zone)
+
+
+async def _preparation_delete_wait(tmp_path, *, completed: bool):
+    """Reach a durable preparation hold through a real cancelled quota recreate."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    h.reservations = PreparationDeleteReservations(completed=completed)
+    h.batch.reservations = h.reservations
+    h.batch.async_cancel = True
+    handle = await h.launch(h.spec())
+    first = _typed(handle).agent
+    assert first.job_name and first.reservation
+    h.batch.set_state(
+        first.job_name,
+        SCHEDULED,
+        at=h.now,
+        description=(
+            "VM in Managed Instance Group meets error: Batch Error: code - "
+            "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+        ),
+    )
+    handle = await h.runner.status(handle)
+    assert _typed(handle).advance_pending.skip_quota_check
+    h.batch.set_state(first.job_name, CANCELLED)
+
+    async def pending():
+        """Publication prevents a replacement from launching yet."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    typed = _typed(held)
+    assert typed.live().reservation == first.reservation
+    assert typed.live().runner_preparation_held_at == h.now
+    assert typed.advance_pending.skip_quota_check
+    assert len(h.batch.requests) == 1
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    return h, held, first
+
+
+async def test_preparation_delete_timeout_confirmed_before_reacquiring(tmp_path):
+    """A completed timed-out delete cannot become a stale skip-quota grant."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, held, first = await _preparation_delete_wait(tmp_path, completed=True)
+    assert first.reservation not in h.reservations.held
+    h.now += timedelta(seconds=30)
+    observed = []
+
+    async def ready():
+        """Fresh image validation sees cleanup already persisted without a grant."""
+        durable = await h.runner.read_typed_handle(held.job_id)
+        assert durable is not None and durable.advance_pending is not None
+        observed.append(
+            (
+                durable.live().reservation,
+                durable.live().capacity_acquired_at,
+                durable.live().skip_quota_check,
+                durable.advance_pending.capacity_acquired_at,
+                durable.advance_pending.skip_quota_check,
+            )
+        )
+
+    h.batch.simulate_placement = True
+    with runner_launch_preparation(ready):
+        resumed = await h.runner.status(held)
+    assert h.batch.jobs[_typed(resumed).live().job_name].state == RUNNING
+    assert observed == [(None, None, False, None, False)]
+    assert h.reservations.delete_calls == [first.reservation, first.reservation]
+    second = h.batch.requests[1]
+    assert second.reservation and second.reservation != first.reservation
+    assert second.reservation in h.reservations.held
+    assert "goog-batch-skip-quota-check" not in second.labels
+    assert _typed(resumed).live().capacity_acquired_at == h.now
+    assert _typed(resumed).live().runner_preparation_held_at is None
+
+
+async def test_preparation_delete_timeout_pending_blocks_replacement(tmp_path):
+    """Unconfirmed cleanup retains billable accounting and never grants capacity."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, held, first = await _preparation_delete_wait(tmp_path, completed=False)
+    ready = AsyncMock()
+    h.now += timedelta(seconds=30)
+    with runner_launch_preparation(ready):
+        waiting = await h.runner.status(held)
+    assert len(h.batch.requests) == 1
+    ready.assert_not_awaited()
+    assert h.reservations.delete_calls == [first.reservation, first.reservation]
+    durable = await h.runner.read_typed_handle(held.job_id)
+    assert durable is not None
+    assert durable.live().reservation == first.reservation
+    assert (
+        durable.live().runner_preparation_held_at
+        == _typed(held).live().runner_preparation_held_at
+    )
+    assert durable.advance_pending.skip_quota_check
+    assert first.reservation in h.reservations.held
+    assert len(h.reservations.attempts) == 1
+
+    h.reservations.deleting = False
+    h.batch.simulate_placement = True
+    with runner_launch_preparation(ready):
+        resumed = await h.runner.status(waiting)
+    assert h.batch.jobs[_typed(resumed).live().job_name].state == RUNNING
+    ready.assert_awaited_once()
+    assert len(h.batch.requests) == 2
+    assert len(h.reservations.attempts) == 2
+    assert _typed(resumed).live().reservation != first.reservation
+    assert first.reservation not in h.reservations.held
+    assert "goog-batch-skip-quota-check" not in h.batch.requests[1].labels
+
+
+async def test_preparation_delete_timeout_adopts_accepted_job_first(tmp_path):
+    """An accepted intended VM retains its hold before any cleanup retry."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, held, first = await _preparation_delete_wait(tmp_path, completed=False)
+    typed = _typed(held)
+    target = typed.advance_pending
+    assert target is not None and first.job_name and first.reservation
+    name = (
+        f"projects/{PROJECT}/locations/{target.region}/jobs/"
+        f"{batch_job_id(held.job_id, typed.phase, first.attempt + 1)}"
+    )
+    h.batch.jobs[name] = replace(h.batch.jobs[first.job_name], name=name, state=RUNNING)
+    h.reservations.consumed[first.reservation] = 1
+    ready = AsyncMock(side_effect=RuntimeError("accepted VM needs no image probe"))
+    with runner_launch_preparation(ready):
+        adopted = await h.runner.status(held)
+    ready.assert_not_awaited()
+    assert h.reservations.delete_calls == [first.reservation]
+    assert first.reservation in h.reservations.held
+    assert h.reservations.consumed[first.reservation] == 1
+    assert _typed(adopted).live().job_name == name
+    assert _typed(adopted).live().reservation == first.reservation
+    assert _typed(adopted).advance_pending is None
+    assert len(h.batch.requests) == 1
+
+
+@pytest.mark.parametrize("mode", ["reserve_disabled", "no_client", "spot"])
+async def test_preparation_wait_preserves_quota_skip_without_a_reservation(
+    tmp_path, mode
+):
+    """A no-hold quota recreate keeps its skip label through publication recovery."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(reserve_first=mode != "reserve_disabled"),
+    )
+    reservations = FakeReservations({("us-east1-b", "e2-standard-4")})
+    if mode != "no_client":
+        h.reservations = reservations
+        h.batch.reservations = reservations
+    h.batch.async_cancel = True
+    observer = RecordingObserver()
+    spec = h.spec(provisioning_model="SPOT" if mode == "spot" else "STANDARD")
+    handle = await h.launch(spec, observer)
+    first = _typed(handle).agent
+    assert first.job_name and first.reservation is None
+    h.now += timedelta(seconds=20)
+    h.batch.set_state(
+        first.job_name,
+        SCHEDULED,
+        at=h.now,
+        description=(
+            "VM in Managed Instance Group meets error: Batch Error: code - "
+            "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+        ),
+    )
+    handle = await h.runner.status(handle, observer=observer)
+    before = _typed(handle)
+    target = before.advance_pending
+    assert target is not None and target.skip_quota_check
+    assert observer.ended()[-1] == ("ended", 0, 0, "quota_recreate", "QUOTA_CHECK")
+    h.batch.set_state(first.job_name, CANCELLED)
+
+    async def pending():
+        """The replacement's runner publication has not completed."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle, observer=observer)
+    typed = _typed(held)
+    assert typed.advance_pending == target
+    assert typed.live().reservation is None
+    assert typed.live().attempt == first.attempt
+    assert typed.live().created_at == first.created_at
+    assert typed.live().scheduled_at == before.live().scheduled_at
+    assert typed.live().quota_held_at is None
+    assert typed.placement_started_at == before.placement_started_at
+    assert typed.live().runner_preparation_held_at == h.now
+    assert len(h.batch.requests) == 1
+    assert reservations.attempts == reservations.released == []
+
+    held_at = h.now
+    h.now += timedelta(seconds=30)
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(held, observer=observer)
+    assert _typed(held).advance_pending == target
+    assert _typed(held).live().runner_preparation_held_at == held_at
+    assert _typed(held).placement_started_at == before.placement_started_at
+    assert len(h.batch.requests) == 1
+
+    h.now += timedelta(seconds=30)
+    resumed = await h.runner.status(held, observer=observer)
+    typed = _typed(resumed)
+    assert resumed.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 2
+    second = h.batch.requests[1]
+    assert second.labels["goog-batch-skip-quota-check"] == "true"
+    assert second.job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
+    assert second.reservation is None
+    assert typed.live().attempt == first.attempt + 1
+    assert typed.live().skip_quota_check and typed.advance_pending is None
+    assert typed.live().runner_preparation_held_at is None
+    assert typed.placement_started_at == before.placement_started_at + (h.now - held_at)
+    assert reservations.attempts == reservations.released == []
+
+
+@pytest.mark.parametrize("completed", [False, True])
+async def test_preparation_cleanup_without_a_reservation_client_stays_durable(
+    tmp_path, monkeypatch, completed
+):
+    """A predecessor's hold remains recorded until a restored client confirms delete."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, held, first = await _preparation_delete_wait(tmp_path, completed=completed)
+    before = _typed(held)
+    reservations = h.reservations
+    attempts = list(reservations.attempts)
+    h.settings.reserve_first = False
+    del h.reservations
+    _restart_preparation_runner(h, tmp_path / "host-without-compute")
+    assert h.capacity is not None
+    regional = AsyncMock(wraps=h.capacity.region_quotas)
+    project = AsyncMock(wraps=h.capacity.project_quotas)
+    monkeypatch.setattr(h.capacity, "region_quotas", regional)
+    monkeypatch.setattr(h.capacity, "project_quotas", project)
+    ready = AsyncMock()
+
+    for attempt in range(2):
+        h.now += timedelta(seconds=30)
+        with runner_launch_preparation(ready):
+            waiting = await h.runner.status(held)
+        assert waiting.status is RunStatus.RUNNING
+        durable = await h.runner.read_typed_handle(held.job_id)
+        assert durable is not None
+        assert durable.live() == before.live()
+        assert durable.advance_pending == before.advance_pending
+        assert durable.placement_started_at == before.placement_started_at
+        assert reservations.delete_calls == [first.reservation]
+        assert reservations.attempts == attempts
+        assert len(h.batch.requests) == 1
+        ready.assert_not_awaited()
+        regional.assert_not_awaited()
+        project.assert_not_awaited()
+        held = waiting
+        _restart_preparation_runner(h, tmp_path / f"retry-host-{attempt}")
+
+    h.reservations = reservations
+    reservations.deleting = False
+    _restart_preparation_runner(h, tmp_path / "host-with-restored-compute")
+    observed = []
+
+    async def confirmed_cleanup():
+        """Fresh preparation sees the confirmed deletion durably without old grants."""
+        durable = await h.runner.read_typed_handle(held.job_id)
+        assert durable is not None and durable.advance_pending is not None
+        observed.append(durable)
+        assert durable.live().reservation is None
+        assert durable.live().reservation_state == "released"
+        assert durable.live().capacity_acquired_at is None
+        assert not durable.live().skip_quota_check
+        assert durable.advance_pending.capacity_acquired_at is None
+        assert not durable.advance_pending.skip_quota_check
+        assert (
+            durable.live().runner_preparation_held_at
+            == before.live().runner_preparation_held_at
+        )
+
+    h.now += timedelta(seconds=30)
+    with runner_launch_preparation(confirmed_cleanup):
+        resumed = await h.runner.status(held)
+    assert resumed.status is RunStatus.RUNNING
+    assert len(observed) == 1
+    assert reservations.delete_calls == [first.reservation, first.reservation]
+    expected_releases = [first.reservation] * (2 if completed else 1)
+    assert reservations.released == expected_releases
+    assert reservations.held == {}
+    assert reservations.attempts == attempts
+    assert len(h.batch.requests) == 2
+    request = h.batch.requests[1]
+    assert request.reservation is None
+    assert "goog-batch-skip-quota-check" not in request.labels
+    after = _typed(resumed)
+    assert after.live().attempt == first.attempt + 1
+    assert after.live().runner_preparation_held_at is None
+    assert after.placement_started_at == before.placement_started_at + (
+        h.now - before.live().runner_preparation_held_at
+    )
+
+
+async def test_cancel_without_a_reservation_client_retains_its_cleanup_record(
+    tmp_path, monkeypatch
+):
+    """Cancellation retains a named hold until later cleanup confirms deletion."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h, held, first = await _preparation_delete_wait(tmp_path, completed=False)
+    reservations = h.reservations
+    h.settings.reserve_first = False
+    del h.reservations
+    _restart_preparation_runner(h, tmp_path / "cancel-host-without-compute")
+    assert h.capacity is not None
+    regional = AsyncMock(wraps=h.capacity.region_quotas)
+    project = AsyncMock(wraps=h.capacity.project_quotas)
+    monkeypatch.setattr(h.capacity, "region_quotas", regional)
+    monkeypatch.setattr(h.capacity, "project_quotas", project)
+    ready = AsyncMock()
+    with runner_launch_preparation(ready):
+        cancelled = await h.runner.cancel(held)
+    assert cancelled.status is RunStatus.CANCELLED
+    durable = await h.runner.read_typed_handle(held.job_id)
+    assert durable is not None and durable.cancel_requested
+    assert durable.live().reservation == first.reservation
+    assert durable.live().reservation_state == _typed(held).live().reservation_state
+    assert first.reservation in reservations.held
+    assert reservations.delete_calls == [first.reservation]
+    assert len(h.batch.requests) == 1
+    regional.assert_not_awaited()
+    project.assert_not_awaited()
+    ready.assert_not_awaited()
+
+    h.reservations = reservations
+    reservations.deleting = False
+    _restart_preparation_runner(h, tmp_path / "cancel-host-with-restored-compute")
+    with runner_launch_preparation(ready):
+        settled = await h.runner.status(cancelled)
+    assert settled.status is RunStatus.CANCELLED
+    durable = await h.runner.read_typed_handle(held.job_id)
+    assert durable is not None and durable.live().reservation is None
+    assert durable.live().reservation_state == "released"
+    assert reservations.delete_calls == [first.reservation, first.reservation]
+    assert first.reservation not in reservations.held
+    assert len(h.batch.requests) == 1
+    regional.assert_not_awaited()
+    project.assert_not_awaited()
+    ready.assert_not_awaited()
+
+
+@pytest.mark.parametrize("selection", ["tag", "configured_pin", "adopted_pin"])
+@pytest.mark.parametrize("publication", ["absent", "untrusted", "trusted"])
+async def test_metadata_deletion_uses_authenticated_missing_image_recovery(
+    tmp_path, monkeypatch, selection, publication
+):
+    """Deletion after a successful HEAD follows the authenticated recovery path."""
+    from ge_core.gcp_batch.registry import ImageMissingError
+
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    pinned = repository + "@" + old
+    if selection == "configured_pin":
+        h.settings.runner_image = pinned
+    elif selection == "adopted_pin":
+        h.runner.adopt_runner_image(pinned)
+    statuses[f"toolchain-{contract}-gcpbatch"] = 404 if publication == "absent" else 200
+    statuses[new] = 200
+    labels = resolver.labels_for
+
+    async def deleted_labels(reference):
+        """Only the original digest disappears between HEAD and metadata GET."""
+        if reference == pinned:
+            raise ImageMissingError("manifest deleted after HEAD")
+        return await labels(reference)
+
+    monkeypatch.setattr(resolver, "labels_for", deleted_labels)
+    h.runner.publication_verifier = AsyncMock(return_value=publication == "trusted")
+    reason = await h.runner.contract_reason(refresh=True)
+    if publication == "trusted":
+        assert reason is None
+        assert h.runner._prepared_runner_image == repository + "@" + new
+        assert h.runner._launch_runner_image.get() == repository + "@" + new
+        assert h.runner.runner_image_info["digest"] == repository + "@" + new
+        h.runner.publication_verifier.assert_awaited_once()
+    else:
+        assert reason is not None and reason.startswith("runner_image_missing:")
+        assert "gcpbatch_probe_failed" not in reason
+        assert h.runner._prepared_runner_image is None
+        assert h.runner._launch_runner_image.get() is None
+    assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+async def test_unknown_worker_contract_refuses_only_fresh_phase_gate(
+    tmp_path, monkeypatch, refresh
+):
+    """Fresh launches need a known worker contract; ordinary lookup stays tolerant."""
+    h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
+    )
+    reason = await h.runner.contract_reason(refresh=refresh)
+    if refresh:
+        assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+        assert "worker runner contract unavailable" in reason
+        assert h.runner._launch_runner_image.get() is None
+    else:
+        assert reason is None
+
+
+@pytest.mark.parametrize("failure", ["save", "checkpoint"])
+async def test_authoritative_resumed_save_precedes_checkpoint_and_single_credit(
+    tmp_path, monkeypatch, failure
+):
+    """Failed resumed writes publish no checkpoint; persisted resumes credit once."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    original = _typed(handle)
+
+    async def pending():
+        """Establish the durable preparation pause."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        handle = await h.runner.status(handle)
+    held_at = h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    first_resume_at = h.now
+    checkpoints = []
+    save = h.handles.save
+    failed = False
+
+    async def failing_save(job_id, provider, payload):
+        """Fail only the first authoritative resume, after the held write succeeds."""
+        nonlocal failed
+        typed = GcpBatchHandle.model_validate_json(payload)
+        if (
+            failure == "save"
+            and not failed
+            and typed.live().runner_preparation_held_at is None
+        ):
+            failed = True
+            raise RuntimeError("authoritative resume save unavailable")
+        await save(job_id, provider, payload)
+
+    async def checkpoint(payload, preparing):
+        """A resumed checkpoint must already match the authoritative provider row."""
+        nonlocal failed
+        typed = GcpBatchHandle.model_validate_json(payload)
+        checkpoints.append((preparing, typed))
+        if not preparing:
+            assert await h.runner.read_typed_handle(handle.job_id) == typed
+            if failure == "checkpoint" and not failed:
+                failed = True
+                raise RuntimeError("resume checkpoint unavailable")
+
+    async def ready():
+        """The runner publication is ready."""
+
+    monkeypatch.setattr(h.handles, "save", failing_save)
+    with (
+        runner_launch_preparation(ready, checkpoint=checkpoint),
+        pytest.raises(RuntimeError, match="resume .* unavailable"),
+    ):
+        await h.runner.status(handle)
+    durable = await h.runner.read_typed_handle(handle.job_id)
+    assert durable is not None
+    if failure == "save":
+        assert all(preparing for preparing, _ in checkpoints)
+        assert durable.live().runner_preparation_held_at == held_at
+        assert durable.placement_started_at == original.placement_started_at
+    else:
+        assert durable.live().runner_preparation_held_at is None
+        assert durable.placement_started_at == original.placement_started_at + (
+            first_resume_at - held_at
+        )
+    assert h.batch.requests == []
+    h.now += timedelta(seconds=10)
+    with runner_launch_preparation(ready, checkpoint=checkpoint):
+        recovered = await h.runner.status(handle)
+    resumed = _typed(recovered)
+    credited_until = h.now if failure == "save" else first_resume_at
+    assert resumed.placement_started_at == original.placement_started_at + (
+        credited_until - held_at
+    )
+    assert resumed.live().runner_preparation_held_at is None
+    assert len(h.batch.requests) == 1
+    assert all(
+        saved.live().runner_preparation_held_at is None
+        for preparing, saved in checkpoints
+        if not preparing
+    )
+
+
+@pytest.mark.parametrize(
+    "older_path", ["missing_clear", "missing_adopt", "mismatch_adopt"]
+)
+async def test_older_publication_probe_preserves_newer_selection_and_metadata(
+    tmp_path, monkeypatch, older_path
+):
+    """An old verifier completion preserves B while its own task keeps A's result."""
+    from ge_core.gcp_batch.registry import ImageMissingError
+
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    primary = repository + "@" + old
+    candidate_a = repository + "@" + new
+    candidate_b = repository + "@sha256:" + "d" * 64
+    statuses["sha256:" + "d" * 64] = 200
+    current_publication = [candidate_a]
+    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fresh(reference):
+        """A moving publication tag selects A before B; both digest pins stay live."""
+        if reference == publication_tag:
+            return current_publication[0]
+        if reference == h.settings.runner_image:
+            if older_path.startswith("missing"):
+                raise ImageMissingError("configured image absent")
+            return primary
+        return reference
+
+    async def labels(reference):
+        """The primary mismatches; both authenticated candidates match production."""
+        return image_labels(WORKER_PIN if reference == primary else SAME_PIN)
+
+    async def verify(provider, repo, verified_contract, digest):
+        """Pause A's verifier until a newer probe has installed B."""
+        assert (provider, repo, verified_contract) == ("gcpbatch", repository, contract)
+        if digest == candidate_a:
+            arrived.set()
+            await release.wait()
+            return older_path != "missing_clear"
+        assert digest == candidate_b
+        return True
+
+    async def probe():
+        """Retain the immutable digest belonging to this task's verdict."""
+        reason = await h.runner.contract_reason(refresh=True)
+        return reason, h.runner._launch_runner_image.get()
+
+    monkeypatch.setattr(resolver, "fresh_digest_for", fresh)
+    monkeypatch.setattr(resolver, "labels_for", labels)
+    h.runner.publication_verifier = verify
+    older = asyncio.create_task(probe())
+    await asyncio.wait_for(arrived.wait(), timeout=5)
+    current_publication[0] = candidate_b
+    newer_reason, newer_digest = await probe()
+    assert newer_reason is None and newer_digest == candidate_b
+    assert h.runner._prepared_runner_image == candidate_b
+    newer_metadata = dict(h.runner.runner_image_info)
+    release.set()
+    older_reason, older_digest = await older
+    if older_path == "missing_clear":
+        assert older_reason is not None and older_reason.startswith(
+            "runner_image_missing:"
+        )
+        assert older_digest is None
+    else:
+        assert older_reason is None and older_digest == candidate_a
+    assert h.runner._prepared_runner_image == candidate_b
+    assert h.runner.runner_image_info == newer_metadata
+    assert newer_metadata["digest"] == candidate_b
+    assert newer_metadata["contract_mismatch"] is None
+    assert await h.runner.contract_reason() is None
+    assert h.runner._prepared_runner_image == candidate_b
+    assert h.runner.runner_image_info["digest"] == candidate_b
+
+
+@pytest.mark.parametrize("older_wait", ["resolution", "publication_verifier"])
+async def test_original_probe_generation_preserves_newer_configured_metadata(
+    tmp_path, monkeypatch, older_wait
+):
+    """A configured-ready B keeps metadata and cache when an older A resumes."""
+    h, resolver, _, _, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    primary = repository + "@" + old
+    candidate_a = repository + "@" + new
+    candidate_b = repository + "@sha256:" + "d" * 64
+    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+    configured_calls = 0
+
+    async def fresh(reference):
+        """Pause the first configured lookup or return its mismatching primary."""
+        nonlocal configured_calls
+        if reference == h.settings.runner_image:
+            configured_calls += 1
+            if configured_calls == 1:
+                if older_wait == "resolution":
+                    arrived.set()
+                    await release.wait()
+                    return candidate_a
+                return primary
+            return candidate_b
+        if reference == publication_tag:
+            return candidate_a
+        return reference
+
+    async def labels(reference):
+        """Only the old primary is incompatible; configured B requires no adoption."""
+        return image_labels(WORKER_PIN if reference == primary else SAME_PIN)
+
+    async def verify(provider, repo, verified_contract, digest):
+        """Suspend A's verified publication while configured B completes."""
+        assert (provider, repo, verified_contract, digest) == (
+            "gcpbatch",
+            repository,
+            contract,
+            candidate_a,
+        )
+        arrived.set()
+        await release.wait()
+        return True
+
+    async def probe():
+        """Return the verdict with the immutable phase digest from the same task."""
+        reason = await h.runner.contract_reason(refresh=True)
+        return reason, h.runner._launch_runner_image.get()
+
+    monkeypatch.setattr(resolver, "fresh_digest_for", fresh)
+    monkeypatch.setattr(resolver, "labels_for", labels)
+    h.runner.publication_verifier = verify
+    older = asyncio.create_task(probe())
+    await asyncio.wait_for(arrived.wait(), timeout=5)
+    newer_reason, newer_digest = await probe()
+    assert newer_reason is None and newer_digest == candidate_b
+    assert h.runner._prepared_runner_image is None
+    metadata_b = dict(h.runner.runner_image_info)
+    cache_b = h.runner._contract_reason_cache
+    assert metadata_b["digest"] == candidate_b
+    assert metadata_b["contract_mismatch"] is None
+    assert cache_b is not None and cache_b[1] is None
+    release.set()
+    older_reason, older_digest = await older
+    assert older_reason is None and older_digest == candidate_a
+    assert h.runner._prepared_runner_image is None
+    assert h.runner.runner_image_info == metadata_b
+    assert h.runner._contract_reason_cache == cache_b
+    assert await h.runner.contract_reason() is None
+    assert configured_calls == 2
+    assert h.runner.runner_image_info == metadata_b
