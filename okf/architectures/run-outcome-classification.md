@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-03T00:57:05Z"
+timestamp: "2026-10-03T03:34:58Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -26,9 +26,9 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:17Z"
+  at: "2026-10-03T04:25:39Z"
   details: "OKF sweep (2026-10-02): the backfill CLI is ge-ingest; task lookup reads stored tasks first and a host bundle root only when named; the attempts axis has four outcomes with no_answer a subset of scored; void is defined by the run_groups.py query; trial-artifacts staging noted."
-  method: "OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no outcome claim moves."
+  method: "OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -817,8 +817,23 @@ after the read, as the no-answer repair does. A tree the API fetched from the la
 cannot be re-attested that way, because the batch attestation inspects the worker's two-phase
 layout and the API holds one phase tree. It is trusted by content address instead: it was
 read by the phase digest ingestion recorded, and the verifying reader checks the manifest and
-every blob against that digest (SN-U7). A tree recorded as `host_attested` can only be
-re-attested on the host that wrote it, so the backfill skips a stored one rather than trusting it.
+every blob against that digest (SN-U7). The same holds for a tree recorded as `host_attested`:
+the host checks passed at ingest, and a stored copy that matches the recorded digest is that
+tree, so both backfills read it (`retained_evidence_validator`;
+`test_a_host_attested_stored_tree_is_trusted_by_its_digest`,
+`test_a_stored_host_attested_trial_reads_its_retained_evidence`). A worker-local tree is still
+re-attested under its own authority. Both commands resolve trials through one admin resolver
+in `cli._admin_trial_resolver`, built from settings alone (no identity services, which an OIDC
+deployment cannot build without a principal repository) and wired with the object,
+private-evidence and lane-output stores; each resolve opens its own session, because resolving
+closes it before object I/O. So `attempt-outcome-backfill --include-score-reasons` opens stored
+trees too (`test_the_outcome_backfill_command_opens_stored_trees`); without that flag it builds
+no stores, so the database-only agent-failure pass never depends on storage credentials
+(`test_the_outcome_backfill_builds_no_stores_without_score_reasons`). A job whose evidence is a
+protected projection (`cli_evidence_policy.protected_projection`, e.g. `numeric-grading-v1`)
+resolves to its private original, so neither backfill reads it: no public criteria and no
+score reason (`test_a_protected_projection_never_backfills_from_its_private_original`,
+`test_a_protected_projection_gets_no_score_reason`).
 
 A trial counts as backfilled only when `storable_criterion_rows` accepts its details, the same
 parse and dimension-binding check the write applies, so a dry run reports what a run would

@@ -187,38 +187,200 @@ async def test_backfilling_a_failed_attempt_clears_its_stale_scored_criteria(
     assert remaining == []
 
 
-async def test_a_stored_host_attested_trial_is_counted_unattestable(
+async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
     monkeypatch,
 ) -> None:
-    """Review (layer 3): a host attestation cannot re-run on a stored tree, so the
-    backfill skipped those trials silently; it now names them."""
+    """A finished host-attested trial whose files now live in the bucket is read
+    and classified like a batch one: its stored tree rests on the recorded digest."""
     from types import SimpleNamespace
     from uuid import uuid4
 
     from ge_api.services import attempt_outcome_backfill
 
     closed: list[bool] = []
+    validated: list[bool] = []
 
     async def aclose() -> None:
         """Record the close."""
         closed.append(True)
 
-    async def resolve(session, principal, trial_id):
+    async def resolve(trial_id):
         """A trial whose evidence is a stored tree."""
         return SimpleNamespace(tree=object(), aclose=aclose)
 
-    monkeypatch.setattr(attempt_outcome_backfill, "resolve_trial_artifacts", resolve)
+    def read(resolved, *, validate):
+        """The retained no-answer details, read only once the tree attests."""
+        validated.append(validate())
+        return {"reward": {"score": 0.0, "reason": "no_answer"}}
+
+    class Session:
+        """Returns the trial's job row."""
+
+        async def get(self, _model, _key):
+            """Any job or submission: unprojected; the stored branch reads neither."""
+            return SimpleNamespace(harbor_job_id="h", harbor_job_config={})
+
+    monkeypatch.setattr(attempt_outcome_backfill, "read_retained_reward_details", read)
+    monkeypatch.setattr(
+        attempt_outcome_backfill, "classify_score_reason", lambda _d: "no_answer"
+    )
+    monkeypatch.setattr(attempt_outcome_backfill, "NO_ANSWER", "no_answer")
     trial = SimpleNamespace(
         trial_id=uuid4(),
         job_id=uuid4(),
         harbor_payload={"_ge_evidence_authority": "host_attested"},
     )
-    unattestable: list = []
 
     reasons = await attempt_outcome_backfill._retained_no_answer(
-        None, trial, unattestable
+        Session(), trial, resolve
+    )
+
+    assert validated == [True]
+    assert reasons == {"reward"}
+    assert closed == [True]
+
+
+async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> None:
+    """Review (#654): the command opens stored trees with every store, in a session of
+    its own, and builds no identity services (OIDC cannot without a repository)."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    stores: dict = {}
+    sessions: list[object] = []
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database: each scope is a distinct marker object."""
+        marker = object()
+        sessions.append(marker)
+        yield marker
+
+    async def resolve_trial_artifacts(session, principal, trial_id, **kwargs):
+        """Record which session and stores the command hands the resolver."""
+        seen["resolve"] = session
+        stores.update(kwargs)
+        return None
+
+    async def backfill(session, *, resolve, **_kwargs):
+        """Resolve one trial the way the backfill does."""
+        seen["backfill"] = session
+        await resolve(uuid4())
+        return AttemptOutcomeBackfillReport()
+
+    def no_identity_services():
+        """An OIDC deployment cannot build these without a principal repository."""
+        raise ValueError("OIDC requires a durable principal repository")
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "build_services", no_identity_services, raising=False)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
+    monkeypatch.setattr(
+        cli, "build_private_evidence_storage", lambda *_args: "original"
+    )
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda *_args: "lanes")
+    monkeypatch.setattr(cli, "resolve_trial_artifacts", resolve_trial_artifacts)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    args = Namespace(
+        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=True
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    assert stores == {
+        "storage": "storage",
+        "original_storage": "original",
+        "lane_output_storage": "lanes",
+    }
+    # Resolving closes its session before object I/O, so it never shares the backfill's.
+    assert seen["resolve"] is not seen["backfill"]
+
+
+async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
+    monkeypatch,
+) -> None:
+    """Review (#654): the agent-failure pass reads only the database, so a storage
+    credential or outage cannot abort it when score reasons are not requested."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    def no_storage(*_args):
+        """GCS loads ADC at construction; here it is unavailable."""
+        raise RuntimeError("default credentials were not found")
+
+    async def backfill(_session, *, resolve, **_kwargs):
+        """Record the resolver the command handed over."""
+        seen["resolve"] = resolve
+        return AttemptOutcomeBackfillReport()
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", no_storage)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    args = Namespace(
+        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=False
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+    assert seen["resolve"] is None
+
+
+async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
+    """Review (#654): a numeric-grading-v1 import resolves to its private original,
+    so no score reason is derived from it for the public trial view."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import attempt_outcome_backfill
+    from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+
+    resolved: list = []
+
+    async def resolve(trial_id):
+        """Would open the private original."""
+        resolved.append(trial_id)
+        return None
+
+    class Session:
+        """The trial's submission carries a protected projection."""
+
+        async def get(self, model, _key):
+            """The projected submission, or a job row."""
+            if model is JobSubmission:
+                config = {PROJECTION_KEY: {"policy": "numeric-grading-v1"}}
+                return SimpleNamespace(harbor_job_config=config)
+            return SimpleNamespace(harbor_job_id="h")
+
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        harbor_payload={"_ge_evidence_authority": "host_attested"},
+    )
+
+    reasons = await attempt_outcome_backfill._retained_no_answer(
+        Session(), trial, resolve
     )
 
     assert reasons is None
-    assert unattestable == [trial.trial_id]
-    assert closed == [True]
+    assert resolved == []
