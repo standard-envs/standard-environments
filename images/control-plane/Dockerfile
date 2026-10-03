@@ -8,6 +8,12 @@ RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
+# The runtime uid needs a passwd entry: OpenSSH refuses a uid without one and Harbor
+# expands `~` on import, so the EC2 lane's ssh and Harbor both need /home/ge.
+RUN groupadd --gid 65532 ge \
+    && useradd --uid 65532 --gid 65532 --home-dir /home/ge --create-home \
+        --shell /usr/sbin/nologin ge
+
 # Each listing CLI's newest release at build time (ge_core/baked_clis.py), digest- and
 # version-checked, root-owned; the layer is reused until baked_clis.toml changes.
 COPY clis/packages/ge-core/src/ge_core/pinned_clis.py clis/packages/ge-core/src/ge_core/pinned_clis.toml clis/baked_clis.toml /opt/ge/clis/
