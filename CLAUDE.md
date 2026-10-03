@@ -35,8 +35,8 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## Database
 
-1. The application database is Cloud SQL, named by `GE_API_DATABASE_URL` in the root `.env`; there is no default.
-2. The local Postgres on `5432` is for `ge_test*` databases only.
+1. The shared application database is Cloud SQL, named by `GE_API_DATABASE_URL` in the root `.env` with no default; isolated local development (ADR-0011) may instead name its own `ge_test_dev_<user>` from `mise run dev:db`.
+2. The local Postgres on `5432` is for `ge_test*` databases only: test databases and each developer's isolated `ge_test_dev_<user>`.
 3. Everything the app needs to start lives in this repo: settings in `.env` (no value names `/tmp`), connections made inside the app (Cloud SQL through `GE_API_CLOUD_SQL_INSTANCE`, never a side proxy), and nothing it needs under `/tmp` or `~/.cache`; throwaway test temp (the gate's TMPDIR, pytest trees, downloads) goes to `~/.cache/<slug>/`, never the repo.
 
 ## OKF
