@@ -872,8 +872,9 @@ async def test_expired_admission_before_post_cannot_create_paid_worker(
             image_request, tmp_path, {}, no_command, client=service
         )
     assert service.builds == []
-    assert service.intent.data["phase"] == "submitting"
-    assert service.ledger.data["active"] is not None
+    assert service.intent.data["phase"] == "preparation-failed"
+    assert service.ledger.data["active"] is None
+    assert len(service.ledger.data["entries"]) == 1
 
 
 @pytest.mark.parametrize("runtime", [60, 1499])
@@ -998,3 +999,215 @@ async def test_managed_configuration_refuses_implicit_source_before_cloud_execut
         )
     assert service.builds == []
     assert service.intent is None
+
+
+@pytest.mark.parametrize(
+    "failure", ["archive", "upload", "ready-before", "ready-after", "submitting-before"]
+)
+async def test_pre_submission_failures_release_slot_without_refunding_allowance(
+    context, archive_stub, image_request, tmp_path, monkeypatch, failure
+):
+    """A caught staging failure cannot permanently occupy the global build slot."""
+    from ge_orchestrator.runner_build_budget import claim_build_budget
+
+    service = ManagedService()
+    original_save = service.save_intent
+
+    async def fail_archive(*args):
+        """Fail before any managed source or build submission."""
+        raise RuntimeError("pre-submit failure")
+
+    async def fail_upload(*args):
+        """A source storage failure never calls the build create API."""
+        raise RuntimeError("pre-submit failure")
+
+    async def fail_save(name, data, generation):
+        """Lose a ready acknowledgement or refuse a pre-create checkpoint."""
+        phase = data.get("phase")
+        if phase == "ready" and failure.startswith("ready"):
+            if failure == "ready-after":
+                await original_save(name, data, generation)
+            raise RuntimeError("pre-submit failure")
+        if phase == "submitting" and failure == "submitting-before":
+            raise RuntimeError("pre-submit failure")
+        return await original_save(name, data, generation)
+
+    if failure == "archive":
+        monkeypatch.setattr(module, "source_archive", fail_archive)
+    elif failure == "upload":
+        service.upload_source = fail_upload
+    else:
+        service.save_intent = fail_save
+    with pytest.raises(RuntimeError, match="pre-submit failure"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert not service.builds
+    assert service.intent.data["phase"] == "preparation-failed"
+    assert service.ledger.data["active"] is None
+    entries = copy.deepcopy(service.ledger.data["entries"])
+    assert len(entries) == 1 and entries[0]["runtime_seconds"] == 1500
+    await claim_build_budget(
+        service,
+        module.cloud_build_settings(),
+        image_request.repository,
+        "different-workflow/1",
+    )
+    assert service.ledger.data["active"] == "different-workflow/1"
+    assert service.ledger.data["entries"][0] == entries[0]
+
+
+async def test_pre_submission_abort_race_never_releases_submitting_owner(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A concurrent durable transition wins its slot over a stale cleanup writer."""
+    from ge_orchestrator.runner_cloud_build import BuildIntentConflict
+
+    service = ManagedService()
+    original_save = service.save_intent
+
+    async def race(name, data, generation):
+        """Install a concurrent submitting checkpoint while cleanup is fencing."""
+        if data.get("phase") == "ready":
+            await original_save(name, data, generation)
+            raise RuntimeError("pre-submit failure")
+        if data.get("phase") == "preparation-failed":
+            service.intent = BuildIntent(
+                {**service.intent.data, "phase": "submitting"},
+                service.intent.generation + 1,
+            )
+            raise BuildIntentConflict("concurrent submitter")
+        return await original_save(name, data, generation)
+
+    service.save_intent = race
+    with pytest.raises(RuntimeError, match="pre-submit failure"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["phase"] == "submitting"
+    assert service.ledger.data["active"] is not None
+    assert not service.builds
+
+
+async def test_unknown_submitting_acknowledgement_keeps_slot(
+    context, archive_stub, image_request, tmp_path
+):
+    """An unowned submitting checkpoint is not proof that no create can occur."""
+    service = ManagedService()
+    original_save = service.save_intent
+
+    async def lost_ack(name, data, generation):
+        """Commit a submitting checkpoint without acknowledging its ownership."""
+        saved = await original_save(name, data, generation)
+        if data.get("phase") == "submitting":
+            raise RuntimeError("lost checkpoint acknowledgement")
+        return saved
+
+    service.save_intent = lost_ack
+    with pytest.raises(RuntimeError, match="lost checkpoint"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["phase"] == "submitting"
+    assert service.ledger.data["active"] is not None
+
+
+@pytest.mark.parametrize("changed_owner", [False, True])
+async def test_lost_abort_acknowledgement_recovers_only_unchanged_failure_marker(
+    context, archive_stub, image_request, tmp_path, monkeypatch, changed_owner
+):
+    """A durable pre-create fence permits recovery without erasing rolling charges."""
+    from ge_orchestrator.runner_build_budget import claim_build_budget
+
+    service = ManagedService()
+    original_save = service.save_intent
+    original_load = service.load_intent
+
+    async def fail_archive(*args):
+        """Leave a charged permit with no submitted managed build."""
+        raise RuntimeError("archive failure")
+
+    async def lose_abort_ack(name, data, generation):
+        """Persist the abort proof but lose its acknowledgement before slot cleanup."""
+        saved = await original_save(name, data, generation)
+        if data.get("phase") == "preparation-failed":
+            raise RuntimeError("lost abort acknowledgement")
+        return saved
+
+    monkeypatch.setattr(module, "source_archive", fail_archive)
+    service.save_intent = lose_abort_ack
+    with pytest.raises(RuntimeError, match="lost abort"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["phase"] == "preparation-failed"
+    permit = service.ledger.data["active"]
+    assert permit is not None and not service.builds
+    service.save_intent = original_save
+    reads = 0
+
+    async def concurrent_owner(name):
+        """Change the abort marker between the recovery proof's two durable reads."""
+        nonlocal reads
+        if not name.endswith("admission.json"):
+            reads += 1
+            if reads == 2:
+                service.intent = BuildIntent(
+                    {**service.intent.data, "phase": "submitting", "terminal": None},
+                    service.intent.generation + 1,
+                )
+        return await original_load(name)
+
+    if changed_owner:
+        service.load_intent = concurrent_owner
+        with pytest.raises(ValueError, match="global slot is occupied"):
+            await claim_build_budget(
+                service,
+                module.cloud_build_settings(),
+                image_request.repository,
+                "next-workflow/1",
+            )
+        assert service.ledger.data["active"] == permit
+        assert len(service.ledger.data["entries"]) == 1
+    else:
+        await claim_build_budget(
+            service,
+            module.cloud_build_settings(),
+            image_request.repository,
+            "next-workflow/1",
+        )
+        assert service.ledger.data["active"] == "next-workflow/1"
+        assert len(service.ledger.data["entries"]) == 2
+        assert service.ledger.data["entries"][0]["permit"] == permit
+
+
+async def test_preparation_retry_charges_next_sequence_after_fenced_failure(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A retry advances its aborted sequence before creating a managed build."""
+    service = ManagedService()
+    calls = 0
+
+    async def archive(*args):
+        """Fail source preparation once before returning the fixture archive."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("archive failure")
+        return tmp_path / "source.tar.gz"
+
+    monkeypatch.setattr(module, "source_archive", archive)
+    with pytest.raises(RuntimeError, match="archive failure"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    context[0].attempt = 2
+    result = await module.remote_build(
+        image_request, tmp_path, {}, no_command, client=service
+    )
+    assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert len(service.builds) == 1 and service.intent.data["sequence"] == 2
+    assert service.ledger.data["active"] is None
+    assert [
+        entry["permit"].rsplit("/", 1)[1] for entry in service.ledger.data["entries"]
+    ] == ["1", "2"]

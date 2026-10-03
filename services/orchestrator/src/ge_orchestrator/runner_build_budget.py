@@ -39,6 +39,23 @@ async def claim_build_budget(
             )
             if (
                 previous is not None
+                and previous.data.get("phase") == "preparation-failed"
+                and previous.data.get("terminal") == "PREPARATION_FAILED"
+                and str(previous.data.get("sequence")) == active.rsplit("/", 1)[-1]
+                and previous.data.get("project") == config.project
+                and previous.data.get("location") == config.location
+                and not previous.data.get("build_id")
+            ):
+                latest = await client.load_intent(
+                    f"runner-builds/{active.split('/')[0]}/intent.json"
+                )
+                if latest is not None and latest.generation == previous.generation:
+                    await complete_build_budget(
+                        client, active, generation=ledger.generation
+                    )
+                    continue
+            if (
+                previous is not None
                 and previous.data.get("build_id")
                 and previous.data.get("project") == config.project
                 and previous.data.get("location") == config.location
@@ -112,7 +129,7 @@ async def claim_build_budget(
 async def complete_build_budget(
     client: Any, permit: str, *, generation: int | None = None
 ) -> None:
-    """Only an observed terminal provider build releases the global active slot."""
+    """Release the slot after terminal execution or a fenced unsubmitted intent."""
     for _ in range(16):
         ledger = await client.load_intent(LEDGER_NAME)
         if (

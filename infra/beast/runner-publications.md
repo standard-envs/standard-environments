@@ -127,8 +127,14 @@ bounds, not an exact billing guarantee. Configure only finite positive limits.
 A terminal provider response releases the active slot. A later controller can
 reconcile an abandoned accepted build only when its exact ID, trusted config,
 project/location and unchanged intent generation prove terminal execution; the
-ledger's generation and active identity fence release. Unknown submissions,
-pre-intent crashes and uncertain cancellation keep the slot charged. Never put
+ledger's generation and active identity fence release. A caught source preparation,
+upload or pre-create checkpoint failure first fences concurrent intent writers
+with a `preparation-failed` terminal marker, then releases the active slot. The
+rolling build count and reserved runtime stay charged. If that cleanup loses its
+acknowledgement, a later controller can release the same slot only after rereading
+an unchanged marker for its exact permit, project and location. An unacknowledged
+submitting checkpoint, a create attempt, pre-intent crash or uncertain cancellation
+keeps the slot occupied until terminal proof. Never put
 the admission ledger under source/intent lifecycle deletion, or erase it to bypass
 the rolling allowance. Ordinary source objects can keep their separate lifecycle.
 

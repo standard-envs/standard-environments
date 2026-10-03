@@ -30,7 +30,7 @@ from ge_core.runner_publications import RunnerPublicationConfigurationError
 from .runner_build_budget import claim_build_budget, complete_build_budget
 from .runner_build_identity import TERMINAL
 from .runner_build_identity import matches as _matches
-from .runner_cloud_build import BuildIntent, GoogleCloudBuild
+from .runner_cloud_build import BuildIntent, BuildIntentConflict, GoogleCloudBuild
 
 POLL_SECONDS = 5
 RECONCILE_SECONDS = 60
@@ -322,6 +322,52 @@ async def _recover(
     )
 
 
+async def _abandon_pre_submission(
+    client: Any,
+    name: str,
+    permit: str,
+    checkpoint: dict[str, Any],
+    previous_generation: int,
+    owned_submission_generation: int | None,
+) -> bool:
+    """Fence unsubmitted intent writers before releasing the charged global slot."""
+    current = await client.load_intent(name)
+    if current is not None:
+        data = current.data
+        if data.get("config_digest") != checkpoint["config_digest"]:
+            return False
+        if data.get("sequence") == checkpoint["sequence"]:
+            if data.get("phase") == "preparation-failed":
+                await complete_build_budget(client, permit)
+                return True
+            if data.get("phase") != "ready" and not (
+                data.get("phase") == "submitting"
+                and current.generation == owned_submission_generation
+            ):
+                return False
+        elif current.generation != previous_generation or data.get("terminal") in {
+            None,
+            "SUCCESS",
+        }:
+            return False
+    elif previous_generation:
+        return False
+    try:
+        await client.save_intent(
+            name,
+            {
+                **checkpoint,
+                "phase": "preparation-failed",
+                "terminal": "PREPARATION_FAILED",
+            },
+            current.generation if current else 0,
+        )
+    except BuildIntentConflict:
+        return False
+    await complete_build_budget(client, permit)
+    return True
+
+
 async def remote_build(
     request: RunnerImageRequest,
     checkout: Path,
@@ -371,6 +417,11 @@ async def remote_build(
             asyncio.to_thread(GoogleCloudBuild, config), {"invocation": invocation}
         )
     intent: BuildIntent | None = None
+    permit: str | None = None
+    preparation: dict[str, Any] | None = None
+    previous_generation = 0
+    owned_submission_generation: int | None = None
+    submission_attempted = False
     try:
         intent = await _call(client.load_intent(name), {"invocation": invocation})
         if intent is not None and intent.data["config_digest"] != digest:
@@ -382,10 +433,17 @@ async def remote_build(
             and info.attempt > intent.data["activity_attempt"]
         ):
             sequence = 1 if intent is None else intent.data["sequence"] + 1
+            permit = f"{invocation}/{sequence}"
+            previous_generation = intent.generation if intent else 0
+            preparation = {
+                "project": config.project,
+                "location": config.location,
+                "sequence": sequence,
+                "activity_attempt": info.attempt,
+                "config_digest": digest,
+            }
             await _call(
-                claim_build_budget(
-                    client, config, request.repository, f"{invocation}/{sequence}"
-                ),
+                claim_build_budget(client, config, request.repository, permit),
                 {"invocation": invocation},
             )
             archive = await source_archive(checkout, env, run, pin)
@@ -422,7 +480,20 @@ async def remote_build(
                 client.save_intent(name, data, intent.generation if intent else 0), data
             )
         data = intent.data
+        if data["phase"] == "preparation-failed":
+            raise RuntimeError("runner source preparation previously failed")
         permit = f"{invocation}/{data['sequence']}"
+        preparation = {
+            key: data[key]
+            for key in (
+                "project",
+                "location",
+                "sequence",
+                "activity_attempt",
+                "config_digest",
+            )
+        }
+        previous_generation = intent.generation
         await _call(
             claim_build_budget(client, config, request.repository, permit), data
         )
@@ -431,7 +502,9 @@ async def remote_build(
             intent = await _call(
                 client.save_intent(name, data, intent.generation), data
             )
+            owned_submission_generation = intent.generation
             verify_build_admission(request)
+            submission_attempted = True
             build = await _call(client.create(data["config"]), data)
             data = {**data, "phase": "accepted", "build_id": build["id"]}
             intent = await _call(
@@ -493,6 +566,23 @@ async def remote_build(
             await asyncio.sleep(POLL_SECONDS)
         raise TimeoutError("runner build exhausted its activity budget")
     except (asyncio.CancelledError, TimeoutError):
+        if (
+            not submission_attempted
+            and permit is not None
+            and preparation is not None
+            and await _call(
+                _abandon_pre_submission(
+                    client,
+                    name,
+                    permit,
+                    preparation,
+                    previous_generation,
+                    owned_submission_generation,
+                ),
+                preparation,
+            )
+        ):
+            raise
         if intent is not None:
             data = intent.data
             if data["phase"] == "submitting":
@@ -509,6 +599,20 @@ async def remote_build(
                     ),
                     data,
                 )
+        raise
+    except Exception:
+        if not submission_attempted and permit is not None and preparation is not None:
+            await _call(
+                _abandon_pre_submission(
+                    client,
+                    name,
+                    permit,
+                    preparation,
+                    previous_generation,
+                    owned_submission_generation,
+                ),
+                preparation,
+            )
         raise
     finally:
         if own_client:
