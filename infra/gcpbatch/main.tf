@@ -293,6 +293,39 @@ resource "google_storage_bucket_iam_member" "runner_cas_reader" {
   member = "serviceAccount:${google_service_account.runner.email}"
 }
 
+# U9: phase trees and the per-job wheels live in the CAS too. Creating under `sha256/`
+# is all either account may do there; objectCreator cannot overwrite or delete.
+locals {
+  cas_trees = "resource.name.startsWith(\"projects/_/buckets/${data.google_storage_bucket.cas.name}/objects/sha256/\")"
+}
+
+resource "google_storage_bucket_iam_member" "runner_cas_trees" {
+  bucket = data.google_storage_bucket.cas.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.runner.email}"
+  condition {
+    title      = "runner-cas-trees"
+    expression = local.cas_trees
+  }
+}
+
+resource "google_storage_bucket_iam_member" "worker_cas_trees" {
+  bucket = data.google_storage_bucket.cas.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.worker.email}"
+  condition {
+    title      = "worker-cas-trees"
+    expression = local.cas_trees
+  }
+}
+
+# The worker reads phase trees back from the CAS to ingest them.
+resource "google_storage_bucket_iam_member" "worker_cas_read" {
+  bucket = data.google_storage_bucket.cas.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.worker.email}"
+}
+
 # ------------------------------------------------------------ boot images --
 # Batch jobs use an inline instance policy (machine type, spot, boot image are
 # per job); Terraform only resolves the image families the runtime names.

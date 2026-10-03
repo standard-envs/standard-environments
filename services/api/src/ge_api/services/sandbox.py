@@ -42,7 +42,11 @@ from ge_core.harbor.image_sources import (
     ImageSources,
     inspect_image_sources,
 )
-from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
+from ge_core.harbor.source_approval import (
+    approved_mirrors,
+    approved_source_images,
+    image_digest,
+)
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
@@ -585,6 +589,27 @@ async def _docker_frozen_images(
         return await _docker_images_from(root, task, session)
 
 
+def _require_stageable(reference: str, lane: str, subject: str) -> None:
+    """The local Docker lane stages any digest-pinned image and verifies the pull;
+    every other host lane (ec2) pulls only pinned central-registry images."""
+    try:
+        if lane == RunnerEnvironment.DOCKER.value:
+            image_digest(reference)
+        else:
+            require_registry_digest(reference, CENTRAL_REPOSITORY)
+    except (ImageSourceError, ValueError) as exc:
+        need = (
+            "is not digest-pinned"
+            if lane == RunnerEnvironment.DOCKER.value
+            else f"is not a pinned central registry image, which the {lane} lane "
+            "requires; mirror it into the central registry (the docker lane "
+            "stages a pinned public image as it is)"
+        )
+        raise JobSubmissionRefused(
+            f"{lane} refused at submit: {subject} {need}"
+        ) from exc
+
+
 async def _docker_images_from(
     root: TaskPath,
     task: StoredRunSubject,
@@ -606,18 +631,15 @@ async def _docker_images_from(
     sources = _admission_sources(root, lane)
     if sources is not None:
         # The local lane has no source builder (build_job_runner): Harbor builds
-        # the Dockerfile itself, so its approved bases are staged like any image,
-        # which means each approval must already be a central-registry digest.
+        # the Dockerfile itself, so its approved bases are staged like any image;
+        # approval already requires a digest, which the worker pulls and verifies.
+        # Review (PR 652): aliases share one daemon, as central approvals already did;
+        # only an operator's own docker stack runs this lane (the hosted VM allows
+        # gcpbatch and ec2), so a reviewed task retagging another's base mid-build
+        # needs both on one local daemon at once; a follow-up pins build contexts.
         approved = _approved_sources(root, sources, task, lane)
         for base, target in sorted(approved.items()):
-            try:
-                require_registry_digest(target, CENTRAL_REPOSITORY)
-            except ValueError as exc:
-                raise JobSubmissionRefused(
-                    f"{lane} refused at submit: approved source for {base!r} is "
-                    f"not stageable on this lane: {exc}; mirror it into the "
-                    "central registry and re-approve"
-                ) from exc
+            _require_stageable(target, lane, f"approved source for {base!r}")
         return {"images": approved}
     refs = local_image_references(root)
     images, missing, ambiguous = await registry_image_bindings(
@@ -626,10 +648,10 @@ async def _docker_images_from(
     for pinned in inspect_image_references(root, include_pinned=True):
         if pinned in refs:
             continue
-        try:  # already a digest: admitted as itself, central registry only
-            require_registry_digest(pinned, CENTRAL_REPOSITORY)
-        except ValueError as exc:
-            raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
+        # Review (PR 652): a pinned ref is the author's reviewed choice, not a source
+        # approval; gcpbatch already pulls it as written, the docker worker pulls only
+        # that digest, checks its RepoDigest, and lends the token to central refs only.
+        _require_stageable(pinned, lane, f"image {pinned!r}")
         images[pinned] = pinned
     if ambiguous:
         raise JobSubmissionRefused(

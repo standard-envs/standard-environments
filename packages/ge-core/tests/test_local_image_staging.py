@@ -1,4 +1,4 @@
-"""The Docker lane stages frozen central-registry images; it never asks Docker Hub."""
+"""The Docker lane stages frozen images by digest; a bare tag never hits Docker Hub."""
 
 from __future__ import annotations
 
@@ -30,9 +30,11 @@ class _Docker:
         fail_pull: bool = False,
         hang_on: str | None = None,
         missing_binary: bool = False,
+        pulled: str | None = None,
     ) -> None:
         self.calls: list[list[str]] = []
         self._present = present
+        self._pulled = pulled
         self._fail_pull = fail_pull
         self._hang_on = hang_on
         self._missing_binary = missing_binary
@@ -54,6 +56,8 @@ class _Docker:
             return subprocess.CompletedProcess(
                 argv, 1, "", "denied: registry unreachable"
             )
+        if verb == "pull" and self._pulled is not None:
+            self._present = self._pulled
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
@@ -75,6 +79,8 @@ def test_a_missing_image_is_pulled_by_registry_digest_and_tagged_locally() -> No
         REMOTE,
     ]
     assert docker.calls[2] == ["docker", "tag", REMOTE, LOCAL]
+    # A central pull is trusted as it is: no extra verification inspect.
+    assert len(docker.calls) == 3
     # The bare tag is never pulled: that is the Docker Hub fallback this prevents.
     assert not any(c[1] == "pull" and c[-1] == LOCAL for c in docker.calls)
 
@@ -125,15 +131,91 @@ def test_a_missing_docker_binary_is_an_image_failure() -> None:
         stage_local_images({LOCAL: REMOTE}, run=docker)
 
 
-def test_a_non_central_reference_is_refused_before_any_docker_call() -> None:
+def test_an_unpinned_tag_is_refused_before_any_docker_call() -> None:
+    """A tag is mutable, so no registry is asked for it at all."""
     docker = _Docker(present=None)
-    with pytest.raises(
-        LocalImageUnavailable, match="not a pinned central registry image"
-    ):
+    with pytest.raises(LocalImageUnavailable, match="is not digest-pinned"):
         stage_local_images(
             {LOCAL: "docker.io/library/apex-agents-env:0.2.0"}, run=docker
         )
     assert docker.calls == []
+
+
+PUBLIC_DIGEST = "sha256:" + "fd" * 32
+PUBLIC = f"docker.io/oven/bun@{PUBLIC_DIGEST}"
+PUBLIC_LOCAL = "oven/bun:1.2.15-debian"
+
+
+def test_a_pinned_public_image_is_pulled_by_digest_and_verified() -> None:
+    """Docker records a docker.io pull under its familiar name; that still matches."""
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["oven/bun@{PUBLIC_DIGEST}"]\n')
+    assert stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker) == [PUBLIC_LOCAL]
+    assert docker.calls[1] == [
+        "docker",
+        "pull",
+        "--quiet",
+        "--platform",
+        "linux/amd64",
+        PUBLIC,
+    ]
+    assert docker.calls[2] == ["docker", "tag", PUBLIC, PUBLIC_LOCAL]
+    assert docker.calls[3][1:3] == ["image", "inspect"]
+    assert docker.calls[3][3] == PUBLIC_LOCAL
+
+
+def test_a_pinned_public_image_whose_pull_lands_another_digest_is_refused() -> None:
+    """The local name must end up on the approved digest, not any other."""
+    other = f'linux/amd64 ["oven/bun@sha256:{"0" * 64}"]\n'
+    docker = _Docker(present=None, pulled=other)
+    with pytest.raises(LocalImageUnavailable, match="does not carry"):
+        stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
+
+
+def test_a_pinned_public_image_pulled_without_a_repo_digest_is_refused() -> None:
+    """No RepoDigest is no proof of identity, so staging fails closed."""
+    docker = _Docker(present=None, pulled="linux/amd64 []\n")
+    with pytest.raises(LocalImageUnavailable, match="does not carry"):
+        stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
+
+
+def test_a_pinned_public_image_pulled_for_another_platform_is_refused() -> None:
+    """The runner platform is part of what staging verifies."""
+    docker = _Docker(present=None, pulled=f'linux/arm64 ["oven/bun@{PUBLIC_DIGEST}"]\n')
+    with pytest.raises(LocalImageUnavailable, match="does not carry"):
+        stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
+
+
+def test_a_public_pull_never_uses_the_worker_registry_login(tmp_path: Path) -> None:
+    """Only central pulls get the worker's token; a pinned ref elsewhere on
+    that host must not borrow it."""
+    token = tmp_path / "token"
+    token.write_text("ya29.secret\n")
+    same_host = "us-east1-docker.pkg.dev/other-project/private/env@" + PUBLIC_DIGEST
+    docker = _Docker(
+        present=None,
+        pulled=f'linux/amd64 ["{same_host}"]\n',
+    )
+    stage_local_images(
+        {PUBLIC_LOCAL: same_host},
+        run=docker,
+        registry_host="us-east1-docker.pkg.dev",
+        registry_token_path=str(token),
+    )
+    assert not any(c[1] == "--config" for c in docker.calls)
+
+
+def test_a_same_digest_from_another_repository_is_refused() -> None:
+    """The digest alone is not the approval: the repository must match too."""
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["evil/bun@{PUBLIC_DIGEST}"]\n')
+    with pytest.raises(LocalImageUnavailable, match="does not carry"):
+        stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
+
+
+def test_a_digest_reference_staged_as_itself_is_pulled_and_never_retagged() -> None:
+    """`docker tag` refuses a digest target; a pinned `docker_image` is not tagged."""
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["oven/bun@{PUBLIC_DIGEST}"]\n')
+    assert stage_local_images({PUBLIC: PUBLIC}, run=docker) == [PUBLIC]
+    assert [c[1] for c in docker.calls] == ["image", "pull", "image"]
 
 
 def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag() -> (

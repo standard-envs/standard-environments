@@ -28,14 +28,16 @@ from ge_core.gcp_batch.client import (
     ReservationHold,
 )
 from ge_core.gcp_batch.gpus import GPU_OFFERINGS
-from ge_core.gcp_batch.handle import batch_job_id
+from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
     BatchPhase,
     CasLocation,
     PhaseDone,
+    PhaseManifest,
     done_object,
+    manifest_object,
 )
-from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
     INSTANCES_METRIC,
@@ -454,6 +456,8 @@ class Harness:
         self.secrets = FakeSecrets()
         self.named = LocalNamedObjectStore(tmp_path / "named")
         self.cas = LocalFileStorage(tmp_path / "batch-cas")
+        #: U9: the shared CAS bucket (`proj-cas`) new jobs' trees and wheels go to.
+        self.tree_cas = LocalFileStorage(tmp_path / "cas")
         self.capacity: FakeCapacity | None = FakeCapacity()
         self.now = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
         self.settings = settings or batch_settings()
@@ -479,6 +483,7 @@ class Harness:
             named=self.named,
             images=self.images,
             batch_cas=self.cas,
+            tree_cas=self.tree_cas,
             reservations=getattr(self, "reservations", None),
             capacity=self.capacity,
         )
@@ -508,6 +513,14 @@ class Harness:
             litellm_key=None,
         )
 
+    def _handle_trees(self, job_id: UUID) -> CasLocation | None:
+        """The trees location *job_id*'s saved handle row records; None for a job
+        this harness never ran, such as a retained pre-U9 regrade source."""
+        row = self.handles.rows.get(job_id)
+        if row is None:
+            return None
+        return GcpBatchHandle.model_validate_json(row).trees
+
     async def ship_done(
         self,
         job_id: UUID,
@@ -515,7 +528,8 @@ class Harness:
         *,
         status: RunStatus = RunStatus.SUCCEEDED,
     ) -> PhaseDone:
-        """Stage what the VM would: an output tree in CAS and a done.json."""
+        """Stage what the VM would: an output tree where its manifest's `tree_cas`
+        names (the batch bucket for a pre-U9 manifest) and a done.json."""
         tree = self.runner.job_dir(job_id).parent / f"vm-{phase.value}-{job_id}"
         out = tree / "jobs" / str(job_id)
         out.mkdir(parents=True)
@@ -523,7 +537,16 @@ class Harness:
             json.dumps({"id": str(job_id), "phase": phase})
         )
         (tree / "hmac.key").write_text("k")
-        stored = await self.cas.put_dir_layered(tree)
+        try:
+            manifest = PhaseManifest.model_validate_json(
+                await self.named.read(manifest_object(job_id, phase))
+            )
+            tree_cas = manifest.tree_cas
+        except NamedObjectMissing:
+            # A regrade's synthetic agent phase has no VM and so no manifest.
+            tree_cas = self._handle_trees(job_id)
+        store = self.tree_cas if tree_cas is not None else self.cas
+        stored = await store.put_dir_layered(tree)
         done = PhaseDone(
             job_id=job_id,
             phase=phase,

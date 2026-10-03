@@ -223,13 +223,8 @@ async def test_gcp_log_client_uses_the_impersonated_worker(monkeypatch):
     client = Mock()
     constructor = Mock(return_value=client)
     monkeypatch.setattr("google.cloud.storage.Client", constructor)
-    settings = SimpleNamespace(
-        gcpbatch=SimpleNamespace(
-            project="project",
-            bucket="logs",
-            worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
-        )
-    )
+    settings = _u9_settings()
+    settings.gcpbatch.bucket = "logs"
     job = SimpleNamespace(
         environment="gcpbatch",
         external_ref=json.dumps({"project": "project", "bucket": "logs"}),
@@ -1354,3 +1349,180 @@ async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
     )
     assert log == expected
     assert secret not in (log.content or "")
+
+
+def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
+    """Settings shaped as `Settings` carries them: the batch estate and a GCS CAS."""
+    from ge_core.config import StorageBackend
+
+    return SimpleNamespace(
+        gcpbatch=SimpleNamespace(
+            project="project",
+            bucket="project-batch",
+            worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
+            legacy_trees_migrated=migrated,
+        ),
+        storage=SimpleNamespace(
+            backend=StorageBackend.GCS, bucket="project-cas", project="project"
+        ),
+    )
+
+
+def _u9_job(trees_bucket: str | None) -> SimpleNamespace:
+    """A gcpbatch row whose `external_ref` is the handle the runner writes."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import CasLocation
+
+    handle = GcpBatchHandle(
+        job_id=uuid4(),
+        project="project",
+        region="us-east1",
+        bucket="project-batch",
+        agent=PhaseRecord(),
+        trees=(
+            CasLocation(bucket=trees_bucket, project="project")
+            if trees_bucket
+            else None
+        ),
+    )
+    return SimpleNamespace(
+        environment="gcpbatch", external_ref=handle.model_dump_json()
+    )
+
+
+@pytest.mark.parametrize(
+    ("trees_bucket", "migrated", "opened"),
+    [
+        ("project-cas", False, "project-cas"),
+        (None, False, "project-batch"),
+        (None, True, "project-cas"),
+    ],
+)
+async def test_phase_trees_open_where_the_handle_says(
+    monkeypatch: pytest.MonkeyPatch, trees_bucket, migrated, opened
+) -> None:
+    """U9: a run's trees are in the shared CAS once its handle records it; a pre-U9
+    run's stay in the batch bucket until the legacy copy is recorded."""
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    storage = await phase_storage(
+        _u9_settings(migrated=migrated), _u9_job(trees_bucket), "agent"
+    )
+    await storage.close()
+
+    client.bucket.assert_called_with(opened)
+
+
+async def test_phase_trees_outside_this_estate_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """U9: the handle names where trees are, so it is checked like the bucket is."""
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=Mock()))
+
+    with pytest.raises(ValueError, match="estate"):
+        await phase_storage(_u9_settings(), _u9_job("someone-elses-cas"), "agent")
+
+
+async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """U9: a regrade handle records the CAS, but its agent record names a pre-U9
+    source tree the CAS lacks; that phase's logs open in the batch bucket."""
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    buckets: dict[str, Mock] = {}
+    client.bucket.side_effect = lambda name: buckets.setdefault(name, Mock())
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    async def present(self, digest: str) -> bool:
+        """The batch bucket holds the whole legacy source tree."""
+        return True
+
+    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", present)
+    job = _u9_job("project-cas")
+    reference = json.loads(job.external_ref)
+    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
+    job.external_ref = json.dumps(reference)
+
+    storage = await phase_storage(_u9_settings(), job, "agent")
+
+    # Codex PR 620: the fallback store reuses the client, so it must still be open.
+    client.close.assert_not_called()
+    assert storage._bucket is buckets["project-batch"]  # noqa: SLF001
+    await storage.close()
+
+
+async def test_a_failed_batch_probe_closes_the_client_it_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 620: when the batch-bucket probe raises, no store is returned, so
+    phase_storage closes the client itself instead of leaking its session."""
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    async def unreachable(self, digest: str) -> bool:
+        """The batch bucket probe fails, as during an IAM rollout."""
+        raise OSError("bucket unreachable")
+
+    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", unreachable)
+    job = _u9_job("project-cas")
+    reference = json.loads(job.external_ref)
+    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
+    job.external_ref = json.dumps(reference)
+
+    with pytest.raises(OSError, match="unreachable"):
+        await phase_storage(_u9_settings(), job, "agent")
+
+    client.close.assert_called_once()
+
+
+async def test_trees_outside_this_estate_close_the_client_they_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 620: the estate refusal returns no store, so it closes the client."""
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    with pytest.raises(ValueError, match="estate"):
+        await phase_storage(_u9_settings(), _u9_job("someone-elses-cas"), "agent")
+
+    client.close.assert_called_once()

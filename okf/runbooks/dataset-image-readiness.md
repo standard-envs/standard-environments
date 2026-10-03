@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-10-03T00:54:08Z"
+timestamp: "2026-10-03T17:40:46Z"
 status: stable
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
@@ -25,9 +25,9 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "claude-opus-5-5"
-  at: "2026-10-03T09:38:05Z"
-  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
+  by: "claude/local-docker-public-digests"
+  at: "2026-10-03T17:40:46Z"
+  method: "Local Docker public digests (2026-10-02): extended the 2026-09-28 principal decision paragraph to the local Docker lane; read against sandbox._docker_images_from and local_image_staging. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
   details: "Earlier: OKF sweep (2026-10-02): read the image-publish hold paragraphs and the smoke-run step against services/worker/src/ge_worker/service.py (_check_image_publish, PREPARE_STEPS), phases.py, services/api/src/ge_api/services/jobs.py (pending_publish_hold), temporal_control.py (poll_images, start_images) and packages/ge-core/src/ge_core/runner_contract.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; readiness is unchanged. OKF sweep (2026-10-02): the held-job restart text now names _check_image_publish and start_images with no stored run id; the replacement-job hold copies only wait_reason and last_error; the cloud smoke step says readiness reports runner_image_behind_contract instead of deploying runner images. The prepare-step claim was traced and kept."
   status: pass
 stale_after: "2027-09-05"
@@ -214,6 +214,10 @@ per-task errors.
 Principal decision (2026-09-28): Batch-VM source builds may pull their approved
 `docker.io` digests, both task bases and the pinned `moby/buildkit` builder, from
 Docker Hub; these are not mirrored into Artifact Registry.
+Principal decision (2026-10-02): the local Docker lane takes the same approved
+public digests as they are, pulling each by digest and checking its RepoDigest
+before Harbor starts. The ec2 lane still takes only central-registry pins and
+says so when it refuses one.
 
 Package self-contained `environment/` and `tests/` contexts, regenerate admission
 evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply the
