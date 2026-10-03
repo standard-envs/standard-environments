@@ -475,3 +475,14 @@ async def test_malformed_codex_output_without_a_cache_is_an_invalid_response(
     result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_deeply_nested_json_is_an_invalid_response(tmp_path) -> None:
+    """PR 625 review: nesting past the parser's recursion limit raised RecursionError
+    out of `list_with_cli` instead of returning a failed result."""
+    nested = "[" * 20_000 + "]" * 20_000
+    binary = _fake_cli(tmp_path, "codex", f"echo '{nested}'", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE

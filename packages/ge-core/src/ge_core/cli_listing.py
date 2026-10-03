@@ -499,7 +499,7 @@ async def list_with_cli(
             models = _PARSERS[row.output](listed.stdout, provider)
         except OverflowError:
             return failed(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
-        except (ValueError, UnicodeDecodeError, KeyError):
+        except (ValueError, UnicodeDecodeError, KeyError, RecursionError):
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
         if (
             row.account_marker is not None
