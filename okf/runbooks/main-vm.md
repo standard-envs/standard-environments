@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-03T02:05:00Z"
+timestamp: "2026-10-03T03:59:25Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T04:05:48Z"
+  at: "2026-10-03T09:22:45Z"
   details: "OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
-  method: "OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  method: "OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -142,7 +142,9 @@ re-mints every client.
   unset old new
   ```
 - The EC2 lane (2026-10-02): the worker on this VM runs one Harbor process per `ec2` job and
-  drives that trial's AWS VM over SSH, so the control-plane image installs `openssh-client`.
+  drives that trial's AWS VM over SSH, so the control-plane image installs `openssh-client`
+  and gives its runtime uid 65532 a passwd entry (`ge`, home `/home/ge`): OpenSSH refuses a
+  uid with none ("No user exists for uid 65532"), and Harbor expands `~` on import.
   The four `GE_EC2__*` names come from `terraform output` in `infra/aws-ec2` (the puller from
   `infra/gcpbatch`); the lane needs no AWS key, because the role trusts this VM's service
   account. Readiness refuses the lane until the trial security group admits this VM's

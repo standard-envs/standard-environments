@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T03:32:34Z"
+timestamp: "2026-10-03T04:11:08Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -18,9 +18,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:50:41Z"
+  at: "2026-10-03T09:22:45Z"
   details: "OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
-  method: "OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  method: "OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -78,10 +78,11 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors) plus, only when the worker's uid has no passwd entry
-(the hosted container runs uid 65532 with `HOME=/`, which Harbor never inherits), `HOME` set to the job's own `.home` directory, since
-Harbor expands `~/.cache/harbor` on import. A laptop keeps its real home, where
-Docker finds its compose plugin. The GCP Batch VM runner
+settings, the reviewed selectors) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
+`/home/ge` in the hosted control-plane image (uid 65532), the user's own home on a
+laptop. Its `~/.cache/harbor` is a download cache shared across jobs, as on any host;
+a uid with no passwd entry would crash Harbor's import, so for one the runner sets
+`HOME` to the job's own `.home` directory. The GCP Batch VM runner
 materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
