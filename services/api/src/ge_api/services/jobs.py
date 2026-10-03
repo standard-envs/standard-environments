@@ -2050,6 +2050,12 @@ async def _validate_models_for_selected_credential(
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
                 unavailable.append(f"{row.id} catalog {served.reason.value}")
             allowed |= {model.harbor_model_name for model in served.models}
+            # Earlier runs stored agy's tier-suffixed slugs; their base still vouches.
+            allowed |= {
+                name
+                for model in served.models
+                for name in row.legacy_model_names(model)
+            }
         if not rows and static is None:
             raise JobSubmissionRefused(
                 "no model catalog is configured for credential "
@@ -2135,6 +2141,41 @@ def launch_option_kwargs(
         raise JobSubmissionRefused(
             f"launch options are unavailable for {agent}"
         ) from exc
+
+
+def _refuse_a_tiered_model_without_effort(
+    catalogs: ModelCatalogService | None,
+    served_by_provider: Mapping[str, ModelCatalog],
+    agents: Sequence[str],
+    models: Sequence[str],
+    agent_kwargs: Mapping[str, object],
+) -> None:
+    """A model listed with tiers on a row that requires one (agy's base) runs only
+    with `--effort`, so a launch without that kwarg is refused, not failed later."""
+    if catalogs is None:
+        return
+    for agent in agents:
+        row = catalogs.provider_for_harness(agent)
+        served = served_by_provider.get(row.id) if row is not None else None
+        if row is None or served is None or not row.effort_required:
+            continue
+        needing = sorted(
+            model.harbor_model_name
+            for model in served.models
+            if model.efforts and model.harbor_model_name in models
+        )
+        if needing and len(models) > 1:
+            # Launch options fit one model, so a matrix names each tier in its slug
+            slugs = ", ".join(f"{name}-<tier>" for name in needing)
+            raise JobSubmissionRefused(
+                f"{agent} takes a reasoning effort for one model per job; "
+                f"for several, name each tier in the slug ({slugs})"
+            )
+        if needing and row.effort_agent_kwarg not in agent_kwargs:
+            raise JobSubmissionRefused(
+                f"{agent} needs a reasoning effort for {', '.join(needing)}; "
+                "pick one of the tiers its list names"
+            )
 
 
 def _catalog_rows_for(
@@ -2875,6 +2916,10 @@ async def submit_task_job(
             ],
             catalog_evidence=not normalized_targets,
         )
+
+    _refuse_a_tiered_model_without_effort(
+        catalogs, served_by_provider, effective_agents, models or (), agent_kwargs
+    )
 
     prepared_route: ModelRoute | None = None
     route_admission: tuple[UserCredential, str] | None = None

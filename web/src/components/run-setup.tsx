@@ -30,6 +30,7 @@ import {
 import {
   judgeConfigurationRefusal,
   judgeRouteRefusal,
+  judgeTakesEffort,
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
@@ -955,9 +956,7 @@ export function JudgeControls({
           ) : null}
         </label>
       ) : null}
-      {judgeBackend === "codex" &&
-      judgeModel &&
-      selectedJudgeModel?.efforts.length ? (
+      {judgeModel && judgeTakesEffort(judgeBackend) && selectedJudgeModel?.efforts.length ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge effort
           <select
@@ -965,8 +964,11 @@ export function JudgeControls({
             value={judgeEffort}
             onChange={(event) => onPickJudgeEffort(event.target.value)}
           >
+            {/* A model naming no default tier (agy's base) runs its first. */}
             <option value="">
-              model default: {selectedJudgeModel.defaultEffort ?? "provider default"}
+              {selectedJudgeModel.defaultEffort
+                ? `model default: ${selectedJudgeModel.defaultEffort}`
+                : `first listed: ${selectedJudgeModel.efforts[0]}`}
             </option>
             {selectedJudgeModel.efforts.map((effort) => (
               <option key={effort} value={effort}>

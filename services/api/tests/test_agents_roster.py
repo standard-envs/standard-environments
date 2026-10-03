@@ -3687,6 +3687,7 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
     codex = {o["name"]: o for o in by_name["codex"]["launch_options"]}
     assert codex["reasoning_effort"]["kind"] == "enum"
     assert codex["reasoning_effort"]["catalog_field"] == "efforts"
+    assert codex["reasoning_effort"]["required"] is False
     assert {"low", "xhigh"} <= set(codex["reasoning_effort"]["choices"])
     assert codex["web_search"] == {
         "name": "web_search",
@@ -3695,6 +3696,7 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
         "default": None,
         "source": "cli_flag",
         "catalog_field": None,
+        "required": False,
     }
     claude = {o["name"]: o for o in by_name["claude-code"]["launch_options"]}
     assert claude["reasoning_effort"]["catalog_field"] is None

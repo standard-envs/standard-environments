@@ -17,7 +17,9 @@ from ge_core.models.model_providers import (
     ModelSurface,
 )
 from ge_core.models.model_shapes import (
+    AGY_EFFORT_BASE_PATTERN,
     AGY_EFFORT_SUFFIX_PATTERN,
+    AGY_EFFORT_VALUES,
     AGY_MODEL_ID_PATTERN,
     CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN,
     CLAUDE_JUDGE_MODEL_PATTERN,
@@ -119,6 +121,11 @@ def _agy_required_effort_expression() -> str:
     return f"substring(model_value from '{AGY_EFFORT_SUFFIX_PATTERN}')"
 
 
+def _agy_base_effort_values() -> str:
+    """The tiers a tiered family's bare base may take, as a SQL list (2026-10-02)."""
+    return ", ".join(f"'{value}'" for value in sorted(AGY_EFFORT_VALUES))
+
+
 def render_mapping_function_body() -> str:
     """The plpgsql body of ``enforce_job_env_complete_mapping``, table-derived.
 
@@ -169,7 +176,14 @@ BEGIN
 
         IF judge_value = 'agy' AND model_value IS NOT NULL THEN
             required_effort := {_agy_required_effort_expression()};
-            IF required_effort IS DISTINCT FROM effort_value THEN
+            IF required_effort IS NOT NULL THEN
+                pair_ok := effort_value IS NOT DISTINCT FROM required_effort;
+            ELSIF model_value ~ '{AGY_EFFORT_BASE_PATTERN}' THEN
+                pair_ok := effort_value IN ({_agy_base_effort_values()});
+            ELSE
+                pair_ok := effort_value IS NULL;
+            END IF;
+            IF pair_ok IS NOT TRUE THEN
                 RAISE EXCEPTION
                     'job environment mapping refused; selector name(s): '
                     'AGY_MODEL_EFFORT, REWARDKIT_MODEL'

@@ -27,6 +27,12 @@ export function selectPreferredCredential(
   return undefined;
 }
 
+/** The CLI judges whose selector carries an effort (`AGY_MODEL_EFFORT`,
+ *  `CODEX_MODEL_EFFORT`); every other backend runs its model's own. */
+export function judgeTakesEffort(backend: string): boolean {
+  return backend === "agy" || backend === "codex";
+}
+
 export function judgeEnvironment(
   backend: string,
   model: string,
@@ -59,9 +65,11 @@ export function judgeSelectionEnvironment(
   judgeModel: string,
   judgeEffort: string,
 ): Record<string, string> | undefined {
+  // agy's tier is the pick, else the first it lists: a base needs one (2026-10-02).
   const agyEffort =
     judgeBackend === "agy"
-      ? judgeSources
+      ? judgeEffort ||
+        judgeSources
           .find((source) => source.id === "agy")
           ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
       : undefined;

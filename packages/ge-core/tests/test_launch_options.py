@@ -71,6 +71,15 @@ def test_codex_effort_is_an_enum_over_the_provider_vocabulary() -> None:
     assert options["web_search"].choices == ("disabled", "cached", "live")
 
 
+def test_only_a_row_that_holds_runs_to_a_tier_marks_its_effort_required() -> None:
+    """agy runs a base only with `--effort`; codex falls back to the CLI's default."""
+    agy = {o.name: o for o in launch_options_for("antigravity-cli")}
+    codex = {o.name: o for o in launch_options_for("codex")}
+
+    assert agy["reasoning_effort"].required is True
+    assert codex["reasoning_effort"].required is False
+
+
 def test_codex_continuation_options_are_declared_but_hidden() -> None:
     """Codex's continue_* options ship hidden until a 20 h trial proves them."""
     continuation = {
