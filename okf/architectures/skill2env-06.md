@@ -37,3 +37,5 @@ covers:
 The migration persists source snapshots, conversion progress and exact task-version origins. Database guards retain private lineage until explicit security approval. Services validate the owner-selected credential and stored CLI model list before admission; trusted receipts import immutable private drafts. Benchmark membership pins the owned version.
 
 Validation receipts use the bounded storage port and verify their content address before import. An adapter-specific whole-object reader is not required.
+
+Forking and owned-version append share ordinal allocation and member persistence while keeping their separate admission rules. The router describes both routes accurately. The later security acceptance layer exercises receipt refusal, replay, transactional rollback, sharing approval and exact-version benchmark membership against a local test database.

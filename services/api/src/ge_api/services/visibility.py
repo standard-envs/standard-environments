@@ -257,6 +257,7 @@ async def revoke_share(
 
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:
     """Require the separate security decision before exposing a generated version."""
+    # test_skill2env_portfolio covers public/share refusal and private run visibility.
     origin = await session.get(Skill2EnvTaskOrigin, task_id)
     if origin is not None and origin.security_approved_at is None:
         raise VisibilityForbidden(

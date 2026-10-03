@@ -286,6 +286,8 @@ async def _complete_generation(
 ) -> GenerationResult:
     """Import trusted exact-version candidates once; HTTP callers cannot
     supply receipts."""
+    # test_skill2env_review exercises receipt refusal and nested rollback.
+    # test_skill2env_portfolio exercises exact-version replay and private import.
     generation = await session.scalar(
         sa.select(Skill2EnvGeneration)
         .where(Skill2EnvGeneration.job_id == job.job_id)

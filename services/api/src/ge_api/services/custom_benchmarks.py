@@ -283,7 +283,7 @@ async def set_member_order(
     task_ids: Sequence[UUID],
     expected_task_ids: Sequence[UUID],
 ) -> CustomBenchmark:
-    """Reorder or drop members; a benchmark gains members only by forking."""
+    """Reorder or drop existing members without adding tasks."""
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     require_live(benchmark)
     if len(set(task_ids)) != len(task_ids):
@@ -321,6 +321,13 @@ async def append_forks(
             raise CustomBenchmarkConflict(
                 f"{fork.qualified_name} is not a fork this benchmark's owner made"
             )
+    await _append_members(session, benchmark, forks)
+
+
+async def _append_members(
+    session: AsyncSession, benchmark: CustomBenchmark, tasks: Sequence[Task]
+) -> None:
+    """Append validated task versions at the next ordinal."""
     start = await session.scalar(
         sa.select(
             sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0)
@@ -333,7 +340,7 @@ async def append_forks(
             task_id=fork.task_id,
             task_digest=fork.digest,
         )
-        for offset, fork in enumerate(forks)
+        for offset, fork in enumerate(tasks)
     )
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
@@ -452,27 +459,12 @@ async def append_owned_tasks(
     ):
         raise CustomBenchmarkInvalid("select exact task versions you own")
     by_id = {task.task_id: task for task in tasks}
-    start = await session.scalar(
-        sa.select(
-            sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0)
-        ).where(CustomBenchmarkTask.benchmark_id == benchmark_id)
-    )
-    ordinal = start or 0
+    additions = []
     for task_id, digest in references:
         if task_id in current:
             if current[task_id] != digest:
                 raise CustomBenchmarkConflict("existing member has another digest")
             continue
-        task = by_id[task_id]
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark_id,
-                ordinal=ordinal,
-                task_id=task.task_id,
-                task_digest=task.digest,
-            )
-        )
-        ordinal += 1
-    benchmark.updated_at = datetime.now(UTC)
-    await session.flush()
+        additions.append(by_id[task_id])
+    await _append_members(session, benchmark, additions)
     return benchmark

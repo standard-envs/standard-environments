@@ -1,5 +1,5 @@
 """Custom benchmarks, owner-only: another user's answers like a missing one.
-Members arrive only through `POST /forks`; these routes reorder and drop them."""
+Members arrive through forks or exact owned-version append; reorder adds none."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
+    append_owned_tasks,
     archive_custom_benchmark,
     create_custom_benchmark,
     list_members,
@@ -261,7 +262,7 @@ async def list_benchmark_tasks(
     "/{benchmark_id}/tasks",
     response_model=CustomBenchmarkRead,
     responses=_ERRORS,
-    summary="Reorder or remove members; forking is the only way to add one",
+    summary="Reorder or remove existing members",
 )
 async def order_benchmark_tasks(
     benchmark_id: UUID,
@@ -311,8 +312,6 @@ async def append_benchmark_tasks(
     session: DbSession,
 ) -> CustomBenchmarkRead:
     """Append owned task versions, keeping reorder and duplicate retries independent."""
-    from ge_api.services.custom_benchmarks import append_owned_tasks
-
     try:
         await append_owned_tasks(
             session,
