@@ -2,10 +2,13 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.sql import visitors
 from test_durability import FakeRunner, make_service
 
 from ge_core.gcp_batch.testing import FakeImages, Harness, batch_settings
@@ -97,7 +100,9 @@ async def test_structural_vm_capability_completes_without_a_gcp_type(
 
     service, job, _, _, session, request = preparation
     monkeypatch.setitem(runner_images.RUNNER_MODULES, "futurevm", "future.runner")
-    monkeypatch.setattr("ge_worker.service.VM_LANES", {"gcpbatch", "futurevm"})
+    monkeypatch.setattr(
+        "ge_worker.service.RUNNER_IMAGE_LANES", {"gcpbatch", "futurevm"}
+    )
     request = replace(request, provider="futurevm")
     digest = request.repository + "@sha256:" + "c" * 64
 
@@ -259,3 +264,86 @@ async def test_launch_refusals_do_not_become_transient_preparation_holds(
         RunnerPreparationFailed, match="prepared launch image unavailable"
     ):
         await service._prepared_launch_runner(job)
+
+
+@pytest.mark.parametrize("environment", ["ec2", "docker", "gcpbatch"])
+async def test_host_vm_skips_image_preparation_but_image_vm_requires_capability(
+    preparation, monkeypatch, environment
+):
+    """Host-driven Harbor needs no runner image even when its job holds a VM."""
+    service, job, _, _, session, _ = preparation
+    runner = object()
+    job.environment = environment
+    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    if environment == "gcpbatch":
+        with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
+            await service._prepare_runner_image(session, job)
+        with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
+            await service._prepared_launch_runner(job)
+    else:
+        assert await service._prepare_runner_image(session, job) is None
+        assert job.wait_reason is None
+        assert await service._prepared_launch_runner(job) is runner
+
+
+def _evaluate_admission_predicate(expression, environment, **overrides):
+    """Execute the real admission SQL against literal row values without storage."""
+    now = datetime.now(UTC)
+    values = {
+        "environment": environment,
+        "status": RunStatus.PENDING,
+        "available_at": now - timedelta(seconds=1),
+        "cancel_requested_at": None,
+        "terminal_status": None,
+        "workflow_run_id": "owner",
+        "wait_reason": "capacity",
+        "deployment": "test",
+        "runner_image_workflow_id": None,
+        "runner_image_digest": None,
+        "runner_image_started_at": None,
+        "runner_image_error": None,
+        **overrides,
+    }
+
+    def literal_row(node):
+        """Replace mapped columns, retaining their actual SQL types and operators."""
+        if getattr(getattr(node, "table", None), "name", None) == "job_submissions":
+            return sa.literal(values[node.key], type_=node.type)
+        return None
+
+    query = sa.select(visitors.replacement_traverse(expression, {}, literal_row))
+    engine = sa.create_engine("sqlite://")
+    try:
+        with engine.connect() as connection:
+            return bool(connection.scalar(query))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("requests", [None, {"gcpbatch": "current"}])
+def test_admission_sql_keeps_host_vm_out_of_image_proof_gate(requests):
+    """EC2 capacity admission needs no image marker; GCP still needs current proof."""
+    expression = sa.and_(
+        *store.claim_readiness_conditions(datetime.now(UTC), runner_requests=requests)
+    )
+    assert _evaluate_admission_predicate(expression, "ec2")
+    assert not _evaluate_admission_predicate(expression, "gcpbatch")
+    assert _evaluate_admission_predicate(
+        expression,
+        "gcpbatch",
+        runner_image_workflow_id="current",
+        runner_image_digest="registry.test/ge/runner@sha256:" + "c" * 64,
+    )
+
+
+async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
+    preparation,
+):
+    """A missing image request invalidates only lanes that publish runner images."""
+    service, _, _, _, session, _ = preparation
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment="test"))
+    session.execute = AsyncMock()
+    await service._invalidate_runner_preparations(session, {})
+    statement = session.execute.await_args.args[0]
+    assert not _evaluate_admission_predicate(statement.whereclause, "ec2")
+    assert _evaluate_admission_predicate(statement.whereclause, "gcpbatch")

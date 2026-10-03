@@ -43,7 +43,7 @@ from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.lanes import VM_LANES
+from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
@@ -69,7 +69,7 @@ def claim_readiness_conditions(
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
         sa.or_(
-            JobSubmission.environment.not_in(VM_LANES),
+            JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
             sa.and_(
                 JobSubmission.runner_image_workflow_id.is_not(None),
                 JobSubmission.runner_image_digest.is_not(None),
@@ -81,7 +81,7 @@ def claim_readiness_conditions(
     if runner_requests is not None:
         conditions.append(
             sa.or_(
-                JobSubmission.environment.not_in(VM_LANES),
+                JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
                 *[
                     sa.and_(
                         JobSubmission.environment == environment,

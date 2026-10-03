@@ -161,7 +161,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
-from ge_core.lanes import VM_LANES
+from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
@@ -1659,7 +1659,7 @@ class JobService:
                 session,
                 job,
                 error=str(exc),
-                retry_in_seconds=IMAGE_PUBLISH_LOOK_SECONDS,
+                retry_in_seconds=int(IMAGE_PUBLISH_LOOK_SECONDS),
             )
             return job
         except PlacementDecisionUnresolvable as exc:
@@ -1835,7 +1835,9 @@ class JobService:
             )
             return
         # Cleared, not "capacity": only the ADMIT step (`mark_waiting`) admits.
-        job.wait_reason = "runner_image" if job.environment in VM_LANES else None
+        job.wait_reason = (
+            "runner_image" if job.environment in RUNNER_IMAGE_LANES else None
+        )
         job.last_error = None
         await session.flush()
 
@@ -1961,7 +1963,9 @@ class JobService:
                     registry_reference=registry,
                 )
             )
-        job.wait_reason = "runner_image" if job.environment in VM_LANES else None
+        job.wait_reason = (
+            "runner_image" if job.environment in RUNNER_IMAGE_LANES else None
+        )
         job.last_error = None
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
@@ -2012,7 +2016,7 @@ class JobService:
     async def _prepared_launch_runner(self, job: JobSubmission) -> JobRunner:
         """Freshly check the row's current immutable image before VM allocation."""
         runner = self._runner_for(job)
-        if job.environment not in VM_LANES:
+        if job.environment not in RUNNER_IMAGE_LANES:
             return runner
         if not isinstance(runner, RunnerImagePreparation):
             raise RunnerPreparationFailed("VM runner lacks preparation capability")
@@ -2043,7 +2047,7 @@ class JobService:
         """Freeze served VM identities before admission acquires database locks."""
         requests = {}
         for environment, runner in self._services.runners.items():
-            if environment not in VM_LANES or not isinstance(
+            if environment not in RUNNER_IMAGE_LANES or not isinstance(
                 runner, RunnerImagePreparation
             ):
                 continue
@@ -2075,7 +2079,7 @@ class JobService:
             .where(
                 JobSubmission.status == RunStatus.PENDING,
                 JobSubmission.deployment == self.deployment,
-                JobSubmission.environment.in_(VM_LANES),
+                JobSubmission.environment.in_(RUNNER_IMAGE_LANES),
                 JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
                 sa.or_(JobSubmission.runner_image_workflow_id.is_(None), ~current),
             )
@@ -2099,7 +2103,7 @@ class JobService:
 
         from ge_core.models.sandbox_images import require_registry_digest
 
-        if job.environment not in VM_LANES:
+        if job.environment not in RUNNER_IMAGE_LANES:
             job.wait_reason = None
             return None
         runner = self._runner_for(job)
@@ -4310,7 +4314,7 @@ class JobService:
                 row is not None
                 and row.workflow_run_id == run_id
                 and row.status is RunStatus.PENDING
-                and row.environment in VM_LANES
+                and row.environment in RUNNER_IMAGE_LANES
                 and row.wait_reason in store.ADMISSIBLE_WAIT_REASONS
             ):
                 runner = self._runner_for(row)
@@ -4331,7 +4335,7 @@ class JobService:
             if (
                 row is not None
                 and row.status is RunStatus.PENDING
-                and row.environment in VM_LANES
+                and row.environment in RUNNER_IMAGE_LANES
                 and row.wait_reason in store.ADMISSIBLE_WAIT_REASONS
                 and (
                     row.runner_image_workflow_id != expected
@@ -4356,7 +4360,7 @@ class JobService:
                 and row.status is RunStatus.PENDING
                 and row.wait_reason in (None, *store.ADMISSIBLE_WAIT_REASONS)
             ):
-                if row.environment in VM_LANES:
+                if row.environment in RUNNER_IMAGE_LANES:
                     row.wait_reason = "runner_image"
                     await self._check_runner_image(session, row)
                 if row.status is RunStatus.PENDING and row.wait_reason is None:
