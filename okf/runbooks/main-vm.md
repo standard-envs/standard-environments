@@ -455,11 +455,11 @@ signer on a trusted controller and configure fresh managed Cloud Build workers f
 `ge_orchestrator.runner_main` there to serve `RunnerImageWorkflow` on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`. For runner preparation, the dataset/catalog
 queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
-`c81a9e20f601`, which follows AWS retirement `3b8d5e2f7a10`, before starting the updated API and worker.
+`c81a9e20f601`, which follows main's storage revision `6e2a8c5d9f4b`, before starting the updated API and worker.
 
 ## Runner publication verification key (2026-10-01)
 
-API and worker mount only
+API and worker mount
 `/etc/ge/runner-publications/runner-publication-public.pem` read-only. Compose
 requires that host file to exist and sets the runtime verification path.
 The file and directory belong to root; container writes cannot replace trust.
@@ -468,3 +468,9 @@ reaches this VM.
 Install the public key before release using the
 [signing setup](../../infra/beast/runner-publications.md). This source change
 contains no live key provisioning or deployment.
+
+The evaluator worker also mounts
+`/etc/ge/runner-admission/runner-admission-private.pem` read-only, mode 0600.
+Generate that separate pair with the key helper's `--purpose admission`; send
+only its public PEM to the signer. API and catalog containers receive neither
+admission key. The worker uses it to authorize a needed image build.

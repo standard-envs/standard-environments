@@ -681,8 +681,10 @@ selected by `GE_RUNNER_METADATA`. It records the build's source commit and
 expected toolchain even though the runtime has no repository checkout. The
 descriptor must contain a nonempty string contract; incomplete metadata raises
 a configuration error before image compatibility checks can be skipped. The
-contract includes `ge.recipe`, the batch-runner Dockerfile hash, alongside
-Harbor, dependency and bootstrap labels. Code-only changes still ship per job.
+contract includes `ge.recipe` over provider Docker instructions, bootstrap, the
+build script's static local Python import closure and selected backend settings
+and hooks, alongside Harbor and dependency labels. Leading docstrings, comments
+and formatting do not change it. Other job code still ships per job.
 Signed v2 publications require the runtime public PEM and the builder's separate
 private PEM, configured once as described in
 [runner-build setup](../../infra/beast/runner-publications.md). Missing or mismatched
