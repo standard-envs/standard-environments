@@ -25,6 +25,6 @@ log.maxDays = 14
 # path segment. Replace PLUGIN_TOKEN with the value of GE_RELAY__PLUGIN_TOKEN.
 [[httpPlugins]]
 name = "ge"
-addr = "http://127.0.0.1:8000"
+addr = "http://127.0.0.1:8001"
 path = "/relay/plugin/PLUGIN_TOKEN"
 ops = ["Login", "NewProxy", "CloseProxy", "Ping"]
