@@ -126,7 +126,10 @@ __all__ = [
     "lock_credential_admission_scope",
     "live_secrets",
     "preferred_credential",
+    "publish_rotated_sign_in",
     "read_credential",
+    "refresh_lock_key",
+    "refresh_subscription_credential_if_due",
     "reject_duplicate_credential",
     "register_credential",
     "validate_credential_material",
@@ -483,7 +486,7 @@ async def _stage_credential_refresh(
     lock_fn = "pg_try_advisory_xact_lock" if skip_locked else "pg_advisory_xact_lock"
     acquired = await session.scalar(
         sa.text(f"SELECT {lock_fn}(hashtextextended(:k, 0))"),
-        {"k": f"ge:credential-refresh:{credential_id}"},
+        {"k": refresh_lock_key(credential_id)},
     )
     if skip_locked and not acquired:
         return None
@@ -545,6 +548,58 @@ async def refresh_subscription_credential(
         session, store, credential_id=credential_id, user_id=user_id, http=http, now=now
     )
     assert staged is not None
+    return await _publish_credential_refresh(session, store, staged)
+
+
+def refresh_lock_key(credential_id: UUID) -> str:
+    """The advisory-lock key every refresher of this credential's token holds."""
+    return f"ge:credential-refresh:{credential_id}"
+
+
+async def refresh_subscription_credential_if_due(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    within: timedelta,
+    http: httpx.AsyncClient | None = None,
+) -> UserCredential | None:
+    """Rotate the token when it expires inside `within`; None when it is not due.
+    Holds the credential's refresh lock for the rest of the transaction."""
+    staged = await _stage_credential_refresh(
+        session,
+        store,
+        credential_id=credential_id,
+        user_id=user_id,
+        http=http,
+        now=None,
+        within=within,
+    )
+    if staged is None:
+        return None
+    return await _publish_credential_refresh(session, store, staged)
+
+
+async def publish_rotated_sign_in(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    source_ref: str,
+    blob: str,
+) -> UserCredential:
+    """Store a sign-in a CLI rotated while it ran from `source_ref`; refused when
+    the credential was revoked or its secret replaced meanwhile."""
+    staged = _StagedCredentialRefresh(
+        credential_id,
+        user_id,
+        source_ref,
+        RefreshedAuth(
+            blob=blob, expires_at=_token_expiry(blob), refreshed_at=datetime.now(UTC)
+        ),
+    )
     return await _publish_credential_refresh(session, store, staged)
 
 
@@ -1365,7 +1420,7 @@ async def replace_credential_secret(
     await lock_credential_admission_scope(session, credential_id=credential_id)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": f"ge:credential-refresh:{credential_id}"},
+        {"k": refresh_lock_key(credential_id)},
     )
     # Registry before row cannot deadlock a launch: the worker commits its
     # last_used_at row lock after building the spec, before its redaction capture

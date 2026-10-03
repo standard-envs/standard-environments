@@ -2520,6 +2520,8 @@ class AgentModelCatalogRead(BaseModel):
     stale_until: datetime | None = None
     provider_total: int = 0
     truncated: bool = False
+    #: A sign-in's list the main VM stored; Settings' refresh re-lists it.
+    user_listed: bool = False
 
 
 class OpenRouterModelSearchRead(BaseModel):
@@ -2554,6 +2556,19 @@ class CredentialModelsRead(BaseModel):
     observed_at: datetime | None = None
     fresh_until: datetime | None = None
     stale_until: datetime | None = None
+
+
+class CliListingRead(BaseModel):
+    """One CLI version a sign-in's list is being refreshed at."""
+
+    harness: str
+    version: str
+
+
+class CredentialModelsRefreshRead(BaseModel):
+    """The listings a refresh queued for one sign-in on the main VM."""
+
+    requested: list[CliListingRead]
 
 
 class HarnessRoutingRead(BaseModel):

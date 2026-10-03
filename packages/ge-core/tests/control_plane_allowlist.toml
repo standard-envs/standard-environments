@@ -306,6 +306,13 @@ host = "OPEN"
 reason = "vendor CLI homes for model catalogs (Q-SN3)"
 
 [[allow]]
+module = "services/worker/src/ge_worker/service.py"
+function = "JobService.list_cli_models"
+names = ["cli_home_root"]
+host = "OPEN"
+reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit (Q-SN3)"
+
+[[allow]]
 module = "services/worker/src/ge_worker/main.py"
 function = "run"
 names = ["runner_work_dir"]

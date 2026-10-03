@@ -509,6 +509,8 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
   cache_expired: "The cached catalog expired before it could refresh.",
   platform_key_missing: "The operator has not added an API key; models cannot be enumerated.",
   listing_unsupported: "This credential's provider has no account listing.",
+  listing: "The main VM is listing this sign-in's models…",
+  listing_timed_out: "The main VM could not list this sign-in's models; refresh to retry.",
   platform_key_unusable:
     "The provider rejected the operator's enumeration key; only the operator can fix this.",
 };
