@@ -79,6 +79,27 @@ def _plain(value: Any, *, apply_resets: bool) -> Any:
     return visit(value, apply_resets)
 
 
+#: Nodes a file may hold once its aliases are expanded: every check below scans the
+#: expanded tree, and the largest published file holds 260 (census of 2026-10-02).
+_MAX_EXPANDED_NODES = 20_000
+
+
+def _expanded_nodes(document: Any) -> int:
+    """How many nodes *document* holds with every alias expanded, in one pass over
+    its distinct nodes (`_plain` has already bounded depth and refused cycles)."""
+    sizes: dict[int, int] = {}
+
+    def size(item: Any) -> int:
+        if not isinstance(item, (dict, list)):
+            return 1
+        if id(item) not in sizes:
+            children = item.values() if isinstance(item, dict) else item
+            sizes[id(item)] = 1 + sum(size(child) for child in children)
+        return sizes[id(item)]
+
+    return size(document)
+
+
 # 456: what a task may set, from a census of every admitted task's Compose file.
 # A key that is no row here is refused, so a new host-control option is closed.
 _TOP_LEVEL_KEYS = frozenset({"services", "volumes", "networks", "name", "version"})
@@ -426,6 +447,8 @@ def validate_compose_networks(
         raise ValueError(f"invalid task Compose YAML: {path.name}") from exc
     if not isinstance(document, dict) or "include" in document:
         raise ValueError("task Compose networks require a self-contained service map")
+    if _expanded_nodes(document) > _MAX_EXPANDED_NODES:
+        raise _refuse(f"expands past {_MAX_EXPANDED_NODES} nodes through its aliases")
     services = document.get("services", {})
     networks = document.get("networks") or {}
     if not isinstance(services, dict) or not isinstance(networks, dict):

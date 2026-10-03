@@ -577,3 +577,14 @@ def test_the_egress_sidecar_also_refuses_hostname_and_extra_hosts(
     with pytest.raises(ValueError, match=f"cannot keep {key} under the egress"):
         validate_compose_networks(path, egress_controlled=True)
     assert validate_compose_networks(path) is not None
+
+
+def test_aliases_that_expand_past_the_node_cap_are_refused_before_any_scan(tmp_path):
+    """Review (Codex security, PR 659): 8,000 services aliasing one 8,000-key map
+    cost 64 million key visits on the upload path from a 192 KB file."""
+    shared = "".join(f"    x-k{i}: 1\n" for i in range(1500))
+    services = "".join(f"  s{i}: *shared\n" for i in range(1500))
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text(f"x-shared: &shared\n{shared}services:\n{services}")
+    with pytest.raises(ValueError, match="expands past 20000 nodes"):
+        validate_compose_networks(path)
