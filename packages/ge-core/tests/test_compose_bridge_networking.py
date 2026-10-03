@@ -336,6 +336,11 @@ REFUSED = {
     "security_opt_apparmor": "services:\n  main:\n"
     "    security_opt: ['apparmor=unconfined']\n",
     "security_opt_label": "services:\n  main:\n    security_opt: ['label:disable']\n",
+    # Review (Sonnet, 8b8a44c0b): an unhashable entry crashed with TypeError.
+    "security_opt_map_entry": "services:\n  main:\n    security_opt: [{a: 1}]\n",
+    "security_opt_list_entry": "services:\n  main:\n    security_opt: [[a]]\n",
+    "hosts_map_without_address": "services:\n  main:\n"
+    "    extra_hosts:\n      pypi.org:\n",
     "read_only_not_a_bool": "services:\n  main:\n    read_only: 'yes'\n",
     "devices": "services:\n  main:\n    devices: ['/dev/sda:/dev/sda']\n",
     "pid_host": "services:\n  main:\n    pid: host\n",

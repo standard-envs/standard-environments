@@ -264,7 +264,12 @@ def _plain_attachment(options: Any) -> bool:
 def _host_entries(value: Any) -> list[tuple[str, Any]]:
     """extra_hosts as (host, address) pairs, from its list or map spelling."""
     if isinstance(value, dict):
-        return [(str(host), item) for host, v in value.items() for item in _listed(v)]
+        # A host with no address still yields a pair, so it is refused, not skipped.
+        return [
+            (str(host), item)
+            for host, addresses in value.items()
+            for item in _listed(addresses) or [None]
+        ]
     pairs = []
     for entry in _listed(value):
         text = str(entry)
@@ -299,7 +304,7 @@ def _check_narrowing(name: str, service: dict[str, Any]) -> None:
         if str(cap).upper().removeprefix("CAP_") not in _DEFAULT_CAPABILITIES:
             raise _refuse(f"cap_add {cap!r} on service {name!r} is not permitted")
     for option in _listed(service.get("security_opt")):
-        if option not in _NO_NEW_PRIVILEGES:
+        if not isinstance(option, str) or option not in _NO_NEW_PRIVILEGES:
             raise _refuse(
                 f"security_opt {option!r} on service {name!r} is not permitted"
             )
