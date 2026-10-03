@@ -1,0 +1,280 @@
+"""Check local conversion recovery and credential boundaries without native secrets."""
+
+import json
+import stat
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+
+from ge_core.config import Settings
+from ge_core.models.credential import CredentialMaterial
+from ge_core.models.market import CredentialSource
+from ge_core.plugins.skill2env.contracts import (
+    GenerationInput,
+    GenerationResult,
+    SkillSource,
+)
+from ge_core.plugins.skill2env.local_runner import (
+    LocalConversionState,
+    Skill2EnvLocalRunner,
+    save_state,
+    write_private,
+)
+from ge_core.ports.runner import JobSpec, RunStatus, RuntimeState
+
+
+def settings(root):
+    """Configure immutable local conversion without any cloud services."""
+    return Settings(
+        _env_file=None,
+        data_dir=root,
+        skill2env={
+            "enabled": True,
+            "backend": "docker",
+            "codex_image": "sha256:" + "a" * 64,
+            "isolation_policy_version": "1",
+        },
+    )
+
+
+def spec():
+    """Freeze one owner request with a fake login used only by these tests."""
+    job_id = uuid4()
+    request = GenerationInput(
+        job_id=job_id,
+        owner_id="owner",
+        source=SkillSource(
+            source_kind="upload",
+            skill_path="review",
+            name="review",
+            manifest_digest="sha256:" + "a" * 64,
+            bundle_digest="b" * 64,
+            file_count=1,
+            size_bytes=10,
+        ),
+    )
+    return JobSpec(
+        job_id=job_id,
+        submitted_by="owner",
+        harbor_job_config={"skill2env": request.model_dump(mode="json")},
+        credential=CredentialMaterial(
+            env={"CODEX_AUTH_JSON": json.dumps({"fake": "local-canary"})},
+            source=CredentialSource.BYO_OAUTH,
+        ),
+    )
+
+
+async def test_resubmit_adopts_private_journal_without_spawning_twice(
+    tmp_path, monkeypatch
+):
+    """A replacement worker adopts the launch intent and never duplicates authoring."""
+    import ge_core.plugins.skill2env.local_runner as module
+
+    calls = []
+
+    class Process:
+        """Stand in for a detached supervisor at the launch boundary."""
+
+        def wait(self):
+            """Return without launching authoring or contacting Docker."""
+            return 0
+
+    def launch(command, **kwargs):
+        """Inspect the credential-free process contract and count launches."""
+        calls.append((command, kwargs))
+        return Process()
+
+    monkeypatch.setattr(module.subprocess, "Popen", launch)
+    runner = Skill2EnvLocalRunner(settings(tmp_path))
+    admitted = spec()
+    first = await runner.submit(admitted)
+    recovered = await Skill2EnvLocalRunner(settings(tmp_path)).submit(admitted)
+    assert first == recovered and len(calls) == 1
+    command, kwargs = calls[0]
+    assert "local-canary" not in json.dumps(command)
+    assert "local-canary" not in json.dumps(kwargs["env"])
+    assert kwargs["start_new_session"] is True
+    root = runner._directory(admitted.job_id)
+    for path in (root / "credential").iterdir():
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "local-canary" not in (root / "handle.json").read_text()
+    assert "local-canary" not in (root / "policy.json").read_text()
+
+
+async def test_launch_failure_removes_login_and_retains_terminal_receipt(
+    tmp_path, monkeypatch
+):
+    """A failed process spawn cannot leave a usable creator channel behind."""
+    import ge_core.plugins.skill2env.local_runner as module
+
+    def refuse(*args, **kwargs):
+        """Stop at the external process boundary."""
+        raise OSError("spawn refused")
+
+    monkeypatch.setattr(module.subprocess, "Popen", refuse)
+    runner = Skill2EnvLocalRunner(settings(tmp_path))
+    admitted = spec()
+    with pytest.raises(OSError, match="spawn refused"):
+        await runner.submit(admitted)
+    assert not (runner._directory(admitted.job_id) / "credential").exists()
+    assert runner.read_handle(admitted.job_id).status is RunStatus.FAILED
+
+
+async def test_dead_runtime_cleanup_precedes_cancel_receipt(tmp_path, monkeypatch):
+    """Stopped cancellation removes credentials and Docker state before completion."""
+    import ge_core.plugins.skill2env.local_runner as module
+    import ge_core.plugins.skill2env.local_runtime as runtime
+
+    runner = Skill2EnvLocalRunner(settings(tmp_path))
+    admitted = spec()
+    root = runner._directory(admitted.job_id)
+    (root / "credential").mkdir(parents=True)
+    write_private(root / "credential" / "auth.json", "fake-login")
+    write_private(root / "cancel_requested", "true")
+    handle = save_state(
+        root,
+        LocalConversionState(
+            job_id=admitted.job_id,
+            run_id=uuid4(),
+            created_at=datetime.now(UTC),
+        ),
+    )
+    cleaned = []
+
+    async def cleanup(directory, job_id):
+        """Record successful external resource cleanup."""
+        assert runner.read_handle(job_id).status is RunStatus.RUNNING
+        cleaned.append(job_id)
+
+    monkeypatch.setattr(runtime, "cleanup", cleanup)
+    monkeypatch.setattr(module, "runtime_state", lambda path: RuntimeState.INACTIVE)
+    result = await runner.status(handle)
+    assert result.status is RunStatus.CANCELLED and cleaned == [admitted.job_id]
+    assert not (root / "credential").exists()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_creator_login_is_removed_before_validator(tmp_path, changed):
+    """Only a changed same-account login survives in the reconciliation channel."""
+    from ge_core.plugins.skill2env.local_runtime import finish_creator_login
+
+    root = tmp_path / "credential"
+    root.mkdir()
+    original = {
+        "tokens": {
+            "account_id": "account",
+            "access_token": "fake-old",
+            "refresh_token": "fake-refresh",
+        }
+    }
+    rotated = (
+        {"tokens": {**original["tokens"], "access_token": "fake-new"}}
+        if changed
+        else original
+    )
+    write_private(root / "original.json", json.dumps(original))
+    write_private(root / "auth.json", json.dumps(rotated))
+    finish_creator_login(tmp_path)
+    assert not (root / "auth.json").exists()
+    assert (root / "rotated.json").exists() is changed
+    assert root.exists() is changed
+
+
+async def test_revalidation_uses_job_scoped_container_names(tmp_path, monkeypatch):
+    """Revalidation keeps task bytes while naming Harbor resources for its own job."""
+    import ge_core.plugins.skill2env.engine as engine
+    import ge_core.plugins.skill2env.local_runtime as runtime
+
+    admitted = spec()
+    request = GenerationInput.model_validate(
+        admitted.harbor_job_config["skill2env"]
+    ).model_copy(
+        update={
+            "revalidate_task_id": uuid4(),
+            "revalidate_task_digest": "sha256:" + "c" * 64,
+            "revalidate_archive_digest": "sha256:" + "d" * 64,
+        }
+    )
+    source, task, root = (
+        tmp_path / "source",
+        tmp_path / "original",
+        tmp_path / "control",
+    )
+    source.mkdir()
+    task.mkdir()
+    root.mkdir()
+    (source / "SKILL.md").write_text("review")
+    (task / "instruction.md").write_text("original immutable instruction")
+    write_private(root / "request.json", request.model_dump_json())
+    write_private(
+        root / "policy.json",
+        json.dumps(
+            {
+                "storage_root": str(tmp_path / "blobs"),
+                "settings": settings(tmp_path).skill2env.model_dump(mode="json"),
+            }
+        ),
+    )
+
+    async def materialise(storage, digest, cache):
+        """Return immutable source and task directories at the storage boundary."""
+        return task if digest == request.revalidate_archive_digest else source
+
+    async def validate(request, work, candidates, storage, **kwargs):
+        """Inspect the isolated handoff before any Docker execution."""
+        inventory = json.loads((candidates / "inventory.json").read_text())
+        name = inventory["attempts"][0]["path"]
+        assert name == f"generation-{request.job_id.hex}-v0"
+        assert (candidates / name / "instruction.md").read_bytes() == (
+            task / "instruction.md"
+        ).read_bytes()
+        return GenerationResult(
+            job_id=request.job_id,
+            owner_id=request.owner_id,
+            source_bundle_digest=request.source.bundle_digest,
+            candidates=[],
+        )
+
+    monkeypatch.setattr(runtime, "materialise_bundle", materialise)
+    monkeypatch.setattr(engine, "validate_candidates", validate)
+    await runtime.run_phase(root, "validation")
+
+
+@pytest.mark.docker
+async def test_cleanup_removes_owned_compose_resources_only(tmp_path):
+    """Real Docker cleanup removes this job's network and volume, preserving peers."""
+    from ge_core.plugins.skill2env.local_runtime import cleanup
+    from ge_core.plugins.skill2env.runtime import docker_command
+
+    job_id = uuid4()
+    owned = f"generation-{job_id.hex}-cleanup-proof"
+    peer = f"generation-{uuid4().hex}-cleanup-peer"
+    try:
+        for resource in ("network", "volume"):
+            for name in (owned, peer):
+                await docker_command(resource, "create", name)
+        await cleanup(tmp_path, job_id)
+        for resource in ("network", "volume"):
+            remaining = (
+                await docker_command(
+                    resource,
+                    "ls",
+                    "--format",
+                    "{{.Name}}",
+                    "--filter",
+                    "name=generation-",
+                )
+            ).split()
+            assert owned not in remaining
+            assert peer in remaining
+    finally:
+        for resource in ("network", "volume"):
+            for name in (owned, peer):
+                remaining = (
+                    await docker_command(
+                        resource, "ls", "--quiet", "--filter", f"name={name}"
+                    )
+                ).split()
+                if remaining:
+                    await docker_command(resource, "rm", *remaining)

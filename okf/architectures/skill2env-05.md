@@ -1,0 +1,29 @@
+---
+type: architecture
+title: "Local conversion lifecycle"
+description: "Local conversion lifecycle delivery boundary."
+status: draft
+tags: [skill2env, harbor]
+sources:
+  - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
+verified:
+  by: "codex/skill2env"
+  at: "2026-10-03T03:42:26Z"
+  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  status: pass
+stale_after: "2027-01-01"
+related:
+  - "okf/architectures/harbor-fork-chain.md"
+depends_on: []
+covers:
+  - "packages/ge-core/src/ge_core/adapters/factory.py"
+  - "packages/ge-core/src/ge_core/plugins/registry.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/plugin.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_local_conversion.py"
+  - "packages/ge-core/tests/plugins/test_creation_plugins.py"
+  - "packages/ge-core/tests/test_config_factory.py"
+---
+
+Explicit Docker conversion requires a local development deployment, local storage, an immutable Codex image and the isolation policy. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.

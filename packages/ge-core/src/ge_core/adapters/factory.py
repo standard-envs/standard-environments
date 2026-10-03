@@ -48,6 +48,7 @@ from ge_core.config import (
     get_settings,
 )
 from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import (
     ApiKeyAuthenticator,
@@ -322,7 +323,17 @@ class Services:
     #: claim time with the environment named -- never silently run locally.
     runners: Mapping[str, JobRunner] = field(default_factory=dict)
 
-    def runner_for(self, environment: str) -> JobRunner | None:
+    kind_runners: Mapping[str, JobRunner] = field(default_factory=dict)
+
+    def runner_for(self, environment: str, kind: str | None = None) -> JobRunner | None:
+        """Resolve a registered purpose before selecting the environment default."""
+        if kind is not None and (plugin := plugin_for(kind)) is not None:
+            expected_environment = plugin.execution_environment(self.settings)
+            return (
+                self.kind_runners.get(kind)
+                if environment == expected_environment
+                else None
+            )
         if environment in self.runners:
             return self.runners[environment]
         if environment == self.settings.runner.environment.value:
@@ -345,6 +356,13 @@ def build_services(
     gcpbatch = build_gcp_batch_runner(resolved, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
+    kind_runners: dict[str, JobRunner] = {}
+    for plugin in task_creation_plugins():
+        creation_runner = plugin.runner_factory(
+            resolved, storage, gcpbatch.client_channels if gcpbatch else None
+        )
+        if creation_runner is not None:
+            kind_runners[plugin.job_kind] = creation_runner
     gateway_route_lifecycle = None
     litellm_proxy = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
@@ -400,6 +418,7 @@ def build_services(
         gateway_route_lifecycle=gateway_route_lifecycle,
         litellm_proxy=litellm_proxy,
         runners=runners,
+        kind_runners=kind_runners,
     )
 
 
