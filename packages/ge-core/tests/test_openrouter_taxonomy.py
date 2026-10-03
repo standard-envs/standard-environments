@@ -208,6 +208,43 @@ async def test_jev_response_preserves_exact_usage_metadata() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("served", "accepted"),
+    [
+        ("typesafe/jev-1.13-20260917", True),
+        ("openai/gpt-5.4-mini", False),
+        ("typesafe/jev-1.14", False),
+    ],
+)
+async def test_jev_refuses_an_answer_another_model_served(
+    served: str, accepted: bool
+) -> None:
+    """Only the Jev alias or its dated revision may answer; the cost is kept."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "answers": _jev_answers(json.loads(request.content)),
+                "id": "req-jev-2",
+                "model": served,
+                "usage": {"input_tokens": 9, "output_tokens": 3, "cost": 0.5},
+            },
+        )
+
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert (result.error is None) is accepted
+    assert bool(result.decisions) is accepted
+    assert accepted or result.error is ClassificationError.SCHEMA
+    assert result.usage is not None
+    assert (result.usage.model, result.usage.cost_usd) == (served, Decimal("0.5"))
+
+
+@pytest.mark.asyncio
 async def test_schema_failure_preserves_provider_usage_metadata() -> None:
     payload = {
         "answers": {"primary_domain": {"choice": "unknown"}},
