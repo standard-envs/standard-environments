@@ -456,6 +456,7 @@ _HEREDOC_FORMS = {
 def test_inventory_links_quoted_heredoc_write_to_exact_analyzer_trajectory(
     tmp_path: Path, form: str
 ) -> None:
+    """A quoted-heredoc write is bound to the aggregate in either operand order."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -502,6 +503,7 @@ def test_inventory_links_quoted_heredoc_write_to_exact_analyzer_trajectory(
 def test_heredoc_that_does_not_prove_the_file_is_quarantined(
     tmp_path: Path, command: str
 ) -> None:
+    """Heredocs a shell would not run whole prove nothing and are quarantined."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -526,6 +528,7 @@ def test_heredoc_that_does_not_prove_the_file_is_quarantined(
 def test_inventory_links_a_complete_view_file_readback_to_the_aggregate(
     tmp_path: Path,
 ) -> None:
+    """A complete view_file read-back is bound to the aggregate."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -548,11 +551,13 @@ def test_inventory_links_a_complete_view_file_readback_to_the_aggregate(
 
 
 @pytest.mark.parametrize(
-    "variant", ["partial", "other_call", "renumbered", "short_bytes", "long_bytes"]
+    "variant",
+    ["partial", "other_call", "renumbered", "short_bytes", "long_bytes", "extra_line"],
 )
 def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
     tmp_path: Path, variant: str
 ) -> None:
+    """A partial, misnumbered, mismatched or over-long read-back is quarantined."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -564,6 +569,10 @@ def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
         call_id="call_2" if variant == "other_call" else "call_1",
         size_delta={"short_bytes": -5, "long_bytes": 5}.get(variant, 0),
     )
+    if variant == "extra_line":
+        result = trajectory["steps"][0]["observation"]["results"][0]
+        lines = json.dumps(body, indent=2).split("\n")
+        result["content"] += f"{len(lines) + 1}: one more line\n"
     if variant == "renumbered":
         result = trajectory["steps"][0]["observation"]["results"][0]
         result["content"] = result["content"].replace("\n2: ", "\n3: ", 1)
@@ -581,6 +590,7 @@ def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
 def test_only_the_last_proven_write_binds_the_analysis(
     tmp_path: Path, rewritten_last: bool, proven: bool
 ) -> None:
+    """Only the last proven write binds; an earlier match does not survive a rewrite."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -605,6 +615,7 @@ def test_only_the_last_proven_write_binds_the_analysis(
 def test_heredoc_that_did_not_run_to_a_zero_exit_is_quarantined(
     tmp_path: Path, outcome: str | None
 ) -> None:
+    """A heredoc without a zero-exit observation is quarantined."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -631,6 +642,7 @@ def test_heredoc_that_did_not_run_to_a_zero_exit_is_quarantined(
 def test_a_later_unusable_write_replaces_an_earlier_proven_report(
     tmp_path: Path, later: str
 ) -> None:
+    """A later malformed or invalid write replaces the earlier proven report."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -2756,9 +2768,11 @@ def test_optional_typed_calls_bind_only_when_rescuing_usage(tmp_path, usage, bin
 def test_heredoc_content_refuses_what_a_shell_would_not_write_whole(
     command: str,
 ) -> None:
+    """The heredoc parser refuses early delimiters and non-shell leading whitespace."""
     assert _heredoc_analysis_content(command) is None
 
 
 def test_heredoc_content_is_the_exact_body() -> None:
+    """The heredoc parser returns exactly the body the shell would write."""
     command = "cat > /app/analysis.json << 'EOF'\n{\"a\": 1}\nEOF\n"
     assert _heredoc_analysis_content(command) == '{"a": 1}'

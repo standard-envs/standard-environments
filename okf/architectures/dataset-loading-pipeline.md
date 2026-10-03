@@ -578,7 +578,7 @@ aggregate only by what its trajectory proves `/app/analysis.json` held: a
 order, no delimiter line inside the body) and whose observation reports
 `The command exited with code 0.`; or a `view_file` of that path whose
 observation shows every line (`Showing lines 1 to N` of `Total Lines: N`, lines
-numbered 1 to N in order, `Total Bytes` equal to the reconstructed size). Each
+numbered 1 to N in order with no numbered line after N, `Total Bytes` equal to the reconstructed size). Each
 recognized write or whole read-back replaces what earlier ones proved, even when
 its content is not a valid report, so only the last binds. An unquoted delimiter,
 a trailing command, another or appended target, a command that did not exit 0, a
