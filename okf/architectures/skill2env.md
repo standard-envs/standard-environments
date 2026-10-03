@@ -275,3 +275,10 @@ The task tool derives its default model, effort and ZIP limit from the API.
 A pending source preview disables history reuse so its late response cannot
 replace a reused selection. UI regressions exercise configured defaults, an
 oversized upload and preview completion before reuse.
+
+Post-review browser revalidation ran the retained exact task locally with one
+attempt and no credential binding. Oracle passed all five dimensions, NOP scored
+zero, both had no exception, and task/archive digests stayed unchanged. Owned
+Docker resources and the credential directory were absent after terminalization;
+the foreign result read returned 404. A fresh creator conversion on this head
+still requires a usable saved native login.

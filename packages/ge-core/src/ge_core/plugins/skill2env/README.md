@@ -484,3 +484,12 @@ benchmark read returned 404. The evidence is retained alongside the earlier runs
 in `~/.cache/skill2env/local-browser-functional-20261002/`, under `delivery-*`.
 These checks used local storage, the existing native login and Docker. They created
 no cloud resources and provide no hosted-isolation or skill-benefit comparison.
+
+After the review fixes and the latest main restack, browser revalidation job
+`ebd889da-cf73-4e98-a169-d5191623f486` ran locally with one attempt and no credential
+binding. Oracle passed all five dimensions, NOP scored zero, and neither trial
+raised an exception. The task and archive digests stayed unchanged; the worker
+removed its Docker resources and retained no credential directory. The owner
+read the result and another contributor received 404. Evidence is in
+`delivery-fresh-revalidation-proof.json` in the directory above. Fresh creator
+conversion on this reviewed head remains pending a usable saved native login.
