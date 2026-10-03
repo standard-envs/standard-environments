@@ -49,6 +49,8 @@ def key_for(digest: str) -> str:
 
 @dataclass
 class FakeObject:
+    """One stored version of a fake object."""
+
     data: bytes
     content_type: str | None
     generation: int
@@ -59,6 +61,7 @@ class FakeObject:
     #: the fake has to be able to withhold it -- otherwise the fallback path
     #: that keeps composite objects working is never exercised.
     md5_suppressed: bool = False
+    created_at: float = 0.0
 
 
 class FakeBlob:
@@ -84,6 +87,14 @@ class FakeBlob:
         if obj is None or obj.md5_suppressed:
             return None
         return base64.b64encode(hashlib.md5(obj.data).digest()).decode("ascii")
+
+    @property
+    def time_created(self) -> Any:
+        """When the object was stored, as the client's timezone-aware datetime."""
+        from datetime import UTC, datetime
+
+        obj = self._bucket.objects.get(self.name)
+        return None if obj is None else datetime.fromtimestamp(obj.created_at, UTC)
 
     @property
     def generation(self) -> int | None:
@@ -412,9 +423,12 @@ class FakeBucket:
         )
 
     def _store(self, name: str, data: bytes, content_type: str | None) -> None:
+        """Write *data* at *name* as a new generation."""
         with self._lock:
             self._generation += 1
-            self.objects[name] = FakeObject(data, content_type, self._generation)
+            self.objects[name] = FakeObject(
+                data, content_type, self._generation, created_at=time.time()
+            )
 
     def put_digest(
         self,

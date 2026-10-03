@@ -26,10 +26,12 @@ from ge_core.layer_manifest import (
     REGULAR_MODE,
     LayerEntry,
     decode_layer_manifest,
-    digest_bytes,
     encode_layer_manifest,
+    read_layer_manifest,
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.storage_stream import CorruptObject
+from ge_core.task_tree import ManifestPath, ManifestTree, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
@@ -86,56 +88,53 @@ class CorruptBundleObject(ValueError):
         super().__init__(f"{path} does not match its digest {digest}")
 
 
+async def _manifest_bytes(storage: ObjectStorage, archive_digest: str) -> bytes:
+    """A bundle's manifest, read under its cap; a legacy tarball is refused by name."""
+    if await storage.get_prefix(archive_digest, 1) != b"{":
+        raise LegacyTarballBundle(archive_digest)
+    return await read_layer_manifest(storage, archive_digest)
+
+
 async def bundle_entries(
     storage: ObjectStorage, archive_digest: str
 ) -> tuple[LayerEntry, ...]:
     """A stored bundle's layer manifest, refusing a legacy tarball by name."""
-    if await storage.get_prefix(archive_digest, 1) != b"{":
-        raise LegacyTarballBundle(archive_digest)
-    return decode_layer_manifest(await storage.get_bytes(archive_digest))
-
-
-def _matching(patterns: Iterable[str]) -> Callable[[str], bool]:
-    globs = tuple(patterns)
-    return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
-
-
-async def _fetch(
-    storage: ObjectStorage, entries: Iterable[LayerEntry], wanted: Callable[[str], bool]
-) -> dict[str, bytes]:
-    files: dict[str, bytes] = {}
-    for entry in entries:
-        if entry.directory or entry.digest is None or not wanted(entry.path):
-            continue
-        data = await storage.get_bytes(entry.digest)
-        if digest_bytes(data) != entry.digest:
-            raise CorruptBundleObject(entry.path, entry.digest)
-        files[entry.path] = data
-    return files
+    return decode_layer_manifest(await _manifest_bytes(storage, archive_digest))
 
 
 async def read_bundle_files(
     storage: ObjectStorage, archive_digest: str, patterns: Iterable[str]
 ) -> dict[str, bytes]:
-    """The files of a stored bundle matching *patterns*, one object read each
-    through its layer manifest; a path the bundle lacks is absent."""
-    entries = await bundle_entries(storage, archive_digest)
-    return await _fetch(storage, entries, _matching(patterns))
+    """The files of a stored bundle matching *patterns*, each capped before
+    transfer; a path the bundle lacks is absent."""
+    async with open_bundle(storage, archive_digest, patterns) as opened:
+        return dict(opened.files)
 
 
 @dataclass(frozen=True)
 class OpenedBundle:
-    root: Path
-    entries: tuple[LayerEntry, ...]
-    files: dict[str, bytes]
+    """A bundle read into memory: its entries, fetched files, and edits."""
+
+    tree: ManifestTree
+
+    @property
+    def root(self) -> ManifestPath:
+        """The tree's root, read and edited like a directory."""
+        return self.tree.root
+
+    @property
+    def entries(self) -> tuple[LayerEntry, ...]:
+        """The stored manifest's entries."""
+        return self.tree.entries
+
+    @property
+    def files(self) -> dict[str, bytes]:
+        """The bytes of every fetched file."""
+        return self.tree.files
 
     def changes(self) -> dict[str, bytes]:
-        """The read files whose bytes under `root` now differ from the store's."""
-        return {
-            path: current
-            for path, data in self.files.items()
-            if (current := (self.root / path).read_bytes()) != data
-        }
+        """Edited files whose bytes now differ from the store's."""
+        return self.tree.changes()
 
 
 @asynccontextmanager
@@ -145,28 +144,18 @@ async def open_bundle(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
-    skeleton: bool = False,
 ) -> AsyncIterator[OpenedBundle]:
-    """A private temporary tree of every directory and the files matching
-    *patterns* (plus what *expand* names), removed on exit."""
-    entries = await bundle_entries(storage, archive_digest)
-    files = await _fetch(storage, entries, _matching(patterns))
-    if expand is not None:
-        # Named paths match exactly: a compose-supplied name is never a glob.
-        named = expand(files) - set(files)
-        files.update(await _fetch(storage, entries, named.__contains__))
-    root = Path(tempfile.mkdtemp(prefix="ge-bundle-view-"))
+    """The bundle as an in-memory tree with the files matching *patterns* (plus
+    the exact paths *expand* names) fetched, each under its cap."""
+    if await storage.get_prefix(archive_digest, 1) != b"{":
+        raise LegacyTarballBundle(archive_digest)
     try:
-        for entry in entries:
-            path = root / entry.path
-            if entry.directory:
-                path.mkdir(parents=True, exist_ok=True)
-            elif entry.path in files or skeleton:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(files.get(entry.path, b""))
-        yield OpenedBundle(root, entries, files)
-    finally:
-        _rmtree(root)
+        tree = await load_manifest_tree(
+            storage, archive_digest, patterns, expand=expand
+        )
+    except CorruptObject as exc:
+        raise CorruptBundleObject(archive_digest, str(exc)) from exc
+    yield OpenedBundle(tree)
 
 
 @asynccontextmanager
@@ -176,7 +165,7 @@ async def bundle_view(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
-) -> AsyncIterator[Path]:
+) -> AsyncIterator[ManifestPath]:
     """`open_bundle`'s tree alone."""
     async with open_bundle(storage, archive_digest, patterns, expand=expand) as opened:
         yield opened.root
@@ -184,7 +173,7 @@ async def bundle_view(
 
 def admission_view(
     storage: ObjectStorage, archive_digest: str
-) -> AbstractAsyncContextManager[Path]:
+) -> AbstractAsyncContextManager[ManifestPath]:
     """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names."""
     return bundle_view(
         storage, archive_digest, ADMISSION_FILES, expand=source_build_files
@@ -194,14 +183,8 @@ def admission_view(
 def parse_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[OpenedBundle]:
-    """`PARSE_FILES` (with source Dockerfiles) over a skeleton of the rest."""
-    return open_bundle(
-        storage,
-        archive_digest,
-        PARSE_FILES,
-        expand=source_build_files,
-        skeleton=True,
-    )
+    """`PARSE_FILES` (with source Dockerfiles); every other file only exists."""
+    return open_bundle(storage, archive_digest, PARSE_FILES, expand=source_build_files)
 
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:
@@ -225,16 +208,20 @@ async def derive_bundle(
     storage: ObjectStorage,
     entries: Iterable[LayerEntry],
     changes: Mapping[str, bytes],
+    *,
+    modes: Mapping[str, int] | None = None,
 ) -> tuple[StoredObject, tuple[LayerEntry, ...]]:
     """A new layer manifest: *entries* with *changes* stored and swapped in, so
-    no unchanged file is read or uploaded again."""
+    no unchanged file is read or uploaded again; *modes* sets a changed file's mode."""
     derived = {entry.path: entry for entry in entries}
     for path, data in changes.items():
         previous = derived.get(path)
         if previous is not None and previous.directory:
             raise ValueError(f"{path} is a directory in the parent bundle")
         stored = await storage.put_bytes(data)
-        mode = previous.mode if previous is not None else REGULAR_MODE
+        mode = (modes or {}).get(path) or (
+            previous.mode if previous is not None else REGULAR_MODE
+        )
         derived[path] = LayerEntry(path, stored.digest, len(data), mode=mode)
         for parent in list(PurePosixPath(path).parents)[:-1]:
             derived.setdefault(

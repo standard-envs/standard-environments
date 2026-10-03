@@ -8,12 +8,14 @@ import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 from urllib.parse import unquote, urlparse
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.content_store_sweep import reachable_digests
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import CorruptObject
 
 
 @dataclass
@@ -37,10 +39,21 @@ async def _copy(
     if url.scheme == "file":
         await target.put_file(Path(unquote(url.path)), expected_digest=digest)
         return
-    data = await source.get_bytes(digest)
-    if f"sha256:{hashlib.sha256(data).hexdigest()}" != digest:
+    size = await source.stat(digest)
+    reader = source.open_reader(digest, expected_size=size)
+    try:
+        stored = await target.put_stream(reader, size=size)
+    finally:
+        reader.close()
+    if stored.digest != digest:
         raise ValueError(f"source content does not match digest {digest}")
-    await target.put_bytes(data)
+
+
+def _drain(reader: IO[bytes]) -> None:
+    """Read a verifying stream to its end, where it checks the content address."""
+    with reader:
+        while reader.read(1024 * 1024):
+            pass
 
 
 def _file_digest(path: Path) -> str:
@@ -57,7 +70,14 @@ async def _source_matches(source: ObjectStorage, digest: str, source_url: str) -
     if url.scheme == "file":
         actual = await asyncio.to_thread(_file_digest, Path(unquote(url.path)))
     else:
-        actual = f"sha256:{hashlib.sha256(await source.get_bytes(digest)).hexdigest()}"
+        size = await source.stat(digest)
+        try:
+            await asyncio.to_thread(
+                _drain, source.open_reader(digest, expected_size=size)
+            )
+        except CorruptObject:
+            return False
+        return True
     return actual == digest
 
 

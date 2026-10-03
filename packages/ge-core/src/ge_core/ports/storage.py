@@ -9,6 +9,7 @@ digests are comparable across the two systems without translation.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable
+from datetime import timedelta
 from pathlib import Path
 from typing import IO, BinaryIO, Protocol, runtime_checkable
 
@@ -132,6 +133,11 @@ class ObjectStorage(Protocol):
     ) -> BinaryIO:
         """A blocking stream of one object that raises `CorruptObject` at end of
         stream on a size or digest mismatch; use it inside `asyncio.to_thread`."""
+        ...
+
+    async def sweep_staging(self, *, older_than: timedelta) -> int:
+        """Delete staging objects older than *older_than* that a crashed
+        `put_stream` left; returns how many were deleted."""
         ...
 
     async def put_stream(

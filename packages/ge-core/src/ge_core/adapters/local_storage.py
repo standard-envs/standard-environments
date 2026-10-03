@@ -29,7 +29,9 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import time
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import IO, BinaryIO, cast
@@ -260,6 +262,23 @@ class LocalFileStorage:
         return StoredObject(
             digest=hashing.digest, size_bytes=size, content_type=content_type
         )
+
+    def _sweep_staging_sync(self, older_than: timedelta) -> int:
+        """Delete store temp files older than *older_than*; return how many."""
+        staging = self._root / "tmp"
+        if not staging.is_dir():
+            return 0
+        cutoff = time.time() - older_than.total_seconds()
+        deleted = 0
+        for path in staging.iterdir():
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+                deleted += 1
+        return deleted
+
+    async def sweep_staging(self, *, older_than: timedelta) -> int:
+        """Delete staging files a crashed write left in the store's own `tmp`."""
+        return await asyncio.to_thread(self._sweep_staging_sync, older_than)
 
     async def put_stream(
         self,

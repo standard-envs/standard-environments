@@ -17418,7 +17418,7 @@
     },
     "/bundles": {
       "post": {
-        "description": "Store a bundle under its content digest and index it.\n\nThe digest is computed from a *re-packed* archive, not from the upload as\nreceived, so two contributors packing the same tree get the same digest.\nSee `services.bundles` for why that is load-bearing.",
+        "description": "Store a bundle file by file as it arrives and index it; identity is Harbor's\nper-file digest, so any packing of the same tree gets the same digest.",
         "operationId": "ingest",
         "requestBody": {
           "content": {
@@ -24906,6 +24906,7 @@
     },
     "/tasks/{task_id}/workspace": {
       "get": {
+        "description": "A task's read-only workspace, projected from its stored manifest.",
         "operationId": "readTaskWorkspace",
         "parameters": [
           {

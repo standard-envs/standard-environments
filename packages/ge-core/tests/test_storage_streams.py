@@ -241,3 +241,53 @@ def test_storage_settings_refuse_a_chunk_size_google_rejects() -> None:
     assert StorageSettings().upload_chunk_bytes == UPLOAD_CHUNK_BYTES
     with pytest.raises(ValidationError, match="256 KiB"):
         StorageSettings(upload_chunk_bytes=1_000_000)
+
+
+async def test_put_stream_deletes_its_staging_version_by_generation(
+    tmp_path: Path,
+) -> None:
+    """In a versioned bucket a plain delete keeps a noncurrent copy forever."""
+    storage, bucket = _storage("gcs", tmp_path)
+    assert bucket is not None
+    data = _payload(3 * MIB)
+    await storage.put_stream(io.BytesIO(data), size=len(data))
+    deletes = [
+        kwargs for operation, kwargs in bucket.remote_calls if operation == "delete"
+    ]
+    assert deletes and all(kwargs.get("generation") for kwargs in deletes)
+
+
+async def test_sweep_staging_removes_only_stale_staging_objects(
+    tmp_path: Path,
+) -> None:
+    """Sweep staging removes only stale staging objects."""
+    from datetime import timedelta
+
+    storage, bucket = _storage("gcs", tmp_path)
+    assert bucket is not None
+    bucket._store("staging/old", b"left by a crash", None)
+    bucket.objects["staging/old"].created_at -= 3 * 24 * 3600
+    bucket._store("staging/fresh", b"in flight", None)
+    kept = await storage.put_bytes(b"real object")
+
+    assert await storage.sweep_staging(older_than=timedelta(days=1)) == 1
+    assert "staging/old" not in bucket.objects
+    assert "staging/fresh" in bucket.objects
+    assert key_for(kept.digest) in bucket.objects
+
+
+async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:
+    """Local sweep staging removes stale temp files."""
+    from datetime import timedelta
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    staging = tmp_path / "cas" / "tmp"
+    staging.mkdir(parents=True)
+    old, fresh = staging / "old.tmp", staging / "fresh.tmp"
+    old.write_bytes(b"x")
+    fresh.write_bytes(b"y")
+    stale = old.stat().st_mtime - 3 * 24 * 3600
+    os.utime(old, (stale, stale))
+
+    assert await storage.sweep_staging(older_than=timedelta(days=1)) == 1
+    assert not old.exists() and fresh.exists()

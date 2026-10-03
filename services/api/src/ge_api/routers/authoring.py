@@ -280,13 +280,8 @@ async def read_task_workspace(
     services: CoreServices,
     task_id: UUID,
 ) -> TaskWorkspaceRead:
-    workspace = await load_task_workspace(
-        session,
-        storage,
-        services.settings.bundle_root,
-        principal,
-        task_id,
-    )
+    """A task's read-only workspace, projected from its stored manifest."""
+    workspace = await load_task_workspace(session, storage, principal, task_id)
     task_read = await serialize_task(session, workspace.task)
     task_read.author_run_status = await authored_task_run_status(
         session, workspace.task

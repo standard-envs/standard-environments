@@ -20,6 +20,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from ge_core.harbor.pin import pinned_harbor_version
 from ge_core.harbor.task_instruction import declared_instruction_paths
+from ge_core.task_tree import TaskPath
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
@@ -258,11 +259,11 @@ _CANARY_FILE_BYTES = 2 * 1024 * 1024
 _CANARY_TOTAL_BYTES = 8 * 1024 * 1024
 
 
-def instruction_has_canary(root: Path) -> bool:
+def instruction_has_canary(root: TaskPath) -> bool:
     """Canary in any instruction Harbor runs; capped per file and in total."""
     seen: set[tuple[int, int]] = set()
     budget = _CANARY_TOTAL_BYTES
-    for path in declared_instruction_paths(Path(root)):
+    for path in declared_instruction_paths(root):
         if path is None:
             continue
         info = path.stat()
@@ -286,21 +287,30 @@ def instruction_has_canary(root: Path) -> bool:
     return False
 
 
+def scaffold_directories(scaffold: TaskScaffold) -> list[str]:
+    """Every directory the scaffold creates, parents included, refusing unsafe paths."""
+    directories: set[str] = set()
+    for raw in (*scaffold.directories, *(file.path for file in scaffold.files)):
+        relative = PurePosixPath(raw)
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+            raise ValueError(f"unsafe scaffold path: {raw!r}")
+        parents = list(relative.parents)[:-1]
+        if raw in scaffold.directories:
+            parents.insert(0, relative)
+        directories.update(parent.as_posix() for parent in parents)
+    return sorted(directories)
+
+
 def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:
     """Write into a newly created target; never merge with an old task."""
     target = Path(target)
     target.mkdir(parents=True, exist_ok=False)
-    for directory in scaffold.directories:
-        relative = PurePosixPath(directory)
-        if relative.is_absolute() or not relative.parts or ".." in relative.parts:
-            raise ValueError(f"unsafe scaffold directory: {directory!r}")
-        target.joinpath(*relative.parts).mkdir(parents=True, exist_ok=True)
+    for directory in scaffold_directories(scaffold):
+        target.joinpath(*PurePosixPath(directory).parts).mkdir(
+            parents=True, exist_ok=True
+        )
     for file in scaffold.files:
-        relative = PurePosixPath(file.path)
-        if relative.is_absolute() or ".." in relative.parts:
-            raise ValueError(f"unsafe scaffold path: {file.path!r}")
-        path = target.joinpath(*relative.parts)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = target.joinpath(*PurePosixPath(file.path).parts)
         path.write_bytes(file.data)
         path.chmod(file.mode)
 
@@ -313,5 +323,6 @@ __all__ = [
     "TaskScaffold",
     "build_task_scaffold",
     "instruction_has_canary",
+    "scaffold_directories",
     "write_task_scaffold",
 ]

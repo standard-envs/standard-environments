@@ -18,6 +18,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import restless
 from fastapi import FastAPI, Request, status
@@ -465,6 +466,7 @@ _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
+    """Build the API application and its routes."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = FastAPI(
@@ -525,7 +527,26 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(endpoints_router.router)
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
+    _publish_streamed_body_schemas(app)
     return app
+
+
+def _publish_streamed_body_schemas(app: FastAPI) -> None:
+    """Add the request-body schemas of routes that read the raw stream, so the
+    contract is unchanged (FastAPI's "Extending OpenAPI" hook)."""
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        """The OpenAPI schema, with the streamed upload's body described."""
+        if app.openapi_schema is None:
+            schema = generate()
+            schema.setdefault("components", {}).setdefault("schemas", {}).update(
+                bundles.STREAMED_BODY_SCHEMAS
+            )
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 fastapi_app = create_app()
