@@ -27,6 +27,7 @@ from ge_core.gcp_batch.client import (
     BatchJobView,
     ReservationHold,
 )
+from ge_core.gcp_batch.gpus import GPU_OFFERINGS
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import (
     BatchPhase,
@@ -373,10 +374,11 @@ class FakeCapacity:
     async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
         if region in self.raises:
             raise self.raises[region]
-        metrics = set(QUOTA_METRIC_BY_FAMILY.values()) | {
+        metrics = {m for m in QUOTA_METRIC_BY_FAMILY.values() if m is not None} | {
             INSTANCES_METRIC,
             PREEMPTIBLE_METRIC,
             BOOT_DISK_METRIC,
+            *(o.quota_metric for o in GPU_OFFERINGS.values()),
         }
         metrics |= {m for r, m in self.quota if r == region}
         return {m: self.quota.get((region, m), (1000.0, 0.0)) for m in metrics}

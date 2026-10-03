@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-03T00:57:05Z"
+timestamp: "2026-10-03T14:45:44Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -26,10 +26,10 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
-  by: "claude-opus-5-5"
-  at: "2026-10-03T10:30:51Z"
-  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the shared-runtime section's allowed and refused Compose forms, the egress-sidecar rule, the namespace-join rules, the node, character and type caps and the plain-hostname rule read against compose_networks.py and source_environment.start; a local reproduction of METADATA_GUARD blocked each allowed network form and docker run --add-host with a newline wrote a second /etc/hosts line; test_compose_bridge_networking.py green. Re-read after merging the PR 662 sweep. Round 13: the reserved sidecar name and the merge-key budget read against compose_networks.validate_compose_networks and _ComposeLoader.flatten_mapping. Round 14: the merge budget sentence re-read against _ComposeLoader.flatten_mapping."
-  details: "Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. OKF sweep (2026-10-02): boot image baking now names the bake script and Terraform image-family lookup instead of Packer and a timing claim; ObjectStorage.delete exists but purge never calls it; SourceDockerEnvironment is named for the GCP phase runner; the source token channel is described as opened only when a token source is passed, which the phase entry point does not do."
+  by: "claude/gcpbatch-gpu-tasks"
+  at: "2026-10-03T14:45:44Z"
+  method: "GPU host setup key pin (Codex security review, PR 641): the GPU section names the pinned key digest; read against client.GPU_HOST_SETUP. Earlier: GPU tasks (2026-10-02): new section; read against gcp_batch/gpus.py, placement.phase_shapes/_regional_fits/_global_fits, GcpBatchSettings.for_shapes, gcp_batch_runner._shapes/_create, client._build/GPU_HOST_SETUP/_held_shape and sandbox._task_gpus; test_gcp_batch_gpus.py and test_gcpbatch_gpu_admission.py red then green. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the shared-runtime section's allowed and refused Compose forms, the egress-sidecar rule, the namespace-join rules, the node, character and type caps and the plain-hostname rule read against compose_networks.py and source_environment.start; a local reproduction of METADATA_GUARD blocked each allowed network form and docker run --add-host with a newline wrote a second /etc/hosts line; test_compose_bridge_networking.py green. Re-read after merging the PR 662 sweep. Round 13: the reserved sidecar name and the merge-key budget read against compose_networks.validate_compose_networks and _ComposeLoader.flatten_mapping. Round 14: the merge budget sentence re-read against _ComposeLoader.flatten_mapping."
+  details: "GPU host setup key pin (Codex security review, PR 641): the GPU section names the pinned key digest; read against client.GPU_HOST_SETUP. Earlier: Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; no two-VM or GCP Batch claim here moved; read against the diff. Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. OKF sweep (2026-10-02): boot image baking now names the bake script and Terraform image-family lookup instead of Packer and a timing claim; ObjectStorage.delete exists but purge never calls it; SourceDockerEnvironment is named for the GCP phase runner; the source token channel is described as opened only when a token source is passed, which the phase entry point does not do."
   status: pass
 stale_after: "2027-08-29"
 covers:
@@ -303,7 +303,6 @@ closure; generated task OCI images are not transferred between VMs.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-
 ## Isolated source-build networking (GE-265A)
 
 Protocol 3 installs source-build packet filtering before the BuildKit daemon or RUN can fetch anything. Each phase owns a proxy, namespace owner and internal Docker network; DNS answers and redirects cannot reach private/special IPv4 or IPv6 destinations. Host Docker stages only trusted bootstrap; image-only services are materialized under the same isolated builder.
@@ -328,7 +327,6 @@ Every recipe/import validates its host and expiry before copying the token into
 the private Docker config. Renewal failure cancels Harbor and fails the phase;
 all exit paths remove the file outside uploaded artifacts. Shared, scratch and
 public-only tasks create no channel. Local authentication remains unchanged.
-
 
 ## Runner image and per-job code (2026-09-23)
 
@@ -488,3 +486,13 @@ that deletes objects.
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch","ec2"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
 The same retries, and run-group operator retries, ask `lane_refusal` about the lane they clone, and the Temporal dispatcher's start pass leaves a row on a lane the allowlist leaves out unowned (and Studio admission never claims it), so a docker job queued by any path never runs on a gcpbatch-only VM.
+
+## GPU tasks (2026-10-02)
+
+A task whose `[environment]` declares `gpus > 0` runs its agent phase on a GPU VM; the grader phase gets a GPU only when Harbor's effective verifier environment (`resolve_effective_verifier_env_config`) declares one, so worldauditbench-threejs grades on the CPU type. Admission (`sandbox._task_gpus`) records each phase's count and types as a `job_sandbox_gpus` row, which `JobSubmission.environment_kwargs` hands back as `gpus`; retries copy the rows.
+
+`gcp_batch/gpus.py` holds one registry row per GPU type, cheapest first: T4 is an `n1-standard-N` with an attached `nvidia-tesla-t4` (an `accelerators` block), L4 is a `g2-standard-N` that implies it. A GPU shape is the machine-type string placement already keys on, with an attached accelerator spelled `n1-standard-4+nvidia-tesla-t4:1`; `machine_of` and `gpu_of` read it back. `placement.phase_shapes` maps the task's `gpu_types` in its own order (none: T4 then L4), sized to the smallest machine with the job's CPU type's vCPUs (`n2-standard-4` gives `n1-standard-4` and `g2-standard-4`); unregistered types are skipped and a request no row can hold is refused at submit. The handle stores `gpu_shapes` per phase, and a GPU phase places with `GcpBatchSettings.for_shapes`, so it never tries the estate's CPU types; `_create` also refuses a GPU phase on any other shape (`gpu_shape_mismatch`, not retryable), and a reservation recovered by `find()` gets its accelerator spelled back on.
+
+Quota: the regional `NVIDIA_T4_GPUS` / `NVIDIA_L4_GPUS` row (`PREEMPTIBLE_*` on Spot) and the project-wide `GPUS_ALL_REGIONS` bind a GPU shape alongside instances and disk; an absent regional GPU row counts as zero, and G2 draws no CPU row (`QUOTA_METRIC_BY_FAMILY["g2"]` is None). The capacity client's offer check also asks the zone for the accelerator. With nothing eligible the phase fails promptly and retryably with `placement: no_capacity (<metric>) for T4/L4 GPUs in the allowed zones`. On 2026-10-02 the project's `GPUS_ALL_REGIONS` limit is 0 while each US region allows one T4 and one L4, so no GPU VM can start until that quota is raised.
+
+The Batch job sets `install_gpu_drivers`, and a host script runs before the metadata guard: `nvidia-smi -L`, NVIDIA Container Toolkit `1.20.0-1` from NVIDIA's apt repo when absent (its signing key checked against a pinned SHA-256 first), `nvidia-ctk runtime configure --runtime=docker`, a dockerd restart, and a check that dockerd lists the `nvidia` runtime. Harbor wires the device into task containers: the pinned fork (`2b214569`, #637) declares GPUs only when dockerd lists the `nvidia` runtime, reserves them for `main`, and shares them with a compose service labelled `harbor.gpu`. On a VM without that runtime Harbor refuses a GPU task instead of running it on CPU.
