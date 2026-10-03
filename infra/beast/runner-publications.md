@@ -56,7 +56,7 @@ Record the returned immutable digest as
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__TOOLCHAIN_IMAGE=REGION-docker.pkg.dev/PROJECT/TOOLCHAIN_REPOSITORY/runner-builder@sha256:ACTUAL_DIGEST`.
 The recipe explicitly installs uv 0.11.32, released 2026-07-23, and reuses the
 reviewed Python, Docker CLI and buildx pins from `images/batch-runner/Dockerfile`.
-It contains no selected Harbor checkout or contract. No image or digest has been
+It downloads the exact hash-locked Hatchling and both private-fork uv_build backend wheels from `images/batch-runner/build-backends/` into an immutable wheelhouse. Managed frozen setup and wheel builds use explicit offline/no-index arguments; frozen runtime URLs remain usable. Rebuild and repin this trusted toolchain once when these backend inputs or bootstrap authentication change. It contains no selected Harbor checkout or contract. No image or digest has been
 published by these offline checks; replace the template's blank value after
 publishing and verifying your image.
 
@@ -73,7 +73,7 @@ Each managed worker gets fresh HOME, TMPDIR, uv cache and Docker configuration.
 The immutable toolchain's trusted bootstrap obtains the dedicated build service
 account token from Google's fixed metadata endpoint with `Metadata-Flavor: Google`,
 no proxies or redirects, and a bounded request. It requires a nonempty Bearer token
-valid for the configured build budget and writes only the exact requested registry's
+valid for the configured build budget and writes auth for the destination and every digest-pinned Artifact Registry base host derived from the authorized Dockerfile into one ephemeral configuration; each entry uses
 `oauth2accesstoken` auth with mode 0600. It runs before selected source and ignores
 built-in Docker config, helpers and controller credentials.
 Docker is explicitly

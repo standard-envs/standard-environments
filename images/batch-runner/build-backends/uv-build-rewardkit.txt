@@ -1,0 +1,5 @@
+# The private fork backend range is pinned to these verified wheel bytes.
+uv_build==0.10.8 \
+    --hash=sha256:2b4cf6e370b7f0e2c0e56e4bea86e30fe0caa68132e1f8727166a3a0b729053e \
+    --hash=sha256:874b0f51d73b7cef0ab7b1c7c9daac069e46141f6d589b46b656add27c0cf2e1 \
+    --hash=sha256:d719cdbf3801552e387f75b2ed3d54ed806fd332f517e345403ac384651b8c50

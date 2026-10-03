@@ -822,6 +822,13 @@ class RunnerCloudBuildSettings(BaseModel):
     max_builds_per_day: int = Field(default=3, ge=1, le=100)
     max_reserved_runtime_seconds_per_day: int = Field(default=4500, ge=60, le=150000)
 
+    @model_validator(mode="after")
+    def _runtime_allows_one_build(self) -> RunnerCloudBuildSettings:
+        """Every enabled daily allowance must admit at least one full build."""
+        if self.max_reserved_runtime_seconds_per_day < self.timeout_seconds:
+            raise ValueError("daily reserved runtime must allow at least one build")
+        return self
+
 
 class RunnerPublicationSettings(BaseModel):
     """Runtime verification trust and the build worker's separate signing key."""

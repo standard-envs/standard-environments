@@ -178,6 +178,11 @@ async def test_unfinished_other_invocation_cannot_start_second_cloud_build(
         "harbor_pin",
         lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
     )
+    recipe = tmp_path / "images/batch-runner/Dockerfile"
+    recipe.parent.mkdir(parents=True)
+    recipe.write_bytes(
+        (executor.repo_root() / "images/batch-runner/Dockerfile").read_bytes()
+    )
     archive = tmp_path / "source.tar.gz"
     archive.write_bytes(b"authorized bundles")
     monkeypatch.setattr(executor, "source_archive", AsyncMock(return_value=archive))
@@ -532,6 +537,11 @@ async def test_four_distinct_builds_cannot_bypass_aggregate_allowance(
         executor,
         "harbor_pin",
         lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
+    )
+    recipe = tmp_path / "images/batch-runner/Dockerfile"
+    recipe.parent.mkdir(parents=True)
+    recipe.write_bytes(
+        (executor.repo_root() / "images/batch-runner/Dockerfile").read_bytes()
     )
     archive = tmp_path / "source.tar.gz"
     archive.write_bytes(b"authorized bundles")

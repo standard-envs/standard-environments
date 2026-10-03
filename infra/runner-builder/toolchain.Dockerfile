@@ -5,6 +5,12 @@ COPY --from=uv /uv /usr/local/bin/uv
 RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
 COPY infra/runner-builder/bootstrap_registry_auth.py /opt/ge/bootstrap_registry_auth.py
+COPY images/batch-runner/build-backends /opt/ge/build-backends
+RUN set -eu; \
+    for lock in /opt/ge/build-backends/*.txt; do \
+      python -m pip download --no-deps --require-hashes --only-binary=:all: \
+        --dest /opt/ge/build-backend-wheels --requirement "$lock"; \
+    done
 COPY images/batch-runner/Dockerfile /opt/ge/runner-toolchain-pins
 RUN set -eu; \
     eval "$(sed -n 's/^ARG \(DOCKER_CLI_.*\|BUILDX_.*\)=/\1=/p' /opt/ge/runner-toolchain-pins)"; \

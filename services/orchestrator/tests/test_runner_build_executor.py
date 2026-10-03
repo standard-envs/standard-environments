@@ -177,6 +177,11 @@ class ManagedService:
 def archive_stub(monkeypatch, tmp_path):
     """Controller protocol fixtures avoid network while preserving source
     artifact flow."""
+    recipe = tmp_path / "images/batch-runner/Dockerfile"
+    recipe.parent.mkdir(parents=True)
+    recipe.write_text(
+        (module.repo_root() / "images/batch-runner/Dockerfile").read_text()
+    )
     archive = tmp_path / "source.tar.gz"
     archive.write_bytes(b"authorized bundles")
 
@@ -497,7 +502,15 @@ planted.write_text('#!/bin/sh\\necho PLANTED >&2; exit 99\\n'); planted.chmod(0o
 pathlib.Path(os.environ['DOCKER_CONFIG'],'config.json').write_text('{"currentContext":"catalog"}')
 assert pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.environ['TMPDIR'])
 """
-    sha = repository(source, {"scripts/build_batch_runner_image.py": build_script})
+    sha = repository(
+        source,
+        {
+            "scripts/build_batch_runner_image.py": build_script,
+            "images/batch-runner/Dockerfile": (
+                module.repo_root() / "images/batch-runner/Dockerfile"
+            ).read_text(),
+        },
+    )
     fork = tmp_path / "fork"
     fork_sha = repository(fork, {"private": "fixture"})
     pin = HarborPin("git", None, str(fork), fork_sha)
@@ -621,6 +634,11 @@ assert pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.environ['TMPDIR'])
                     text=True,
                 )
                 assert result.returncode == 0, result.stderr
+                if step["id"] == "probe-contract":
+                    auths = json.loads(
+                        (guest / "docker-config/config.json").read_text()
+                    )["auths"]
+                    assert set(auths) == {"registry.test", "us-east1-docker.pkg.dev"}
             assert (guest / "build-home/.local/bin/uv").exists()
             assert (
                 "persistent-helper"
@@ -856,3 +874,68 @@ async def test_expired_admission_before_post_cannot_create_paid_worker(
     assert service.builds == []
     assert service.intent.data["phase"] == "submitting"
     assert service.ledger.data["active"] is not None
+
+
+@pytest.mark.parametrize("runtime", [60, 1499])
+def test_managed_budget_must_allow_one_full_build(config, runtime):
+    """Impossible daily reservations fail configuration before any managed request."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="one build"):
+        type(config)(
+            **{**config.model_dump(), "max_reserved_runtime_seconds_per_day": runtime}
+        )
+
+
+def test_managed_build_authenticates_private_recipe_and_destination(
+    config, image_request
+):
+    """An alternate valid destination cannot omit the actual private base host."""
+    build = module.build_config(
+        image_request,
+        config,
+        HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+        1700,
+    )
+    script = build["steps"][0]["args"][1]
+    assert "--registry registry.test" in script
+    assert "--registry us-east1-docker.pkg.dev" in script
+    for step in build["steps"]:
+        env = dict(value.split("=", 1) for value in step["env"])
+        if step["id"] in {"probe-contract", "build-runner"}:
+            assert (
+                "--no-index --find-links /opt/ge/build-backend-wheels"
+                in step["args"][1]
+            )
+        assert env["GE_RUNNER_BUILD_BACKENDS"] == "/opt/ge/build-backend-wheels"
+
+
+def test_auth_hosts_come_from_selected_pinned_recipe(tmp_path, config, image_request):
+    """Source-selected private base registries join the output host in one bootstrap."""
+    recipe = tmp_path / "images/batch-runner/Dockerfile"
+    recipe.parent.mkdir(parents=True)
+    recipe.write_text(
+        "FROM europe-west1-docker.pkg.dev/project/base@sha256:"
+        + "a" * 64
+        + "\nFROM public/image:tag\n"
+    )
+    build = module.build_config(
+        image_request,
+        config,
+        HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+        1700,
+        checkout=tmp_path,
+    )
+    script = build["steps"][0]["args"][1]
+    assert "--registry europe-west1-docker.pkg.dev" in script
+    assert "--registry registry.test" in script
+    assert "us-east1-docker.pkg.dev" not in script
+    recipe.write_text("FROM europe-west1-docker.pkg.dev/project/base:tag\n")
+    with pytest.raises(ValueError, match="private base must be pinned"):
+        module.build_config(
+            image_request,
+            config,
+            HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+            1700,
+            checkout=tmp_path,
+        )

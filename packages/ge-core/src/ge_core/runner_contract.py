@@ -330,8 +330,15 @@ def recipe_ingredient() -> str:
                 or re.match(r"\s*#\s*(syntax|escape|check)\s*=", line, re.IGNORECASE)
             )
         ]
+    backends = []
+    for path in sorted((root / "images/batch-runner/build-backends").glob("*.txt")):
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("runner build backend input leaves its checkout")
+        backends.append(
+            f"{path.relative_to(root)}={hashlib.sha256(path.read_bytes()).hexdigest()}"
+        )
     return hashlib.sha256(
-        ("\n".join(lines) + "\n" + _recipe_sources(root)).encode()
+        ("\n".join(lines + backends) + "\n" + _recipe_sources(root)).encode()
     ).hexdigest()[:16]
 
 

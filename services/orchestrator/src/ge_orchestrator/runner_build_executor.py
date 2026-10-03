@@ -135,11 +135,40 @@ async def source_archive(
     return archive
 
 
+def recipe_registry_hosts(checkout: Path) -> list[str]:
+    """Derive private Artifact Registry base hosts from the authorized pinned recipe."""
+    path = checkout / "images/batch-runner/Dockerfile"
+    if not path.resolve().is_relative_to(checkout.resolve()):
+        raise RunnerPublicationConfigurationError("runner recipe leaves its checkout")
+    hosts = set()
+    for line in path.read_text().splitlines():
+        if not line.lstrip().upper().startswith("FROM "):
+            continue
+        words = shlex.split(line, comments=True)
+        if not words or words[0].upper() != "FROM":
+            continue
+        reference = words[2] if words[1].startswith("--platform=") else words[1]
+        host = reference.split("/", 1)[0]
+        if not host.endswith("-docker.pkg.dev"):
+            continue
+        if not re.fullmatch(
+            r"[a-z0-9-]+-docker\.pkg\.dev/[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64}",
+            reference,
+        ):
+            raise RunnerPublicationConfigurationError(
+                "runner private base must be pinned"
+            )
+        hosts.add(host)
+    return sorted(hosts)
+
+
 def build_config(
     request: RunnerImageRequest,
     config: RunnerCloudBuildSettings,
     pin: HarborPin,
     remaining_seconds: int,
+    *,
+    checkout: Path | None = None,
 ) -> dict[str, Any]:
     """Generate every orchestration instruction from deployed code and
     trusted settings."""
@@ -152,13 +181,16 @@ def build_config(
         "from ge_core.runner_contract import runner_contract_digest"
         "; print(runner_contract_digest())"
     )
+    recipe_root = checkout or repo_root()
+    if recipe_root is None:
+        raise RunnerPublicationConfigurationError("runner build recipe is unavailable")
+    registries = sorted({registry.split("/")[0], *recipe_registry_hosts(recipe_root)})
     auth = shlex.join(
         [
             "python",
             "-I",
             "/opt/ge/bootstrap_registry_auth.py",
-            "--registry",
-            registry.split("/")[0],
+            *[argument for host in registries for argument in ("--registry", host)],
             "--directory",
             "/workspace/docker-config",
             "--minimum-lifetime",
@@ -177,7 +209,8 @@ def build_config(
         + shlex.quote(request.source_commit)
         + '; test "$(git rev-parse HEAD)" = '
         + shlex.quote(request.source_commit)
-        + "; /usr/local/bin/uv run --frozen --package ge-core --no-dev python -c "
+        + "; /usr/local/bin/uv run --frozen --package ge-core --no-dev "
+        "--no-index --find-links /opt/ge/build-backend-wheels python -c "
         + shlex.quote(probe)
         + " > /workspace/probe-contract"
     )
@@ -198,6 +231,9 @@ def build_config(
             "--package",
             "ge-core",
             "--no-dev",
+            "--no-index",
+            "--find-links",
+            "/opt/ge/build-backend-wheels",
             "python",
             "scripts/build_batch_runner_image.py",
             "--registry",
@@ -216,6 +252,7 @@ def build_config(
         "PATH=/usr/local/bin:/usr/bin:/bin",
         "TMPDIR=/workspace/tmp",
         "UV_CACHE_DIR=/workspace/uv-cache",
+        "GE_RUNNER_BUILD_BACKENDS=/opt/ge/build-backend-wheels",
         "DOCKER_CONFIG=/workspace/docker-config",
         "DOCKER_CONTEXT=default",
         "DOCKER_HOST=unix:///var/run/docker.sock",
@@ -317,7 +354,9 @@ async def remote_build(
         )
         - 30
     )
-    template = build_config(request, config, pin, int(deadline - time.time()))
+    template = build_config(
+        request, config, pin, int(deadline - time.time()), checkout=checkout
+    )
     identity_config = {
         k: v for k, v in template.items() if k not in {"timeout", "queueTtl"}
     }

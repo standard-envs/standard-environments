@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -203,9 +204,23 @@ def stage_harbor_wheels(pin: HarborPin, out_dir: Path) -> None:
         head = _git("-C", str(checkout), "rev-parse", "HEAD").strip().lower()
         if head != pin.commit:
             raise PinMismatch(f"{pin.url} resolved to {head}, not {pin.commit}")
+        backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
+        build_options = (
+            ["--offline", "--no-index", "--find-links", backend_wheels]
+            if backend_wheels
+            else []
+        )
         for source in (checkout, checkout / "packages" / "rewardkit"):
             subprocess.run(
-                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(built)],
+                [
+                    "uv",
+                    "build",
+                    *build_options,
+                    "--quiet",
+                    "--wheel",
+                    "--out-dir",
+                    str(built),
+                ],
                 cwd=source,
                 check=True,
             )

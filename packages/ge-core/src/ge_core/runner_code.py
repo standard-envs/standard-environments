@@ -7,6 +7,7 @@ import asyncio
 import atexit
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -103,9 +104,23 @@ def requirements_digest(export_text: str) -> str:
 def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
     """ge-core plus the workspace members it depends on, built from `root`."""
     members = workspace_members(uv_export(root, "--no-emit-project"))
+    backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
+    build_options = (
+        ["--offline", "--no-index", "--find-links", backend_wheels]
+        if backend_wheels
+        else []
+    )
     for project in ("packages/ge-core", *sorted(members)):
         subprocess.run(
-            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(out_dir)],
+            [
+                "uv",
+                "build",
+                *build_options,
+                "--quiet",
+                "--wheel",
+                "--out-dir",
+                str(out_dir),
+            ],
             cwd=root / project,
             check=True,
         )

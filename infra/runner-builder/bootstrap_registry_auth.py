@@ -24,7 +24,9 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def configure(registry: str, directory: Path, minimum_lifetime: int) -> None:
+def configure(
+    registry: str | list[str], directory: Path, minimum_lifetime: int
+) -> None:
     """Write bounded build-SA token auth before any source-selected code executes."""
     try:
         request = Request(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
@@ -44,7 +46,8 @@ def configure(registry: str, directory: Path, minimum_lifetime: int) -> None:
         target = directory / "config.json"
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w") as stream:
-            json.dump({"auths": {registry: {"auth": auth}}}, stream)
+            hosts = [registry] if isinstance(registry, str) else registry
+            json.dump({"auths": {host: {"auth": auth} for host in hosts}}, stream)
     except Exception:
         raise RuntimeError("managed build registry authentication failed") from None
 
@@ -52,7 +55,7 @@ def configure(registry: str, directory: Path, minimum_lifetime: int) -> None:
 def main() -> None:
     """Accept only trusted generated arguments; never print token or response data."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--registry", required=True)
+    parser.add_argument("--registry", required=True, action="append")
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--minimum-lifetime", type=int, required=True)
     args = parser.parse_args()

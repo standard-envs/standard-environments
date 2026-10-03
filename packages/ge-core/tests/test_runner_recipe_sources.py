@@ -241,3 +241,14 @@ def test_executable_string_edits_change_recipe_epoch(recipe_tree):
     script.write_text(script.read_text().replace("'reviewed'", "'changed'"))
     runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
+
+
+def test_backend_artifact_hash_changes_invalidate_recipe(recipe_tree):
+    """Backend artifact bytes are part of the recipe's immutable compatibility epoch."""
+    lock = recipe_tree / "images/batch-runner/build-backends/hatchling.txt"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("hatchling==1.32.0 --hash=sha256:" + "a" * 64 + "\n")
+    before = runner_contract.recipe_ingredient()
+    lock.write_text("hatchling==1.32.0 --hash=sha256:" + "b" * 64 + "\n")
+    runner_contract.recipe_ingredient.cache_clear()
+    assert runner_contract.recipe_ingredient() != before

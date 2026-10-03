@@ -182,3 +182,33 @@ async def test_authenticated_rest_is_bounded_and_never_redirects(status):
         with pytest.raises(RuntimeError, match="API request failed"):
             await client.request("GET", "/accepted")
     assert calls[0][2] == {"timeout": 20, "allow_redirects": False}
+
+
+def test_bootstrap_writes_recipe_and_destination_auth_atomically(
+    tmp_path, monkeypatch, bootstrap
+):
+    """One metadata token configures every actual private build host without helpers."""
+    calls = []
+
+    def token(request, *, timeout):
+        """Return one bounded build token for the complete atomic Docker config."""
+        calls.append(request)
+        return io.BytesIO(
+            json.dumps(
+                {"access_token": "fixture", "token_type": "Bearer", "expires_in": 3600}
+            ).encode()
+        )
+
+    monkeypatch.setattr(
+        bootstrap, "build_opener", lambda *_: SimpleNamespace(open=token)
+    )
+    bootstrap.configure(
+        ["europe-west1-docker.pkg.dev", "us-east1-docker.pkg.dev"], tmp_path, 1500
+    )
+    result = json.loads((tmp_path / "config.json").read_text())
+    assert set(result["auths"]) == {
+        "europe-west1-docker.pkg.dev",
+        "us-east1-docker.pkg.dev",
+    }
+    assert len(calls) == 1
+    assert (tmp_path / "config.json").stat().st_mode & 0o777 == 0o600

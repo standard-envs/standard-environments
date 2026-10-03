@@ -316,3 +316,31 @@ def test_each_provider_publishes_under_its_own_repository(
     ]
     assert mod.main(argv) == 0
     assert f'"tag": "r/{repository}:v"' in capsys.readouterr().out
+
+
+def test_managed_harbor_staging_is_offline_and_uses_trusted_backend_wheels(
+    tmp_path, monkeypatch
+):
+    """Managed builds resolve backend artifacts only from their trusted wheelhouse."""
+    mod = _load()
+    pin = mod.HarborPin(kind="git", version=None, url=_FORK_URL, commit=_FORK_COMMIT)
+    out = tmp_path / "stage"
+    out.mkdir()
+    backend = tmp_path / "verified-backends"
+    backend.mkdir()
+    monkeypatch.setenv("GE_RUNNER_BUILD_BACKENDS", str(backend))
+    _fake_fork_build(mod, monkeypatch, resolves_to=_FORK_COMMIT)
+    original = mod.subprocess.run
+    commands = []
+
+    def run(command, **kwargs):
+        """Capture the actual staging subprocess arguments and still emit its wheels."""
+        commands.append(command)
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    mod.stage_harbor_wheels(pin, out)
+    assert len(commands) == 2
+    for command in commands:
+        assert "--offline" in command and "--no-index" in command
+        assert command[command.index("--find-links") + 1] == str(backend)
