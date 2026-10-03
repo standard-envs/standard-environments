@@ -2270,14 +2270,14 @@ async def test_crash_recovery_prepares_only_if_the_intended_job_is_absent(
             ),
         }
     )
-    h.runner._write_handle(before_create)
+    await h.runner._write_handle(before_create)
     if not intended_exists:
         del h.batch.jobs[record.job_name]
     prepare = AsyncMock(side_effect=RuntimeError("preparation unavailable"))
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.prepare_before_launch", prepare
     )
-    resumed = h.runner.read_handle(spec.job_id)
+    resumed = await h.runner.read_handle(spec.job_id)
     assert resumed is not None
     probes = len(h.reservations.attempts)  # type: ignore[attr-defined]
 
@@ -5910,6 +5910,23 @@ async def test_a_missing_configured_image_adopts_a_verified_publication(
     assert h.runner.runner_image_reference == tag
 
 
+def _restart_preparation_runner(h: Harness, work_dir: Path) -> None:
+    """A replacement host reads the same durable rows without its predecessor's disk."""
+    previous = h.runner
+    h.runner = GcpBatchRunner(
+        work_dir,
+        settings=h.settings,
+        handles=h.handles,
+        task_cas=previous._task_cas,
+        clients=h._clients,
+        n_concurrent_trials=previous._n_concurrent_trials,
+        clock=lambda: h.now,
+        code=previous._code,
+    )
+    assert h.runner._work_dir != previous._work_dir
+    assert h.runner._handles is previous._handles
+
+
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
 async def test_preparation_wait_releases_a_crashed_reserve_before_create(
     tmp_path, phase
@@ -5927,11 +5944,11 @@ async def test_preparation_wait_releases_a_crashed_reserve_before_create(
         typed = _typed(handle)
         typed.agent.output_digest = "sha256:" + "a" * 64
         typed = await h.runner._advance_to_grader(typed)
-        h.runner._write_handle(typed)
+        await h.runner._write_handle(typed)
         handle = h.runner._run_handle(typed, RunStatus.RUNNING)
     name = f"{batch_job_id(spec.job_id, phase)}-res"
     h.reservations.held[name] = ("us-east1-b", "e2-standard-4")  # type: ignore[attr-defined]
-    h.runner._handle_path(spec.job_id).unlink()
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
 
     async def pending():
         """The runner publication is still being built."""
@@ -5984,7 +6001,7 @@ async def test_preparation_pause_survives_restart_without_spending_placement_bud
         typed = _typed(handle)
         typed.agent.output_digest = "sha256:" + "a" * 64
         typed = await h.runner._advance_to_grader(typed)
-        h.runner._write_handle(typed)
+        await h.runner._write_handle(typed)
         handle = h.runner._run_handle(typed, RunStatus.RUNNING)
     h.now += timedelta(seconds=20)
 
@@ -5996,19 +6013,17 @@ async def test_preparation_pause_survives_restart_without_spending_placement_bud
         handle = await h.runner.status(handle)
     assert handle.status is RunStatus.RUNNING
     assert _typed(handle).live().job_name is None
-    saved = h.runner.read_typed_handle(handle.job_id)
+    saved = await h.runner.read_typed_handle(handle.job_id)
     assert saved is not None
     held_at = h.now
     h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
-    restarted = Harness(tmp_path)
-    restarted.now = h.now
-    restarted.batch = h.batch
-    restarted.runner._handle_path(handle.job_id).unlink()
+    restarted = h
+    _restart_preparation_runner(restarted, tmp_path / "replacement-host")
     with runner_launch_preparation(pending):
         handle = await restarted.runner.status(handle)
     assert handle.status is RunStatus.RUNNING
     assert _typed(handle).live().job_name is None
-    saved = restarted.runner.read_typed_handle(handle.job_id)
+    saved = await restarted.runner.read_typed_handle(handle.job_id)
     assert saved is not None
     assert saved.live().runner_preparation_held_at == held_at
     launched = await restarted.runner.status(handle)
@@ -6506,6 +6521,7 @@ async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
         assert await shared.exists(key)
         saved = GcpBatchHandle.model_validate_json(await shared.read(key))
         assert saved.live().runner_preparation_held_at == first.now
+        assert await first.runner.read_typed_handle(handle.job_id) == saved
         await asyncio.sleep(0)
         raise HostLost()
 
@@ -6522,6 +6538,8 @@ async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
         update={"external_ref": (await shared.read(key)).decode()}
     )
     second = Harness(tmp_path / "second")
+    second.handles = first.handles
+    second.runner._handles = first.handles
     second.now = first.now + timedelta(
         seconds=first.settings.placement_total_seconds + 60
     )
@@ -6532,6 +6550,10 @@ async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
         """Observe the shared resumed clock before actual Batch creation."""
         saved = GcpBatchHandle.model_validate_json(await shared.read(key))
         seen.append(saved)
+        durable = await second.runner.read_typed_handle(handle.job_id)
+        assert durable is not None
+        assert durable.live().runner_preparation_held_at is None
+        assert durable.placement_started_at == saved.placement_started_at
         assert saved.live().runner_preparation_held_at is None
         assert saved.placement_started_at == initial.placement_started_at + (
             second.now - first.now

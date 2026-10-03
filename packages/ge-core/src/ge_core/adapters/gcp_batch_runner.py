@@ -14,7 +14,7 @@ import json
 import logging
 import random
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -126,7 +126,6 @@ from ge_core.runner_images import (
     compatible_publication,
     prepare_before_launch,
     provider_reason,
-    expected_entrypoint,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.task_tree import ManifestPath
@@ -1402,6 +1401,7 @@ class GcpBatchRunner:
             if adopted is not None:
                 return adopted
         typed = self._apply_preparation_hold(typed, True)
+        await self._write_handle(typed)
         await checkpoint_runner_preparation(
             typed.model_dump_json(),
             preparing=typed.live().runner_preparation_held_at is not None,

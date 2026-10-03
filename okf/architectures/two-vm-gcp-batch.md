@@ -539,4 +539,4 @@ The GCP adapter can select an externally authenticated publication with fresh di
 
 A preparation wait releases an unrecorded deterministic reservation recovered after a crash between reserve and create, before persisting the phase pause.
 
-Runner preparation checkpoints its phase hold before a probe or build wait, and checkpoints the resumed placement clock before allocating capacity. The checkpoint is task-local and optional; stack layer 6 binds it to the owning SQL job row, alongside production preparation, publication verification and permanent-failure settlement. Layer 4 alone does not activate those worker policies.
+Runner preparation saves its provisional phase hold in the shared HandleStore before a probe or build wait, and checkpoints the resumed placement clock before allocating capacity. A replacement host reads the same row without its predecessor's disk; a stale external_ref cannot replace that row. The checkpoint is task-local and optional; stack layer 6 binds it to the owning SQL job row, alongside production preparation, publication verification and permanent-failure settlement. Layer 4 alone does not activate those worker policies.
