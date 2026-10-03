@@ -3038,7 +3038,7 @@ async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read
     )
     await session.flush()
 
-    async def concurrent_update(_session, _trial, _unattestable):
+    async def concurrent_update(_session, _trial):
         """Change the trial's payload while its evidence is read."""
         await session.execute(
             sa.update(Trial)
@@ -3072,7 +3072,7 @@ async def test_no_answer_backfill_rechecks_rewards_changed_during_evidence_read(
     reward.value = 0.0
     await session.flush()
 
-    async def concurrent_update(_session, _trial, _unattestable):
+    async def concurrent_update(_session, _trial):
         """Change the trial's rewards while its evidence is read."""
         await session.execute(
             sa.update(TrialReward)

@@ -3798,8 +3798,7 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
-        f"no_answer={report.score_reasons_backfilled} "
-        f"unattestable={len(report.unattestable_trial_ids)}"
+        f"no_answer={report.score_reasons_backfilled}"
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")

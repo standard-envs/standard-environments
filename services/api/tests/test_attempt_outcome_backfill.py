@@ -187,17 +187,18 @@ async def test_backfilling_a_failed_attempt_clears_its_stale_scored_criteria(
     assert remaining == []
 
 
-async def test_a_stored_host_attested_trial_is_counted_unattestable(
+async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
     monkeypatch,
 ) -> None:
-    """Review (layer 3): a host attestation cannot re-run on a stored tree, so the
-    backfill skipped those trials silently; it now names them."""
+    """A finished host-attested trial whose files now live in the bucket is read
+    and classified like a batch one: its stored tree rests on the recorded digest."""
     from types import SimpleNamespace
     from uuid import uuid4
 
     from ge_api.services import attempt_outcome_backfill
 
     closed: list[bool] = []
+    validated: list[bool] = []
 
     async def aclose() -> None:
         """Record the close."""
@@ -207,18 +208,32 @@ async def test_a_stored_host_attested_trial_is_counted_unattestable(
         """A trial whose evidence is a stored tree."""
         return SimpleNamespace(tree=object(), aclose=aclose)
 
+    def read(resolved, *, validate):
+        """The retained no-answer details, read only once the tree attests."""
+        validated.append(validate())
+        return {"reward": {"score": 0.0, "reason": "no_answer"}}
+
+    class Session:
+        """Returns the trial's job row."""
+
+        async def get(self, _model, _key):
+            """Any job: the stored branch never inspects it."""
+            return SimpleNamespace(harbor_job_id="h")
+
     monkeypatch.setattr(attempt_outcome_backfill, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(attempt_outcome_backfill, "read_retained_reward_details", read)
+    monkeypatch.setattr(
+        attempt_outcome_backfill, "classify_score_reason", lambda _d: "no_answer"
+    )
+    monkeypatch.setattr(attempt_outcome_backfill, "NO_ANSWER", "no_answer")
     trial = SimpleNamespace(
         trial_id=uuid4(),
         job_id=uuid4(),
         harbor_payload={"_ge_evidence_authority": "host_attested"},
     )
-    unattestable: list = []
 
-    reasons = await attempt_outcome_backfill._retained_no_answer(
-        None, trial, unattestable
-    )
+    reasons = await attempt_outcome_backfill._retained_no_answer(Session(), trial)
 
-    assert reasons is None
-    assert unattestable == [trial.trial_id]
+    assert validated == [True]
+    assert reasons == {"reward"}
     assert closed == [True]

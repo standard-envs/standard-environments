@@ -269,21 +269,23 @@ async def test_a_bucket_slice_is_trusted_by_its_digest_not_by_the_worker_layout(
     assert len(await _criteria(session, trial)) == 1
 
 
-async def test_a_host_attested_stored_tree_is_not_re_attested_here(
+async def test_a_host_attested_stored_tree_is_trusted_by_its_digest(
     session, users, tmp_path, attested
 ) -> None:
-    """A host attestation re-runs only on the tree its host wrote; a shipped copy
-    cannot be re-attested here, so it is skipped, never trusted."""
+    """A finished host-attested run whose stored files match the digest ingest
+    recorded is the run that was attested, so its criteria are backfilled."""
     trial = await _stored_trial(session, authority="host_attested")
+    attested["ok"] = False
 
     report = await backfill_verifier_details(
         session,
         _resolver(tmp_path, trial, stored=True),
-        task_bundle_root=None,
+        task_bundle_root=tmp_path / "bundles",
         job_id=trial.job_id,
     )
 
-    assert report.skipped_trial_ids == [trial.trial_id]
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    assert len(await _criteria(session, trial)) == 1
 
 
 def _resolve_each(
