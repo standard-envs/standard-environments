@@ -339,3 +339,29 @@ def test_a_malformed_step_list_reads_no_step_compose_and_does_not_crash(
     (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
     with pytest.raises(TaskComposeRefused, match="may not ship a step Compose file"):
         parse_bundle(tmp_path)
+
+
+async def test_an_oversized_step_compose_is_refused_before_it_is_read(
+    tmp_path, bundle_storage
+):
+    """Review (Codex security, PR 659): 64 step Compose files at 2 MiB each took
+    77 s to parse; each is now capped at 64 KiB, checked against its recorded size."""
+    from ge_core.storage_stream import TooLarge
+
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    padded = "# pad\n" * 11_000 + DEALBENCH_NETWORKS
+    (step / "docker-compose.yaml").write_text(padded)
+
+    with pytest.raises(TaskComposeRefused, match="steps/one/tests.*over 65536 bytes"):
+        parse_bundle(tmp_path)
+
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    entries = decode_layer_manifest(await bundle_storage.get_bytes(stored.digest))
+    [big] = [e.digest for e in entries if e.path.startswith("steps/one/tests/d")]
+    guard = WholeBundleGuard(bundle_storage)
+    with pytest.raises(TooLarge, match="over the 65536-byte cap"):
+        await prepare_stored_bundle(guard, stored.digest, unpacked_bytes=1)
+    assert big not in guard.reads

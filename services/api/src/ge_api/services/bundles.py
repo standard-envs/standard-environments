@@ -74,6 +74,7 @@ from ge_api.services.task_taxonomy import (
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import (
     COMPOSE_FILES,
+    MAX_STEP_COMPOSE_BYTES,
     MAX_STEP_COMPOSE_STEPS,
     STEP_COMPOSE_FILES,
     step_compose_files,
@@ -421,8 +422,12 @@ def parse_bundle(
         # Harbor loads only docker-compose.yaml, so only it meets the sidecar.
         phase = compose.rpartition("/")[0]
         sidecar = compose.endswith("compose.yaml") and phase in egress
+        path = root / compose
+        step_file = compose in steps and path.is_file()
+        if step_file and path.stat().st_size > MAX_STEP_COMPOSE_BYTES:
+            raise TaskComposeRefused(f"{compose}: over {MAX_STEP_COMPOSE_BYTES} bytes")
         try:
-            validate_compose_networks(root / compose, egress_controlled=sidecar)
+            validate_compose_networks(path, egress_controlled=sidecar)
         except ValueError as exc:
             raise TaskComposeRefused(f"{compose}: {exc}") from exc
     return BundleMetadata(

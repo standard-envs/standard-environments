@@ -53,6 +53,10 @@ STEP_COMPOSE_FILES: tuple[str, ...] = (
 )
 #: Declared steps whose Compose a view reads; a task past this ships none.
 MAX_STEP_COMPOSE_STEPS = 32
+#: Bytes one step Compose file may hold (the largest published Compose is 6.7 KB),
+#: which bounds all 64 a view may read to 4 MiB.
+MAX_STEP_COMPOSE_BYTES = 64 * 1024
+_STEP_COMPOSE_CAPS = dict.fromkeys(STEP_COMPOSE_FILES, MAX_STEP_COMPOSE_BYTES)
 #: The small files admission, runtime indexing and image publish read; the next
 #: file a check needs is a row here, never another whole-bundle copy.
 ADMISSION_FILES: tuple[str, ...] = (
@@ -156,12 +160,13 @@ async def open_bundle(
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
 ) -> AsyncIterator[OpenedBundle]:
     """The bundle as an in-memory tree with the files matching *patterns* (plus
-    the exact paths *expand* names) fetched, each under its cap."""
+    the exact paths *expand* names) fetched, each under its cap (a step Compose
+    file's is `MAX_STEP_COMPOSE_BYTES`)."""
     if await storage.get_prefix(archive_digest, 1) != b"{":
         raise LegacyTarballBundle(archive_digest)
     try:
         tree = await load_manifest_tree(
-            storage, archive_digest, patterns, expand=expand
+            storage, archive_digest, patterns, caps=_STEP_COMPOSE_CAPS, expand=expand
         )
     except CorruptObject as exc:
         raise CorruptBundleObject(archive_digest, str(exc)) from exc
