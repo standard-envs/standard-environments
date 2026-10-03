@@ -29,3 +29,5 @@ Generation cancels active creators before waiting after an unexpected failure an
 Progress notifications are advisory: an unavailable observer logs a bounded warning without cancelling completed creator work. Revalidation refusal tests cover changed task and archive digests, enabled runtime networking and a missing Dockerfile; no rejected case receives a retained archive or evidence receipt.
 
 Accepted evidence uses the shared validation summary after the actual Oracle/NOP and quality checks pass.
+
+Revalidation reads the edited task’s build policy and refuses hosts outside the operator allowlist before calling Harbor. Approved subsets retain their exact task and archive digests.

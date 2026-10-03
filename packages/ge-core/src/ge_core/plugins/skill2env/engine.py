@@ -16,6 +16,7 @@ from harbor.publisher.packager import Packager
 
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images, normalized_image
+from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.plugins.skill2env._upstream.axes import sample_axes
 from ge_core.plugins.skill2env._upstream.buildaudit import (
     BuildAuditor,
@@ -304,6 +305,11 @@ async def validate_candidates(
                         "revalidation task must deny runtime network access"
                     )
                 approved_source_images(root, sources)
+                build_policy = read_build_network_policy(root)
+                if not set(build_policy.allowed_hosts).issubset(build_allowed_hosts):
+                    raise ValueError(
+                        "revalidation build network exceeds the operator allowlist"
+                    )
             else:
                 await asyncio.to_thread(
                     prepare_task_for_validation,

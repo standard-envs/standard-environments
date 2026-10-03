@@ -393,7 +393,16 @@ def test_generation_failure_cancels_before_join_and_closes_state(
 
 
 @pytest.mark.parametrize(
-    "fault", [None, "task_digest", "archive_digest", "network", "dockerfile"]
+    "fault",
+    [
+        None,
+        "task_digest",
+        "archive_digest",
+        "network",
+        "dockerfile",
+        "build_network_widened",
+        "build_network_allowed",
+    ],
 )
 async def test_exact_revalidation_preserves_archive_and_network_policy(
     tmp_path, monkeypatch, fault
@@ -432,6 +441,15 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
         (root / "task.toml").write_text(config.model_dump_toml())
     elif fault == "dockerfile":
         (root / "environment/Dockerfile").unlink()
+    elif fault in {"build_network_widened", "build_network_allowed"}:
+        hosts = ["pypi.org"]
+        if fault == "build_network_widened":
+            hosts.append("example.com")
+        config.metadata["ge"]["build_network"] = {
+            "mode": "allowlist",
+            "allowed_hosts": hosts,
+        }
+        (root / "task.toml").write_text(config.model_dump_toml())
     storage = LocalFileStorage(tmp_path / "store")
     archive = await storage.put_dir_layered(root)
     digest = engine.task_digest(root)
@@ -461,10 +479,15 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
             return super().audit(task_dir, audit_dir=audit_dir)
 
     result = await engine.validate_candidates(
-        pinned, tmp_path, candidates, storage, auditor=ObservedAuditor()
+        pinned,
+        tmp_path,
+        candidates,
+        storage,
+        auditor=ObservedAuditor(),
+        build_allowed_hosts=("pypi.org", "files.pythonhosted.org"),
     )
     retained = result.candidates[0]
-    if fault is None:
+    if fault in {None, "build_network_allowed"}:
         assert retained.status == "retained"
         assert retained.task_digest == digest
         assert retained.archive_digest == archive.digest
@@ -473,7 +496,7 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
             retained.status == "failed" and retained.reason_code == "validation_failed"
         )
         assert retained.archive_digest is None and retained.evidence_digest is None
-    assert bool(calls) == (fault in {None, "archive_digest"})
+    assert bool(calls) == (fault in {None, "archive_digest", "build_network_allowed"})
 
 
 def test_revalidation_requires_all_exact_references(tmp_path):
