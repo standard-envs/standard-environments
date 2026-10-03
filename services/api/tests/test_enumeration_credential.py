@@ -82,17 +82,15 @@ def test_a_row_with_no_catalog_kinds_never_enumerates_by_credential() -> None:
     )
 
 
-def test_codex_enumerates_with_the_api_key_even_when_oauth_is_selected() -> None:
-    """Codex catalog from the OpenAI API (2026-09-14): the subscription launches,
-    the key lists the models; without a key nothing enumerates (CLI fallback)."""
+def test_a_selected_codex_sign_in_lists_itself_beside_a_key() -> None:
+    """Plan U7/KTD2: each codex sign-in has its own stored list, so a selected
+    subscription is never listed through the account's API key (2026-09-14 rule)."""
     openai = CredentialProvider.OPENAI
     oauth = _cred(OAUTH, default=True, provider=openai)
     key = _cred(API_KEY, default=False, provider=openai)
     chosen = enumeration_credential(
         MODEL_PROVIDERS["codex"], [oauth, key], selected=oauth
     )
-    assert chosen is not None and chosen.credential_id == key.credential_id
-    assert (
-        enumeration_credential(MODEL_PROVIDERS["codex"], [oauth], selected=oauth)
-        is None
-    )
+    assert chosen is not None and chosen.credential_id == oauth.credential_id
+    alone = enumeration_credential(MODEL_PROVIDERS["codex"], [oauth], selected=oauth)
+    assert alone is not None and alone.credential_id == oauth.credential_id

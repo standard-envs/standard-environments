@@ -555,9 +555,9 @@ def test_a_credential_whose_row_cannot_list_reports_listing_unsupported() -> Non
     from ge_core.models.credential import CredentialKind, CredentialProvider
     from ge_core.ports.model_gateway import CatalogUnavailableReason
 
-    # No row lists an OpenAI subscription itself: codex lists it from its CLI.
+    # No row lists a Google subscription itself (gemini-cli has no catalog kind).
     credential = SimpleNamespace(
-        provider=CredentialProvider.OPENAI,
+        provider=CredentialProvider.GOOGLE,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         credential_id=uuid4(),
     )
@@ -981,17 +981,13 @@ def test_a_provider_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:
 
 
 async def test_an_antigravity_credential_lists_its_own_account(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
-    """The agy row names the subscription as its catalog kind (2026-09-30), so the
-    per-credential listing asks agy with that very credential."""
+    """The agy row lists the subscription itself (2026-09-30): the per-credential
+    listing reads the list the main VM recorded for that very sign-in."""
     import json
 
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        ModelCatalog,
-    )
+    from ge_api.testing import seed_cli_listing
 
     # agy's token-file shape, stored verbatim by the vault; values are fake.
     token = {
@@ -1016,50 +1012,18 @@ async def test_an_antigravity_credential_lists_its_own_account(
     )
     assert created.status_code == 201, created.text
     credential_id = created.json()["credential_id"]
-    row = MODEL_PROVIDERS["agy"]
-    asked: list[Any] = []
-
-    class _Agy:
-        """The agy catalog, answering only per-credential listings."""
-
-        async def list_models(self, credential, freshness):  # pragma: no cover
-            """The shared listing; reaching it fails the test."""
-            raise AssertionError("the per-credential listing forces its credential")
-
-        async def list_account_models(self, credential, freshness) -> ModelCatalog:
-            """One Gemini model for `credential`, recording that it was asked."""
-            del freshness
-            asked.append(credential)
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=credential.credential_id,
-                endpoint="agy models",
-                freshness=CatalogFreshness.FRESH,
-                models=(
-                    CatalogModel(
-                        provider_model_id="gemini-3.8-flash-high",
-                        harbor_model_name=row.harbor_model_name(
-                            "gemini-3.8-flash-high"
-                        ),
-                        display_name="Gemini 3.8 Flash (High)",
-                    ),
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=1,
-            )
-
-    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
-        {"agy": _Agy()}, MODEL_PROVIDERS
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="antigravity-cli",
+        version="1.2.14",
+        slugs=["gemini-3.8-flash-high"],
     )
-    try:
-        response = await client.get(
-            f"/settings/credentials/{credential_id}/models",
-            headers=as_user(users["contributor"]),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    response = await client.get(
+        f"/settings/credentials/{credential_id}/models",
+        headers=as_user(users["contributor"]),
+    )
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -1067,4 +1031,3 @@ async def test_an_antigravity_credential_lists_its_own_account(
     assert [item["provider_model_id"] for item in body["items"]] == [
         "gemini-3.8-flash-high"
     ]
-    assert [str(ref.credential_id) for ref in asked] == [credential_id]

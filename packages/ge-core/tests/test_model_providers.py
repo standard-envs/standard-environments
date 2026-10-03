@@ -93,7 +93,8 @@ def test_shaped_judges_are_exactly_the_shape_admitted_cli_rows() -> None:
 def test_claude_live_catalog_aliases_and_full_ids_are_admitted() -> None:
     claude = MODEL_PROVIDERS["claude-code"]
 
-    assert claude.catalog_source is CatalogSource.LIVE_ENUMERATED
+    # Listed per sign-in by the main VM (plan U7), never a frozen list.
+    assert claude.catalog_source is CatalogSource.USER_LISTED
     assert claude.admits_model("fable[1m]")
     assert claude.admits_model("claude-fable-5-1")
     assert not claude.admits_model("gpt-5.6-sol")
@@ -103,7 +104,7 @@ def test_claude_live_catalog_aliases_and_full_ids_are_admitted() -> None:
 def test_agy_admits_by_shape_not_a_frozen_list() -> None:
     agy = MODEL_PROVIDERS["agy"]
 
-    assert agy.catalog_source is CatalogSource.LIVE_ENUMERATED
+    assert agy.catalog_source is CatalogSource.USER_LISTED
     assert agy.admits_model("gemini-3.8-flash-high")
     assert agy.admits_model("claude-sonnet-4-6")
     assert not agy.admits_model("../../secret")
@@ -210,14 +211,16 @@ async def test_adding_a_provider_is_one_row_served_by_both_surfaces() -> None:
     assert service.provider_for_harness("fakeai-cli") is providers["fakeai"]
 
 
-def test_codex_enumerates_its_catalog_with_the_account_api_key() -> None:
-    """Codex catalog from the OpenAI API (2026-09-14): the row names the API key as
-    the only enumerating kind, so an OAuth launch credential still lists API models."""
+def test_codex_lists_every_sign_in_kind_through_its_cli() -> None:
+    """Plan U7/KTD9: both codex sign-ins list through the CLI at the picked
+    version, replacing the 2026-09-14 rule that only the API key enumerated."""
     from ge_core.models.credential import CredentialKind
 
     assert MODEL_PROVIDERS["codex"].catalog_credential_kinds == (
+        CredentialKind.OAUTH_SUBSCRIPTION,
         CredentialKind.API_KEY,
     )
+    assert MODEL_PROVIDERS["codex"].catalog_source is CatalogSource.USER_LISTED
 
 
 # -- 425: CheaperInference as a judge backend --------------------------------
@@ -353,6 +356,32 @@ def test_self_hosted_and_cheaperinference_judges_ride_the_platform_gateway() -> 
 def test_a_platform_gateway_judge_needs_a_provider_route_judge() -> None:
     with pytest.raises(ValueError, match="provider-route judge"):
         _row(judge_via_platform_gateway=True)
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "refused"),
+    [
+        ("gemini-3.8-flash", "high", False),
+        ("gemini-3.8-flash", None, True),
+        ("gemini-3.8-flash", "max", True),
+        ("gpt-oss-120b", "medium", False),
+        ("gemini-3.8-flash-low", "low", False),
+        ("gemini-3.8-flash-low", "high", True),
+        ("claude-sonnet-4-6", None, False),
+        ("claude-sonnet-4-6", "high", True),
+    ],
+)
+def test_an_agy_judge_takes_a_base_with_a_tier_or_an_old_slug_with_its_own(
+    model: str, effort: str | None, refused: bool
+) -> None:
+    """Probe 2026-10-02: a base needs `--effort`; an earlier suffixed slug keeps its."""
+    env = {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": model}
+    if effort is not None:
+        env["AGY_MODEL_EFFORT"] = effort
+
+    names = job_env.refused_job_env_selector_names(env)
+
+    assert ("AGY_MODEL_EFFORT" in names) is refused, names
 
 
 def test_a_tier_suffixed_codex_slug_owes_no_agy_effort() -> None:

@@ -10,8 +10,10 @@ import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
+from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
@@ -19,8 +21,12 @@ from ge_api.services.credentials import (
     list_credentials,
     preferred_credential,
 )
+from ge_api.services.harness_releases import is_cataloged, newest_release
+from ge_api.services.user_cli_models import read_listing, request_listing
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
+from ge_core.cli_listing import listing_row, model_from_json
+from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
@@ -42,7 +48,11 @@ from ge_core.ports.model_gateway import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "UNVERSIONED",
     "CredentialScope",
+    "ListingVersionRefused",
+    "listing_key",
+    "user_listed_catalog",
     "enumeration_credential",
     "cancel_platform_catalog_warm",
     "credential_models_catalog",
@@ -71,6 +81,142 @@ class CredentialScope:
 # An in-place edit keeps a credential's id and health, so a listing counts only
 # if its key held still across the fetch; a moving key is listed again this often.
 _LISTING_FOLLOWS = 3
+
+
+#: The version key of a list that does not vary by CLI version (Claude's API).
+UNVERSIONED = "*"
+
+
+class ListingVersionRefused(ValueError):
+    """A picked version that is not a cataloged release of the CLI."""
+
+
+async def listing_key(
+    session: AsyncSession, provider: ModelProvider, version: str | None
+) -> str | None:
+    """The `versions` key a read of `provider` uses: `*` for an unversioned list,
+    the picked version once it is a cataloged release, else the newest live one."""
+    harness = provider.harness or ""
+    row = listing_row(harness)
+    if row is not None and not row.per_version:
+        return UNVERSIONED
+    if version is None:
+        newest = await newest_release(session, harness)
+        return None if newest is None else newest.version
+    release = harness_release(harness)
+    # Withdrawn releases stay readable, so a retry at its frozen version still lists.
+    if (
+        release is None
+        or not release.admits(version)
+        or not await is_cataloged(session, harness, version)
+    ):
+        raise ListingVersionRefused(f"{harness} has no release {version!r}")
+    return version
+
+
+async def _request_listing_now(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    harness: str,
+    credential_id: UUID,
+    version: str,
+) -> None:
+    """Commit the request on its own, so a refusal that rolls the caller back
+    still leaves the main VM asked; a borrowed connection joins by savepoint."""
+    factory = async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    async with factory.begin() as own:
+        await request_listing(
+            own,
+            user_id=user_id,
+            harness=harness,
+            credential_id=credential_id,
+            version=version,
+        )
+
+
+async def user_listed_catalog(
+    session: AsyncSession,
+    provider: ModelProvider,
+    credential: UserCredential,
+    *,
+    version: str | None,
+) -> ModelCatalog:
+    """`credential`'s own list for a `USER_LISTED` row at `version` (default the newest
+    release), else its newest list; with none yet, asks the main VM: `listing`."""
+    harness = provider.harness or ""
+    key = await listing_key(session, provider, version)
+    endpoint = f"{harness} {key}" if key is not None else harness
+
+    def unavailable(reason: CatalogUnavailableReason) -> ModelCatalog:
+        """An unavailable catalog for this sign-in's list, carrying `reason`."""
+        return ModelCatalog(
+            provider=provider.credential_provider,
+            credential_id=credential.credential_id,
+            endpoint=endpoint,
+            freshness=CatalogFreshness.UNAVAILABLE,
+            models=(),
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            reason=reason,
+        )
+
+    if key is None:
+        return unavailable(CatalogUnavailableReason.LISTING_UNSUPPORTED)
+    row = await read_listing(session, user_id=credential.user_id, harness=harness)
+    mine = str(credential.credential_id)
+    entries = {
+        listed: sign_ins[mine]
+        for listed, sign_ins in (row.versions.items() if row is not None else ())
+        if mine in sign_ins
+    }
+    queued = row is not None and any(
+        pending["credential_id"] == mine for pending in row.requested
+    )
+    listed_version, entry = key, entries.get(key)
+    if (entry is None or entry["reason"] is not None) and entries:
+        # The VM lists only its baked CLI; a pick with no good list reads the newest
+        listed_version, entry = max(
+            entries.items(), key=lambda item: item[1]["listed_at"]
+        )
+    if entry is None:
+        if not queued:
+            await _request_listing_now(
+                session,
+                user_id=credential.user_id,
+                harness=harness,
+                credential_id=credential.credential_id,
+                version=key,
+            )
+        # Reviewed (L4 #4): a request ages out only through the sweep's lease, two
+        # expired leases recording listing_timed_out; with the sweep down `listing`
+        # is the truth, and a reader-side clock would duplicate that rule. The
+        # launcher's poll deadline tells the user the main VM has not listed it.
+        return unavailable(CatalogUnavailableReason.LISTING)
+    if entry["reason"] is not None:
+        return unavailable(
+            CatalogUnavailableReason.LISTING
+            if queued
+            else CatalogUnavailableReason(entry["reason"])
+        )
+    models = tuple(model_from_json(model) for model in entry["models"])
+    return ModelCatalog(
+        provider=provider.credential_provider,
+        credential_id=credential.credential_id,
+        endpoint=f"{harness} {listed_version}",
+        freshness=CatalogFreshness.FRESH,
+        models=models,
+        observed_at=datetime.fromisoformat(entry["listed_at"]),
+        fresh_until=None,
+        stale_until=None,
+        provider_total=len(models),
+        listed_release=None if listed_version == UNVERSIONED else listed_version,
+    )
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:
@@ -142,9 +288,13 @@ async def selected_account_catalog(
     service: ModelCatalogService,
     provider: ModelProvider,
     selected: UserCredential,
+    *,
+    version: str | None = None,
 ) -> ModelCatalog:
-    """`selected`'s own list for this row, rechecked for revocation after the fetch,
-    for when the path-wide pick was another credential or failed (391 r3)."""
+    """`selected`'s own list for this row, rechecked for revocation (391 r3); a
+    `USER_LISTED` row reads that sign-in's stored list at `version` instead."""
+    if provider.catalog_source is CatalogSource.USER_LISTED:
+        return await user_listed_catalog(session, provider, selected, version=version)
     catalog = await service.catalog(
         provider.id,
         credential=credential_ref(selected),
@@ -228,6 +378,21 @@ async def surface_catalogs(
         and provider.id not in scope.cli_ready
         and not service.has_platform_key(provider.id)
     }
+    # Stored lists are read here, never fetched: no CLI runs in an API process.
+    listed = {
+        provider.id: (
+            await user_listed_catalog(
+                session, provider, scope.held[provider.id], version=None
+            )
+            if provider.id in scope.held
+            else unavailable_catalog(
+                provider, provider.id, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            )
+        )
+        for provider in service.providers_for(surface)
+        if provider.catalog_source is CatalogSource.USER_LISTED
+        and provider.id not in exclude
+    }
     catalogs = await service.catalogs(
         surface,
         credentials=scope.refs,
@@ -235,10 +400,14 @@ async def surface_catalogs(
         only=frozenset(
             provider.id
             for provider in service.providers_for(surface)
-            if provider.id not in skipped and provider.id not in exclude
+            if provider.id not in skipped
+            and provider.id not in exclude
+            and provider.id not in listed
+            and provider.catalog_source is not CatalogSource.USER_LISTED
         ),
     )
     catalogs.update(skipped)
+    catalogs.update(listed)
     revoked: set[str] = set()
     for provider_id, credential in scope.held.items():
         if provider_id not in catalogs:
@@ -357,6 +526,8 @@ async def credential_models_catalog(
             stale_until=None,
             reason=reason,
         )
+    if provider.catalog_source is CatalogSource.USER_LISTED:
+        return await user_listed_catalog(session, provider, credential, version=None)
     for _ in range(_LISTING_FOLLOWS):
         listed = credential.secret_ref
         catalog = await service.account_catalog(

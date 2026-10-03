@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import stat
 from pathlib import Path
 
 import pytest
@@ -106,24 +105,15 @@ async def test_startup_logs_the_version_picker_off(
     assert [line for line in await start(caplog) if "Version picker" in line] == []
 
 
-async def test_startup_logs_a_missing_codex_cli(
+async def test_startup_needs_no_vendor_cli_on_path(
     quiet_lifespan, monkeypatch, caplog, tmp_path: Path
 ) -> None:
-    """No codex on PATH logs that codex model lists are unavailable."""
+    """Plan U9: the API lists no model itself, so an empty PATH is not a gap."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
-    lines = [line for line in await start(caplog) if "codex" in line]
-    assert lines == [
-        "capability off: cli:codex (codex subscription model lists): "
-        "codex is not on PATH"
-    ]
 
-    caplog.clear()
-    codex = bin_dir / "codex"
-    codex.write_text("#!/bin/sh\nexit 0\n")
-    codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
-    assert [line for line in await start(caplog) if "codex" in line] == []
+    assert [line for line in await start(caplog) if "cli:" in line] == []
 
 
 async def test_startup_logs_an_unproven_harbor_identity(

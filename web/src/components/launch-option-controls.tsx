@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+
 import type {
   AgentCatalogModel,
   AgentRosterEntry,
@@ -10,6 +12,7 @@ import type {
 import {
   launchOptionChoices,
   launchOptionDefault,
+  launchOptionRequired,
   offeredLaunchOptions,
   withLaunchOption,
 } from "@/lib/launch-options";
@@ -82,6 +85,16 @@ function LaunchOptionControl({
   }`;
   const set = (next: LaunchOptionValue | undefined) =>
     onChange(withLaunchOption(target, option.name, next));
+  const choices =
+    option.kind === "bool" ? ["true", "false"] : launchOptionChoices(option, model);
+  const required = launchOptionRequired(option, model);
+  const first = choices[0];
+  // No default to fall back on (agy's base needs `--effort`): the first listed tier.
+  useEffect(() => {
+    if (required && value === undefined && first !== undefined) {
+      onChange(withLaunchOption(target, option.name, first));
+    }
+  }, [required, value, first, onChange, target, option.name]);
   if (option.kind === "int" || option.kind === "str") {
     const isInt = option.kind === "int";
     return (
@@ -110,8 +123,6 @@ function LaunchOptionControl({
       </label>
     );
   }
-  const choices =
-    option.kind === "bool" ? ["true", "false"] : launchOptionChoices(option, model);
   return (
     <label className={classes.label}>
       {label}
@@ -124,7 +135,7 @@ function LaunchOptionControl({
           set(raw === "" ? undefined : option.kind === "bool" ? raw === "true" : raw);
         }}
       >
-        <option value="">{defaultText}</option>
+        {required ? null : <option value="">{defaultText}</option>}
         {choices.map((choice) => (
           <option key={choice} value={choice}>
             {option.kind === "bool" ? (choice === "true" ? "on" : "off") : choice}

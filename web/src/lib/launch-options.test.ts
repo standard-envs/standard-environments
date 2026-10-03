@@ -12,6 +12,7 @@ import {
   launchOptionChoices,
   launchOptionDefault,
   launchOptionRefusal,
+  launchOptionRequired,
   offeredLaunchOptions,
   withLaunchOption,
 } from "./launch-options";
@@ -206,6 +207,36 @@ describe("launchOptionRefusal", () => {
     // Without a catalog match the server's vocabulary is the rule.
     expect(
       launchOptionRefusal(codex, { ...target, options: { reasoning_effort: "low" } }),
+    ).toBeNull();
+  });
+
+  it("needs a tier for a model that lists tiers but names no default (agy base)", () => {
+    const flash: AgentCatalogModel = {
+      ...catalogModel("gemini-3.8-flash", ["high", "medium", "low"]),
+      defaultEffort: undefined,
+    };
+    const agyEffort: LaunchOption = { ...effort, required: true };
+    const agy: AgentRosterEntry = {
+      ...codex,
+      name: "antigravity-cli",
+      launchOptions: [agyEffort],
+    };
+    const pick: RunTargetSelection = {
+      ...target,
+      harness: "antigravity-cli",
+      providerModelId: "gemini-3.8-flash",
+    };
+
+    expect(launchOptionRequired(agyEffort, flash)).toBe(true);
+    expect(launchOptionRequired(agyEffort, plain)).toBe(false); // no tiers at all
+    // L7 review #2: only a row the server holds to a tier requires one.
+    expect(launchOptionRequired(effort, flash)).toBe(false);
+    expect(launchOptionRequired(effort, astra)).toBe(false);
+    expect(launchOptionRefusal(agy, pick, flash)).toBe(
+      "gemini-3.8-flash needs a reasoning effort; pick one of its tiers.",
+    );
+    expect(
+      launchOptionRefusal(agy, { ...pick, options: { reasoning_effort: "high" } }, flash),
     ).toBeNull();
   });
 
