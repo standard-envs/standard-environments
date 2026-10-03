@@ -210,35 +210,46 @@ def _legacy_claude_analysis_write(report: dict[str, object]) -> dict[str, object
 
 
 def _legacy_heredoc_analysis_write(
-    command: str, report: dict[str, object]
+    command: str,
+    report: dict[str, object],
+    *,
+    outcome: str | None = "The command exited with code 0.",
 ) -> dict[str, object]:
     """A trajectory whose analyzer wrote the report with the `command` template."""
     body = json.dumps(report, indent=2)
-    return {
-        "steps": [
+    step: dict[str, object] = {
+        "source": "agent",
+        "tool_calls": [
             {
-                "source": "agent",
-                "tool_calls": [
-                    {
-                        "function_name": "run_command",
-                        "arguments": {"CommandLine": command.format(body=body)},
-                    }
-                ],
+                "tool_call_id": "call_1",
+                "function_name": "run_command",
+                "arguments": {"CommandLine": command.format(body=body)},
             }
-        ]
+        ],
     }
+    if outcome is not None:
+        step["observation"] = {
+            "results": [{"source_call_id": "call_1", "content": outcome}]
+        }
+    return {"steps": [step]}
 
 
 def _legacy_view_file_read(
-    report: dict[str, object], *, shown: int | None = None, call_id: str = "call_1"
+    report: dict[str, object],
+    *,
+    shown: int | None = None,
+    call_id: str = "call_1",
+    size_delta: int = 0,
 ) -> dict[str, object]:
     """A trajectory in which the analyzer only read the report back with `view_file`."""
     lines = json.dumps(report, indent=2).split("\n")
     total = len(lines)
     numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(lines, start=1))
+    size = len(json.dumps(report, indent=2).encode()) + size_delta
     content = (
         "Created At: 2026-08-29T13:01:31Z\nFile Path: `file:///app/analysis.json`\n"
-        f"Total Lines: {total}\nTotal Bytes: 99\nShowing lines 1 to {shown or total}\n"
+        f"Total Lines: {total}\nTotal Bytes: {size}\n"
+        f"Showing lines 1 to {shown or total}\n"
         "The following code has been modified to include a line number before every "
         f"line, in the format: <line_number>: <original_line>.\n{numbered}\n"
     )
@@ -536,7 +547,9 @@ def test_inventory_links_a_complete_view_file_readback_to_the_aggregate(
     assert inventory.issues == ()
 
 
-@pytest.mark.parametrize("variant", ["partial", "other_call", "renumbered"])
+@pytest.mark.parametrize(
+    "variant", ["partial", "other_call", "renumbered", "short_bytes", "long_bytes"]
+)
 def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
     tmp_path: Path, variant: str
 ) -> None:
@@ -549,6 +562,7 @@ def test_view_file_readback_that_is_not_the_whole_file_is_quarantined(
         body,
         shown=3 if variant == "partial" else None,
         call_id="call_2" if variant == "other_call" else "call_1",
+        size_delta={"short_bytes": -5, "long_bytes": 5}.get(variant, 0),
     )
     if variant == "renumbered":
         result = trajectory["steps"][0]["observation"]["results"][0]
@@ -582,6 +596,69 @@ def test_only_the_last_proven_write_binds_the_analysis(
     inventory = inventory_cli_runs(catalog_root, jobs_root)
 
     assert (len(inventory.issues) == 0) is proven
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [None, "The command exited with code 1.", "Command rejected by the user."],
+)
+def test_heredoc_that_did_not_run_to_a_zero_exit_is_quarantined(
+    tmp_path: Path, outcome: str | None
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps(
+            _legacy_heredoc_analysis_write(
+                _HEREDOC_FORMS["redirect_after"],
+                {key: value for key, value in report.items() if key != "trial_name"},
+                outcome=outcome,
+            )
+        )
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+
+
+@pytest.mark.parametrize("later", ["not json at all", '{"summary": 1, "checks": []}'])
+def test_a_later_unusable_write_replaces_an_earlier_proven_report(
+    tmp_path: Path, later: str
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    steps = [
+        _legacy_analysis_write(kept)["steps"][0],
+        {
+            "source": "agent",
+            "tool_calls": [
+                {
+                    "function_name": "write_to_file",
+                    "arguments": {
+                        "TargetFile": "/app/analysis.json",
+                        "CodeContent": later,
+                    },
+                }
+            ],
+        },
+    ]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
 
 
 def test_inventory_links_claude_legacy_write_to_exact_analyzer_trajectory(

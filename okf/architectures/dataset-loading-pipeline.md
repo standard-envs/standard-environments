@@ -575,11 +575,14 @@ A legacy analyzer trial with no `analysis.json` artifact is bound to the retaine
 aggregate only by what its trajectory proves `/app/analysis.json` held: a
 `write_to_file` or `Write` call; a `run_command` whose entire command is one
 `cat` with a quoted heredoc delimiter redirected to that path (either operand
-order, no delimiter line inside the body); or a `view_file` of that path whose
+order, no delimiter line inside the body) and whose observation reports
+`The command exited with code 0.`; or a `view_file` of that path whose
 observation shows every line (`Showing lines 1 to N` of `Total Lines: N`, lines
-numbered 1 to N in order). When a trajectory proves several writes, only the last
-binds. An unquoted delimiter, a trailing command, another or
-appended target, a partial or misnumbered read-back, and generated writes such as
+numbered 1 to N in order, `Total Bytes` equal to the reconstructed size). Each
+recognized write or whole read-back replaces what earlier ones proved, even when
+its content is not a valid report, so only the last binds. An unquoted delimiter,
+a trailing command, another or appended target, a command that did not exit 0, a
+partial, misnumbered or wrong-size read-back, and generated writes such as
 `python -c` without a complete read-back prove nothing, so those trials stay
 quarantined as `analysis_invalid`.
 

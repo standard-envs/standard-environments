@@ -493,7 +493,7 @@ def _heredoc_analysis_content(command: object) -> str | None:
 
 
 _VIEWED_HEADER = re.compile(
-    r"Total Lines: (?P<total>\d+)\n(?:Total Bytes: \d+\n)?"
+    r"Total Lines: (?P<total>\d+)\nTotal Bytes: (?P<size>\d+)\n"
     r"Showing lines 1 to (?P=total)\n(?:[^\n]*\n)??(?=1: )"
 )
 
@@ -524,8 +524,26 @@ def _viewed_analysis_content(
             if not line.startswith(prefix):
                 return None
             body.append(line[len(prefix) :])
-        return "\n".join(body)
+        content = "\n".join(body)
+        # The reported size must match: a long line cut short is not the whole file.
+        return content if len(content.encode()) == int(header["size"]) else None
     return None
+
+
+def _call_exited_zero(call: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
+    """Whether the step's observation for this call reports the command exited 0."""
+    observation = step.get("observation")
+    results = observation.get("results") if isinstance(observation, Mapping) else None
+    call_id = call.get("tool_call_id")
+    if not isinstance(results, list) or not isinstance(call_id, str):
+        return False
+    return any(
+        isinstance(result, Mapping)
+        and result.get("source_call_id") == call_id
+        and isinstance(result.get("content"), str)
+        and "The command exited with code 0." in result["content"]
+        for result in results
+    )
 
 
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
@@ -557,7 +575,12 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
                 target = arguments.get("file_path")
                 content = arguments.get("content")
             elif call.get("function_name") == "run_command":
-                content = _heredoc_analysis_content(arguments.get("CommandLine"))
+                # A write that did not run to a zero exit proves nothing.
+                content = (
+                    _heredoc_analysis_content(arguments.get("CommandLine"))
+                    if _call_exited_zero(call, step)
+                    else None
+                )
                 target = "/app/analysis.json"
             elif call.get("function_name") == "view_file":
                 content = _viewed_analysis_content(call, step)
@@ -568,13 +591,15 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
                 continue
             if not isinstance(content, str):
                 continue
+            # A later proven write or whole read-back replaces the file, so earlier
+            # reports stand no longer, even when this one is not a valid report.
+            cores = set()
             try:
                 decoded = json.loads(content)
             except (json.JSONDecodeError, RecursionError):
                 continue
             core = _analysis_report_core(decoded)
             if core is not None:
-                # A later proven report replaces the file, so only the last stands.
                 cores = {core}
     return frozenset(cores)
 
