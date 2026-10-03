@@ -1672,7 +1672,7 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
     `image_liveness` inline and blocked on it (`_SUBMIT_PROBES`, up to 30s a
     call, ~76s observed with several stacked calls). Now the registry probe
     never runs in the request at all -- the liveness the test wires up sleeps
-    20s and the POST still returns well before it ends, because the group is
+    20s and the POST still returns in well under 2s, because the group is
     accepted with the liveness check deferred to the worker's claim tick."""
     import time
 
@@ -1719,6 +1719,12 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
 
     api_app.state.image_liveness = slow_liveness
     try:
+        # A first submit pays the cold path (0.24-0.36 s under the parallel gate, 2.1 s
+        # once); the timed one then measures the request alone (about 0.06 s).
+        warm_up = _request(dataset_id, tasks, key="gcpbatch-slow-liveness-warm-up")
+        warm_up["run"]["sandbox"] = {"provider": "gcpbatch"}
+        warmed = await client.post("/run-groups", json=warm_up, headers=as_user(USER))
+        assert warmed.status_code == 202, warmed.text
         request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
         request["run"]["sandbox"] = {"provider": "gcpbatch"}
 
@@ -1727,9 +1733,7 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         elapsed = time.monotonic() - started
 
         assert response.status_code == 202, response.text
-        # The probe sleeps 20 s; liveness_calls proves it never ran, so the wall-clock
-        # bound only has to sit clear of it (2 s flaked at 2.1 s under the gate).
-        assert elapsed < 10.0, f"submit took {elapsed:.1f}s, expected well under 20s"
+        assert elapsed < 2.0, f"submit took {elapsed:.1f}s, expected under 2s"
         assert liveness_calls == []
         [child] = response.json()["children"]
         assert child["stage"] == "checking_images"
