@@ -112,6 +112,7 @@ from ge_core.runner_contract import (
     image_contract_digest,
     worker_runner_contract_digest,
 )
+from ge_core.runner_images import expected_entrypoint
 from ge_core.task_tree import ManifestPath
 
 logger = logging.getLogger(__name__)
@@ -123,8 +124,6 @@ PROVIDER = RunnerEnvironment.GCPBATCH.value
 #: 233c: a module attribute, not `time.monotonic` inline, so tests can
 #: monkeypatch the readiness-cache clock without touching real time.
 _monotonic = time.monotonic
-#: The module the gcpbatch target's ENTRYPOINT starts (images/batch-runner/Dockerfile).
-GCP_RUNNER_MODULE = "ge_core.gcp_batch.runner"
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
@@ -507,11 +506,12 @@ class GcpBatchRunner:
             logger.warning("runner image entrypoint not read: %s", exc)
             return None
         modules = [part for part in entrypoint or () if part.startswith("ge_core.")]
-        if not modules or GCP_RUNNER_MODULE in modules:
+        expected_module = expected_entrypoint("gcpbatch")[-1]
+        if not modules or expected_module in modules:
             return None
         return (
             f"runner_image_wrong_provider: {digest} starts {modules[-1]}, not "
-            f"{GCP_RUNNER_MODULE}; point GE_GCPBATCH__RUNNER_IMAGE at a gcpbatch build"
+            f"{expected_module}; point GE_GCPBATCH__RUNNER_IMAGE at a gcpbatch build"
         )
 
     async def _contract_mismatch(
