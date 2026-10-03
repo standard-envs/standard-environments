@@ -728,6 +728,8 @@ class LocalHarborRunner:
 
         1. the frozen PATH plus Docker client daemon/context settings
         2. spec.extra_env       -- the two reviewed selector values
+        3. HOME                 -- a per-job directory the runner owns, since the
+                                   hosted worker's user has no home to inherit
 
         **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
         resolves `${VAR}` in contributor-controlled agent/MCP, verifier, and
@@ -779,6 +781,11 @@ class LocalHarborRunner:
             env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
         if plugin_root is not None:
             env["PYTHONPATH"] = str(plugin_root)
+        if job_dir is not None:
+            # Harbor expands `~/.cache/harbor` on import; a HOME-less user crashes it.
+            home = job_dir / ".home"
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            env["HOME"] = str(home)
         return env
 
     def _credential_channels(

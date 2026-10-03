@@ -3878,3 +3878,24 @@ def test_submit_without_frozen_images_never_touches_docker(
     harbor = _write_success_harbor(tmp_path / "harbor")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
     runner._submit_sync(_spec())
+
+
+def test_harbor_gets_a_per_job_home_when_the_worker_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hosted worker's user has no HOME or passwd entry, so Harbor died importing
+    `Path("~/.cache/harbor").expanduser()` (EC2 canary fdcbc305, 2026-10-03)."""
+    from ge_core.harbor.provider_liveness import (
+        _reset_docker_client_environment_for_testing,
+    )
+
+    monkeypatch.delenv("HOME", raising=False)
+    _reset_docker_client_environment_for_testing()
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    job_dir = runner.job_dir(spec.job_id)
+
+    env = runner._child_env(spec, job_dir)
+
+    assert env["HOME"] == str(job_dir / ".home")
+    assert (job_dir / ".home").is_dir()
