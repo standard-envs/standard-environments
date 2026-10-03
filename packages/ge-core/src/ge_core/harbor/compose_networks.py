@@ -26,8 +26,24 @@ class _ComposeTag:
     reset: bool
 
 
+#: Keys and values one file may spell out: parsing stops there, before any is built
+#: (the largest published file spells about 500).
+_MAX_PARSED_NODES = 50_000
+
+
 class _ComposeLoader(yaml.SafeLoader):
-    pass
+    """SafeLoader that stops at `_MAX_PARSED_NODES`."""
+
+    parsed_nodes = 0
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        """Count each node as it is composed, and stop past the limit."""
+        self.parsed_nodes += 1
+        if self.parsed_nodes > _MAX_PARSED_NODES:
+            raise ValueError(
+                f"task Compose holds more than {_MAX_PARSED_NODES} YAML nodes"
+            )
+        return super().compose_node(parent, index)
 
 
 def _compose_tag(loader: yaml.SafeLoader, node: yaml.Node) -> _ComposeTag:
@@ -156,6 +172,7 @@ _NO_NEW_PRIVILEGES = frozenset(
 )
 #: What Docker refuses on a container that joins another's network namespace.
 _JOINED_NAMESPACE_KEYS = ("ports", "expose", "hostname", "extra_hosts")
+_HOST_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 _METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal"})
 #: GCP's IPv6 metadata address; the IPv4 one is link-local and refused as such.
 _METADATA_IPV6 = ipaddress.ip_address("fd20:ce::254")
@@ -369,7 +386,13 @@ def _check_extra_hosts(name: str, value: Any) -> None:
             ) from None
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
-        metadata = host.strip().rstrip(".").lower() in _METADATA_HOSTS
+        # Docker writes the host into /etc/hosts as given, line breaks included.
+        if not _HOST_NAME.fullmatch(host):
+            raise _refuse(
+                f"extra_hosts on service {name!r} names {host!r}, which is not a "
+                "plain hostname"
+            )
+        metadata = host.rstrip(".").lower() in _METADATA_HOSTS
         if metadata or ip.is_link_local or ip == _METADATA_IPV6:
             raise _refuse(
                 f"extra_hosts on service {name!r} may not name the metadata "

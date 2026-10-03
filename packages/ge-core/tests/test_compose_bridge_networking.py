@@ -642,3 +642,32 @@ def test_a_malformed_or_oversized_step_list_resolves_no_network_plan(
     )
     assert egress_controlled_phases(tmp_path) == set()
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        '["foo\\n169.254.169.254 metadata.google.internal:1.1.1.1"]',
+        '{"foo\\n169.254.169.254 metadata.google.internal": 1.1.1.1}',
+        '["x metadata.google.internal:1.1.1.1"]',
+        '["foo\\tbar=1.1.1.1"]',
+        '[":1.1.1.1"]',
+    ],
+)
+def test_an_extra_host_must_be_a_plain_hostname(tmp_path, entry):
+    """Review (Codex, PR 659): Docker wrote a newline in the host straight into
+    /etc/hosts, so one entry added a `169.254.169.254 metadata.google.internal` line
+    (reproduced with `docker run --add-host`)."""
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text(f"services:\n  main:\n    image: a:1\n    extra_hosts: {entry}\n")
+    with pytest.raises(ValueError, match="is not a plain hostname"):
+        validate_compose_networks(path)
+
+
+def test_dense_yaml_stops_parsing_at_the_node_limit(tmp_path):
+    """Review (Codex, PR 659): 200,000 tiny nodes were all built before the size
+    caps ran; the loader now stops at 50,000."""
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text("services: {main: {image: a, labels: [" + "[]," * 200_000 + "]}}\n")
+    with pytest.raises(ValueError, match="holds more than 50000 YAML nodes"):
+        validate_compose_networks(path)
