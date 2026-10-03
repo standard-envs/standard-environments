@@ -133,7 +133,7 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
-from ge_core.lanes import VM_LANES
+from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -3187,7 +3187,7 @@ async def submit_task_job(
             else "sandbox_preflight"
             if sandbox_preflight_pending
             else "runner_image"
-            if environment in VM_LANES
+            if environment in RUNNER_IMAGE_LANES
             else None
         ),
         last_error=(

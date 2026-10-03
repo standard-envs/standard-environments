@@ -116,3 +116,16 @@ def test_readiness_is_prepareable_only_for_runner_image_refusals() -> None:
         lane, ["runner_image_behind_contract: old", "missing bucket"]
     ).can_prepare
     assert not LaneStatus(lane, []).can_prepare
+
+
+def test_host_vm_readiness_does_not_offer_runner_image_preparation():
+    """Host-driven Harbor cannot repair readiness through a published runner image."""
+    from dataclasses import replace
+
+    from ge_api.services.run_group_lanes import LaneStatus, lane_for
+
+    batch = lane_for("gcpbatch")
+    ec2 = replace(batch, provider="ec2")
+    refusal = ["runner_image_behind_contract: old"]
+    assert LaneStatus(batch, refusal).can_prepare
+    assert not LaneStatus(ec2, refusal).can_prepare

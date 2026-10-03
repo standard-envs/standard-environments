@@ -222,21 +222,14 @@ async def _preflight_lane(
         raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
-    elif run.sandbox.provider in RUNNER_IMAGE_LANES:
-        lane = lane_for(run.sandbox.provider)
-        contract_check_started = time.monotonic()
-        reasons = await lane.readiness(services, session)
-        logger.info(
-            "run-group preflight stage=contract_check context=%s elapsed_ms=%d",
-            lane.provider,
-            round((time.monotonic() - contract_check_started) * 1000),
-        )
+    else:
         from ge_core.runner_images import repairable
 
-        if reasons and not repairable(reasons):
+        reasons = await remote_lane_reasons(run.sandbox.provider, services, session)
+        if reasons and (
+            run.sandbox.provider not in RUNNER_IMAGE_LANES or not repairable(reasons)
+        ):
             raise RunGroupRefused("; ".join(reasons))
-    elif reasons := await remote_lane_reasons(run.sandbox.provider, services, session):
-        raise RunGroupRefused("; ".join(reasons))
 
 
 async def _check_launch(

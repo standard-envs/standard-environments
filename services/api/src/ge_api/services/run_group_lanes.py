@@ -20,6 +20,7 @@ from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
 from ge_core.config import Ec2Settings, RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
 from ge_core.runner_images import repairable
 
@@ -250,7 +251,7 @@ class LaneStatus:
     @property
     def can_prepare(self) -> bool:
         """Only runner-image refusals allow the worker's preparation hold."""
-        return repairable(self.reasons)
+        return self.lane.provider in RUNNER_IMAGE_LANES and repairable(self.reasons)
 
 
 async def lane_readiness(services: Services, session: AsyncSession) -> list[LaneStatus]:
