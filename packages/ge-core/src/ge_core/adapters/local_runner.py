@@ -593,18 +593,40 @@ class LocalHarborRunner:
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
         environment["type"] = spec.environment or self._environment
+        source_images = spec.environment_kwargs.get(
+            "source_build_images", self._source_build_images
+        )
+        source_image_builds = (
+            self._source_image_builds
+            or "source_build_images" in spec.environment_kwargs
+        )
         environment["import_path"] = (
             "ge_core.harbor.source_environment:SourceDockerEnvironment"
-            if self._source_image_builds
+            if source_image_builds
             else None
         )
-        if self._source_image_builds:
+        if source_image_builds:
+            setup_hosts = list(environment.get("extra_allowed_hosts") or [])
+            for agent in agents:
+                release = harness_release(agent["name"])
+                if release is None:
+                    continue
+                setup_hosts.extend(release.setup_hosts)
+                agent["extra_allowed_hosts"] = list(
+                    dict.fromkeys(
+                        [
+                            *(agent.get("extra_allowed_hosts") or []),
+                            *release.inference_hosts,
+                        ]
+                    )
+                )
+            environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {
                 **(environment.get("kwargs") or {}),
                 "source_build_state": str(build_state),
-                "source_build_images": self._source_build_images,
+                "source_build_images": source_images,
                 "source_build_registry_hosts": self._source_build_registry_hosts,
                 "source_build_gcp_registry_host": self._source_build_gcp_registry_host,
                 "source_build_registry_token_path": (

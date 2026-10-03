@@ -40,6 +40,16 @@ const PASS_GATE: GateResult = {
   passed: true,
 };
 
+it("renders reported dimensions without inventing an aggregate or criteria", () => {
+  renderPanel({
+    trialId: "dimensions-only", reward: { controls: 1, counterexample: 0.75 },
+    rewardDetails: null, exceptionType: null,
+  }, null);
+  expect(screen.getByText("counterexample")).toBeInTheDocument();
+  expect(screen.getByText("0.75")).toBeInTheDocument();
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
+});
+
 function renderPanel(
   verifier: VerifierArtifacts,
   validityGate: GateResult | null,

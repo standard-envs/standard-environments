@@ -110,6 +110,9 @@ class HarnessRelease:
     #: that verify a pinned download themselves.
     digests_kwarg: str | None = None
 
+    setup_hosts: tuple[str, ...] = ()
+    inference_hosts: tuple[str, ...] = ()
+
     def __post_init__(self) -> None:
         if not self.version_kwarg:
             raise ValueError(
@@ -197,6 +200,15 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@openai/codex",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
+            setup_hosts=(
+                "deb.debian.org",
+                "security.debian.org",
+                "raw.githubusercontent.com",
+                "github.com",
+                "nodejs.org",
+                "registry.npmjs.org",
+            ),
+            inference_hosts=("chatgpt.com", "auth.openai.com", "api.openai.com"),
             # The build `npm install -g @openai/codex@<v>` resolves on linux x64.
             artifact=ReleaseArtifact(
                 member="package/vendor/x86_64-unknown-linux-musl/bin/codex",

@@ -533,6 +533,12 @@ class JobSubmission(Base):
     def environment_kwargs(self) -> dict[str, Any]:
         """The provider selection as the runner port carries it (121)."""
         if self.environment == "docker":
+            source_images = (
+                ((self.harbor_job_config or {}).get("environment") or {}).get("kwargs")
+                or {}
+            ).get("source_build_images")
+            if source_images is not None:
+                return {"source_build_images": source_images}
             if not self.sandbox_images:
                 return {}
             return {

@@ -107,6 +107,11 @@ reintroduce unauthorized credential/account selection and requires a new decisio
 
 ## Scope and validation
 
+Local generated-task runs persist their admitted source-image pins in the Harbor
+job configuration. The run-group tests exclude those task-specific pins from
+common-plan comparisons, just as they exclude image and resource bindings;
+credential identity and retry authorization continue to follow this decision.
+
 The source-build review follow-up adds `task_image_build_setup_failed` to the
 existing bounded group retry vocabulary for both execution phases. The original
 credential identity and revalidation requirements above still apply.

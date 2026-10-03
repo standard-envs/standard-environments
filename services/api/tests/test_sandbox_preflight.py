@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -124,7 +125,7 @@ async def test_gcpbatch_admits_a_frontier_swe_task_without_mapping_its_from_line
         settings=Settings(),
         storage=object(),
         task=task,
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
     )
     assert environment == "gcpbatch"
     assert "images" not in kwargs
@@ -248,6 +249,7 @@ async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> No
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
     tasks = [
         SimpleNamespace(
+            task_id=uuid4(),
             org="example",
             archive_digest=f"sha256:{ordinal}",
             runtime_verifier_environment_mode="separate",
@@ -261,7 +263,7 @@ async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> No
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=tasks,
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
     )
 
     # The registry_image_map query still batches across the whole group in
@@ -310,6 +312,7 @@ async def test_run_group_defers_a_prebuilt_verifier_images_liveness_probe(
     )
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
     task = SimpleNamespace(
+        task_id=uuid4(),
         org="example",
         archive_digest="sha256:archive",
         runtime_verifier_environment_mode=runtime.verifier_environment_mode,
@@ -321,7 +324,7 @@ async def test_run_group_defers_a_prebuilt_verifier_images_liveness_probe(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=[task],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
     )
 
     from ge_api.services.sandbox import SandboxPreflightPending
@@ -341,6 +344,7 @@ async def test_run_group_accepts_unindexed_runtime_by_default_without_storage_re
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
     task = SimpleNamespace(
+        task_id=uuid4(),
         org="example",
         archive_digest="sha256:archive",
         runtime_verifier_environment_mode=None,
@@ -352,7 +356,7 @@ async def test_run_group_accepts_unindexed_runtime_by_default_without_storage_re
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=[task],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
     )
 
     assert resolved == [("gcpbatch", {"project_id": "p", "region": "r"})]
@@ -368,6 +372,7 @@ async def test_run_group_can_require_indexed_runtime(monkeypatch) -> None:
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
     task = SimpleNamespace(
+        task_id=uuid4(),
         org="example",
         archive_digest="sha256:archive",
         runtime_verifier_environment_mode=None,
@@ -381,13 +386,14 @@ async def test_run_group_can_require_indexed_runtime(monkeypatch) -> None:
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
             settings=settings,
             tasks=[task],
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
         )
 
 
 def _indexed_tasks() -> list[SimpleNamespace]:
     return [
         SimpleNamespace(
+            task_id=uuid4(),
             org="example",
             archive_digest="sha256:0",
             runtime_verifier_environment_mode="separate",
@@ -424,7 +430,7 @@ async def test_gcpbatch_gateway_run_is_refused_when_only_docker_can_dial_the_gat
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
             settings=_gateway_settings(),
             tasks=_indexed_tasks(),
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
             gateway="litellm",
         )
     message = str(refused.value)
@@ -451,7 +457,7 @@ async def test_gcpbatch_gateway_run_is_admitted_with_a_lane_address(
             litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"}
         ),
         tasks=_indexed_tasks(),
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         gateway="litellm",
     )
     assert [environment for environment, _kwargs in resolved] == ["gcpbatch"]
@@ -474,7 +480,7 @@ async def test_direct_credential_gcpbatch_runs_ignore_the_gateway_address(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=_gateway_settings(),
         tasks=_indexed_tasks(),
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         gateway=None,
     )
     assert len(resolved) == 1
@@ -510,6 +516,7 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
     task = SimpleNamespace(
+        task_id=uuid4(),
         org="apex-accounting",
         archive_digest="sha256:acct",
         runtime_verifier_environment_mode=None,
@@ -521,7 +528,7 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=[task],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=object(),
     )
 
@@ -560,6 +567,7 @@ async def test_demote_stale_is_a_noop_without_a_checker() -> None:
 
 def _one_gcpbatch_task(refs: list[str]) -> SimpleNamespace:
     return SimpleNamespace(
+        task_id=uuid4(),
         org="example",
         archive_digest="sha256:0",
         runtime_verifier_environment_mode="separate",
@@ -591,7 +599,7 @@ async def _resolve_group_with_liveness(monkeypatch, dead: set[str]):
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=[_one_gcpbatch_task(["image-0:latest"])],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         image_liveness=liveness,
     )
     return resolved, liveness_calls
@@ -720,7 +728,7 @@ async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
         SandboxSelection(provider="docker"),
         settings=Settings(),
         tasks=[task],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=object(),
     )
 
@@ -801,7 +809,7 @@ async def test_docker_lane_refuses_a_task_bound_to_two_digests_of_one_tag(
             SandboxSelection(provider="docker"),
             settings=Settings(),
             tasks=[task],
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
             storage=object(),
         )
 
@@ -1019,7 +1027,7 @@ async def test_docker_lane_refuses_when_the_bundle_read_fails_transiently(
             SandboxSelection(provider="docker"),
             settings=Settings(),
             tasks=[task],
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
             storage=object(),
         )
 
@@ -1050,7 +1058,9 @@ async def test_docker_lane_refuses_a_bound_but_unresolved_image_instead_of_falli
     task = SimpleNamespace(task_id=uuid4(), archive_digest="sha256:archive", org="ex")
 
     with pytest.raises(JobSubmissionRefused, match="without a central registry"):
-        await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+        await _docker_resolve(
+            monkeypatch, root, AsyncMock(scalars=AsyncMock(return_value=[])), task=task
+        )
 
 
 async def test_docker_lane_falls_back_only_for_a_reference_the_version_never_bound(
@@ -1080,7 +1090,9 @@ async def test_docker_lane_falls_back_only_for_a_reference_the_version_never_bou
     root = _docker_bundle(tmp_path, 'docker_image = "apex-agents-env:0.2.0"')
     task = SimpleNamespace(task_id=uuid4(), archive_digest="sha256:archive", org="ex")
 
-    resolved = await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+    resolved = await _docker_resolve(
+        monkeypatch, root, AsyncMock(scalars=AsyncMock(return_value=[])), task=task
+    )
     assert resolved == [("docker", {"images": {"apex-agents-env:0.2.0": pinned}})]
 
 
@@ -1112,7 +1124,9 @@ async def test_docker_lane_stages_an_on_demand_source_approved_on_docker_hub(
         state=ReviewState.ACCEPTED,
     )
 
-    resolved = await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+    resolved = await _docker_resolve(
+        monkeypatch, root, AsyncMock(scalars=AsyncMock(return_value=[])), task=task
+    )
     assert resolved == [("docker", {"images": {"alpine:3": external}})]
 
 
@@ -1137,7 +1151,7 @@ async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(
         SandboxSelection(provider="docker"),
         settings=Settings(),
         tasks=[task],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=object(),
     )
 
@@ -1184,7 +1198,7 @@ async def _resolve_group_pending(monkeypatch, *, publisher):
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=[_one_gcpbatch_task(["image-0:latest"])],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         image_publisher=publisher,
     )
 
@@ -1253,7 +1267,7 @@ async def test_resolve_sandbox_holds_a_single_job_on_its_publish(
             settings=Settings(),
             storage=object(),
             task=task,
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
             image_publisher=start,
         )
     assert exc.value.dataset == "example"
@@ -1304,7 +1318,7 @@ async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
             settings=Settings(),
             storage=object(),
             task=task,
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
             image_publisher=start,
         )
     # The publish still starts (179): the images are named either way.

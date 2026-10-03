@@ -78,6 +78,55 @@ def _spec(**overrides) -> JobSpec:
     return JobSpec(**(base | overrides))
 
 
+def test_admitted_source_images_use_bounded_builder(tmp_path):
+    """Admitted private image pins select the bounded source builder."""
+    images = {"alpine:3": "docker.io/library/alpine@sha256:" + "b" * 64}
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(environment_kwargs={"source_build_images": images})
+    )
+    assert rendered["environment"]["import_path"] == (
+        "ge_core.harbor.source_environment:SourceDockerEnvironment"
+    )
+    assert rendered["environment"]["kwargs"]["source_build_images"] == images
+    assert "images" not in rendered["environment"]["kwargs"]
+
+
+def test_source_harness_setup_and_inference_have_distinct_allowlists(tmp_path):
+    """Install hosts stay in setup; an explicit offline verifier remains offline."""
+    from harbor.models.job.config import JobConfig
+    from harbor.models.task.config import TaskConfig, VerifierEnvironmentMode
+    from harbor.trial.network_policy import resolve_trial_network_plan
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(
+            harbor_job_config={"agents": [{"name": "codex"}]},
+            environment_kwargs={"source_build_images": {}},
+        )
+    )
+    parsed = JobConfig.model_validate(rendered)
+    task = TaskConfig.model_validate(
+        {
+            "agent": {"network_mode": "no-network"},
+            "environment": {"network_mode": "no-network"},
+            "verifier": {"network_mode": "no-network"},
+        }
+    )
+    plan = resolve_trial_network_plan(
+        task,
+        parsed.agents[0],
+        parsed.environment,
+        None,
+        verifier_mode=VerifierEnvironmentMode.SHARED,
+    )
+    assert "registry.npmjs.org" in plan.agent_env_baseline.allowed_hosts
+    assert "chatgpt.com" in plan.agent_phase.allowed_hosts
+    assert "registry.npmjs.org" not in plan.agent_phase.allowed_hosts
+    assert plan.verifier_phase.network_mode.value == "no-network"
+    assert not plan.verifier_phase.allowed_hosts
+
+
 def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
     tmp_path: Path,
 ) -> None:

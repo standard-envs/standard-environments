@@ -132,11 +132,12 @@ async def test_a_gpu_declaration_harbor_cannot_read_is_refused_not_run_on_cpu(
 async def test_run_group_children_carry_their_tasks_gpus(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Unminted group subjects retain their phase-specific GPU declarations."""
     _serve(monkeypatch, _bundle(tmp_path))
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
-    task = SimpleNamespace(org="wab", archive_digest="sha256:a")
+    task = SimpleNamespace(task_id=None, org="wab", archive_digest="sha256:a")
     [resolved] = await resolve_run_group_sandboxes(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=_settings(),
