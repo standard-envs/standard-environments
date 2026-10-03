@@ -28,3 +28,5 @@ covers:
 ---
 
 Owned generated task versions expose standalone execution, benchmark append, revalidation and sharing intent. Version history keeps earlier run evidence separate. The client preserves the immutable source identity for reuse and validates API responses.
+
+The configuration client validates the server defaults and compressed upload limit instead of supplying its own values.

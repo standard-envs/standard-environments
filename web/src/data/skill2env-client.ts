@@ -107,7 +107,13 @@ function post(path: string, body: unknown) {
 /** Deployment availability remains separate from an empty portfolio or catalog. */
 export async function fetchSkill2EnvConfig(signal?: AbortSignal) {
   return z
-    .object({ enabled: z.boolean(), reasoning_efforts: z.array(z.string()) })
+    .object({
+      enabled: z.boolean(),
+      reasoning_efforts: z.array(z.string()),
+      default_model: z.string(),
+      default_effort: z.string(),
+      max_upload_bytes: z.number().int().positive(),
+    })
     .parse(await skillJson("/skill2env/config", { signal }));
 }
 
