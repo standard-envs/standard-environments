@@ -25,10 +25,10 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/gcp-keyless-batch-worker"
-  at: "2026-10-03T00:57:05Z"
-  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
-  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): the verifier-details section says companions are read from the job's stored task manifest (_task_trees, TASK_COMPANION_FILES, MAX_COMPANION_BYTES), no implicit bundle_root, and remote agent-failed jobs are classified by the Batch rules. Read against results.py, verifier_details.py and attempt_outcome.py; test_reward_details.py green."
+  by: "claude/okf-stale-claims"
+  at: "2026-10-03T01:24:03Z"
+  details: "Stale-claim repair (2026-10-02, external repository review): trial analysis resolves its trial through resolve_job_trial; resolve_job_output_lease no longer exists."
+  method: "Stale-claim repair (2026-10-02): read the sentence against trial_analysis.py and trial_artifacts.resolve_job_trial (local tree or lane bucket). Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): the verifier-details section says companions are read from the job's stored task manifest (_task_trees, TASK_COMPANION_FILES, MAX_COMPANION_BYTES), no implicit bundle_root, and remote agent-failed jobs are classified by the Batch rules. Read against results.py, verifier_details.py and attempt_outcome.py; test_reward_details.py green."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -198,7 +198,7 @@ Rules that keep it honest:
   automatic, so nothing relaunches spend; the operator may rerun it as a
   `platform_failure` or, when `terminal_status` is `SUCCEEDED`, recover the finished
   result for free (run-submission.md). Trial analysis resolves its source trial
-  through `resolve_job_output_lease`, so a batch source is read from the lane bucket
+  through `resolve_job_trial` (`services/api/src/ge_api/services/trial_artifacts.py`), so a batch source is read from the lane bucket
   when this host does not hold the run directory.
 - **One authoritative trial per retained attempt.** `authoritative_trial`
   excludes a trial once a successful replacement of it exists, and excludes a

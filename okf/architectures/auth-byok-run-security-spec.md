@@ -12,10 +12,10 @@ tags:
   - credentials
   - consent
 verified:
-  by: "claude/gcp-keyless-batch-worker"
-  at: "2026-10-03T00:57:05Z"
-  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
-  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the run-security controls here do not read stored lists; read against the credentials.py diff, so no claim here moved."
+  by: "claude/okf-stale-claims"
+  at: "2026-10-03T01:24:03Z"
+  details: "Stale-claim repair (2026-10-02, external repository review): section 2's identity, retry and secret-store rows and the retry-rule text now describe current code (OIDC built; run-group retries never substitute, per-job retries take only a credential the request names; KMS store shipped); VAULT-01 names the shipped KMS backend."
+  method: "Stale-claim repair (2026-10-02): read section 2 and VAULT-01 against factory.build_identity_provider, credentials.reresolve_for_retry, run_group_retries.py, jobs.retry_agent_job, AgentRetryRequest, GradingRetryRequest and factory.build_secret_store at 8e492d9ac (per-job retry scope from Codex review on PR 656); proposal sections not re-read. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the run-security controls here do not read stored lists; read against the credentials.py diff, so no claim here moved."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
@@ -88,34 +88,36 @@ run, or role can obtain access by supplying an identifier or changing a default.
 
 ## 2. Current baseline and required changes
 
-Code baseline inspected: `09b9b264cdcf318b1ebda2ec6a3e2adebb2492f1`, which matched
-remote main at inspection. These are source observations, not runtime acceptance.
+Code baseline first inspected at `09b9b264cdcf318b1ebda2ec6a3e2adebb2492f1`; the
+identity, retry and secret-store rows were re-read against `8e492d9ac` on
+2026-10-02. These are source observations, not runtime acceptance.
 
 | Existing behavior | Required production behavior |
 |---|---|
-| Identity factory implements development-header authentication; OIDC remains unbuilt. | WorkOS adapter validates identity and resolves GE's internal active user. Shared deployments fail closed without production identity. |
+| Identity factory builds development-header authentication (local only) or `OidcIdentity` with the API-key authenticator for OIDC deployments. | WorkOS adapter validates identity and resolves GE's internal active user. Shared deployments fail closed without production identity. |
 | Credentials carry `user_id`, provider, kind, metadata, and opaque `secret_ref`. | Preserve ownership and reference separation; add version/use/consent evidence. |
 | `job_credentials` binds one credential per job and agent/judge role. | Preserve role bindings; include child/attempt/payer/version provenance. |
 | Worker resolves ownership and secret material immediately before execution. | Preserve late resolution; add durable run authority, suspension/revocation checks, and narrowly scoped delivery. |
-| Retry can select another saved compatible credential automatically. | A different credential identity requires an approved replacement receipt. |
-| SecretStore supports local files; cloud backend is unbuilt. | Managed production secret storage, narrow workload access, tested lifecycle. |
+| Run-group retries keep the original credential and refuse when it is not runnable, never picking another saved credential; a per-job agent or grading retry uses a credential only when the request names it. | A different credential identity requires an approved replacement receipt. |
+| SecretStore has two backends: local mode-0600 files, and `KmsSecretStore` (KMS-wrapped data keys over a GCS vault bucket), which hosted deployments select. | Managed production secret storage, narrow workload access, tested lifecycle. |
 | Gateway has a hosted independent database. | Prove private administration, encrypted credential recovery, scoped user-funded routes, and distributed revocation. |
 
 ### The exact existing retry rule
 
-`reresolve_for_retry` retains the original credential while its health is runnable.
-Otherwise it lists **already registered**, non-revoked, runnable credentials with
-the **same user, provider, and kind**. `preferred_credential` chooses exactly one
-designated default, or the sole candidate when no default exists. If no candidate
-exists, or multiple candidates have no unique default, retry is refused.
+Run-group retries (`services/api/src/ge_api/services/run_group_retries.py`) call
+`reresolve_for_retry` (`services/api/src/ge_api/services/credentials.py`), which
+keeps each original credential binding. When a bound credential's health is not
+runnable it raises `CredentialUnusable`. Saved credentials and defaults do not
+authorize replacement; the user reconnects the credential in Settings or
+explicitly selects one for a new run.
 
-Therefore an unusable OAuth subscription is **not** currently replaced by an API
-key. An unusable API key **can** be replaced by another API key previously saved by
-that user for the same provider. No newly entered key is required if such an older
-saved alternative exists. Sorting by recency does not mean “pick the newest.”
+A per-job retry can carry a different credential, but only one the request names.
+`POST /jobs/{job_id}/retry-agent` takes `AgentRetryRequest.credential_id` and
+`judge_credential_id`, and `retry_agent_job` prefers them over the source
+bindings; the trial grading retry takes `GradingRetryRequest.judge_credential_id`.
 
-This draft changes selection authority, not the compatibility rule: an available
-alternative is a suggestion, never permission to use it.
+Implicit substitution on retry is therefore gone, while explicit per-request
+replacement exists without the approved replacement receipt this draft requires.
 
 ## 3. Scope, actors, and trust boundaries
 
@@ -346,9 +348,10 @@ provider billing identity or reproducible model behavior.
 
 ## 8. Vault and OAuth lifecycle
 
-**VAULT-01.** Choose one authoritative store per credential. The initial proposed
-backend is Google Secret Manager behind `SecretStore`; WorkOS Vault is a candidate
-pending commercial and technical gates. WorkOS Pipes may own supported OAuth
+**VAULT-01.** Choose one authoritative store per credential. The shipped hosted
+backend is `KmsSecretStore` behind `SecretStore` (KMS envelope encryption over a GCS
+vault bucket, PR #522), not the Secret Manager this draft first proposed; WorkOS
+Vault is a candidate pending commercial and technical gates. WorkOS Pipes may own supported OAuth
 connections without duplicating their refresh tokens in a second store. Backend
 references are opaque and version-aware; no caller parses a cloud resource name.
 

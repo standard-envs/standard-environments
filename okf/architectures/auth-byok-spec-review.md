@@ -6,10 +6,10 @@ status: draft
 timestamp: "2026-10-03T00:57:05Z"
 tags: [security, byok, specification, review]
 verified:
-  by: "claude/gcp-keyless-batch-worker"
-  at: "2026-10-03T00:57:05Z"
-  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): re-read with auth-byok-run-security-spec; this note names no platform worker key, so its text stands."
-  method: "U11 (2026-10-02): searched for the worker key, worker credential, service-account key and vault-held platform credentials; no hit; the BYOK flows it describes are untouched by the impersonation change. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the review findings here do not concern stored lists; read against the credentials.py diff, so no claim here moved."
+  by: "claude/okf-stale-claims"
+  at: "2026-10-03T01:25:03Z"
+  details: "Stale-claim repair (2026-10-02): D03 notes the shipped KMS envelope store; the Pass 1 retry trace stays as that review's dated record."
+  method: "Stale-claim repair (2026-10-02): searched the ledger for retry, substitution, vault, KMS and OIDC after the spec baseline was corrected; read D01-D03 and Pass 1 against credentials.reresolve_for_retry and factory.build_secret_store. Earlier: U11 (2026-10-02): searched for the worker key, worker credential, service-account key and vault-held platform credentials; no hit; the BYOK flows it describes are untouched by the impersonation change. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the review findings here do not concern stored lists; read against the credentials.py diff, so no claim here moved."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
@@ -64,7 +64,7 @@ gates below.
 |---|---|---|
 | D01 | Multiple-credential fallback and in-place replacement flows are deferred. Never substitute silently. | User deferred the advanced case; review explicit new-run recovery in user flow 4. Saving/defaulting a key never authorizes reuse for old work. |
 | D02 | WorkOS AuthKit for identity; personal credential ownership in V1. | Confirm login methods, recovery/MFA policy and whether shared organization credentials are needed at launch. |
-| D03 | Secret Manager is the baseline vault; preserve the store abstraction. | Compare verified WorkOS Vault pricing/limits/export and choose one authoritative backend. |
+| D03 | Secret Manager is the baseline vault; preserve the store abstraction. (Shipped instead: the KMS envelope store behind `SecretStore`, PR #522.) | Compare verified WorkOS Vault pricing/limits/export and choose one authoritative backend. |
 | D04 | API-key execution is the initial public route. | Provider-by-provider permission and technical proof before enabling subscription OAuth or native credential custody. |
 | D05 | User-visible agent/judge funding and separate role credentials. | Decide judge payer options and product cost ceilings; preserve existing role-conflict checks. |
 | D06 | Fresh authentication within five minutes for authority-increasing credential actions; preview expires in ten minutes. | Confirm UX and supported WorkOS assurance contract; emergency disable/cancel stays available. |

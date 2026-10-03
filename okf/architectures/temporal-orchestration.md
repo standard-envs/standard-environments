@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-02T06:48:43Z"
-  details: "Codex round 2 on #618 (2026-10-02): admit now bounds a VM-holding default lane by max_concurrent_vms as well as max_running_jobs."
-  method: "Codex round 2 (2026-10-02): read the admit paragraph against worker service.admit (local_holds_vm: cap_local capped by cap_vms, each local claim draws cap_vms); test_the_vm_ceiling_binds_a_default_lane_that_holds_vms red then green. Earlier: AWS Batch retired (2026-10-02): read against service.py (admit and the launch path: no _await_admission_intent) and lanes.py (gcpbatch the only shared lane); worker suite 902 passed. Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): the frontend still requires mTLS from the API, worker and orchestrator; tls.sh only adds key identifiers to the certificates it mints (temporal-server.md)."
+  by: "claude/okf-stale-claims"
+  at: "2026-10-03T01:24:03Z"
+  details: "Stale-claim repair (2026-10-02, external repository review): the host-lane queue row lists ec2 with docker and gke."
+  method: "Stale-claim repair (2026-10-02): read the task-queue table against the ge_core/lanes.py LANES registry (EC2 is QueueScope.HOST). Earlier: Codex round 2 (2026-10-02): read the admit paragraph against worker service.admit (local_holds_vm: cap_local capped by cap_vms, each local claim draws cap_vms); test_the_vm_ceiling_binds_a_default_lane_that_holds_vms red then green. Earlier: AWS Batch retired (2026-10-02): read against service.py (admit and the launch path: no _await_admission_intent) and lanes.py (gcpbatch the only shared lane); worker suite 902 passed. Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): the frontend still requires mTLS from the API, worker and orchestrator; tls.sh only adds key identifiers to the certificates it mints (temporal-server.md)."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -108,7 +108,7 @@ step moves to another process.
 | Queue | Carries | Served by |
 |---|---|---|
 | `ge-runs.<deployment>` | workflows and activities for `shared` lanes (gcpbatch) | any worker of that deployment |
-| `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
+| `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke, ec2) | the worker on that host |
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared and

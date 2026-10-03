@@ -78,7 +78,7 @@ every image push. Machine type, spot, and the placement fallback are runtime set
 ## 4. Run and verify
 
 ```
-ge job-submit <task_id> --agent codex --model openai/<model> --credential-id <codex cred> \
+ge-ingest job-submit <task_id> --agent codex --model openai/<model> --credential-id <codex cred> \
   --judge-credential-id <codex cred> --env REWARDKIT_JUDGE=codex \
   --sandbox gcpbatch --project <project> --region us-east1
 ```
