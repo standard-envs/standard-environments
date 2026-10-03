@@ -225,6 +225,8 @@ async def test_docker_missing_manifest_names_the_exact_reference(monkeypatch) ->
         "probe",
         "foreign",
         "build_failure",
+        "global_contention",
+        "rolling_allowance",
         "clone",
         "source",
         "unauthorized",
@@ -409,6 +411,33 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
         assert env["DOCKER_CONTEXT"] == "default"
         if case == "probe":
             raise ApplicationError("toolchain differs", non_retryable=True)
+        if case in {"global_contention", "rolling_allowance"}:
+            from test_runner_build_executor import ManagedService
+
+            from ge_core.config import RunnerCloudBuildSettings
+            from ge_orchestrator.runner_build_budget import (
+                claim_build_budget,
+                complete_build_budget,
+            )
+
+            service = ManagedService()
+            config = RunnerCloudBuildSettings(
+                project="runner-project",
+                location="us-east1",
+                source_bucket="runner-source",
+                toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
+                service_account="build@runner-project.iam.gserviceaccount.com",
+                max_builds_per_day=1,
+            )
+            await claim_build_budget(service, config, request.repository, "first/1")
+            if case == "rolling_allowance":
+                await complete_build_budget(service, "first/1")
+            try:
+                await claim_build_budget(
+                    service, config, request.repository, "second/1"
+                )
+            finally:
+                assert len(service.ledger.data["entries"]) == 1
         if case == "build_failure":
             raise RuntimeError("managed build failed")
         published = True
@@ -442,11 +471,11 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
         runner_publication=AsyncMock(side_effect=retained_receipt),
         record_runner_publication=AsyncMock(),
     )
-    if case in {"probe", "foreign", "source", "unauthorized"}:
+    if case in {"probe", "foreign", "source", "unauthorized", "rolling_allowance"}:
         with pytest.raises(ApplicationError) as error:
             await activities.prepare(request)
         assert error.value.non_retryable
-    elif case in {"build_failure", "clone", "fetch_failure"}:
+    elif case in {"build_failure", "clone", "fetch_failure", "global_contention"}:
         with pytest.raises(RuntimeError):
             await activities.prepare(request)
     else:
@@ -473,6 +502,8 @@ async def test_preparation_build_and_failure_paths_release_the_slot(
             "untrusted",
             "foreign",
             "build_failure",
+            "global_contention",
+            "rolling_allowance",
             "approved_main",
             "invalid_signature",
             "foreign_authority",

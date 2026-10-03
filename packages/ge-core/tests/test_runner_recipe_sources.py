@@ -1,5 +1,9 @@
 """Executable build source changes invalidate runner trust across reverts."""
 
+import shutil
+import subprocess
+import sys
+
 import pytest
 
 from ge_core import runner_contract
@@ -289,3 +293,72 @@ def test_implicit_python_startup_sources_refuse_before_recipe_evaluation(
     source.write_text("raise RuntimeError('implicit startup')\n")
     with pytest.raises(ValueError, match="Python startup"):
         runner_contract.recipe_ingredient()
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_git_bundle_tracked_project_environment_refuses(recipe_tree, symlink):
+    """A committed uv environment cannot enter a freshly cloned build recipe."""
+    uv = shutil.which("uv")
+    assert uv is not None
+    environment = recipe_tree / ("project-env" if symlink else ".venv")
+    subprocess.run(
+        [uv, "venv", "--python", sys.executable, str(environment)],
+        check=True,
+        capture_output=True,
+    )
+    site = next((environment / "lib").glob("python*/site-packages"))
+    (site / "sitecustomize.py").write_text("raise RuntimeError('selected startup')\n")
+    if symlink:
+        (recipe_tree / ".venv").symlink_to("project-env", target_is_directory=True)
+    git = ["git", "-c", "core.hooksPath=/dev/null", "-C", str(recipe_tree)]
+    subprocess.run([*git, "init", "--quiet"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run(
+        [*git, "add", "--force", ".venv", *(["project-env"] if symlink else [])],
+        check=True,
+    )
+    subprocess.run(
+        [
+            *git,
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "selected environment",
+        ],
+        check=True,
+    )
+    bundle = recipe_tree.parent / (recipe_tree.name + ".bundle")
+    subprocess.run([*git, "bundle", "create", str(bundle), "HEAD"], check=True)
+    exported = recipe_tree.parent / (recipe_tree.name + "-exported")
+    subprocess.run(["git", "clone", "--quiet", str(bundle), str(exported)], check=True)
+    assert (exported / ".venv").is_symlink() == symlink
+    with pytest.raises(ValueError, match="tracked project environment"):
+        runner_contract.validate_recipe_configuration(exported)
+    configuration = runner_contract._recipe_builds
+    with pytest.raises(ValueError, match="tracked project environment"):
+        configuration(exported)
+
+
+def test_untracked_controller_environment_keeps_recipe_epoch(recipe_tree):
+    """A developer's ignored environment does not become a runner recipe input."""
+    before = runner_contract.recipe_ingredient()
+    subprocess.run(["git", "init", "--quiet", str(recipe_tree)], check=True)
+    (recipe_tree / ".venv").mkdir()
+    (recipe_tree / ".venv/pyvenv.cfg").write_text("home = local-controller\n")
+    runner_contract.validate_recipe_configuration(recipe_tree)
+    runner_contract.recipe_ingredient.cache_clear()
+    assert runner_contract.recipe_ingredient() == before
+
+
+def test_managed_environment_policy_changes_recipe_epoch(recipe_tree, monkeypatch):
+    """The shared contract binds where managed uv creates its fresh environment."""
+    before = runner_contract.recipe_ingredient()
+    monkeypatch.setattr(
+        runner_contract, "MANAGED_UV_PROJECT_ENVIRONMENT", "/workspace/changed-env"
+    )
+    runner_contract.recipe_ingredient.cache_clear()
+    assert runner_contract.recipe_ingredient() != before

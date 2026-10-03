@@ -23,14 +23,23 @@ from temporalio.exceptions import ApplicationError
 from ge_core.config import RunnerCloudBuildSettings, get_settings
 from ge_core.harbor.pin import HarborPin
 from ge_core.runner_build_admission import verify_build_admission
-from ge_core.runner_contract import repo_root, validate_recipe_configuration
+from ge_core.runner_contract import (
+    MANAGED_UV_PROJECT_ENVIRONMENT,
+    repo_root,
+    validate_recipe_configuration,
+)
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 from .runner_build_budget import claim_build_budget, complete_build_budget
 from .runner_build_identity import TERMINAL
 from .runner_build_identity import matches as _matches
-from .runner_cloud_build import BuildIntent, BuildIntentConflict, GoogleCloudBuild
+from .runner_cloud_build import (
+    BuildIntent,
+    BuildIntentConflict,
+    BuildRejected,
+    GoogleCloudBuild,
+)
 
 POLL_SECONDS = 5
 RECONCILE_SECONDS = 60
@@ -199,6 +208,9 @@ def build_config(
             str(timeout),
         ]
     )
+    # Frozen sync fetches hash-locked artifact URLs without index resolution.
+    # The backend wheelhouse does not need the runtime closure: managed build
+    # 62af936c-c001-4e59-9dfc-14ce46aa031b installed 117 packages with this command.
     setup = (
         "set -eu; umask 077; cd /workspace; "
         "mkdir -m 700 build-home tmp uv-cache docker-config; " + auth + "; "
@@ -254,6 +266,7 @@ def build_config(
         "PATH=/usr/local/bin:/usr/bin:/bin",
         "TMPDIR=/workspace/tmp",
         "UV_CACHE_DIR=/workspace/uv-cache",
+        "UV_PROJECT_ENVIRONMENT=" + MANAGED_UV_PROJECT_ENVIRONMENT,
         "GE_RUNNER_BUILD_BACKENDS=/opt/ge/build-backend-wheels",
         "DOCKER_CONFIG=/workspace/docker-config",
         "DOCKER_CONTEXT=default",
@@ -505,7 +518,11 @@ async def remote_build(
             owned_submission_generation = intent.generation
             verify_build_admission(request)
             submission_attempted = True
-            build = await _call(client.create(data["config"]), data)
+            try:
+                build = await _call(client.create(data["config"]), data)
+            except BuildRejected:
+                submission_attempted = False
+                raise
             data = {**data, "phase": "accepted", "build_id": build["id"]}
             intent = await _call(
                 client.save_intent(name, data, intent.generation), data

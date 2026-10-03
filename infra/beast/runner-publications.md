@@ -125,7 +125,7 @@ The window advances automatically. These are submission and runtime resource
 bounds, not an exact billing guarantee. Configure only finite positive limits.
 
 A terminal provider response releases the active slot. A later controller can
-reconcile an abandoned accepted build only when its exact ID, trusted config,
+reconcile an abandoned accepted build or find an unacknowledged submission by its trusted tag only when one exact ID, trusted config,
 project/location and unchanged intent generation prove terminal execution; the
 ledger's generation and active identity fence release. A caught source preparation,
 upload or pre-create checkpoint failure first fences concurrent intent writers
@@ -133,10 +133,19 @@ with a `preparation-failed` terminal marker, then releases the active slot. The
 rolling build count and reserved runtime stay charged. If that cleanup loses its
 acknowledgement, a later controller can release the same slot only after rereading
 an unchanged marker for its exact permit, project and location. An unacknowledged
-submitting checkpoint, a create attempt, pre-intent crash or uncertain cancellation
-keeps the slot occupied until terminal proof. Never put
+submitting checkpoint, a create timeout or rate-limit response, pre-intent crash or uncertain cancellation
+keeps the slot occupied until terminal proof. A definitive create rejection (HTTP
+4xx except 408, 429 and 499) uses the same owned-generation fence before releasing
+concurrency. Elapsed controller time and an empty tag lookup do not prove that
+an uncertain submission finished. Global-slot contention is retryable and adds
+no rolling charge; exhausted rolling allowance is permanent. Never put
 the admission ledger under source/intent lifecycle deletion, or erase it to bypass
 the rolling allowance. Ordinary source objects can keep their separate lifecycle.
+
+Managed uv creates its environment outside selected source, at the path bound
+into the shared recipe contract. Tracked `.venv` directories and symlinks refuse
+before source upload; the controller’s untracked development environment remains
+usable.
 
 ## Generate and distribute trust
 

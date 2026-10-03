@@ -22,6 +22,10 @@ class BuildIntentConflict(RuntimeError):
     """A generation-fenced writer lost its compare-and-swap."""
 
 
+class BuildRejected(RuntimeError):
+    """The create endpoint definitively refused to accept this build request."""
+
+
 @dataclass(frozen=True)
 class BuildIntent:
     """A durable submission checkpoint and its optimistic storage generation."""
@@ -53,7 +57,7 @@ class GoogleCloudBuild:
     async def request(
         self, method: str, suffix: str = "", **kwargs: Any
     ) -> dict[str, Any]:
-        """Bound every authenticated REST call; HTTP faults remain retryable."""
+        """Bound REST calls and distinguish definite create refusal from uncertainty."""
 
         def execute() -> dict[str, Any]:
             """Read structured API data without accepting redirected controller auth."""
@@ -61,6 +65,13 @@ class GoogleCloudBuild:
                 method, self.url + suffix, timeout=20, allow_redirects=False, **kwargs
             )
             if response.status_code != 200:
+                if (
+                    method == "POST"
+                    and not suffix
+                    and 400 <= response.status_code < 500
+                    and response.status_code not in (408, 429, 499)
+                ):
+                    raise BuildRejected("Cloud Build API rejected the build request")
                 raise RuntimeError("Cloud Build API request failed")
             result = response.json()
             if not isinstance(result, dict):

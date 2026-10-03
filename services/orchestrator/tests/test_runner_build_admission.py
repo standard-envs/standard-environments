@@ -334,7 +334,8 @@ async def test_independent_controllers_race_generation_fenced_global_slot():
         return_exceptions=True,
     )
     assert sum(result is None for result in results) == 1
-    assert sum(isinstance(result, ValueError) for result in results) == 1
+    assert sum(isinstance(result, RuntimeError) for result in results) == 1
+    assert not any(isinstance(result, ValueError) for result in results)
     ledger = await clients[0].load_intent(LEDGER_NAME)
     assert len(ledger.data["entries"]) == 1
     assert ledger.generation == 1
@@ -380,8 +381,12 @@ def test_build_allowances_require_finite_positive_limits(field, value):
         "ledger_changed",
     ],
 )
+@pytest.mark.parametrize(
+    "acknowledgement", ["accepted", "lost", "empty", "foreign", "multiple"]
+)
 async def test_stopped_controller_slot_recovers_only_exact_provider_terminal_proof(
     status,
+    acknowledgement,
 ):
     """A different invocation may recover only the exact finished accepted build."""
     import copy
@@ -426,10 +431,12 @@ async def test_stopped_controller_slot_recovers_only_exact_provider_terminal_pro
     await client.save_intent(
         f"runner-builds/{invocation}/intent.json",
         {
-            "phase": "accepted",
+            "phase": "accepted" if acknowledgement == "accepted" else "submitting",
             "project": config.project,
             "location": config.location,
-            "build_id": "accepted-id",
+            **({"build_id": "accepted-id"} if acknowledgement == "accepted" else {}),
+            "sequence": 1,
+            "tag": expected["tags"][0],
             "config": expected,
         },
         0,
@@ -476,25 +483,39 @@ async def test_stopped_controller_slot_recovers_only_exact_provider_terminal_pro
         client.get = AsyncMock(side_effect=changed_checkpoint)
     else:
         client.get = AsyncMock(return_value=provider)
-    if status in ("SUCCESS", "FAILURE"):
+    recovered = acknowledgement in {"accepted", "lost"}
+    candidates = [{**copy.deepcopy(expected), "id": "accepted-id"}]
+    if acknowledgement == "empty":
+        candidates = []
+    elif acknowledgement == "foreign":
+        candidates[0]["source"] = {"foreign": True}
+    elif acknowledgement == "multiple":
+        candidates.append({**copy.deepcopy(expected), "id": "second-id"})
+    client.find = AsyncMock(return_value=candidates)
+    if status in ("SUCCESS", "FAILURE") and recovered:
         await claim_build_budget(
-            client, config, "registry.test/ge/runner", "b" * 32 + "/1", now=101
+            client, config, "registry.test/ge/runner", "b" * 32 + "/1", now=2000
         )
         ledger = await client.load_intent(LEDGER_NAME)
         assert ledger.data["active"] == "b" * 32 + "/1"
         assert len(ledger.data["entries"]) == 2
         assert ledger.data["entries"][0]["runtime_seconds"] == 1500
     else:
-        with pytest.raises(ValueError, match="global slot"):
+        with pytest.raises(RuntimeError, match="global slot"):
             await claim_build_budget(
-                client, config, "registry.test/ge/runner", "b" * 32 + "/1", now=101
+                client, config, "registry.test/ge/runner", "b" * 32 + "/1", now=2000
             )
         ledger = await client.load_intent(LEDGER_NAME)
         assert ledger.data["active"] == (
-            "f" * 32 + "/1" if status == "ledger_changed" else invocation + "/1"
+            "f" * 32 + "/1"
+            if status == "ledger_changed" and recovered
+            else invocation + "/1"
         )
         assert len(ledger.data["entries"]) == 1
-    client.get.assert_awaited_once_with("accepted-id")
+    if recovered:
+        client.get.assert_awaited_once_with("accepted-id")
+    else:
+        client.get.assert_not_awaited()
 
 
 async def test_four_distinct_builds_cannot_bypass_aggregate_allowance(

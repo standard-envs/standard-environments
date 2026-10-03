@@ -471,6 +471,7 @@ def test_managed_steps_use_immutable_toolchain_and_private_scratch(
             env["HOME"] == "/workspace/build-home" and env["TMPDIR"] == "/workspace/tmp"
         )
         assert env["DOCKER_CONFIG"] == "/workspace/docker-config"
+        assert env["UV_PROJECT_ENVIRONMENT"] == "/workspace/runner-venv"
         assert (
             env["DOCKER_CONTEXT"] == "default"
             and env["DOCKER_HOST"] == "unix:///var/run/docker.sock"
@@ -1160,7 +1161,7 @@ async def test_lost_abort_acknowledgement_recovers_only_unchanged_failure_marker
 
     if changed_owner:
         service.load_intent = concurrent_owner
-        with pytest.raises(ValueError, match="global slot is occupied"):
+        with pytest.raises(RuntimeError, match="global slot is occupied"):
             await claim_build_budget(
                 service,
                 module.cloud_build_settings(),
@@ -1211,3 +1212,43 @@ async def test_preparation_retry_charges_next_sequence_after_fenced_failure(
     assert [
         entry["permit"].rsplit("/", 1)[1] for entry in service.ledger.data["entries"]
     ] == ["1", "2"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 408, 429, 499, 500])
+async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
+    context, archive_stub, image_request, tmp_path, config, status
+):
+    """Definite create refusal frees concurrency without refunding rolling charges."""
+    service = ManagedService()
+    service.config = config
+    service.url = "https://cloudbuild.googleapis.com/v1/projects/runner-project/locations/us-east1/builds"
+    service.session = SimpleNamespace(
+        request=lambda *args, **kwargs: SimpleNamespace(status_code=status)
+    )
+    service.request = GoogleCloudBuild.request.__get__(service)
+    service.create = GoogleCloudBuild.create.__get__(service)
+    with pytest.raises(RuntimeError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.builds == []
+    assert len(service.ledger.data["entries"]) == 1
+    if status in (400, 403):
+        assert service.intent.data["phase"] == "preparation-failed"
+        assert service.ledger.data["active"] is None
+        context[0].attempt = 2
+        service.create = ManagedService.create.__get__(service)
+        assert (
+            await module.remote_build(
+                image_request, tmp_path, {}, no_command, client=service
+            )
+            == image_request.repository + "@sha256:" + "d" * 64
+        )
+        assert len(service.builds) == 1
+        assert [
+            entry["permit"].rsplit("/", 1)[1]
+            for entry in service.ledger.data["entries"]
+        ] == ["1", "2"]
+    else:
+        assert service.intent.data["phase"] == "submitting"
+        assert service.ledger.data["active"] is not None

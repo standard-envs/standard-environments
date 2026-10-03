@@ -54,16 +54,33 @@ async def claim_build_budget(
                         client, active, generation=ledger.generation
                     )
                     continue
+            build_id = previous.data.get("build_id") if previous is not None else None
             if (
                 previous is not None
-                and previous.data.get("build_id")
+                and previous.data.get("phase") == "submitting"
+                and not build_id
+                and str(previous.data.get("sequence")) == active.rsplit("/", 1)[-1]
                 and previous.data.get("project") == config.project
                 and previous.data.get("location") == config.location
             ):
-                build = await client.get(previous.data["build_id"])
+                candidates = await client.find(previous.data["tag"])
+                if len(candidates) == 1 and matches(
+                    candidates[0], previous.data["config"]
+                ):
+                    build_id = candidates[0].get("id")
+                # Review counterevidence: queueTtl/timeout start on provider
+                # createTime/startTime; elapsed controller time plus an empty
+                # lookup proves no terminal status for an uncertain submission.
+            if (
+                previous is not None
+                and build_id
+                and previous.data.get("project") == config.project
+                and previous.data.get("location") == config.location
+            ):
+                build = await client.get(build_id)
                 expected_name = (
                     f"projects/{config.project}/locations/{config.location}/builds/"
-                    + previous.data["build_id"]
+                    + build_id
                 )
                 latest = await client.load_intent(
                     f"runner-builds/{active.split('/')[0]}/intent.json"
@@ -71,7 +88,7 @@ async def claim_build_budget(
                 if (
                     latest is not None
                     and latest.generation == previous.generation
-                    and build.get("id") == previous.data["build_id"]
+                    and build.get("id") == build_id
                     and build.get("name", expected_name) == expected_name
                     and build.get("projectId", config.project) == config.project
                     and matches(build, previous.data["config"])
@@ -81,9 +98,7 @@ async def claim_build_budget(
                         client, active, generation=ledger.generation
                     )
                     continue
-            raise RunnerPublicationConfigurationError(
-                "runner build admission global slot is occupied"
-            )
+            raise RuntimeError("runner build admission global slot is occupied")
         entries = [
             entry
             for entry in data["entries"]

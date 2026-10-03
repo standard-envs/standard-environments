@@ -29,6 +29,8 @@ BOOTSTRAP_LABEL = "ge.bootstrap"
 RECIPE_LABEL = "ge.recipe"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
+#: Managed uv never discovers an environment inside selected source.
+MANAGED_UV_PROJECT_ENVIRONMENT = "/workspace/runner-venv"
 #: Set by a deploy to override the computed digest (233c-2).
 _CONTRACT_ENV = "GE_RUNNER_CONTRACT"
 _GIT_TIMEOUT_SECONDS = 5.0
@@ -147,6 +149,27 @@ def _recipe_environment(uv: dict) -> dict:
 
 def validate_recipe_configuration(root: Path) -> None:
     """Refuse auto-discovered configuration and implicit Python startup entrypoints."""
+    environment = root / ".venv"
+    if (root / ".git").exists() or environment.exists() or environment.is_symlink():
+        tracked = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                str(root),
+                "ls-files",
+                "-z",
+                "--",
+                ".venv",
+            ],
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+        if tracked.returncode or tracked.stdout:
+            raise ValueError(
+                "runner recipe has unsupported tracked project environment"
+            )
     if (root / "uv.toml").exists():
         raise ValueError("runner recipe has unsupported standalone uv configuration")
     source_roots = [
@@ -242,7 +265,12 @@ def _recipe_builds(root: Path) -> tuple[str, list[Path]]:
         }
         pending.update(dependency_names.intersection(members))
     return json.dumps(
-        {"environment": environment, "members": selected}, sort_keys=True
+        {
+            "environment": environment,
+            "members": selected,
+            "managed-project-environment": MANAGED_UV_PROJECT_ENVIRONMENT,
+        },
+        sort_keys=True,
     ), hooks
 
 

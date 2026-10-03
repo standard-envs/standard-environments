@@ -212,3 +212,21 @@ def test_bootstrap_writes_recipe_and_destination_auth_atomically(
     }
     assert len(calls) == 1
     assert (tmp_path / "config.json").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 408, 409, 429, 499, 500, 503])
+async def test_only_definitive_create_rejections_prove_no_build(status):
+    """Create rejections differ from uncertain transport and read failures."""
+    client = GoogleCloudBuild.__new__(GoogleCloudBuild)
+    client.config = SimpleNamespace(project="runner-project")
+    client.url = "https://cloudbuild.googleapis.com/v1/projects/runner-project/locations/us-east1/builds"
+    client.session = SimpleNamespace(
+        request=lambda *args, **kwargs: SimpleNamespace(status_code=status)
+    )
+    with pytest.raises(RuntimeError) as error:
+        await client.create({"steps": []})
+    definitive = 400 <= status < 500 and status not in (408, 429, 499)
+    assert (type(error.value).__name__ == "BuildRejected") == definitive
+    with pytest.raises(RuntimeError) as error:
+        await client.get("build-id")
+    assert type(error.value).__name__ != "BuildRejected"
