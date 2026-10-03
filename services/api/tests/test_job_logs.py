@@ -19,11 +19,11 @@ from ge_core.scrubber import scrub
 
 @pytest.fixture(autouse=True)
 def isolated_log_admission(monkeypatch):
+    """A fresh log-read admission and no redaction materials for each test."""
     from ge_api.routers import jobs
     from ge_api.services import job_logs
 
     monkeypatch.setattr(jobs, "LOG_READS", job_logs.LogReadAdmission())
-    job_logs._LOG_CACHE.clear()
     monkeypatch.setattr(
         job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
     )
@@ -170,6 +170,7 @@ async def test_source_limit_is_explicit_for_local_and_remote(tmp_path, monkeypat
 async def test_running_handle_exposes_retained_phase_before_metadata_rows(
     tmp_path, monkeypatch, partial_rows
 ):
+    """Running handle exposes retained phase before metadata rows."""
     import json
 
     from ge_api.services import job_logs
@@ -180,7 +181,11 @@ async def test_running_handle_exposes_retained_phase_before_metadata_rows(
     (output / "harbor.log").write_text("agent completed; grader pending")
     stored = await storage.put_dir_layered(output)
     factory = AsyncMock(
-        return_value=SimpleNamespace(get_prefix=storage.get_prefix, close=AsyncMock())
+        return_value=SimpleNamespace(
+            get_prefix=storage.get_prefix,
+            open_reader=storage.open_reader,
+            close=AsyncMock(),
+        )
     )
     monkeypatch.setattr(job_logs, "phase_storage", factory)
     job = SimpleNamespace(
@@ -205,94 +210,34 @@ async def test_running_handle_exposes_retained_phase_before_metadata_rows(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("phase", ["agent", "grader"])
-async def test_aws_log_reads_configured_profile_and_phase_keys(
-    tmp_path, monkeypatch, phase
-):
-    import io
-    import json
-    from unittest.mock import Mock
-
-    from ge_api.services.job_logs import phase_storage
-    from ge_core.adapters.s3_storage import key_for
-    from ge_core.layer_manifest import digest_bytes
-
-    source = LocalFileStorage(tmp_path / "cas")
-    output = tmp_path / "output"
-    output.mkdir()
-    payload = b"retained AWS failure"
-    (output / "harbor.log").write_bytes(payload)
-    manifest = await source.put_dir_layered(output)
-    raw = await source.get_bytes(manifest.digest)
-    objects = {
-        f"{phase}/{key_for(manifest.digest)}": raw,
-        f"{phase}/{key_for(digest_bytes(payload))}": payload,
-    }
-    client = Mock()
-    client.get_object.side_effect = lambda **kwargs: {
-        "Body": io.BytesIO(objects[kwargs["Key"]])
-    }
-    clients = Mock()
-    clients.get.return_value = client
-    clients_factory = Mock(return_value=clients)
-    monkeypatch.setattr("ge_api.services.job_logs.AwsClients", clients_factory)
-    region = SimpleNamespace(region="us-east-1", bucket="logs")
-    settings = SimpleNamespace(
-        awsbatch=SimpleNamespace(
-            profile="configured-worker", regions=[region], api_concurrency=4
-        )
-    )
-    job = SimpleNamespace(
-        environment="awsbatch",
-        external_ref=json.dumps(
-            {phase: {"region": region.region, "bucket": region.bucket}}
-        ),
-    )
-    storage = await phase_storage(settings, None, job, phase)
-    try:
-        assert (
-            await retained_log(storage, manifest.digest, phase)
-        ).content == payload.decode()
-    finally:
-        await storage.close()
-    clients_factory.assert_called_once_with(settings.awsbatch)
-    clients.get.assert_called_once_with("s3", region.region)
-    assert all(
-        call.kwargs["Bucket"] == "logs" for call in client.get_object.call_args_list
-    )
-
-
-@pytest.mark.anyio
-async def test_gcp_log_client_uses_vault_worker_credential(monkeypatch):
+async def test_gcp_log_client_uses_the_impersonated_worker(monkeypatch):
+    """OQ4: the log reader acts as ge-batch-worker by impersonation; no key is read."""
     import json
     from unittest.mock import Mock
 
     from ge_api.services.job_logs import phase_storage
 
-    info = {"client_email": "worker@example.test"}
-    secrets = SimpleNamespace(get=AsyncMock(return_value=json.dumps(info)))
     credentials = Mock()
-    loader = Mock(return_value=credentials)
-    monkeypatch.setattr(
-        "google.oauth2.service_account.Credentials.from_service_account_info", loader
-    )
+    impersonate = Mock(return_value=credentials)
+    monkeypatch.setattr("ge_core.gcp_batch.credentials.worker_credentials", impersonate)
     client = Mock()
     constructor = Mock(return_value=client)
     monkeypatch.setattr("google.cloud.storage.Client", constructor)
     settings = SimpleNamespace(
         gcpbatch=SimpleNamespace(
-            project="project", bucket="logs", worker_credential_ref="worker-secret"
+            project="project",
+            bucket="logs",
+            worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
         )
     )
     job = SimpleNamespace(
         environment="gcpbatch",
         external_ref=json.dumps({"project": "project", "bucket": "logs"}),
     )
-    storage = await phase_storage(settings, secrets, job, "agent")
+    storage = await phase_storage(settings, job, "agent")
     await storage.close()
-    secrets.get.assert_awaited_once_with("worker-secret")
-    loader.assert_called_once_with(
-        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
+    impersonate.assert_called_once_with(
+        "ge-batch-worker@project.iam.gserviceaccount.com"
     )
     constructor.assert_called_once_with(project="project", credentials=credentials)
 
@@ -445,9 +390,11 @@ async def test_log_admission_principal_history_is_bounded():
 
 
 @pytest.mark.anyio
-async def test_remote_cache_reuses_digest_and_invalidates_credentials_and_estate(
+async def test_each_remote_log_read_goes_to_storage_and_masks_with_its_scrubber(
     tmp_path, monkeypatch
 ):
+    """SN-U8: no log cache. Two identical reads read storage twice (a per-process
+    cache made replicas disagree), and each is masked by the scrubber it is given."""
     import json
 
     from ge_api.services import job_logs
@@ -460,7 +407,11 @@ async def test_remote_cache_reuses_digest_and_invalidates_credentials_and_estate
     (output / "harbor.log").write_text(opaque)
     stored = await source.put_dir_layered(output)
     factory = AsyncMock(
-        return_value=SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+        return_value=SimpleNamespace(
+            get_prefix=source.get_prefix,
+            open_reader=source.open_reader,
+            close=AsyncMock(),
+        )
     )
     monkeypatch.setattr(job_logs, "phase_storage", factory)
     settings = SimpleNamespace(
@@ -472,35 +423,17 @@ async def test_remote_cache_reuses_digest_and_invalidates_credentials_and_estate
         external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
     )
 
-    async def read(scope, masker):
-        return await job_logs.read_job_logs(job, [], settings, None, masker, scope)
+    async def read(masker):
+        """The job's logs scrubbed by *masker*."""
+        return await job_logs.read_job_logs(job, [], settings, None, masker)
 
-    await read(("owner", "before-registration"), scrub)
-    job.external_ref = json.dumps(
-        {"agent": {"output_digest": stored.digest}, "grader": {"status": "running"}}
-    )
-    await read(("owner", "before-registration"), scrub)
-    assert factory.await_count == 1
-    masked = await read(("owner", "after-registration"), Scrubber([opaque]))
-    assert opaque not in masked[0].content
+    first = await read(scrub)
+    second = await read(scrub)
+    assert first == second
     assert factory.await_count == 2
-    await read(("admin", "after-registration"), Scrubber([opaque]))
+    masked = await read(Scrubber([opaque]))
+    assert opaque not in masked[0].content
     assert factory.await_count == 3
-    settings.gcpbatch.model_dump_json = lambda: "estate-b"
-    await read(("admin", "after-registration"), Scrubber([opaque]))
-    assert factory.await_count == 4
-
-
-def test_sanitized_log_cache_evicts_old_entries():
-    from ge_api.services import job_logs
-
-    for index in range(17):
-        job_logs.cache_log(
-            (str(index),),
-            job_logs.JobLogRead(phase="agent", status="available", content="safe"),
-        )
-    assert len(job_logs._LOG_CACHE) == 16
-    assert ("0",) not in job_logs._LOG_CACHE
 
 
 @pytest.mark.anyio
@@ -779,13 +712,11 @@ async def test_lane_output_storage_opens_the_default_bucket_for_a_docker_job(
     """457: the docker lane needs no batch handle -- `lane_output_storage_for`
     opens this deployment's own bucket directly, unlike gcpbatch's `external_ref`."""
     from ge_api.services.job_logs import lane_output_storage_for
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
     from ge_core.config import Settings, StorageSettings
 
     settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
-    secrets = LocalFileSecretStore(tmp_path / "secrets")
     job = SimpleNamespace(environment="docker", external_ref=None)
-    open_phase = lane_output_storage_for(settings, secrets)
+    open_phase = lane_output_storage_for(settings)
 
     storage = await open_phase(job, "grader")
 
@@ -927,7 +858,6 @@ async def test_a_local_lane_read_borrows_the_applications_storage(tmp_path) -> N
     """PR 451 Codex P1: every read built a `GcsStorage`, whose constructor validates
     the bucket with blocking retries; the resolver then closed it."""
     from ge_api.services.job_logs import lane_output_storage_for
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
     from ge_core.config import Settings, StorageSettings
 
     class Owned(LocalFileStorage):
@@ -939,9 +869,7 @@ async def test_a_local_lane_read_borrows_the_applications_storage(tmp_path) -> N
     owned = Owned(tmp_path / "blobs")
     stored = await owned.put_bytes(b"shipped")
     settings = Settings(storage=StorageSettings(root=tmp_path / "elsewhere"))
-    open_phase = lane_output_storage_for(
-        settings, LocalFileSecretStore(tmp_path / "secrets"), default_storage=owned
-    )
+    open_phase = lane_output_storage_for(settings, default_storage=owned)
 
     lent = await open_phase(SimpleNamespace(environment="docker"), "grader")
 
@@ -991,6 +919,7 @@ async def test_a_failing_storage_close_keeps_the_shipped_log(
 
 @pytest.mark.anyio
 async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypatch):
+    """Phase cleanup failure does not hide other logs."""
     import json
 
     from ge_api.services import job_logs
@@ -1002,9 +931,14 @@ async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypa
     stored = await source.put_dir_layered(output)
     bad = SimpleNamespace(
         get_prefix=source.get_prefix,
+        open_reader=source.open_reader,
         close=AsyncMock(side_effect=OSError("cleanup failed")),
     )
-    good = SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+    good = SimpleNamespace(
+        get_prefix=source.get_prefix,
+        open_reader=source.open_reader,
+        close=AsyncMock(),
+    )
     monkeypatch.setattr(job_logs, "phase_storage", AsyncMock(side_effect=[bad, good]))
     job = SimpleNamespace(
         job_id=uuid4(),
@@ -1031,6 +965,7 @@ async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypa
 async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     tmp_path, monkeypatch, available, released
 ):
+    """Gateway key is exactly scrubbed or cloud preview refused."""
     import json
 
     from ge_api.services import job_logs
@@ -1044,7 +979,11 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     assert key in scrub("x" + key)
     stored = await source.put_dir_layered(output)
     factory = AsyncMock(
-        return_value=SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+        return_value=SimpleNamespace(
+            get_prefix=source.get_prefix,
+            open_reader=source.open_reader,
+            close=AsyncMock(),
+        )
     )
     monkeypatch.setattr(job_logs, "phase_storage", factory)
     job_id = uuid4()
@@ -1322,3 +1261,96 @@ async def test_only_an_active_run_streams_its_log(tmp_path):
         logs = await job_logs.read_job_logs(job, [], None, None, scrub)
         assert logs[0].status == "available"
         assert logs[0].streaming is False
+
+
+@pytest.mark.anyio
+async def test_a_tree_over_the_source_cap_is_too_large_with_no_log_transferred(
+    tmp_path, monkeypatch
+):
+    """SN-U8: the manifest's sizes decide `too_large`; no log object is read."""
+    from ge_api.services import job_logs
+
+    monkeypatch.setattr(job_logs, "MAX_SOURCE_BYTES", 100)
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("x" * 60)
+    (output / "exception.txt").write_text("y" * 60)
+    stored = await storage.put_dir_layered(output)
+    opened: list[str] = []
+    real_open = storage.open_reader
+    real_prefix = storage.get_prefix
+
+    def recording_open(digest, **kwargs):
+        """Record each object opened, then open it."""
+        opened.append(digest)
+        return real_open(digest, **kwargs)
+
+    async def recording_prefix(digest, max_bytes):
+        """Record each prefix read of another object, then read it."""
+        if digest != stored.digest:
+            opened.append(digest)
+        return await real_prefix(digest, max_bytes)
+
+    monkeypatch.setattr(storage, "open_reader", recording_open)
+    monkeypatch.setattr(storage, "get_prefix", recording_prefix)
+
+    log = await retained_log(storage, stored.digest, "agent")
+
+    assert log.status == "too_large"
+    assert opened == []
+
+
+@pytest.mark.anyio
+async def test_a_corrupt_log_object_is_refused_by_its_digest(tmp_path):
+    """A corrupt log object is refused by its digest."""
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("the real log\n")
+    stored = await storage.put_dir_layered(output)
+    [entry] = [
+        e
+        for e in decode_layer_manifest(await storage.get_bytes(stored.digest))
+        if e.path == "harbor.log"
+    ]
+    storage._path_for(entry.digest).write_bytes(b"a forged log\n")
+
+    with pytest.raises(ValueError, match="invalid log digest"):
+        await retained_log(storage, stored.digest, "agent")
+
+
+@pytest.mark.anyio
+async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
+    tmp_path,
+):
+    """SN-U8 golden: a 20 MiB harbor.log plus two diagnostic files returns what
+    scrubbing the whole combined text and cutting its tail returns."""
+    from ge_api.services.job_logs import combined_log
+
+    secret = "sk-ant-api03-" + "aB3dE5fG7h" * 10
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    line = b"step ok " + b"z" * 120 + b"\n"
+    harbor = line * (20 * 1024 * 1024 // len(line)) + f"key={secret}\n".encode()
+    (output / "harbor.log").write_bytes(harbor)
+    (output / "job.log").write_bytes(b"job log\n")
+    (output / "exception.txt").write_bytes(f"Traceback: {secret}\n".encode())
+    stored = await storage.put_dir_layered(output)
+
+    log = await retained_log(storage, stored.digest, "agent")
+
+    expected = combined_log(
+        [
+            ("harbor.log", harbor),
+            ("exception.txt", (output / "exception.txt").read_bytes()),
+            ("job.log", b"job log\n"),
+        ],
+        "agent",
+        scrub,
+    )
+    assert log == expected
+    assert secret not in (log.content or "")

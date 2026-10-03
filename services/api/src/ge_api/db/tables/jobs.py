@@ -176,6 +176,19 @@ class JobSandboxImage(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
 
 
+class RunnerHandle(Base):
+    """A remote runner's per-job handle (SN-KTD5). No foreign key: the worker holds
+    the job row `FOR UPDATE` while the runner saves this one in its own transaction."""
+
+    __tablename__ = "runner_handles"
+
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    provider: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The provider's handle document, written and read verbatim.
+    handle: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    updated_at: Mapped[datetime] = created_at()
+
+
 class JobProviderPhase(Base):
     """One remote execution phase of a job (121): what the provider reported.
 
@@ -221,13 +234,6 @@ class JobSubmission(Base):
         sa.UniqueConstraint("job_id", "task_id"),
         sa.CheckConstraint("attempts >= 0", name="attempts_non_negative"),
         sa.CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
-        sa.CheckConstraint(
-            "environment <> 'awsbatch' OR (sandbox_vcpus IS NOT NULL "
-            "AND sandbox_vcpus > 0 "
-            "AND sandbox_memory_mib IS NOT NULL AND sandbox_memory_mib >= 512 "
-            "AND sandbox_disk_gib IS NOT NULL AND sandbox_disk_gib >= 100)",
-            name="aws_resources_complete",
-        ),
         sa.CheckConstraint(
             "estimated_usd IS NULL OR estimated_usd >= 0",
             name="estimated_usd_non_negative",
@@ -482,24 +488,11 @@ class JobSubmission(Base):
                     row.reference: row.registry_reference for row in self.sandbox_images
                 }
             }
-        if self.environment == "awsbatch":
-            return {
-                "resources": {
-                    "vcpus": self.sandbox_vcpus,
-                    "memory_mib": self.sandbox_memory_mib,
-                    "disk_gib": self.sandbox_disk_gib,
-                    "architecture": "x86_64",
-                },
-                "images": {
-                    row.reference: row.registry_reference for row in self.sandbox_images
-                },
-            }
-        if self.sandbox_project_id is None and self.sandbox_region is None:
-            return {}
-        kwargs: dict[str, Any] = {
-            "project_id": self.sandbox_project_id,
-            "region": self.sandbox_region,
-        }
+        # A GCP row names its estate; an EC2 row has none, only the shape it froze.
+        kwargs: dict[str, Any] = {}
+        if self.sandbox_project_id is not None or self.sandbox_region is not None:
+            kwargs["project_id"] = self.sandbox_project_id
+            kwargs["region"] = self.sandbox_region
         if self.sandbox_machine_type:
             kwargs["machine_type"] = self.sandbox_machine_type
         if self.sandbox_provisioning_model:

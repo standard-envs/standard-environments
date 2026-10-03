@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ge_core.task_tree import TaskPath
+
 ROOT_INSTRUCTION = "instruction.md"
 STEPS_DIR = "steps"
 MAX_DECLARED_STEPS = 256
@@ -46,7 +48,7 @@ def is_step_name(name: str) -> bool:
     )
 
 
-def read_task_toml(task_dir: Path) -> dict[str, Any]:
+def read_task_toml(task_dir: TaskPath) -> dict[str, Any]:
     """The parsed task.toml; {} if absent, a malformed-steps marker if oversized."""
     try:
         with (task_dir / "task.toml").open("rb") as handle:
@@ -58,12 +60,12 @@ def read_task_toml(task_dir: Path) -> dict[str, Any]:
         return {}
 
 
-def _regular(path: Path) -> Path | None:
+def _regular[P: TaskPath](path: P) -> P | None:
     """The path when it is a regular file and not itself a symlink."""
     return path if path.is_file() and not path.is_symlink() else None
 
 
-def _step_instruction(task_dir: Path, name: str) -> Path | None:
+def _step_instruction[P: TaskPath](task_dir: P, name: str) -> P | None:
     """The step's instruction file, never through or as a symlink."""
     if not is_step_name(name):
         return None
@@ -75,9 +77,9 @@ def _step_instruction(task_dir: Path, name: str) -> Path | None:
     return _regular(path)
 
 
-def declared_instruction_paths(
-    task_dir: Path, task_toml: Mapping[str, Any] | None = None
-) -> list[Path | None]:
+def declared_instruction_paths[P: TaskPath](
+    task_dir: P, task_toml: Mapping[str, Any] | None = None
+) -> list[P | None]:
     """Every declared step's instruction, else the root file; None if absent."""
     toml = read_task_toml(task_dir) if task_toml is None else task_toml
     names = declared_step_names(toml)
@@ -88,14 +90,15 @@ def declared_instruction_paths(
 
 
 def has_required_instruction(
-    task_dir: Path, task_toml: Mapping[str, Any] | None = None
+    task_dir: TaskPath, task_toml: Mapping[str, Any] | None = None
 ) -> bool:
+    """Whether every instruction the task declares exists in *task_dir*."""
     return all(
         path is not None for path in declared_instruction_paths(task_dir, task_toml)
     )
 
 
-def resolve_instruction_path(task_dir: Path) -> Path | None:
+def resolve_instruction_path[P: TaskPath](task_dir: P) -> P | None:
     """The first declared step's instruction (the root only if none declared)."""
     names = ordered_step_names(declared_step_names(read_task_toml(task_dir)))
     if names:

@@ -17,8 +17,6 @@ from typing import Any, Protocol
 import httpx
 from google.auth.exceptions import GoogleAuthError
 
-from .credentials import service_account_credentials
-
 #: Largest OCI manifest/config we will buffer; real configs are a few KB.
 MAX_METADATA_BYTES = 1_048_576
 
@@ -62,6 +60,10 @@ class ImageNotFound(ImageResolveError):
     """The registry answered 404: the manifest is gone, not merely unreadable."""
 
 
+class ImageMissingError(ImageNotFound):
+    """An authenticated registry lookup returned a missing manifest."""
+
+
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
@@ -95,32 +97,32 @@ class RegistryImageResolver:
     def __init__(
         self,
         *,
-        credentials_info: dict[str, Any] | None = None,
+        credentials: Any | None = None,
         token: Callable[[], Awaitable[str]] | None = None,
         http: httpx.AsyncClient | None = None,
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        if token is None and credentials_info is None:
-            raise ValueError("a token provider or service-account info is required")
-        self._token = token or self._service_account_token(credentials_info or {})
+        if token is None and credentials is None:
+            raise ValueError("a token provider or worker credentials are required")
+        self._token = token or self._credentials_token(credentials)
         self._http = http
         self._ttl = ttl_seconds
         self._clock = clock
         self._cache: dict[str, tuple[float, str]] = {}
         self._generation: dict[
             str, int
-        ] = {}  # bumped by forget(); fences in-flight lookups
+        ] = {}  # cache writes and forget() fence ordinary in-flight lookups
+        # Only explicit forget() fences a fresh probe; sibling probes may all cache.
+        self._invalidation_generation: dict[str, int] = {}
         #: 187/233a: OCI config labels per resolved digest reference, cached
         #: forever -- a digest is content-addressed, so labels never change.
         self._config_cache: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
 
     @staticmethod
-    def _service_account_token(
-        info: dict[str, Any],
-    ) -> Callable[[], Awaitable[str]]:
-        credentials = service_account_credentials(info)
+    def _credentials_token(credentials: Any) -> Callable[[], Awaitable[str]]:
+        """An access-token reader over `credentials`, refreshed when they lapse."""
 
         def refresh() -> str:
             from google.auth.transport.requests import Request
@@ -138,6 +140,9 @@ class RegistryImageResolver:
         """Drop the cached tag resolution (233c-2: a rebuilt tag must re-resolve)."""
         self._cache.pop(reference, None)
         self._generation[reference] = self._generation.get(reference, 0) + 1
+        self._invalidation_generation[reference] = (
+            self._invalidation_generation.get(reference, 0) + 1
+        )
 
     async def digest_for(self, reference: str) -> str:
         if "@sha256:" in reference:
@@ -154,6 +159,26 @@ class RegistryImageResolver:
         resolved = f"{host}/{path}@{digest}"
         async with self._lock:
             if self._generation.get(reference, 0) == generation:
+                self._cache[reference] = (self._clock() + self._ttl, resolved)
+        return resolved
+
+    async def fresh_digest_for(self, reference: str) -> str:
+        """Return this probe's immutable digest and update the shared tag cache."""
+        # Launches retain the returned digest; another fresh probe may update
+        # the shared tag cache before launch. Re-reading the tag is a new lookup.
+        if "@sha256:" in reference:
+            host, path, expected = _split_digest_reference(reference)
+            digest = await self._head(host, path, expected)
+            if digest != expected:
+                raise ImageResolveError(f"{reference}: manifest digest mismatch")
+            return reference
+        host, path, tag = split_reference(reference)
+        async with self._lock:
+            invalidation = self._invalidation_generation.get(reference, 0)
+        resolved = f"{host}/{path}@{await self._head(host, path, tag)}"
+        async with self._lock:
+            if self._invalidation_generation.get(reference, 0) == invalidation:
+                self._generation[reference] = self._generation.get(reference, 0) + 1
                 self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
@@ -191,7 +216,7 @@ class RegistryImageResolver:
             if owned:
                 await http.aclose()
         if response.status_code == 404:
-            raise ImageNotFound(f"{host}/{path}:{tag}: registry answered 404")
+            raise ImageMissingError(f"{host}/{path}:{tag}: manifest missing")
         if response.status_code != 200:
             raise ImageResolveError(
                 f"{host}/{path}:{tag}: registry answered {response.status_code}"
@@ -261,13 +286,18 @@ class RegistryImageResolver:
         blob = await self._get_json(host, path, "blobs", config_digest, CONFIG_ACCEPT)
         if blob is None:
             return None
+        if blob.get("architecture") not in (None, "amd64") or blob.get("os") not in (
+            None,
+            "linux",
+        ):
+            return {}
         blob_config = blob.get("config") if isinstance(blob, dict) else None
         return blob_config if isinstance(blob_config, dict) else {}
 
     async def _get_json(
         self, host: str, path: str, kind: str, ref: str, accept: str
     ) -> dict[str, Any] | None:
-        """`GET /v2/<path>/<kind>/<ref>`; `None` on any transport/parse fault."""
+        """Return JSON; missing manifests raise, other read faults return None."""
         url = f"https://{host}/v2/{path}/{kind}/{ref}"
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
@@ -279,12 +309,16 @@ class RegistryImageResolver:
             async with http.stream(
                 "GET", url, headers=headers, follow_redirects=True
             ) as response:
+                if response.status_code == 404 and kind == "manifests":
+                    raise ImageMissingError(f"{host}/{path}@{ref}: manifest missing")
                 if response.status_code != 200:
                     return None
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
                     if len(body) > MAX_METADATA_BYTES:
                         return None  # a repointed tag must not exhaust the worker
+        except ImageMissingError:
+            raise
         except (ImageResolveError, httpx.HTTPError):
             return None
         finally:
@@ -329,6 +363,7 @@ __all__ = [
     "DEFAULT_TTL_SECONDS",
     "ImageNotFound",
     "ImageResolveError",
+    "ImageMissingError",
     "ImageResolver",
     "RegistryImageResolver",
     "split_reference",

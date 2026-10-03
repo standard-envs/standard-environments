@@ -86,11 +86,6 @@ from ge_api.services.endpoints import (
     owned_alias_facts,
     self_hosted_route_refusal,
 )
-from ge_api.services.gate import (
-    bundle_path,
-    digest_from_bundle_path,
-    materialise_bundle,
-)
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
@@ -118,6 +113,12 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.bundle import (
+    materialise_bundle,
+    task_reference,
+    task_reference_digest,
+)
+from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
@@ -1628,7 +1629,7 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         lane = lane_for(source.environment)
     except KeyError:
         lane = None
-    if lane is None or not lane.grader_only_regrade:
+    if lane is None:
         return f"the {source.environment} lane has no grader-only regrade"
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE
@@ -2262,7 +2263,9 @@ def _incompatible_active_fields(
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
-    if (active.environment_kwargs or {}) != (environment_kwargs or {}):
+    if (active.environment_kwargs or {}) != stored_sandbox_kwargs(
+        environment, environment_kwargs
+    ):
         fields.append("sandbox")
     if active.estimated_usd != estimated_usd and (
         active.model_route is None or model_route is None
@@ -2387,7 +2390,6 @@ async def request_job_cancellation(session: AsyncSession, job: JobSubmission) ->
 
 
 def task_job_config(
-    bundle_root: Path,
     task: Task | DraftRunSubject,
     *,
     agents: list[str],
@@ -2469,7 +2471,7 @@ def task_job_config(
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
-        "tasks": [{"path": str(bundle_path(bundle_root, task.archive_digest or ""))}],
+        "tasks": [{"path": task_reference(task.archive_digest or "")}],
     }
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
@@ -2478,12 +2480,40 @@ def task_job_config(
     return config
 
 
+def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]:
+    """The `job_submissions.sandbox_*` columns for one admitted sandbox shape, which
+    `JobSubmission.environment_kwargs` turns back into the lane's kwargs."""
+    kwargs = environment_kwargs or {}
+    resources = kwargs.get("resources") or {}
+    return {
+        "sandbox_project_id": kwargs.get("project_id"),
+        "sandbox_region": kwargs.get("region"),
+        "sandbox_machine_type": kwargs.get("machine_type"),
+        "sandbox_provisioning_model": kwargs.get("provisioning_model"),
+        "sandbox_vcpus": resources.get("vcpus"),
+        "sandbox_memory_mib": resources.get("memory_mib"),
+        "sandbox_disk_gib": resources.get("disk_gib") or kwargs.get("disk_gb"),
+        "sandbox_images": [
+            JobSandboxImage(reference=reference, registry_reference=registry)
+            for reference, registry in sorted((kwargs.get("images") or {}).items())
+        ],
+    }
+
+
+def stored_sandbox_kwargs(
+    environment: str, environment_kwargs: dict[str, Any] | None
+) -> dict[str, Any]:
+    """*environment_kwargs* as a row stores and rebuilds them, so a replay compares
+    what was persisted (EC2's `resources` survive only as columns)."""
+    row = JobSubmission(environment=environment, **sandbox_columns(environment_kwargs))
+    return row.environment_kwargs
+
+
 async def submit_task_job(
     session: AsyncSession,
     task: Task | DraftRunSubject,
     *,
     meter: CostMeter,
-    bundle_root: Path,
     model_catalogs: Sequence[CredentialModelCatalog],
     agents: list[str],
     models: list[str] | None = None,
@@ -2526,16 +2556,6 @@ async def submit_task_job(
     `continue_until_budget` overrides `task_continuation`'s default when set.
     """
     normalized_targets = tuple(targets or ())
-    if (
-        environment == "awsbatch"
-        and n_attempts
-        * (len(normalized_targets) or len(agents) * max(1, len(models or [])))
-        != 1
-    ):
-        raise JobSubmissionRefused(
-            "AWS single-task submission requires one target and one attempt; "
-            "use a run group for parallel execution slots"
-        )
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
             "exact targets cannot be combined with agents or models"
@@ -2985,7 +3005,6 @@ async def submit_task_job(
         raise JobSubmissionRefused(str(exc)) from exc
     launched_agents = effective_agents if gateway_model is not None else agents
     config = task_job_config(
-        bundle_root,
         task,
         agents=launched_agents,
         models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
@@ -3069,24 +3088,7 @@ async def submit_task_job(
         task_id=task.task_id,
         status=RunStatus.PENDING,
         environment=environment,
-        sandbox_project_id=(environment_kwargs or {}).get("project_id"),
-        sandbox_region=(environment_kwargs or {}).get("region"),
-        sandbox_machine_type=(environment_kwargs or {}).get("machine_type"),
-        sandbox_provisioning_model=(environment_kwargs or {}).get("provisioning_model"),
-        sandbox_vcpus=((environment_kwargs or {}).get("resources") or {}).get("vcpus"),
-        sandbox_memory_mib=((environment_kwargs or {}).get("resources") or {}).get(
-            "memory_mib"
-        ),
-        sandbox_disk_gib=(
-            ((environment_kwargs or {}).get("resources") or {}).get("disk_gib")
-            or (environment_kwargs or {}).get("disk_gb")
-        ),
-        sandbox_images=[
-            JobSandboxImage(reference=reference, registry_reference=registry)
-            for reference, registry in sorted(
-                ((environment_kwargs or {}).get("images") or {}).items()
-            )
-        ],
+        **sandbox_columns(environment_kwargs),
         harbor_job_config=config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
@@ -3143,36 +3145,20 @@ async def submit_task_job(
 async def prepare_task_job(
     job: JobSubmission, *, storage: ObjectStorage, bundle_root: Path
 ) -> list[Path]:
-    """Put every bundle the job names on disk. Returns the roots materialised.
-
-    Called from the worker's claim path, the same place and for the same reason
-    as `prepare_gate_run`.
-
-    **Only paths that are ours are touched.** A config entry is materialised
-    when it sits directly under the configured `bundle_root` *and* its leaf name
-    parses as a digest; anything else -- a path into an on-disk corpus checkout,
-    which is how a large apex task will be run before it is ever ingested -- is
-    left exactly as the caller wrote it. Both conditions, not either: the name
-    check alone would let a config aim a digest-shaped directory anywhere on the
-    filesystem and have us unpack into it, and the location check alone would
-    have us try to materialise a hand-made directory someone dropped in the
-    cache. A path we do not recognise is not an error, it is a path that needs
-    no work.
-
-    Idempotent by content address, so a retry, a second worker, or a restart all
-    cost at most one extra unpack.
-    """
+    """Materialise every bundle the job names under this host's *bundle_root*
+    and return the roots; called from the local lane's claim path."""
     root = Path(bundle_root).resolve()
     materialised: list[Path] = []
     for entry in job.harbor_job_config.get("tasks") or []:
         raw = entry.get("path") if isinstance(entry, dict) else None
-        if not raw:
+        if not isinstance(raw, str) or not raw:
             continue
-        target = Path(raw)
-        if target.parent.resolve() != root:
-            continue
-        digest = digest_from_bundle_path(target)
+        digest = task_reference_digest(raw)
         if digest is None:
+            continue
+        # A legacy path is ours only directly under the root, so a config cannot
+        # aim a digest-named directory elsewhere and have us unpack into it.
+        if not raw.startswith(TASK_PATH_SCHEME) and Path(raw).parent.resolve() != root:
             continue
         materialised.append(await materialise_bundle(storage, digest, root))
     return materialised

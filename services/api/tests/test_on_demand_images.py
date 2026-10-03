@@ -180,15 +180,9 @@ async def test_source_inventory_probes_only_approved_digest_without_publishing(
 async def test_individual_and_group_admission_ignore_stale_source_alias_index(
     session, users, bundle_storage, tmp_path, monkeypatch
 ):
-    from test_aws_sandbox_preflight import configured
-
     from ge_core.models.review import ReviewState
 
-    aws_settings = configured()
-    aws_image = aws_settings.awsbatch.regions[0].egress_sidecar_image
-    task = await ingest_source_task(
-        session, bundle_storage, tmp_path / "task", approved=aws_image
-    )
+    task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
     task.state = ReviewState.ACCEPTED
     task.runtime_image_references = ["stale-local-alias:1"]
     monkeypatch.setattr(
@@ -209,18 +203,9 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         session=session,
         storage=bundle_storage,
     )
-    assert individual["images"] == {"alpine:3.22": aws_image}
+    assert individual["images"] == {"alpine:3.22": APPROVED}
     # 427: a group freezes approved sources and defers only their liveness.
-    assert grouped[0].environment_kwargs["images"] == {"alpine:3.22": aws_image}
-    provider, aws = await resolve_sandbox(
-        SandboxSelection(provider="awsbatch"),
-        settings=aws_settings,
-        storage=bundle_storage,
-        task=task,
-        session=session,
-    )
-    assert provider == "awsbatch"
-    assert aws["images"] == {"alpine:3.22": aws_image}
+    assert grouped[0].environment_kwargs["images"] == {"alpine:3.22": APPROVED}
 
 
 async def test_newer_unrelated_catalog_row_cannot_replace_approved_source(
@@ -299,7 +284,6 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
     session, users, bundle_storage, tmp_path, monkeypatch, compose
 ):
     import pytest
-    from test_aws_sandbox_preflight import configured
 
     from ge_api.services.bundles import BundleError, parse_bundle
     from ge_api.services.jobs import JobSubmissionRefused
@@ -317,18 +301,14 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
     selection = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
-    for provider, settings in [
-        (selection, source_settings()),
-        (SandboxSelection(provider="awsbatch"), configured()),
-    ]:
-        with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
-            await resolve_sandbox(
-                provider,
-                settings=settings,
-                storage=bundle_storage,
-                task=task,
-                session=session,
-            )
+    with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
+        await resolve_sandbox(
+            selection,
+            settings=source_settings(),
+            storage=bundle_storage,
+            task=task,
+            session=session,
+        )
     with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
         await resolve_run_group_sandboxes(
             selection,
@@ -339,14 +319,12 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
         )
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+@pytest.mark.parametrize("provider", ["gcpbatch"])
 @pytest.mark.parametrize("group", [False, True])
 @pytest.mark.parametrize("invalid", ["unreviewed", "missing", "foreign", "mutable"])
 async def test_source_approval_refused_across_all_admission_routes(
     session, users, bundle_storage, tmp_path, monkeypatch, provider, group, invalid
 ):
-    from test_aws_sandbox_preflight import configured
-
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.models.review import ReviewState
 
@@ -367,7 +345,7 @@ async def test_source_approval_refused_across_all_admission_routes(
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
-    settings = configured() if provider == "awsbatch" else source_settings()
+    settings = source_settings()
     selection = SandboxSelection(provider=provider)
     kwargs = dict(
         settings=settings,
@@ -406,47 +384,6 @@ async def test_group_keeps_colliding_alias_approvals_per_task(
     assert [entry.environment_kwargs["images"] for entry in result] == [
         {"alpine:3.22": image} for image in approved
     ]
-
-
-@pytest.mark.parametrize("group", [False, True])
-async def test_aws_noncentral_source_approval_is_refused(
-    session, users, bundle_storage, tmp_path, group
-):
-    from test_aws_sandbox_preflight import configured
-
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_core.models.review import ReviewState
-
-    task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
-    task.state = ReviewState.ACCEPTED
-    settings = configured()
-    selection = SandboxSelection(provider="awsbatch")
-    kwargs = dict(
-        settings=settings,
-        storage=bundle_storage,
-        session=session,
-    )
-    with pytest.raises(JobSubmissionRefused, match="pinned central registry image"):
-        if group:
-            await resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
-        else:
-            await resolve_sandbox(selection, task=task, **kwargs)
-
-
-@pytest.mark.parametrize("digest", ["a", "b"])
-def test_aws_legacy_mirror_map_is_rejected_before_admission(digest):
-    from pydantic import ValidationError
-    from test_aws_sandbox_preflight import configured
-
-    from ge_core.aws_batch.models import RegionConfig
-
-    region = configured().awsbatch.regions[0]
-    legacy = region.model_dump()
-    legacy["images"] = {
-        "alpine:3.22": region.egress_sidecar_image.replace("a" * 64, digest * 64)
-    }
-    with pytest.raises(ValidationError, match="legacy image map"):
-        RegionConfig.model_validate(legacy)
 
 
 @pytest.mark.parametrize("accepted", [False, True])
@@ -632,57 +569,3 @@ async def test_inactive_source_cannot_hide_a_portfolio_shared_image(
     )
     assert references == ["terminal-local:1", "alpine:3.22", "python:3.12-slim"]
     view.assert_not_called()
-
-
-@pytest.mark.parametrize("group", [False, True])
-@pytest.mark.parametrize("condition", ["approved", "foreign-repository", "stale"])
-async def test_aws_source_approval_uses_central_digest_without_catalog_resolution(
-    session, users, bundle_storage, tmp_path, monkeypatch, group, condition
-):
-    from unittest.mock import AsyncMock
-
-    from test_aws_sandbox_preflight import configured
-
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_core.models.review import ReviewState
-
-    settings = configured()
-    target = settings.awsbatch.regions[0].egress_sidecar_image
-    if condition == "foreign-repository":
-        target = APPROVED
-    task = await ingest_source_task(
-        session, bundle_storage, tmp_path / "task", approved=target
-    )
-    task.state = ReviewState.ACCEPTED
-    await session.flush()
-    lookup = AsyncMock(side_effect=AssertionError("source catalog lookup"))
-    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", lookup)
-    liveness = AsyncMock(return_value={target} if condition == "stale" else set())
-    kwargs = dict(
-        settings=settings,
-        storage=bundle_storage,
-        session=session,
-        image_liveness=liveness,
-    )
-    selection = SandboxSelection(provider="awsbatch")
-    if group:
-        call = resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
-    else:
-        call = resolve_sandbox(selection, task=task, **kwargs)
-    if condition == "approved":
-        result = await call
-        _, values = result[0] if group else result
-        assert values["images"] == {"alpine:3.22": target}
-    else:
-        message = (
-            "central registry"
-            if condition == "foreign-repository"
-            else "no longer live"
-        )
-        with pytest.raises(JobSubmissionRefused, match=message):
-            await call
-    lookup.assert_not_awaited()
-    if condition == "foreign-repository":
-        liveness.assert_not_awaited()
-    else:
-        liveness.assert_awaited_once_with({target})

@@ -1,36 +1,17 @@
-"""`batch_attested`: the evidence conjunction for a GCP Batch run (121).
-
-A Batch run is one the worker never watched. `host_attested` is a claim about
-a host that ran Harbor and observed its process tree, so it cannot be granted
-here and is not widened: the local predicates never see a Batch tree by
-construction (the grader output's grandparent is `grader/`, not the job id).
-This module is the separate conjunction, every term of which is checkable
-from what came back over the wire:
-
-  * both Batch jobs terminal SUCCEEDED, and Harbor itself SUCCEEDED in each
-  * each materialised phase tree re-hashes to the digest the VM reported
-  * the shim ran in each phase (its state dir: launch key + child exit proof)
-  * every grader trial names an agent trial of this job as its regrade
-    source, with equal task digest and byte-equal artifact manifest
-
-Predicates of the local chain that cannot hold remotely, each with the reason
-string it would carry if anyone ever tried to apply it (see
-`UNCARRIED_PREDICATES`): rotation receipts compare inode identity of the
-worker's own verifier dir; private-state checks assert 0600 ownership on the
-worker's filesystem; launch binding compares a nonce the worker minted. None
-of those describes a tree that was materialised from object storage.
-"""
+"""`batch_attested`: a GCP Batch run's evidence conjunction (121), every term read from
+the stored phase manifests; local-only predicates are in `UNCARRIED_PREDICATES`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-from ge_core.aws_batch.handle import AwsBatchHandle
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.evidence import (
@@ -45,9 +26,14 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    read_layer_manifest,
     tree_entries,
 )
 from ge_core.ports.runner import RunStatus
+from ge_core.task_tree import LazyFiles, ManifestPath, ManifestTree, TaskPath
+
+if TYPE_CHECKING:
+    from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +74,9 @@ _Reason = Literal[
 ]
 
 
-def batch_job_dir(output_dir: Path) -> Path | None:
+def batch_job_dir[P: TaskPath](output_dir: P) -> P | None:
     """`<job_dir>` when `output_dir` is `<job_dir>/grader/jobs/<job_id>`, else None."""
-    output = Path(output_dir)
+    output = output_dir
     grader = output.parent.parent
     if (
         output.parent.name != LOCAL_JOBS_SUBDIR
@@ -101,14 +87,13 @@ def batch_job_dir(output_dir: Path) -> Path | None:
     return grader.parent
 
 
-def read_batch_handle(job_dir: Path) -> GcpBatchHandle | AwsBatchHandle | None:
+def read_batch_handle(job_dir: TaskPath) -> GcpBatchHandle | None:
+    """The GCP Batch handle a job dir records, or None (other provider, unreadable)."""
     try:
         raw = (job_dir / _HANDLE_FILE).read_text()
         payload = json.loads(raw)
         if not isinstance(payload, dict):
             return None
-        if payload.get("provider") == "awsbatch":
-            return AwsBatchHandle.model_validate(payload)
         if payload.get("provider") not in {None, "gcpbatch"}:
             return None
         return GcpBatchHandle.model_validate(payload)
@@ -123,8 +108,8 @@ _OUTPUTS_DIR = "artifacts"
 
 
 def ingest_slice(entry: LayerEntry) -> bool:
-    """What of a shipped phase tree a worker extracts; the attestation below lets
-    exactly the rest be absent. Layout: `jobs/<job>/<trial>/artifacts/...`."""
+    """What of a shipped phase tree remote ingest sees; a large trial output stays
+    in the bucket. Layout: `jobs/<job>/<trial>/artifacts/...`."""
     parts = entry.path.split("/")
     is_output = (
         len(parts) > 4 and parts[0] == LOCAL_JOBS_SUBDIR and parts[3] == _OUTPUTS_DIR
@@ -136,33 +121,72 @@ def ingest_slice(entry: LayerEntry) -> bool:
     )
 
 
-def manifest_receipt(phase_root: Path) -> Path:
-    """Where the shipped manifest is kept beside a sliced phase tree."""
-    return phase_root.with_name(f".{phase_root.name}.manifest")
+#: Remote ingest (SN-U11): one stored file read at most, and kept across readers.
+INGEST_READ_MAX_BYTES = 64 * 1024 * 1024
+INGEST_KEEP_BYTES = 64 * 1024 * 1024
+#: A shipped phase manifest, bounded like the trial pages bound it.
+MAX_PHASE_MANIFEST_BYTES = 32 * 1024 * 1024
 
 
-def attested_tree(phase_root: Path, digest: str) -> bool:
-    """The local tree is the shipped one: whole and re-hashed to *digest*, or a slice
-    whose every file is an entry of the manifest that hashes to *digest* (445 D6)."""
-    try:
-        raw = manifest_receipt(phase_root).read_bytes()
-    except FileNotFoundError:
-        return tree_digest(phase_root) == digest
-    except OSError:
-        return False
-    try:
-        if digest_bytes(raw) != digest:
-            return False
-        shipped = {entry.path: entry for entry in decode_layer_manifest(raw)}
-        local = {entry.path: entry for entry in tree_entries(phase_root)}
-    except (OSError, LayerManifestError):
-        return False
-    if any(shipped.get(path) != entry for path, entry in local.items()):
-        return False
-    # Only what the slice skips may be missing; a deleted result is a mismatch.
-    return not any(
-        ingest_slice(entry) for path, entry in shipped.items() if path not in local
+@dataclass
+class PhaseTree(ManifestTree):
+    """A Batch job's shipped phase trees under `<job_id>/agent` and `.../grader`
+    with its handle beside them: the job dir ingest read from disk before SN-U11."""
+
+    #: `<job_id>/<phase>` -> (its store, its manifest digest, its entries, unsliced).
+    phases: dict[str, tuple[ObjectStorage, str, tuple[LayerEntry, ...]]] = field(
+        default_factory=dict
     )
+
+
+async def load_phase_tree(
+    job_id: UUID,
+    phases: Iterable[tuple[BatchPhase, ObjectStorage, str]],
+    handle_json: str,
+) -> PhaseTree:
+    """The job's phase trees read from their verified manifests, sliced by
+    `ingest_slice`; file bytes are fetched only when a reader asks."""
+    entries = [LayerEntry(path=str(job_id), directory=True)]
+    sources: dict[str, tuple[ObjectStorage, LayerEntry]] = {}
+    kept: dict[str, tuple[ObjectStorage, str, tuple[LayerEntry, ...]]] = {}
+    for phase, storage, digest in phases:
+        raw = await read_layer_manifest(
+            storage, digest, max_bytes=MAX_PHASE_MANIFEST_BYTES
+        )
+        shipped = tuple(await asyncio.to_thread(decode_layer_manifest, raw))
+        prefix = f"{job_id}/{phase.value}"
+        kept[prefix] = (storage, digest, shipped)
+        entries.append(LayerEntry(path=prefix, directory=True))
+        for entry in shipped:
+            if not ingest_slice(entry):
+                continue
+            placed = replace(entry, path=f"{prefix}/{entry.path}")
+            entries.append(placed)
+            if not placed.directory:
+                sources[placed.path] = (storage, placed)
+    files = LazyFiles(sources, max_read=INGEST_READ_MAX_BYTES, budget=INGEST_KEEP_BYTES)
+    return PhaseTree(
+        tuple(entries),
+        files,
+        edits={f"{job_id}/{_HANDLE_FILE}": handle_json.encode()},
+        phases=kept,
+    )
+
+
+def attested_tree(phase_root: TaskPath, digest: str) -> bool:
+    """The tree is the shipped one: read from the manifest stored under *digest*
+    (SN-U11), or a whole tree on disk that re-hashes to it."""
+    if isinstance(phase_root, ManifestPath):
+        # Built from the manifest stored under its digest; reads verify each file.
+        tree = phase_root.tree
+        stored = (
+            tree.phases.get(phase_root.as_posix())
+            if isinstance(tree, PhaseTree)
+            else None
+        )
+        return stored is not None and stored[1] == digest
+    assert isinstance(phase_root, Path)
+    return tree_digest(phase_root) == digest
 
 
 def tree_digest(root: Path) -> str | None:
@@ -188,7 +212,8 @@ def strict_tree_digest(
     return digest_bytes(encode_layer_manifest(entries))
 
 
-def _shim_state_dir(phase_root: Path) -> Path | None:
+def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
+    """The shim's `.harbor-state-*` dir under the phase's evidence dir, or None."""
     evidence = phase_root / LOCAL_EVIDENCE_SUBDIR
     if not evidence.is_dir():
         return None
@@ -202,7 +227,8 @@ def _shim_state_dir(phase_root: Path) -> Path | None:
     return None
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: TaskPath) -> dict[str, Any] | None:
+    """The JSON object at *path*, or None when unreadable or not an object."""
     try:
         value = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -210,8 +236,9 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _trial_dirs(job_output: Path) -> dict[UUID, Path]:
-    found: dict[UUID, Path] = {}
+def _trial_dirs[P: TaskPath](job_output: P) -> dict[UUID, P]:
+    """Each trial dir under *job_output*, by the id its `result.json` records."""
+    found: dict[UUID, P] = {}
     for result_path in sorted(job_output.glob("*/result.json")):
         payload = _read_json(result_path)
         if payload is None:
@@ -226,7 +253,7 @@ def _trial_dirs(job_output: Path) -> dict[UUID, Path]:
 _AGENT_WINDOW_FIELDS = ("started_at", "finished_at", "agent_setup", "agent_execution")
 
 
-def agent_phase_trial_dir(grader_trial: Path) -> Path | None:
+def agent_phase_trial_dir[P: TaskPath](grader_trial: P) -> P | None:
     """The agent-phase source trial directory for a regrade trial, or None."""
     job_dir = batch_job_dir(grader_trial.parent)
     lock = _read_json(grader_trial / "lock.json")
@@ -246,13 +273,13 @@ def agent_phase_trial_dir(grader_trial: Path) -> Path | None:
     return agent_trial
 
 
-def agent_phase_result(grader_trial: Path) -> dict[str, Any] | None:
+def agent_phase_result(grader_trial: TaskPath) -> dict[str, Any] | None:
     """The agent-phase source trial's `result.json` for a regrade trial, or None."""
     agent_trial = agent_phase_trial_dir(grader_trial)
     return _read_json(agent_trial / "result.json") if agent_trial is not None else None
 
 
-def agent_phase_window(grader_trial: Path) -> dict[str, Any] | None:
+def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
     """The agent-phase trial's timing fields for a regrade trial, or None.
 
     A regrade trial's own window is just the grading; the run people mean by
@@ -264,9 +291,8 @@ def agent_phase_window(grader_trial: Path) -> dict[str, Any] | None:
     return {k: result.get(k) for k in _AGENT_WINDOW_FIELDS if k in result}
 
 
-def _job_reason(
-    handle: GcpBatchHandle | AwsBatchHandle, job_dir: Path
-) -> _Reason | None:
+def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
+    """Why a GCP Batch job's evidence is not attested, or None if every phase checks."""
     grader = handle.grader
     if (
         handle.phase is not BatchPhase.GRADER
@@ -292,7 +318,10 @@ def _job_reason(
     return None
 
 
-def _trial_reason(grader_trial: Path, agent_trials: dict[UUID, Path]) -> _Reason | None:
+def _trial_reason[P: TaskPath](
+    grader_trial: P, agent_trials: dict[UUID, P]
+) -> _Reason | None:
+    """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
     result = _read_json(grader_trial / "result.json")
     if (
         result is None
@@ -338,13 +367,13 @@ def _trial_reason(grader_trial: Path, agent_trials: dict[UUID, Path]) -> _Reason
 
 
 def inspect_batch_runs(
-    output_dir: Path | str,
+    output_dir: TaskPath | str,
     *,
     expected_platform_job_id: UUID | None,
     trial_ids: Iterable[UUID | None],
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Classify the grader-phase trials of one Batch run."""
-    output = Path(output_dir)
+    output = Path(output_dir) if isinstance(output_dir, str) else output_dir
     ids = tuple(dict.fromkeys(trial_ids))
     job_dir = batch_job_dir(output)
     handle = read_batch_handle(job_dir) if job_dir is not None else None

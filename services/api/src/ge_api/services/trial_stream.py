@@ -6,10 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import stat
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,23 +30,25 @@ from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
     LOCAL_SHIP_LANES,
+    JobOutputReference,
     LaneOutputStorage,
     LaneOutputUnavailable,
     LiveRelayStore,
+    job_output_reference,
     local_run_folder,
 )
+from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_artifacts import (
-    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
-    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    SnapshotLease,
+    MAX_OUTPUT_ARCHIVE_BYTES,
+    MAX_SOURCE_BYTES,
+    open_job_trial,
     project_oversized_transcript,
-    resolve_job_output_lease,
+    read_live_control,
+    read_sealed_trajectory,
+    resolve_job_trial,
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
-from ge_core.live.publisher import read_trajectory_source
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -58,10 +56,12 @@ from ge_core.live_trajectory import (
     TrajectoryAvailability,
     authoritative_trajectory_state,
     make_stream_ref,
+    parse_step_records,
     parse_stream_ref,
     read_authoritative,
     read_meta,
     safe_trial_directory,
+    steps_of,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -76,6 +76,27 @@ _TERMINAL_STATE = {
     RunStatus.FAILED: LiveStreamState.FAILED,
     RunStatus.CANCELLED: LiveStreamState.CANCELLED,
 }
+
+
+class _StoredSteps:
+    """A finished trial's live steps replayed from its stored tree: every step
+    on the first read, nothing after, so the stream then closes."""
+
+    def __init__(self, steps: list[dict[str, Any]]) -> None:
+        """Replay *steps*."""
+        self._steps = steps
+
+    async def steps(
+        self, trial: str, *, after_sequence: int, after_step: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Every stored step past *after_step*, once."""
+        if after_sequence:
+            return [], after_sequence
+        return [step for step in self._steps if step["step_id"] > after_step], 1
+
+    async def meta(self, trial: str) -> LiveStreamMeta | None:
+        """The stored meta is read once, at resolve."""
+        return None
 
 
 class _NothingPushed:
@@ -111,7 +132,7 @@ class RelayTrialStream:
 
     #: None when nothing was pushed under a name this trial is known by.
     store: NamedObjectStore | None
-    reader: LiveRelayReader | _NothingPushed
+    reader: LiveRelayReader | _NothingPushed | _StoredSteps
     #: The name the agent VM pushed under; on the two-VM lane not the ingested one.
     trial_name: str
     closed: bool = False
@@ -154,6 +175,8 @@ async def relay_stream_meta(
 @dataclass(frozen=True, slots=True)
 class ResolvedTrialStream:
     #: None when the stream is read from the bucket (`relay`).
+    """Where a trial's stream is read from, and its meta."""
+
     trial_dir: Path | None
     meta: LiveStreamMeta
     job_id: UUID
@@ -161,25 +184,11 @@ class ResolvedTrialStream:
     task_id: UUID | None
     #: The platform's attempt classification, when the ingested trial has one (166).
     attempt_failure: dict[str, Any] | None = None
-    snapshot_lease: SnapshotLease | None = None
     relay: RelayTrialStream | None = None
     trial_name: str | None = None
 
-    @contextmanager
-    def cache_lease(self) -> Iterator[None]:
-        if self.snapshot_lease is None:
-            yield
-            return
-        with self.snapshot_lease.hold():
-            yield
-
-    def close(self) -> None:
-        if self.snapshot_lease is not None:
-            self.snapshot_lease.close()
-
     async def aclose(self) -> None:
-        """Everything this reference holds: the cache lease and the bucket client."""
-        self.close()
+        """Everything this reference holds: the bucket client of a relay stream."""
         if self.relay is not None:
             await self.relay.close()
 
@@ -196,50 +205,6 @@ class ResolvedTrialStream:
         return authoritative_trajectory_state(
             self.trial_dir, stream_ref=self.meta.stream_ref
         )
-
-
-_LIVE_CONTROL_FILES = frozenset(
-    {
-        "meta.json",
-        "meta.lock",
-        "native-cursor.json",
-        "publication.lock",
-        "steps.jsonl",
-        "trajectory.json",
-    }
-)
-
-
-def _secure_restored_live_controls(trial_dir: Path) -> None:
-    """Restore private modes lost by the canonical layered-bundle format."""
-    live_dir = trial_dir / ".ge-live"
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory_fd = os.open(live_dir, flags)
-    try:
-        directory = os.fstat(directory_fd)
-        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid():
-            raise ValueError("unsafe restored live trajectory directory")
-        os.fchmod(directory_fd, 0o700)
-        for name in _LIVE_CONTROL_FILES:
-            try:
-                descriptor = os.open(
-                    name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd
-                )
-            except FileNotFoundError:
-                continue
-            try:
-                control = os.fstat(descriptor)
-                if (
-                    not stat.S_ISREG(control.st_mode)
-                    or control.st_uid != os.geteuid()
-                    or control.st_nlink != 1
-                ):
-                    raise ValueError("unsafe restored live trajectory control file")
-                os.fchmod(descriptor, 0o600)
-            finally:
-                os.close(descriptor)
-    finally:
-        os.close(directory_fd)
 
 
 async def _may_read_job_stream(
@@ -358,44 +323,57 @@ async def relay_final_trajectory(
     ingested = await session.get(Trial, trial_id) if trial_id is not None else None
     name = ingested.trial_name if ingested is not None else resolved.trial_name
     try:
-        output_dir, _root, _digest, lease = await resolve_job_output_lease(
+        artifacts = await resolve_job_trial(
             session,
             job,
+            # Only download names read the id; a never-ingested trial has none.
+            trial_id=ingested.trial_id if ingested is not None else resolved.job_id,
             trial_name=name,
+            agent_name=resolved.meta.agent_name,
             phases=None if ingested is not None else (LIVE_RELAY_PHASE,),
-            before_recovery=session.close,
+            before_io=session.close,
             **output_lease,
         )
     except LaneOutputUnavailable:
         return TrajectoryAvailability.REFUSED, None, None
     except (OSError, ValueError):
         return TrajectoryAvailability.ABSENT, None, None
+    if artifacts is None:
+        return TrajectoryAvailability.ABSENT, None, None
 
-    def read() -> tuple[TrajectoryAvailability, dict[str, Any] | None, Any]:
-        with lease.hold() if lease is not None else nullcontext():
-            try:
-                trial_dir = safe_trial_directory(output_dir, name)
-            except (OSError, ValueError):
-                return TrajectoryAvailability.ABSENT, None, None
-            source = read_trajectory_source(trial_dir)
-            if source is None:
-                return TrajectoryAvailability.ABSENT, None, None
-            try:
-                scrubbed = scrub_structure(source, scrubber)
-            except Exception:  # noqa: BLE001 -- an unscrubbed document never leaves
-                return TrajectoryAvailability.REFUSED, None, None
-            if not isinstance(scrubbed, dict):
-                return TrajectoryAvailability.REFUSED, None, None
-            projected = project_oversized_transcript(
-                trial_dir, resolved.meta.agent_name
-            )
-            return TrajectoryAvailability.PRESENT, scrubbed, projected
+    def read() -> tuple[TrajectoryAvailability, dict[str, Any] | None]:
+        """The final document and its availability. Blocking."""
+        source = read_sealed_trajectory(
+            artifacts, stream_ref=make_stream_ref(resolved.job_id, name)
+        )
+        if source is None:
+            return TrajectoryAvailability.ABSENT, None
+        try:
+            scrubbed = scrub_structure(source, scrubber)
+        except Exception:  # noqa: BLE001 -- an unscrubbed document never leaves
+            return TrajectoryAvailability.REFUSED, None
+        if not isinstance(scrubbed, dict):
+            return TrajectoryAvailability.REFUSED, None
+        return TrajectoryAvailability.PRESENT, scrubbed
 
+    agent_name = resolved.meta.agent_name
     try:
-        return await asyncio.to_thread(read)
+        availability, scrubbed = await asyncio.to_thread(read)
+        if scrubbed is None:
+            return availability, None, None
+        # 181: the stored row once the trial has one; projected and kept otherwise.
+        projected = await projected_transcript(
+            session,
+            ingested.trial_id if ingested is not None else None,
+            agent_name,
+            lambda: project_oversized_transcript(
+                artifacts.trial_dir, agent_name, artifacts.tree
+            ),
+        )
+        await session.commit()
+        return availability, scrubbed, projected
     finally:
-        if lease is not None:
-            lease.close()
+        await artifacts.aclose()
 
 
 async def resolve_trial_stream(
@@ -404,13 +382,8 @@ async def resolve_trial_stream(
     reference: str,
     *,
     storage: ObjectStorage | None = None,
-    artifact_cache_root: Path | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     live_relay_store: LiveRelayStore | None = None,
-    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> ResolvedTrialStream | None:
     """Resolve a live reference or ingested UUID without revealing ownership."""
     requested_trial_id: UUID | None = None
@@ -463,60 +436,48 @@ async def resolve_trial_stream(
         or (job.environment in LOCAL_SHIP_LANES and not _local_output_present(job))
     )
     if nothing_live and trial is None:
-        # A stream-ref reference never looks up the trial row above; an
-        # ingested trial has one by job id and name regardless.
-        trial = await session.scalar(
-            sa.select(Trial).where(
-                Trial.job_id == job_id, Trial.trial_name == trial_name
-            )
-        )
+        trial = await _trial_named(session, job_id, trial_name)
     if nothing_live and trial is not None:
         # 445/457: nothing live left to read -- a batch bucket with nothing pushed
         # under this name, or a local lane whose folder is already shipped and
-        # gone (`read_meta` only trusts a live writer's own files, never a
-        # materialised copy). The database is the state.
-        return ResolvedTrialStream(
-            trial_dir=None,
-            meta=LiveStreamMeta(
-                stream_ref=make_stream_ref(job_id, trial.trial_name),
-                trial_name=trial.trial_name,
-                agent_name=trial.agent_name or "",
-                state=_TERMINAL_STATE[job.status],
-                trial_id=trial.trial_id,
-            ),
-            job_id=job_id,
-            draft_id=draft_id,
-            task_id=task_id,
-            attempt_failure=_attempt_failure(trial),
-            relay=RelayTrialStream(None, _NothingPushed(), trial.trial_name),
-            trial_name=trial.trial_name,
-        )
+        # gone. The database is the state.
+        return _finished_from_database(job, trial, draft_id, task_id)
 
-    (
-        output_dir,
-        _cache_root,
-        _snapshot_digest,
-        snapshot_lease,
-    ) = await resolve_job_output_lease(
+    located = await job_output_reference(
         session,
         job,
-        storage=storage,
-        artifact_cache_root=artifact_cache_root,
+        default_storage=storage,
         lane_output_storage=lane_output_storage,
         trial_name=trial_name,
-        before_recovery=session.close,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_cache_bytes=max_cache_bytes,
-        max_snapshot_files=max_snapshot_files,
-        max_cache_files=max_cache_files,
+        trace_file_cap=MAX_SOURCE_BYTES,
+        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
     )
+    if located is not None and located.local is None:
+        # Live files are only ever watched where their writer runs; a stored
+        # tree's finished stream is replayed from the tree once.
+        trial = trial or await _trial_named(session, job_id, trial_name)
+        replayed = await _stored_stream(
+            session, located, job_id, trial_name, trial, requested_trial_id
+        )
+        if replayed is not None:
+            return ResolvedTrialStream(
+                trial_dir=None,
+                meta=replayed[0],
+                job_id=job_id,
+                draft_id=draft_id,
+                task_id=task_id,
+                attempt_failure=_attempt_failure(trial),
+                relay=RelayTrialStream(None, _StoredSteps(replayed[1]), trial_name),
+                trial_name=trial_name,
+            )
+        if trial is None:
+            return None
+        return _finished_from_database(job, trial, draft_id, task_id)
+    if located is None or located.local is None:
+        return None
     try:
-        trial_dir = safe_trial_directory(output_dir, trial_name)
-        if snapshot_lease is not None:
-            _secure_restored_live_controls(trial_dir)
+        trial_dir = safe_trial_directory(located.local, trial_name)
     except (OSError, ValueError):
-        if snapshot_lease is not None:
-            snapshot_lease.close()
         return None
     meta = read_meta(trial_dir)
     if (
@@ -524,8 +485,6 @@ async def resolve_trial_stream(
         or meta.stream_ref != make_stream_ref(job_id, trial_name)
         or (requested_trial_id is not None and meta.trial_id != requested_trial_id)
     ):
-        if snapshot_lease is not None:
-            snapshot_lease.close()
         return None
     if trial is None and meta.trial_id is not None:
         trial = await session.get(Trial, meta.trial_id)
@@ -536,7 +495,89 @@ async def resolve_trial_stream(
         draft_id=draft_id,
         task_id=task_id,
         attempt_failure=_attempt_failure(trial),
-        snapshot_lease=snapshot_lease,
+    )
+
+
+async def _stored_stream(
+    session: AsyncSession,
+    located: JobOutputReference,
+    job_id: UUID,
+    trial_name: str,
+    trial: Trial | None,
+    requested_trial_id: UUID | None,
+) -> tuple[LiveStreamMeta, list[dict[str, Any]]] | None:
+    """The stored tree's `.ge-live` meta and steps for this stream, when they
+    name it; None when the tree holds no stream bound to it."""
+    artifacts = await open_job_trial(
+        located,
+        trial_id=trial.trial_id if trial is not None else job_id,
+        trial_name=trial_name,
+        agent_name=trial.agent_name if trial is not None else "",
+        before_io=session.close,
+    )
+    if artifacts is None:
+        return None
+
+    def read() -> tuple[LiveStreamMeta, list[dict[str, Any]]] | None:
+        """The stored meta and steps when they name this stream. Blocking."""
+        raw = read_live_control(artifacts, "meta.json")
+        if raw is None:
+            return None
+        try:
+            meta = LiveStreamMeta.model_validate_json(raw)
+        except ValueError:
+            return None
+        if (
+            meta.stream_ref != make_stream_ref(job_id, trial_name)
+            or meta.trial_name != trial_name
+            or (requested_trial_id is not None and meta.trial_id != requested_trial_id)
+        ):
+            return None
+        # Review (layer 3): steps are read whole under LIVE_CONTROL_CAPS (64 MiB), as
+        # main read them from disk, a capped read Q-SN1 allows; the close re-resolves
+        # because a never-ingested trial's final document is in the agent phase,
+        # not this tree (relay_final_trajectory).
+        steps = read_live_control(artifacts, "steps.jsonl") or b""
+        return meta, steps_of(parse_step_records(steps))
+
+    try:
+        return await asyncio.to_thread(read)
+    finally:
+        await artifacts.aclose()
+
+
+async def _trial_named(
+    session: AsyncSession, job_id: UUID, trial_name: str
+) -> Trial | None:
+    """A stream-ref reference never looks up the trial row; an ingested trial
+    has one by job id and name regardless."""
+    return await session.scalar(
+        sa.select(Trial).where(Trial.job_id == job_id, Trial.trial_name == trial_name)
+    )
+
+
+def _finished_from_database(
+    job: JobSubmission, trial: Trial, draft_id: UUID | None, task_id: UUID | None
+) -> ResolvedTrialStream | None:
+    """A stream that closes at once from the trial row: nothing live is left."""
+    state = _TERMINAL_STATE.get(job.status)
+    if state is None:
+        return None
+    return ResolvedTrialStream(
+        trial_dir=None,
+        meta=LiveStreamMeta(
+            stream_ref=make_stream_ref(job.job_id, trial.trial_name),
+            trial_name=trial.trial_name,
+            agent_name=trial.agent_name or "",
+            state=state,
+            trial_id=trial.trial_id,
+        ),
+        job_id=job.job_id,
+        draft_id=draft_id,
+        task_id=task_id,
+        attempt_failure=_attempt_failure(trial),
+        relay=RelayTrialStream(None, _NothingPushed(), trial.trial_name),
+        trial_name=trial.trial_name,
     )
 
 

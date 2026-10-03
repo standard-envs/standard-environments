@@ -23,3 +23,12 @@ regions = {
   us-west3    = { subnet_cidr = "10.121.112.0/20" }
   us-west4    = { subnet_cidr = "10.121.128.0/20" }
 }
+
+# Who may act as the Batch worker besides the main VM: the operator's laptop worker.
+batch_worker_token_creators = ["user:davidbzyk@gmail.com"]
+
+# Who may mint the registry puller's token: the laptop worker's identity and the operator.
+registry_puller_token_creators = [
+  "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
+  "user:davidbzyk@gmail.com",
+]

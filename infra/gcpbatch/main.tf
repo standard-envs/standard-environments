@@ -171,8 +171,19 @@ resource "google_service_account_iam_member" "worker_uses_runner" {
   member             = "serviceAccount:${google_service_account.worker.email}"
 }
 
-resource "google_service_account_key" "worker" {
+# OQ4 (2026-10-02): no key. The main VM's runtime account impersonates this worker
+# (infra/control-plane/dev); these principals may too, for a laptop worker.
+variable "batch_worker_token_creators" {
+  description = "Principals besides the main VM that may act as the Batch worker."
+  type        = set(string)
+  default     = []
+}
+
+resource "google_service_account_iam_member" "worker_impersonators" {
+  for_each           = var.batch_worker_token_creators
   service_account_id = google_service_account.worker.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = each.value
 }
 
 # ------------------------------------------------------------- registry --

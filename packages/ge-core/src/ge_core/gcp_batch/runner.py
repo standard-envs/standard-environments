@@ -30,7 +30,6 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.aws_batch.registry_credentials import PullToken
 from ge_core.bundle import bundle_path, materialise_bundle
 from ge_core.gcp_batch.client import WORK_DIR
 from ge_core.gcp_batch.manifest import (
@@ -53,7 +52,7 @@ from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import Scrubber, scrub_materials
-from ge_core.source_token_channel import SourceTokenChannel
+from ge_core.source_token_channel import PullToken, SourceTokenChannel
 
 logger = logging.getLogger(__name__)
 

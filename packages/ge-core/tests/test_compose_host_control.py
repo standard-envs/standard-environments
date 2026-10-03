@@ -11,11 +11,11 @@ import pytest
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
-from test_aws_resources import BASE
+from test_task_resources import BASE
 
-from ge_core.aws_batch.resources import task_resources
 from ge_core.harbor.compose_networks import validate_compose_networks
 from ge_core.harbor.source_environment import SourceDockerEnvironment
+from ge_core.task_resources import task_resources
 
 UNSAFE_HOST_CONTROL = {
     "privileged": "services:\n  main:\n    privileged: true\n",

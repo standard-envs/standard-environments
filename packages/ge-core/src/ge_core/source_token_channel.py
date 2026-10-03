@@ -7,10 +7,10 @@ import contextlib
 import json
 import tempfile
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from ge_core.aws_batch.registry_credentials import PullToken
 from ge_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
@@ -18,6 +18,14 @@ from ge_core.credential_channel import (
 
 _TOKEN = "registry_pull_token"
 _REFRESH_MARGIN = timedelta(minutes=10)
+
+
+@dataclass(frozen=True)
+class PullToken:
+    """A short-lived registry access token and the moment it stops working."""
+
+    value: str
+    expires_at: datetime
 
 
 def read_source_token_channel(

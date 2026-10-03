@@ -135,5 +135,5 @@ async def test_a_worker_that_cannot_build_its_wheels_still_starts(
 
     monkeypatch.setattr(main, "process_wheels", unavailable)
     with caplog.at_level("ERROR"):
-        await main.warm_runner_code({"awsbatch": object()})
+        await main.warm_runner_code({"gcpbatch": object()})
     assert "runner_code_unavailable" in caplog.text

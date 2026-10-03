@@ -30,28 +30,21 @@ x-temporal: &temporal
   GE_TEMPORAL__TLS_CERT_FILE: /etc/ge/temporal/client.pem
   GE_TEMPORAL__TLS_KEY_FILE: /etc/ge/temporal/client-key.pem
 
-# The worker launches AWS jobs and the API reads their logs, both as ge-awsbatch-worker.
-x-aws: &aws
-  <<: *temporal
-  AWS_SHARED_CREDENTIALS_FILE: /etc/ge/aws/credentials
-
 services:
   api:
     <<: *control-plane
-    environment: *aws
+    environment: *temporal
     volumes:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
-      - /etc/ge/aws:/etc/ge/aws:ro
     command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
 
   worker:
     <<: *control-plane
-    environment: *aws
+    environment: *temporal
     volumes:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
-      - /etc/ge/aws:/etc/ge/aws:ro
     command: [python, -m, ge_worker.main]
 
   # A failed pass logs and waits for the next; People shows the sync as stale.

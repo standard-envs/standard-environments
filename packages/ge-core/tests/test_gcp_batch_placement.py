@@ -527,7 +527,7 @@ async def test_google_capacity_client_reads_quotas_and_not_found(
         "google.oauth2.service_account.Credentials.from_service_account_info",
         classmethod(lambda cls, info, scopes: object()),
     )
-    client = GoogleCapacityClient(project="proj", credentials_info={})
+    client = GoogleCapacityClient(project="proj", credentials=object())
     assert await client.region_quotas("us-east1") == {"CPUS": (24.0, 3.0)}
     assert await client.region_quota("us-east1", "CPUS") == (24.0, 3.0)
     assert await client.region_quota("us-east1", "N2_CPUS") is None

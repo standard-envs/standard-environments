@@ -2659,6 +2659,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       whole just like the source `TrialResult` rather than reinterpreted here.
     * `harness_releases.artifact` is one release's linux build as its source
       lists it (url, digest, archive member, per-platform digests), written once.
+    * `user_cli_models.versions` and `.requested` are one user's model lists and
+      pending listings for one CLI, merged whole under a row lock (principal,
+      2026-10-01: one row per user per harness, versions and models as JSONB).
     """
     offenders = list(
         await session.execute(
@@ -2666,7 +2669,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
                 "SELECT table_name, column_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND data_type IN ('jsonb', 'json') "
                 "AND table_name NOT IN "
-                "('trials', 'jobs', 'datasets', 'trial_analyses')"
+                "('trials', 'jobs', 'datasets', 'trial_analyses', "
+                "'trial_transcript_projections', 'harness_registry_snapshots')"
             )
         )
     )
@@ -2674,6 +2678,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
+        ("user_cli_models", "requested"),
+        ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"
 
 
@@ -4134,7 +4140,8 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
                     {"job_id": job_id, "id": allocation_id},
                 )
 
-        command.upgrade(config, "head")
+        # The index revision itself; head drops these tables (AWS Batch retired).
+        command.upgrade(config, "a5b4c3d2e106")
 
         with engine.connect() as connection:
             active = (
@@ -4162,7 +4169,7 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
         assert active == [new_allocation]
         assert set(all_rows) == {old_allocation, new_allocation}
     finally:
-        command.upgrade(config, "head")
+        command.upgrade(config, "a5b4c3d2e106")
         with engine.begin() as connection:
             connection.execute(
                 sa.text("DELETE FROM aws_allocation_slots WHERE job_id = :job_id"),
@@ -4176,6 +4183,7 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
                 sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
                 {"job_id": job_id},
             )
+        command.upgrade(config, "head")
         engine.dispose()
 
 
@@ -4795,3 +4803,101 @@ def test_one_task_source_is_added_without_a_blocking_scan(
         )
     engine.dispose()
     assert validated is True
+
+
+def test_retire_aws_batch_drops_its_objects_and_downgrade_restores_them(
+    migrated_database: str,
+) -> None:
+    """The AWS lane's journal tables, admission deadline, `parallelism` and resource
+    check are gone at head; one downgrade step puts each back with its constraints."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    tables = ("aws_allocations", "aws_allocation_slots", "aws_allocation_instances")
+
+    def shape() -> tuple[set[str], set[str], set[str]]:
+        inspector = sa.inspect(engine)
+        present = set(inspector.get_table_names()) & set(tables)
+        columns = {column["name"] for column in inspector.get_columns("run_groups")} & {
+            "parallelism",
+            "aws_admission_deadline",
+        }
+        checks = {
+            check["name"]
+            for check in inspector.get_check_constraints("job_submissions")
+            if check["name"]
+        } | {
+            check["name"]
+            for check in inspector.get_check_constraints("run_groups")
+            if check["name"]
+        }
+        return (
+            present,
+            columns,
+            {name for name in checks if "aws" in name or "parallelism" in name},
+        )
+
+    try:
+        assert shape() == (set(), set(), set())
+        command.downgrade(config, "2a7c4e1f9b3d")
+        present, columns, checks = shape()
+        assert present == set(tables)
+        assert columns == {"parallelism", "aws_admission_deadline"}
+        assert checks == {
+            "ck_job_submissions_aws_resources_complete",
+            "ck_run_groups_parallelism_positive",
+        }
+    finally:
+        command.upgrade(config, "head")
+        engine.dispose()
+    assert shape() == (set(), set(), set())
+
+
+@pytest.mark.parametrize("live", ["job", "allocation"])
+def test_retire_aws_batch_refuses_while_an_awsbatch_job_or_host_is_live(
+    migrated_database: str, live: str
+) -> None:
+    """Review finding: an unfinished awsbatch job or unreleased host would strand
+    once the lane's tables go, so the upgrade names it and stops instead."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    job_id, allocation_id = uuid4(), uuid4()
+    environment, state = (
+        ("awsbatch", "released") if live == "job" else ("gcpbatch", "acquired")
+    )
+    try:
+        command.downgrade(config, "2a7c4e1f9b3d")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id, status, harbor_job_config, environment, "
+                    "sandbox_vcpus, sandbox_memory_mib, sandbox_disk_gib) "
+                    "VALUES (:job_id, 'running', '{}'::jsonb, :environment, "
+                    "4, 8192, 100)"
+                ),
+                {"job_id": job_id, "environment": environment},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO aws_allocations (allocation_id, standalone_job_id, "
+                    "phase, region, state, deadline, vcpus, memory_mib, disk_gib) "
+                    "VALUES (:id, :job_id, 'agent', 'us-east-2', :state, now(), "
+                    "4, 8192, 100)"
+                ),
+                {"id": allocation_id, "job_id": job_id, "state": state},
+            )
+
+        with pytest.raises(RuntimeError, match="awsbatch"):
+            command.upgrade(config, "head")
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM aws_allocations WHERE allocation_id = :id"),
+                {"id": allocation_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": job_id},
+            )
+        command.upgrade(config, "head")
+        engine.dispose()

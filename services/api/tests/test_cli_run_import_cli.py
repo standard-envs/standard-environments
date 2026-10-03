@@ -166,6 +166,7 @@ async def test_follow_up_with_no_candidates_does_not_scan_the_whole_catalog(
 async def test_follow_up_applies_candidate_datasets_concurrently(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Follow up applies candidate datasets concurrently."""
     datasets = (_dataset("example/a"), _dataset("example/b"))
     both_started = __import__("asyncio").Event()
     started: list[str] = []
@@ -197,9 +198,10 @@ async def test_follow_up_applies_candidate_datasets_concurrently(
         actor,
         *,
         storage,
-        artifact_cache_root: Path,
+        snapshot_root: Path,
         **limits: int,
     ):
+        """Record the call and report one import."""
         assert limits
         started.append(selected.catalog_dataset_id)
         if len(started) == 2:
@@ -421,6 +423,7 @@ async def test_default_command_only_plans_and_atomically_replaces_report(
 async def test_apply_uses_one_transaction_per_dataset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Apply uses one transaction per dataset."""
     datasets = (_dataset("example/a"), _dataset("example/b"))
     scope_entries = 0
 
@@ -446,12 +449,13 @@ async def test_apply_uses_one_transaction_per_dataset(
         actor,
         *,
         storage,
-        artifact_cache_root: Path,
+        snapshot_root: Path,
         **limits: int,
     ):
+        """Record the call and report one import."""
         assert limits
         assert storage is not None
-        assert artifact_cache_root.name == "trial-artifacts"
+        assert snapshot_root.name == "trial-artifacts"
         return _report(selected.catalog_dataset_id, dry_run=False)
 
     monkeypatch.setattr(cli, "session_scope", scope)
@@ -478,6 +482,7 @@ async def test_apply_uses_one_transaction_per_dataset(
 async def test_apply_reports_one_artifact_failure_without_aborting_other_datasets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Apply reports one artifact failure without aborting other datasets."""
     datasets = (_dataset("example/broken"), _dataset("example/complete"))
 
     monkeypatch.setattr(
@@ -497,9 +502,10 @@ async def test_apply_reports_one_artifact_failure_without_aborting_other_dataset
         actor,
         *,
         storage,
-        artifact_cache_root: Path,
+        snapshot_root: Path,
         **limits: int,
     ):
+        """Record the call and report one import."""
         assert limits
         if selected.catalog_dataset_id == "example/broken":
             raise CliRunArtifactError("artifact copy refused a symlink")

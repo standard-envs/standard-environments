@@ -957,3 +957,31 @@ async def test_unsupported_storage_fails_before_any_database_or_cas_mutation(
     task_count = await session.scalar(sa.select(sa.func.count()).select_from(Task))
     assert revision_count == 0
     assert task_count == before_tasks
+
+
+def test_a_storage_satisfying_the_port_is_accepted_for_authoring() -> None:
+    """Review (layer 5): `get_bytes` left the storage port, so a store without it
+    is still layered authoring storage."""
+    from ge_api.services.authoring import _require_layered_storage
+
+    class PortOnly:
+        """The layered port's authoring methods, and no `get_bytes`."""
+
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Unused."""
+            raise AssertionError
+
+        async def put_bytes(self, data: bytes, *, content_type: str | None = None):
+            """Unused."""
+            raise AssertionError
+
+        async def put_dir_layered(self, root: Path):
+            """Unused."""
+            raise AssertionError
+
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            """Unused."""
+            raise AssertionError
+
+    storage = PortOnly()
+    assert _require_layered_storage(storage) is storage

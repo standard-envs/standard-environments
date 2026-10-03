@@ -20,11 +20,6 @@ from ge_api.db.tables.authoring import (
     DraftRevisionRun,
     TaskDraft,
 )
-from ge_api.db.tables.aws_batch import (
-    AwsAllocation,
-    AwsAllocationInstance,
-    AwsAllocationSlot,
-)
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
@@ -89,11 +84,13 @@ from ge_api.db.tables.harbor import (
     UNKNOWN_PROVIDER,
     Agent,
     Dataset,
+    HarnessRegistrySnapshot,
     Job,
     Model,
     Trial,
     TrialAnalysis,
     TrialReward,
+    TrialTranscriptProjection,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
@@ -113,6 +110,7 @@ from ge_api.db.tables.jobs import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    RunnerHandle,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -149,7 +147,11 @@ from ge_api.db.tables.run_groups import (
     RunGroupTarget,
     RunGroupTask,
 )
-from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
+from ge_api.db.tables.run_purges import (
+    RunPurge,
+    RunPurgeJobOutcome,
+    RunPurgePreviewToken,
+)
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -166,11 +168,9 @@ from ge_api.db.tables.tasks import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
-    "AwsAllocation",
-    "AwsAllocationInstance",
-    "AwsAllocationSlot",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
     "LEDGER_APPEND_ONLY_TRIGGER",
     "LISTING_PROVENANCE_TRIGGER",
@@ -242,6 +242,7 @@ __all__ = [
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",
+    "RunnerHandle",
     "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",
@@ -271,6 +272,7 @@ __all__ = [
     "RunGroupTask",
     "RunPurge",
     "RunPurgeJobOutcome",
+    "RunPurgePreviewToken",
     "Rfq",
     "RfqDomainTag",
     "RfqRequiredApp",
@@ -291,8 +293,11 @@ __all__ = [
     "TrialAnalysis",
     "TrialCriterionResult",
     "TrialReward",
+    "TrialTranscriptProjection",
+    "HarnessRegistrySnapshot",
     "User",
     "UserCredential",
+    "UserCliModels",
     "UserCapability",
     "ValidityGateResult",
     "ValidityGateRun",

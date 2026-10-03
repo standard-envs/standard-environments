@@ -32,20 +32,23 @@ from ge_api.services.run_outputs import (
     phase_output_digests,
 )
 from ge_api.services.task_workspace import _await_without_cancelling
-from ge_core.adapters.factory import build_object_storage, load_gcp_worker_credentials
+from ge_core.adapters.factory import build_object_storage, gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
-from ge_core.adapters.s3_storage import S3Storage
-from ge_core.aws_batch.client import AwsClients
-from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.config import Settings
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
-from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    read_layer_manifest,
+)
 from ge_core.live_relay import LOG_TAIL_BYTES, LiveRelayReader, complete_lines
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key, scrub
+from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 
 logger = logging.getLogger(__name__)
 MAX_LOG_BYTES = 256 * 1024
@@ -101,14 +104,6 @@ class LogReadAdmission:
 
 
 LOG_READS = LogReadAdmission()
-_LOG_CACHE: OrderedDict[tuple[str, ...], JobLogRead] = OrderedDict()
-
-
-def cache_log(key: tuple[str, ...], value: JobLogRead) -> None:
-    _LOG_CACHE.pop(key, None)
-    _LOG_CACHE[key] = value
-    while len(_LOG_CACHE) > 16:
-        _LOG_CACHE.popitem(last=False)
 
 
 async def credential_scrubber(
@@ -196,12 +191,12 @@ async def retained_log(
     phase: str,
     scrub_log: Callable[[str], str] = scrub,
 ) -> JobLogRead:
-    raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
-    if (
-        len(raw) > MAX_MANIFEST_BYTES
-        or await asyncio.to_thread(digest_bytes, raw) != digest
-    ):
-        raise ValueError("invalid output manifest")
+    """A shipped tree's logs, scrubbed whole and cut to their tail: the manifest's
+    sizes decide `too_large` before any byte moves, and each log is verified."""
+    try:
+        raw = await read_layer_manifest(storage, digest, max_bytes=MAX_MANIFEST_BYTES)
+    except (TooLarge, CorruptObject) as exc:
+        raise ValueError("invalid output manifest") from exc
     entries = await asyncio.to_thread(decode_layer_manifest, raw)
     selected = sorted(
         (
@@ -217,20 +212,28 @@ async def retained_log(
     if omitted:
         roots = [entry for entry in selected if entry.path == "harbor.log"]
         selected = roots or selected[:MAX_LOG_FILES]
-    chunks: list[tuple[str, bytes]] = []
-    remaining = MAX_SOURCE_BYTES
-    for entry in selected:
-        if entry.digest is None:
-            raise ValueError("log entry has no digest")
-        data = await storage.get_prefix(entry.digest, remaining + 1)
-        if len(data) > remaining:
-            return JobLogRead(phase=phase, status="too_large")
-        if await asyncio.to_thread(digest_bytes, data) != entry.digest:
-            raise ValueError("invalid log digest")
-        chunks.append((entry.path, data))
-        remaining -= len(data)
-    result = await asyncio.to_thread(combined_log, chunks, phase, scrub_log)
+    if any(entry.digest is None or entry.size is None for entry in selected):
+        raise ValueError("log entry has no digest")
+    if sum(entry.size or 0 for entry in selected) > MAX_SOURCE_BYTES:
+        return JobLogRead(phase=phase, status="too_large")
+
+    def read() -> JobLogRead:
+        """The selected log objects, verified and combined (blocking)."""
+        chunks = [(entry.path, _verified_log(storage, entry)) for entry in selected]
+        return combined_log(chunks, phase, scrub_log)
+
+    result = await asyncio.to_thread(read)
     return result.model_copy(update={"truncated": result.truncated or omitted})
+
+
+def _verified_log(storage: ObjectStorage, entry: LayerEntry) -> bytes:
+    """One log's bytes, read to the end so the content address is checked."""
+    assert entry.digest is not None and entry.size is not None
+    try:
+        with storage.open_reader(entry.digest, expected_size=entry.size) as source:
+            return read_exactly(source, entry.size)
+    except CorruptObject as exc:
+        raise ValueError("invalid log digest") from exc
 
 
 def combined_log(
@@ -258,15 +261,14 @@ def log_tail(data: bytes, phase: str, scrub_log: Callable[[str], str]) -> JobLog
 class _PhaseBucket:
     """One phase's bucket in the configured estate, and an authenticated client."""
 
-    lane: str
     bucket: str
     client: Any
-    project: str | None = None
-    credentials: Any = None
+    project: str
+    credentials: Any
 
 
 async def _phase_bucket(
-    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+    settings: Settings, job: JobSubmission, phase: str
 ) -> _PhaseBucket:
     """The estate check every bucket read shares: the handle must name this
     deployment's bucket, so no caller can select an arbitrary one."""
@@ -282,58 +284,35 @@ async def _phase_bucket(
             raise ValueError("GCP storage is not configured")
         from google.cloud import storage as gcs
 
-        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        credentials = await gcp_worker_credentials(settings)
         client = await asyncio.to_thread(
             gcs.Client, project=estate.project, credentials=credentials
         )
-        return _PhaseBucket(
-            "gcpbatch", estate.bucket, client, estate.project, credentials
-        )
-    if job.environment == "awsbatch":
-        ref = reference.get(phase) or {}
-        region = next(
-            (
-                r
-                for r in settings.awsbatch.regions
-                if r.region == ref.get("region") and r.bucket == ref.get("bucket")
-            ),
-            None,
-        )
-        if region is None:
-            raise ValueError("phase storage does not match configured estate")
-        client = await asyncio.to_thread(
-            AwsClients(settings.awsbatch).get, "s3", region.region
-        )
-        return _PhaseBucket("awsbatch", region.bucket, client)
+        return _PhaseBucket(estate.bucket, client, estate.project, credentials)
     raise ValueError("no remote phase storage for this lane")
 
 
 async def phase_storage(
-    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
-) -> GcsStorage | S3Storage:
-    located = await _phase_bucket(settings, secrets, job, phase)
-    if located.lane == "gcpbatch":
-        assert located.project is not None
-        return GcsStorage(
-            located.bucket,
-            project=located.project,
-            client=located.client,
-            credentials=located.credentials,
-        )
-    return S3Storage(located.bucket, client=located.client, prefix=phase)
+    settings: Settings, job: JobSubmission, phase: str
+) -> GcsStorage:
+    """The GCP Batch phase bucket as object storage, checked against this estate."""
+    located = await _phase_bucket(settings, job, phase)
+    return GcsStorage(
+        located.bucket,
+        project=located.project,
+        client=located.client,
+        credentials=located.credentials,
+    )
 
 
 async def phase_named_store(
-    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+    settings: Settings, job: JobSubmission, phase: str
 ) -> NamedObjectStore:
     """445: the store a phase's VM pushes its live stream to (`live_prefix`)."""
-    located = await _phase_bucket(settings, secrets, job, phase)
-    if located.lane == "gcpbatch":
-        assert located.project is not None
-        return GcsNamedObjectStore(
-            located.bucket, project=located.project, client=located.client
-        )
-    return S3NamedObjectStore(located.bucket, client=located.client, prefix=phase)
+    located = await _phase_bucket(settings, job, phase)
+    return GcsNamedObjectStore(
+        located.bucket, project=located.project, client=located.client
+    )
 
 
 class _Lent:
@@ -361,7 +340,6 @@ def _local_lane_storage(
 
 def lane_output_storage_for(
     settings: Settings,
-    secrets: SecretStore,
     default_storage: ObjectStorage | None = None,
 ) -> LaneOutputStorage:
     """445: `phase_storage` as the locator's opener; None only for a lane with
@@ -374,7 +352,7 @@ def lane_output_storage_for(
         if job.environment not in REMOTE_PHASE_LANES:
             return None
         try:
-            return await phase_storage(settings, secrets, job, phase)
+            return await phase_storage(settings, job, phase)
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
                 "Cannot open lane output storage job=%s phase=%s: %s",
@@ -389,7 +367,7 @@ def lane_output_storage_for(
     return open_phase
 
 
-def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayStore:
+def live_relay_store_for(settings: Settings) -> LiveRelayStore:
     """445: `phase_named_store` as the trial stream's opener; same rule as
     `lane_output_storage_for`: None for a lane with no relay, loud for a foreign one."""
 
@@ -398,7 +376,7 @@ def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayS
         if job.environment not in REMOTE_PHASE_LANES or not job.external_ref:
             return None
         try:
-            return await phase_named_store(settings, secrets, job, phase)
+            return await phase_named_store(settings, job, phase)
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
                 "Cannot open live relay store job=%s phase=%s: %s",
@@ -414,7 +392,6 @@ def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayS
 async def relayed_log_tail(
     job: JobSubmission,
     settings: Settings,
-    secrets: SecretStore,
     scrub_log: Callable[[str], str] = scrub,
 ) -> JobLogRead:
     """445: the agent VM's `harbor.log` tail, read from the bucket the VM pushes
@@ -423,7 +400,7 @@ async def relayed_log_tail(
         return JobLogRead(phase="agent", status="pending")
     store = None
     try:
-        store = await phase_named_store(settings, secrets, job, LIVE_RELAY_PHASE)
+        store = await phase_named_store(settings, job, LIVE_RELAY_PHASE)
         reader = LiveRelayReader(store, job_id=job.job_id, phase=LIVE_RELAY_PHASE)
         data = await reader.log_tail()
     except Exception:  # noqa: BLE001 -- one phase's read cannot sink the log page
@@ -537,9 +514,9 @@ async def read_job_logs(
     settings: Settings,
     secrets: SecretStore,
     scrub_log: Callable[[str], str],
-    cache_scope: tuple[str, str] | None = None,
     default_storage: ObjectStorage | None = None,
 ) -> list[JobLogRead]:
+    """Each phase's log for *job*, scrubbed by *scrub_log*."""
     status = getattr(job, "status", None)
     # Only an active execution streams: not a pending job, not one whose
     # terminal checkpoint is already durable (CodeRabbit, 418).
@@ -566,53 +543,20 @@ async def read_job_logs(
             return [await _shipped_log(shipped_in, shipped, scrub_log)]
         return [log]
     digests = phase_output_digests(job, phases)
-    reference = {}
-    try:
-        reference = json.loads(job.external_ref or "{}")
-    except (ValueError, TypeError):
-        logger.warning("Cannot decode job handle job=%s", job.job_id)
     result = []
     streaming_agent = running and not digests.get("agent")
     if streaming_agent:
-        result.append(await relayed_log_tail(job, settings, secrets, scrub_log))
+        result.append(await relayed_log_tail(job, settings, scrub_log))
     for phase, digest in sorted(digests.items()):
         if not digest:
             if phase == "agent" and streaming_agent:
                 continue  # the streaming row stands in for the pending digest
             result.append(JobLogRead(phase=phase, status="missing"))
             continue
-        key = None
-        if cache_scope is not None and isinstance(reference, dict):
-            location = (
-                reference.get(phase) if job.environment == "awsbatch" else reference
-            )
-            location = location if isinstance(location, dict) else {}
-            storage_identity = json.dumps(
-                {name: location.get(name) for name in ("project", "region", "bucket")}
-            )
-            estate = digest_bytes(
-                getattr(settings, job.environment).model_dump_json().encode()
-            )
-            key = (
-                *cache_scope,
-                str(job.job_id),
-                phase,
-                digest,
-                estate,
-                digest_bytes(storage_identity.encode()),
-            )
-            cached = _LOG_CACHE.get(key)
-            if cached is not None:
-                _LOG_CACHE.move_to_end(key)
-                result.append(cached)
-                continue
         storage = None
         try:
-            storage = await phase_storage(settings, secrets, job, phase)
-            log = await retained_log(storage, digest, phase, scrub_log)
-            if key is not None:
-                cache_log(key, log)
-            result.append(log)
+            storage = await phase_storage(settings, job, phase)
+            result.append(await retained_log(storage, digest, phase, scrub_log))
         except Exception:
             logger.exception(
                 "Cannot read retained job log job=%s phase=%s", job.job_id, phase
@@ -626,7 +570,5 @@ async def read_job_logs(
                     logger.warning(
                         "Log storage cleanup failed job=%s phase=%s", job.job_id, phase
                     )
-                    if key is not None:
-                        _LOG_CACHE.pop(key, None)
                     result[-1] = JobLogRead(phase=phase, status="unavailable")
     return result

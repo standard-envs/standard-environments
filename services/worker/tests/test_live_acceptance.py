@@ -125,6 +125,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Http job runs local harbor and publishes live then terminal atif."""
     provider_probes: set[str] = set()
     process_only_sessions = {"widget__live__env", "widget__live__verifier__trial"}
 
@@ -208,7 +209,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         )
         assert submitted.status_code == 202, submitted.text
         job_id = UUID(submitted.json()["job_id"])
-        job = await launch_next(worker, session)
+        job = await launch_next(worker, session, job_ids=[job_id])
         assert job is not None and job.job_id == job_id
         assert staged == [
             {"python:3.12-slim": f"{CENTRAL_REPOSITORY}/python@sha256:{'5' * 64}"}
@@ -292,12 +293,10 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         # same as a batch lane with nothing pushed under this name.
         from ge_api.services.job_logs import lane_output_storage_for
         from ge_api.services.trial_stream import resolve_trial_stream
-        from ge_core.adapters.local_secrets import LocalFileSecretStore
 
         assert not trial_dir.exists()
         lane_output_storage = lane_output_storage_for(
             settings,
-            LocalFileSecretStore(tmp_path / "secrets"),
             default_storage=bundle_storage,
         )
         resolved = await resolve_trial_stream(
@@ -305,7 +304,6 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
             CONTRIBUTOR,
             str(trial_id),
             storage=bundle_storage,
-            artifact_cache_root=tmp_path / "trial-cache",
             lane_output_storage=lane_output_storage,
         )
         assert resolved is not None

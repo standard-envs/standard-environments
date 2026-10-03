@@ -345,8 +345,7 @@ async def test_each_build_imports_current_channel_token_without_cloud_environmen
 ):
     from datetime import UTC, datetime, timedelta
 
-    from ge_core.aws_batch.registry_credentials import PullToken
-    from ge_core.source_token_channel import SourceTokenChannel
+    from ge_core.source_token_channel import PullToken, SourceTokenChannel
 
     value = "first"
 

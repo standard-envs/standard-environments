@@ -1543,6 +1543,7 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def submit_once() -> JobSubmission:
+        """Submit the task once, in a session of its own."""
         async with factory() as isolated:
             stored_task = await isolated.get(Task, task_id)
             assert stored_task is not None
@@ -1550,7 +1551,6 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
                 isolated,
                 stored_task,
                 meter=meter,
-                bundle_root=tmp_path / "bundles",
                 model_catalogs=[],
                 agents=["nop"],
                 submitted_by=user_id,
@@ -4022,21 +4022,17 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
     assert "ds-env:1" in response.json()["detail"]
 
 
-async def test_an_awsbatch_source_is_refused_because_its_lane_has_no_regrade(
+async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex PR 394 r1: AwsBatchRunner has no foreign-CAS grading-only path and
-    the replacement would fail `aws_resources_complete`; the lane row says no."""
+    """The AWS Batch lane is retired: a retained awsbatch row reads as not
+    regradable and the retry is refused by name, never a 500."""
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="awsbatch"
     )
     source.environment = "awsbatch"
     source.output_dir = None
     source.retained_output_ref = _remote_ref(source.job_id)
-    # `aws_resources_complete` (20260905_0100): an AWS row carries its sizing.
-    source.sandbox_vcpus = 2
-    source.sandbox_memory_mib = 4096
-    source.sandbox_disk_gib = 100
     await session.flush()
 
     detail = await client.get(
@@ -5160,7 +5156,6 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
     credential_id = UUID(created.json()["credential_id"])
     submit = {
         "meter": api_app.state.services.meter,
-        "bundle_root": api_app.state.services.settings.bundle_root,
         "model_catalogs": ApiSettings().credential_model_catalogs,
         "catalogs": _fake_codex_catalog_service(["gpt-5.4-mini"]),
         "agents": ["codex"],
@@ -7213,7 +7208,6 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
     assert created.status_code == 201, created.text
     submit = {
         "meter": api_app.state.services.meter,
-        "bundle_root": api_app.state.services.settings.bundle_root,
         "model_catalogs": [
             CredentialModelCatalog(
                 provider=CredentialProvider.OPENAI,
@@ -7242,7 +7236,6 @@ async def test_submit_task_job_holds_a_pending_image_publish(
         session,
         task,
         meter=api_app.state.services.meter,
-        bundle_root=api_app.state.services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -7270,7 +7263,6 @@ async def test_a_submitted_job_is_stamped_with_this_stacks_deployment(
         session,
         task,
         meter=api_app.state.services.meter,
-        bundle_root=api_app.state.services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -7291,7 +7283,6 @@ async def test_submit_task_job_without_a_pending_publish_is_not_held(
         session,
         task,
         meter=api_app.state.services.meter,
-        bundle_root=api_app.state.services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -8002,6 +7993,7 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
         )
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", pending)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
 
     response = await client.post(
         "/jobs",
@@ -8293,6 +8285,11 @@ async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     assert changed.status_code == 409, changed.text
 
 
+async def _lane_ready(*_args, **_kwargs) -> list[str]:
+    """A lane whose readiness has no refusal: for tests about other refusals."""
+    return []
+
+
 @pytest.mark.parametrize(
     ("allowed", "lane", "accepted"),
     [
@@ -8326,6 +8323,7 @@ async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
         return lane, kwargs
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
     response = await client.post(
@@ -8618,3 +8616,107 @@ async def test_a_codex_subscription_launch_is_admitted_by_its_own_cli_models(
     assert refused.status_code == 409, refused.text
     assert "openai/gpt-5.4-mini" in refused.json()["detail"]
     assert served.status_code == 202, served.text
+
+
+async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618: run groups check a lane's live readiness before writing jobs;
+    a single job must too, or an unready EC2 lane queues jobs that fail at launch."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def resolved(*_a, **_k):
+        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "EC2 lane is not configured" in response.json()["detail"]
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
+
+
+async def test_an_active_ec2_replay_returns_the_same_job(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618: a fresh EC2 resolution carries `resources`, which the row stores
+    only as columns; comparing raw kwargs refused every replay as a sandbox change."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    kwargs = {
+        "images": {},
+        "resources": {"vcpus": 2, "memory_mib": 4096, "disk_gib": 100},
+        "machine_type": "m7i-flex.large",
+        "disk_gb": 100,
+    }
+
+    async def resolved(*_a, **_k):
+        """The EC2 admission's frozen shape, as `_ec2_sandbox` returns it."""
+        return "ec2", dict(kwargs)
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
+    body = {"task_id": str(task.task_id), "agents": ["nop"]}
+    headers = as_user("dev-contributor")
+
+    first = await client.post("/jobs", json=body, headers=headers)
+    replay = await client.post("/jobs", json=body, headers=headers)
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+
+
+async def test_a_single_job_on_a_lane_without_readiness_is_accepted(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618 (P1): gke has no execution-lane row, so the readiness check must
+    leave it as before rather than raise `KeyError` and answer 500."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def resolved(*_a, **_k):
+        """A default-gke submission, as `resolve_sandbox` returns it."""
+        return "gke", {}
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+
+
+async def test_a_zero_cost_agent_cannot_fan_out_attempts(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 618: `nop` is estimated at $0, so extra attempts would buy unmetered
+    trial VMs; only the form stopped it, now the server does too."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def resolved(*_a, **_k):
+        """An EC2 admission: each attempt would start a trial VM."""
+        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "n_attempts": 50},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "n_attempts" in response.json()["detail"]
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before

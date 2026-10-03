@@ -71,11 +71,6 @@ class DeploymentSwitch:
         )
 
 
-def _estate_ready(estate: Any) -> bool:
-    """An AWS estate is on only when nothing it needs is missing."""
-    return not estate.missing()
-
-
 _R = SwitchIntent.REQUIRED
 
 DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
@@ -93,7 +88,6 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         _R,
         prod_value="true",
     ),
-    DeploymentSwitch("core", "awsbatch", "the AWS Batch lane", _R, on=_estate_ready),
     DeploymentSwitch(
         "core",
         "gcpbatch.reserve_first",
@@ -121,9 +115,9 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         "runner.allowed_lanes",
         "the lanes this deployment launches trials on",
         SwitchIntent.PROD_ONLY,
-        reason="dev leaves it unset so every lane runs, docker included; "
-        "the VM runs no trial itself",
-        prod_value='["gcpbatch","awsbatch"]',
+        reason="dev leaves it unset so every lane runs, docker included; the VM "
+        "runs no trial itself, only Harbor driving EC2 VMs over SSH",
+        prod_value='["gcpbatch","ec2"]',
         on=None,
     ),
     DeploymentSwitch(

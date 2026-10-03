@@ -138,7 +138,12 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.bundle import admission_view, digest_from_bundle_path, evict_bundles
+from ge_core.bundle import (
+    admission_view,
+    evict_bundles,
+    resolve_task_references,
+    task_reference_digest,
+)
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -188,6 +193,7 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import (
     JobRunner,
     JobSpec,
+    PhaseTreeSource,
     PlacementObserver,
     RunHandle,
     RunStatus,
@@ -202,6 +208,7 @@ from ge_core.retry_policy import (
 )
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.task_tree import ManifestPath
 from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -255,10 +262,6 @@ _BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 #: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
 SECRET_GC_BATCH = 500
-#: From the claim: the group's intent follows a regional inspection capped at 5 s;
-#: after this a reservation with none (a refused group) acquires alone.
-_AWS_INTENT_WAIT_SECONDS = 10.0
-_AWS_ADMISSION_LOOK_SECONDS = 1.0
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
@@ -541,24 +544,6 @@ class JobService:
         self._sessionmaker = sessionmaker
         self._services = services
         self._settings = settings
-        from ge_core.adapters.aws_batch_runner import AwsBatchRunner
-        from ge_worker.aws_batch_journal import (
-            PostgresAllocationJournal,
-            RegistryRefreshLock,
-        )
-
-        for runner in services.runners.values():
-            if isinstance(runner, AwsBatchRunner) and not isinstance(
-                runner.allocation_journal, PostgresAllocationJournal
-            ):
-                runner.allocation_journal = PostgresAllocationJournal(
-                    sessionmaker, runner.allocation_journal
-                )
-            if (
-                isinstance(runner, AwsBatchRunner)
-                and runner.registry_credentials is not None
-            ):
-                runner.registry_credentials.lock = RegistryRefreshLock(sessionmaker)
         self._trial_watcher = trial_watcher or TrialWatcher()
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
@@ -572,7 +557,6 @@ class JobService:
         #: 233c-2 review finding 1: one background build at a time, tracked so
         #: `close()` can wait for it instead of leaving it orphaned.
         self._last_runner_unavailable_warning_at: float | None = None
-        self._last_aws_runner_unavailable_warning_at: float | None = None
         self._last_capacity_exhausted_warning_at: float | None = None
         #: 415: last logged Studio wait reason per job, so INFO logs once per
         #: state change rather than every tick.
@@ -974,13 +958,15 @@ class JobService:
                     failed,
                 )
 
-    def _record_provider_metadata(self, job: JobSubmission) -> None:
+    async def _record_provider_metadata(self, job: JobSubmission) -> None:
         """Persist what a remote lane knows about the run that the tree does not."""
         describe = self._runner_attr(job, "provider_metadata")
         if describe is None:
             return
         try:
             metadata = describe(job.job_id)
+            if inspect.isawaitable(metadata):
+                metadata = await metadata
         except Exception:  # noqa: BLE001 -- metadata must not fail a finished job
             logger.warning("provider metadata unavailable for %s", job.job_id)
             return
@@ -1241,32 +1227,6 @@ class JobService:
         self._last_runner_unavailable_warning_at = None
         return True
 
-    async def _aws_runner_ready(self) -> bool:
-        """Probe AWS readiness before an AWS job is claimed RUNNING.
-
-        PR 248r7 PRRT_...tEOI: a bad profile must fail here, not after claims commit.
-        """
-        runner = self._services.runner_for(RunnerEnvironment.AWSBATCH.value)
-        ensure_ready = getattr(runner, "ensure_ready", None)
-        if ensure_ready is None:
-            return True
-        try:
-            await ensure_ready()
-        except Exception as exc:  # noqa: BLE001 - any failure means "not ready this tick"
-            now = time.monotonic()
-            last_warning = self._last_aws_runner_unavailable_warning_at
-            if (
-                last_warning is None
-                or now - last_warning >= _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS
-            ):
-                logger.error(
-                    "AWS runner unavailable; leaving AWS queue untouched: %s", exc
-                )
-                self._last_aws_runner_unavailable_warning_at = now
-            return False
-        self._last_aws_runner_unavailable_warning_at = None
-        return True
-
     async def _warn_if_capacity_exhausted(
         self,
         session: AsyncSession,
@@ -1407,9 +1367,13 @@ class JobService:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
-                await prepare_gate_run(session, job, storage=self._services.storage)
+                await prepare_gate_run(
+                    session,
+                    job,
+                    storage=self._services.storage,
+                    bundle_root=self._services.settings.bundle_root,
+                )
             elif job.kind == TRIAL_ANALYZE_KIND:
-                api_settings = get_api_settings()
 
                 async def commit_analysis_claim() -> None:
                     try:
@@ -1422,15 +1386,9 @@ class JobService:
                 await prepare_trial_analysis(
                     session,
                     job,
+                    bundle_root=self._services.settings.bundle_root,
                     storage=self._services.storage,
-                    artifact_cache_root=(
-                        self._services.settings.bundle_root / "trial-artifacts"
-                    ),
                     lane_output_storage=self._lane_output_storage,
-                    max_snapshot_bytes=api_settings.trial_artifact_snapshot_max_bytes,
-                    max_cache_bytes=api_settings.trial_artifact_cache_max_bytes,
-                    max_snapshot_files=api_settings.trial_artifact_snapshot_max_files,
-                    max_cache_files=api_settings.trial_artifact_cache_max_files,
                     before_recovery=commit_analysis_claim,
                 )
             else:
@@ -1607,7 +1565,14 @@ class JobService:
             return job
         spec = JobSpec(
             job_id=job.job_id,
-            harbor_job_config=job.harbor_job_config,
+            # Rows name tasks by reference; only the local lane needs host paths.
+            harbor_job_config=(
+                job.harbor_job_config
+                if job.environment in REMOTE_PHASE_LANES
+                else resolve_task_references(
+                    job.harbor_job_config, self._services.settings.bundle_root
+                )
+            ),
             environment=job.environment,
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
@@ -1652,7 +1617,6 @@ class JobService:
                 return job
             await self._capture_log_redaction_context(session, job, spec)
             await session.commit()
-            await self._await_admission_intent(job, runner)
             await session.refresh(job, attribute_names=["cancel_requested_at"])
             if job.cancel_requested_at is not None:
                 await self._finish_cancellation(session, job)
@@ -1929,7 +1893,7 @@ class JobService:
         digest: str | None = None
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
-            digest = digest_from_bundle_path(raw) if raw else None
+            digest = task_reference_digest(raw) if raw else None
             if digest:
                 break
         local_refs: list[str] = []
@@ -1987,7 +1951,7 @@ class JobService:
             for tasks in paths
             for entry in tasks or []
             if isinstance(entry, dict)
-            and (digest := digest_from_bundle_path(str(entry.get("path") or "")))
+            and (digest := task_reference_digest(str(entry.get("path") or "")))
         }
         api_settings = get_api_settings()
         try:
@@ -2191,7 +2155,7 @@ class JobService:
     ) -> ObjectStorage | None:
         """445: read side of a batch phase's output bucket (the API's own opener)."""
         return await lane_output_storage_for(
-            self._services.settings, self._services.secrets, self._services.storage
+            self._services.settings, self._services.storage
         )(job, phase)
 
     async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
@@ -2205,7 +2169,12 @@ class JobService:
         if discard is None:
             return EvidenceCleanupResult(complete=True, progressed=False)
         try:
-            cleanup = await asyncio.to_thread(discard, job.job_id)
+            # A remote lane's handle lives in a row; a local runner's on its disk.
+            cleanup = (
+                await discard(job.job_id)
+                if inspect.iscoroutinefunction(discard)
+                else await asyncio.to_thread(discard, job.job_id)
+            )
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
             return EvidenceCleanupResult(complete=False, progressed=False)
@@ -2244,20 +2213,6 @@ class JobService:
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
         await self._discard_grading_retry_wrapper(job)
-
-    async def _await_admission_intent(self, job: JobSubmission, runner: object) -> None:
-        """Launch on the dispatcher's group acquisition, not a solo one: wait for its
-        journaled intent, which lands after the capped regional inspection."""
-        journal = getattr(runner, "allocation_journal", None)
-        if journal is None or job.environment != RunnerEnvironment.AWSBATCH.value:
-            return
-        deadline = (job.started_at or datetime.now(UTC)) + timedelta(
-            seconds=_AWS_INTENT_WAIT_SECONDS
-        )
-        while await journal.lookup(job.job_id, "agent") is None:
-            if datetime.now(UTC) >= deadline:
-                return
-            await asyncio.sleep(_AWS_ADMISSION_LOOK_SECONDS)
 
     async def _require_launch_owner(
         self,
@@ -2310,7 +2265,7 @@ class JobService:
         True means handled, not requeued; an unreadable handle is never relaunched."""
         if job.external_ref is not None:
             return False
-        durable, invalid = self._read_valid_durable_handle(job)
+        durable, invalid = await self._read_valid_durable_handle(job)
         if durable is None and not invalid:
             return False
         if invalid:
@@ -2327,7 +2282,7 @@ class JobService:
         await self.poll(session, job)
         return True
 
-    def _read_valid_durable_handle(
+    async def _read_valid_durable_handle(
         self, job: JobSubmission
     ) -> tuple[RunHandle | None, bool]:
         """Return a strictly job-bound persisted handle and invalidity flag."""
@@ -2336,6 +2291,8 @@ class JobService:
             return None, False
         try:
             durable = read_handle(job.job_id)
+            if inspect.isawaitable(durable):
+                durable = await durable
         except Exception:  # noqa: BLE001 -- malformed state fails closed
             logger.exception("could not rehydrate runner handle for %s", job.job_id)
             return None, True
@@ -2377,7 +2334,7 @@ class JobService:
         rehydrated: RunHandle | None = None
         invalid_handle = False
         if runtime_state is RuntimeState.INACTIVE:
-            rehydrated, invalid_handle = self._read_valid_durable_handle(job)
+            rehydrated, invalid_handle = await self._read_valid_durable_handle(job)
             if invalid_handle:
                 await session.flush()
                 return PollOutcome(
@@ -2729,7 +2686,14 @@ class JobService:
             )
 
         try:
-            result = await self._runner_for(job).collect(handle)
+            runner = self._runner_for(job)
+            result = await runner.collect(handle)
+            # SN-U11: a remote lane's output is read from its shipped manifests.
+            output_dir: str | ManifestPath | None = job.output_dir
+            if job.environment in REMOTE_PHASE_LANES:
+                if not isinstance(runner, PhaseTreeSource):
+                    raise TypeError(f"{job.environment} runner reads no phase tree")
+                output_dir = await runner.phase_tree(handle)
             resolve_task_by_digest = True
             if job.kind == GATE_KIND:
                 gate_run = await session.get(ValidityGateRun, job.job_id)
@@ -2754,7 +2718,14 @@ class JobService:
                 credential_id=provenance_id,
                 credential_source=credential_source,
                 scrub=scrub,
-                output_dir=job.output_dir,
+                output_dir=output_dir,
+                task_storage=self._services.storage,
+                # A wrapper task (quality, analysis) exists only on a local lane's disk.
+                task_bundle_root=(
+                    None
+                    if job.environment in REMOTE_PHASE_LANES
+                    else self._services.settings.bundle_root
+                ),
                 resolve_task_by_digest=resolve_task_by_digest,
                 gateway_usage=await self._gateway_usage(job),
                 canonical_model_name=byok_identity[0] if byok_identity else None,
@@ -2847,7 +2818,7 @@ class JobService:
             scrub=terminal_scrub or _reject_untrusted_artifact,
         )
 
-        self._record_provider_metadata(job)
+        await self._record_provider_metadata(job)
         await self._record_retained_evidence_digests(session, job)
         await self._record_terminal_failure(session, job, current, demoted=demoted)
 
@@ -3320,28 +3291,10 @@ class JobService:
     async def _discard_run_output(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
-        """445: a batch job's local trees were ingest scratch and go; 457: a local
-        lane's run folder ships to the bucket, then goes too. The bucket holds
-        the record."""
+        """457: a local lane's run folder ships to the bucket, then goes; a remote
+        lane keeps nothing on this host (SN-U11). The bucket holds the record."""
         if job.environment in LOCAL_SHIP_LANES:
             await self._ship_local_output(session, job)
-            return
-        if job.environment not in REMOTE_PHASE_LANES:
-            return
-        discard = self._runner_attr(job, "discard_output")
-        if discard is None:
-            return
-        try:
-            removed = await asyncio.to_thread(discard, job.job_id)
-        except Exception as exc:  # noqa: BLE001 -- scratch cleanup cannot fail a job
-            logger.warning(
-                "run output cleanup failed safely for %s (%s)",
-                job.job_id,
-                type(exc).__name__,
-            )
-            return
-        if removed:
-            logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
     async def _ship_local_output(
         self, session: AsyncSession, job: JobSubmission
@@ -3776,167 +3729,6 @@ class JobService:
             )
             self._studio_wait_logged.pop(job_id, None)
 
-    async def _aws_claimable_ids(
-        self, session: AsyncSession, candidate_job_ids: set[UUID] | None = None
-    ) -> list[UUID]:
-        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
-
-        membership = (
-            sa.select(
-                RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id
-            )
-            .distinct()
-            .subquery()
-        )
-        running = (
-            sa.select(membership.c.group_id, sa.func.count().label("count"))
-            .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
-            .where(JobSubmission.status == RunStatus.RUNNING)
-            .group_by(membership.c.group_id)
-            .subquery()
-        )
-        ranked = (
-            sa.select(
-                JobSubmission.job_id,
-                JobSubmission.available_at,
-                JobSubmission.submitted_at,
-                RunGroup.parallelism,
-                sa.func.coalesce(running.c.count, 0).label("running"),
-                sa.func.row_number()
-                .over(
-                    partition_by=sa.func.coalesce(
-                        membership.c.group_id, JobSubmission.job_id
-                    ),
-                    order_by=[
-                        JobSubmission.available_at,
-                        JobSubmission.submitted_at,
-                        JobSubmission.job_id,
-                    ],
-                )
-                .label("ordinal"),
-            )
-            .outerjoin(membership, membership.c.job_id == JobSubmission.job_id)
-            .outerjoin(RunGroup, RunGroup.group_id == membership.c.group_id)
-            .outerjoin(running, running.c.group_id == membership.c.group_id)
-            .where(
-                JobSubmission.environment == RunnerEnvironment.AWSBATCH.value,
-                *(
-                    [store.job_id_filter(candidate_job_ids)]
-                    if candidate_job_ids is not None
-                    else []
-                ),
-                *store.claim_readiness_conditions(datetime.now(UTC), self.deployment),
-                JobSubmission.kind.in_(self._settings.kinds),
-            )
-            .subquery()
-        )
-        return list(
-            await session.scalars(
-                sa.select(ranked.c.job_id)
-                .where(
-                    sa.or_(
-                        ranked.c.parallelism.is_(None),
-                        ranked.c.ordinal <= ranked.c.parallelism - ranked.c.running,
-                    )
-                )
-                .order_by(ranked.c.available_at, ranked.c.submitted_at, ranked.c.job_id)
-                .limit(self._settings.max_aws_launches_per_tick)
-            )
-        )
-
-    async def _start_aws_admission(
-        self, session: AsyncSession, job_ids: list[UUID]
-    ) -> None:
-        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
-
-        await session.execute(
-            sa.update(RunGroup)
-            .where(
-                RunGroup.group_id.in_(
-                    sa.select(RunGroupAttemptExecution.group_id).where(
-                        RunGroupAttemptExecution.job_id.in_(job_ids),
-                        RunGroupAttemptExecution.attempt_number == 0,
-                    )
-                ),
-                RunGroup.parallelism.is_(None),
-                RunGroup.aws_admission_deadline.is_(None),
-            )
-            .values(
-                aws_admission_deadline=datetime.now(UTC)
-                + timedelta(
-                    seconds=self._services.settings.awsbatch.acquisition_seconds
-                )
-            )
-        )
-
-    async def _admit_aws_groups(self, job_ids: list[UUID]) -> None:
-        """Acquire AWS capacity for just-admitted jobs, one call per run group.
-        Each job's own `launch` step submits it afterwards."""
-        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
-        from ge_core.aws_batch.models import Resources
-
-        runner = self._services.runner_for(RunnerEnvironment.AWSBATCH.value)
-        admit = getattr(runner, "admit", None)
-        if callable(admit):
-            async with self._sessionmaker() as admission_session:
-                rows = (
-                    (
-                        await admission_session.execute(
-                            sa.select(
-                                RunGroupAttemptExecution.job_id,
-                                RunGroupAttemptExecution.group_id,
-                                RunGroupAttemptExecution.attempt_number,
-                                RunGroup.aws_admission_deadline,
-                            )
-                            .join(
-                                RunGroup,
-                                RunGroup.group_id == RunGroupAttemptExecution.group_id,
-                            )
-                            .where(RunGroupAttemptExecution.job_id.in_(job_ids))
-                            .distinct()
-                        )
-                    )
-                    .tuples()
-                    .all()
-                )
-                memberships = {
-                    job_id: (group_id, number > 0)
-                    for job_id, group_id, number, _ in rows
-                }
-                # A group deadline that has already passed belonged to an earlier
-                # tick's admission; jobs claimed now get their own window.
-                now = datetime.now(UTC)
-                deadlines = {
-                    group_id: deadline
-                    for _, group_id, _, deadline in rows
-                    if deadline is None or deadline > now
-                }
-                jobs = list(
-                    await admission_session.scalars(
-                        sa.select(JobSubmission).where(
-                            JobSubmission.job_id.in_(job_ids),
-                            JobSubmission.cancel_requested_at.is_(None),
-                        )
-                    )
-                )
-                groups: dict[tuple[UUID, bool], dict[UUID, Resources]] = {}
-                for job in jobs:
-                    groups.setdefault(
-                        memberships.get(job.job_id, (job.job_id, False)), {}
-                    )[job.job_id] = Resources.model_validate(
-                        job.environment_kwargs["resources"]
-                    )
-            await asyncio.gather(
-                *(
-                    admit(
-                        group_id,
-                        jobs,
-                        deadline=None if retry else deadlines.get(group_id),
-                    )
-                    for (group_id, retry), jobs in groups.items()
-                )
-            )
-
     @property
     def sessionmaker(self) -> async_sessionmaker[AsyncSession]:
         return self._sessionmaker
@@ -4298,7 +4090,7 @@ class JobService:
 
     async def admit(self) -> list[UUID]:
         """One admission pass: reserve capacity for waiting rows up to every
-        cap, acquire AWS group capacity, and return the admitted job ids."""
+        cap, and return the admitted job ids."""
         async with self._sessionmaker() as session:
             reservations: list[JobSubmission] = []
             harbor_kinds = [
@@ -4306,19 +4098,10 @@ class JobService:
             ]
             runner_ready = not harbor_kinds or await self._runner_ready()
             local = self._local_environment()
-            remote = [
-                name
-                for name in self._remote_environments()
-                if name != RunnerEnvironment.AWSBATCH.value
-            ]
-            aws_enabled = (
-                RunnerEnvironment.AWSBATCH.value in self._remote_environments()
-            )
-            # PR 248r7 PRRT_...tEOI: probe readiness before claims commit.
-            aws_ready = aws_enabled and await self._aws_runner_ready()
+            remote = list(self._remote_environments())
             claim_kinds = (
                 self._settings.kinds
-                if runner_ready or remote or aws_enabled
+                if runner_ready or remote
                 else [kind for kind in self._settings.kinds if kind == IMAGE_BUILD_KIND]
             )
             if claim_kinds:
@@ -4336,10 +4119,14 @@ class JobService:
                 # holds its slot for the VM's lifetime and never uses docker.
                 # Host lanes are this stack's own machine; the VM ceiling below
                 # is one GCP quota, so it counts every deployment's rows.
+                # A registered lane whose Harbor runs here (ec2 beside a docker
+                # default) draws on the host cap too; only shared lanes skip it.
+                host_remote = [e for e in remote if e in WORKER_LOCAL_ENVIRONMENTS]
+                shared_remote = [e for e in remote if e not in host_remote]
                 running_local = await store.running_count(
                     session,
                     kinds=self._settings.kinds,
-                    environments=[local],
+                    environments=[local, *host_remote],
                     deployment=self.deployment,
                 )
                 cap_local = max(0, self._settings.max_running_jobs - running_local)
@@ -4358,12 +4145,16 @@ class JobService:
                     session, environments=vm_lanes
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
-                cap_remote = cap_vms if remote else 0
+                cap_remote = cap_vms if shared_remote else 0
+                # A default lane that starts a VM per job (ec2) is bounded by both caps.
+                local_holds_vm = local in VM_LANES
+                if local_holds_vm:
+                    cap_local = min(cap_local, cap_vms)
                 await self._warn_if_capacity_exhausted(
                     session,
                     running_count=running_local,
                     capacity=cap_local,
-                    environments=[local],
+                    environments=[local, *host_remote],
                 )
                 candidate_job_ids = set(
                     await session.scalars(
@@ -4412,11 +4203,31 @@ class JobService:
                         )
                         if claimed is not None:
                             cap_local -= 1
+                            if local_holds_vm:
+                                cap_vms -= 1
+                                cap_remote = min(cap_remote, cap_vms)
+                    host_lanes = [
+                        e for e in host_remote if e not in VM_LANES or cap_vms > 0
+                    ]
+                    if claimed is None and cap_local > 0 and host_lanes:
+                        claimed = await store.claim(
+                            session,
+                            kinds=claim_kinds,
+                            environments=host_lanes,
+                            job_ids=candidate_job_list,
+                            exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
+                        )
+                        if claimed is not None:
+                            cap_local -= 1
+                            if claimed.environment in VM_LANES:
+                                cap_vms -= 1
+                                cap_remote = min(cap_remote, cap_vms)
                     if claimed is None and cap_remote > 0:
                         claimed = await store.claim(
                             session,
                             kinds=claim_kinds,
-                            environments=remote,
+                            environments=shared_remote,
                             job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
                             deployment=self.deployment,
@@ -4424,58 +4235,16 @@ class JobService:
                         if claimed is not None:
                             cap_remote -= 1
                             cap_vms -= 1
+                            if local_holds_vm:
+                                cap_local = min(cap_local, cap_vms)
                     if claimed is None:
                         break
                     _reserve_admitted_trials(claimed)
                     reservations.append(claimed)
 
-                if aws_ready:
-                    running_aws = await store.running_count(
-                        session,
-                        kinds=self._settings.kinds,
-                        environments=[RunnerEnvironment.AWSBATCH.value],
-                    )
-                    # The lane's own cap (229d) inside the VM ceiling; the
-                    # per-group ceiling above is unrelated and stays.
-                    cap_aws = max(
-                        0,
-                        min(
-                            cap_vms,
-                            self._services.settings.awsbatch.max_running_jobs
-                            - running_aws,
-                        ),
-                    )
-                    eligible_aws = [
-                        job_id
-                        for job_id in await self._aws_claimable_ids(
-                            session, candidate_job_ids
-                        )
-                        if job_id not in blocked_job_ids
-                    ][:cap_aws]
-                    await self._start_aws_admission(session, eligible_aws)
-                    for _ in range(len(eligible_aws)):
-                        claimed = await store.claim(
-                            session,
-                            kinds=claim_kinds,
-                            environments=[RunnerEnvironment.AWSBATCH.value],
-                            job_ids=eligible_aws,
-                            deployment=self.deployment,
-                        )
-                        if claimed is None:
-                            break
-                        _reserve_admitted_trials(claimed)
-                        reservations.append(claimed)
-
                 await session.commit()
 
             admitted = [job.job_id for job in reservations]
-            aws_admitted = [
-                job.job_id
-                for job in reservations
-                if job.environment == RunnerEnvironment.AWSBATCH.value
-            ]
-        if aws_admitted:
-            await self._admit_aws_groups(aws_admitted)
         return admitted
 
     async def close(self) -> None:

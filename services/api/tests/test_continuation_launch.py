@@ -65,9 +65,7 @@ def test_the_plan_takes_the_task_default_unless_the_launch_chooses() -> None:
     assert plan_continuation(None, None, ["codex"]) == ContinuationPlan(False)
 
 
-def test_an_unsupported_agent_launches_single_turn_and_is_recorded(
-    tmp_path: Path,
-) -> None:
+def test_an_unsupported_agent_launches_single_turn_and_is_recorded() -> None:
     """Codex gets kwargs, claude-code none, and the record names both outcomes."""
     plan = plan_continuation(
         TaskContinuation(default=True, agent_timeout_sec=72000.0, has_timer=True),
@@ -77,7 +75,7 @@ def test_an_unsupported_agent_launches_single_turn_and_is_recorded(
     subject = SimpleNamespace(archive_digest="sha256:" + "a" * 64)
 
     config = task_job_config(
-        tmp_path, subject, agents=["claude-code", "codex"], continuation=plan
+        subject, agents=["claude-code", "codex"], continuation=plan
     )
 
     assert config["agents"] == [
@@ -90,7 +88,7 @@ def test_an_unsupported_agent_launches_single_turn_and_is_recorded(
         "unsupported": ["claude-code"],
     }
     single_turn = task_job_config(
-        tmp_path, subject, agents=["codex"], continuation=ContinuationPlan(False)
+        subject, agents=["codex"], continuation=ContinuationPlan(False)
     )
     assert "continuation" not in single_turn
     assert single_turn["agents"] == [{"name": "codex"}]

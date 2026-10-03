@@ -22,25 +22,26 @@ Nested settings use a double underscore:
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from enum import StrEnum
 from functools import lru_cache
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
-    ValidationError,
-    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
+from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
 
 
 def _default_data_dir() -> Path:
@@ -72,8 +73,7 @@ class RunnerEnvironment(StrEnum):
     """Harbor's `--env` provider.
 
     Named for Harbor's values rather than ours, so the setting is the flag.
-    Harbor ships 20+ providers; these are the two we wire. Adding `ec2` or
-    `modal` is a member here plus a factory branch (SPEC 8.7).
+    Adding `modal` is a member here, a lane row and a factory branch (SPEC 8.7).
     """
 
     DOCKER = "docker"
@@ -81,7 +81,8 @@ class RunnerEnvironment(StrEnum):
     #: Not a Harbor provider: the GE lane that runs the whole trial inside a
     #: GCP Batch VM (ticket 121). Selected per job, never the worker default.
     GCPBATCH = "gcpbatch"
-    AWSBATCH = "awsbatch"
+    #: Harbor's EC2 environment: a fresh AWS VM per trial environment, driven over SSH.
+    EC2 = "ec2"
 
 
 class QueueBackend(StrEnum):
@@ -108,6 +109,8 @@ class SecretsBackend(StrEnum):
 
 
 class StorageSettings(BaseModel):
+    """Object storage backend, bucket and upload settings."""
+
     backend: StorageBackend = StorageBackend.LOCAL
     #: Unset means "under `data_dir`" -- read it through `Settings.storage_root`
     #: so moving `data_dir` moves everything with it.
@@ -125,6 +128,14 @@ class StorageSettings(BaseModel):
     #: guidance and leaves the API-call bound (`max_concurrency`) as the outer
     #: limit. Set to 1 to get the old strictly-serial behaviour back.
     upload_concurrency: int = 32
+    #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.
+    upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES
+
+    @field_validator("upload_chunk_bytes")
+    @classmethod
+    def upload_chunk_is_valid(cls, value: int) -> int:
+        """Refuse a chunk size GCS would reject, at load rather than mid-upload."""
+        return validate_upload_chunk(value)
 
     @model_validator(mode="after")
     def gcs_requires_bucket_project_and_signer(self) -> StorageSettings:
@@ -450,9 +461,9 @@ class GcpBatchSettings(BaseModel):
     #: independent of what the instance template says.
     network: str | None = None
     subnetwork: str | None = None
-    #: `SecretStore` reference of the platform worker service-account key.
-    #: Platform-owned (229 ruling): never a contributor credential row.
-    worker_credential_ref: str | None = None
+    #: The platform worker account (`ge-batch-worker@...`), impersonated from this
+    #: host's identity; no key exists (OQ4). Platform-owned: never a contributor row.
+    worker_service_account: str | None = None
     machine_type: str = "e2-standard-4"
     #: Batch `maxRunDuration` per phase: the hard floor under every cleanup path.
     max_run_seconds: int = 4 * 3600
@@ -466,7 +477,7 @@ class GcpBatchSettings(BaseModel):
         "bucket",
         "runner_service_account",
         "runner_image",
-        "worker_credential_ref",
+        "worker_service_account",
     )
 
     def machine_type_candidates(self, first: str) -> list[str]:
@@ -671,6 +682,88 @@ class SecretsSettings(BaseModel):
 DEFAULT_MAX_CREDENTIALS_PER_USER = 20
 
 
+class Ec2InstanceType(BaseModel):
+    """One size the EC2 lane may launch: the next size is a row, never a code edit."""
+
+    model_config = ConfigDict(frozen=True)
+    name: str = Field(pattern=r"^[a-z0-9-]+\.[a-z0-9]+$")
+    vcpus: int = Field(ge=1)
+    memory_mib: int = Field(ge=512)
+
+
+#: The lane's sizes and disk cap; `infra/aws-ec2` bounds its IAM policy by this file.
+EC2_LANE = json.loads(files("ge_core").joinpath("ec2_lane.json").read_text())
+
+
+class Ec2Settings(BaseModel):
+    """The EC2 lane's estate, from `infra/aws-ec2` outputs (`GE_EC2__*`)."""
+
+    region: str = "us-east-2"
+    security_group_id: str | None = None
+    #: The keyless worker role, assumed with this host's Google identity token.
+    role_arn: str | None = None
+    web_identity_audience: str | None = None
+    #: Impersonated for a reader-only registry token each trial VM logs in with.
+    registry_puller: str | None = None
+    ami_parameter: str = (
+        "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3"
+        "/ami-id"
+    )
+    #: A VM's own shutdown timer, so a dead worker never leaves it billing.
+    max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
+    #: A task author's `storage_mb` sizes the root volume; this bounds what it can buy.
+    max_disk_gib: int = Field(default=EC2_LANE["max_disk_gib"], ge=100, le=16384)
+    #: Cap on one artifact download from a trial VM; it streams to the worker's disk.
+    max_artifact_mib: int = Field(default=4096, ge=1, le=65536)
+    instance_types: tuple[Ec2InstanceType, ...] = tuple(
+        Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]
+    )
+
+    @model_validator(mode="after")
+    def _within_the_role_policy(self) -> Ec2Settings:
+        """Overrides may narrow the lane, never widen it: the role's IAM policy allows
+        only `ec2_lane.json`'s sizes and disk cap, and denies anything else."""
+        allowed = {Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]}
+        if self.max_disk_gib > EC2_LANE["max_disk_gib"]:
+            raise ValueError(
+                f"max_disk_gib {self.max_disk_gib} exceeds ec2_lane.json's "
+                f"{EC2_LANE['max_disk_gib']}, the role policy's volume cap"
+            )
+        # Whole rows, so a known name cannot claim more vCPUs or memory than it has.
+        if unknown := sorted(
+            row.name for row in self.instance_types if row not in allowed
+        ):
+            raise ValueError(
+                f"instance types {unknown} do not match ec2_lane.json's rows, which "
+                "the role policy allows and admission sizes by"
+            )
+        return self
+
+    _REQUIRED = (
+        "security_group_id",
+        "role_arn",
+        "web_identity_audience",
+        "registry_puller",
+    )
+
+    def missing(self) -> list[str]:
+        """Setting names still unset, spelled as their environment variables."""
+        return [
+            f"GE_EC2__{name.upper()}"
+            for name in self._REQUIRED
+            if not (getattr(self, name) or "").strip()
+        ]
+
+    def size_for(self, vcpus: int, memory_mib: int) -> Ec2InstanceType | None:
+        """The smallest configured size that holds the frozen task, or None."""
+        fitting = [
+            row
+            for row in self.instance_types
+            if row.vcpus >= vcpus and row.memory_mib >= memory_mib
+        ]
+        return min(fitting, key=lambda row: (row.vcpus, row.memory_mib), default=None)
+
+
 def _is_loopback(host: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -710,7 +803,7 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
-    awsbatch: AwsBatchSettings = Field(default_factory=AwsBatchSettings)
+    ec2: Ec2Settings = Field(default_factory=Ec2Settings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
@@ -729,17 +822,6 @@ class Settings(BaseSettings):
     max_credentials_per_user: int = Field(
         default=DEFAULT_MAX_CREDENTIALS_PER_USER, ge=0
     )
-
-    @field_validator("awsbatch", mode="wrap")
-    @classmethod
-    def isolate_invalid_aws_configuration(
-        cls, value: object, handler: ValidatorFunctionWrapHandler
-    ) -> AwsBatchSettings:
-        """Quarantine schema-invalid estates after settings sources decode and merge."""
-        try:
-            return handler(value)
-        except ValidationError:
-            return AwsBatchSettings.unavailable_configuration()
 
     @field_validator("openrouter_base_url")
     @classmethod
@@ -773,10 +855,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def dev_header_is_local_only(self) -> Settings:
-        if self.runner.environment is RunnerEnvironment.AWSBATCH:
-            raise ValueError(
-                "AWS Batch must be selected per job, not as the worker default"
-            )
         if (
             not self.is_local_environment
             and self.identity.backend is IdentityBackend.DEV_HEADER

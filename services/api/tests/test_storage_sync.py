@@ -138,7 +138,7 @@ async def test_a_relative_root_is_resolved_rather_than_reported_corrupt(
 async def test_a_referenced_digest_a_lane_bucket_holds_is_present_not_lost(
     session, users, tmp_path: Path
 ) -> None:
-    """A gcpbatch or awsbatch tree lives in its lane's bucket, not the CAS."""
+    """A gcpbatch tree lives in its lane's bucket, not the CAS."""
     source = LocalFileStorage(tmp_path / "legacy")
     target = LocalFileStorage(tmp_path / "bucket")
     lane = LocalFileStorage(tmp_path / "lane")

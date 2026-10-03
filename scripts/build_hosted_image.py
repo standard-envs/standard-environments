@@ -34,6 +34,7 @@ from build_batch_runner_image import (
 )
 
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
+from ge_core.runner_contract import runner_contract_digest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
@@ -113,9 +114,28 @@ def _stage_app(context: Path) -> None:
 def _stage_runner_code(context: Path) -> None:
     """The wheels batch VMs install, built from this commit: an image has
     no checkout for the worker to build them from."""
+    contract = runner_contract_digest()
+    if contract is None:
+        raise ValueError("runner contract is unavailable")
     out = context / "runner-code"
     out.mkdir()
     write_manifest(build_wheels(REPO_ROOT, out), out)
+    source = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    (out / "runner-contract.json").write_text(
+        json.dumps(
+            {
+                "contract": contract,
+                "source_commit": source,
+            }
+        )
+        + "\n"
+    )
 
 
 def _stage_web(context: Path) -> None:

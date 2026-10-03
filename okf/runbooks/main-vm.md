@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-02T03:31:45Z"
+timestamp: "2026-10-03T00:54:08Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "claude/u8-main-vm-static-ip"
-  at: "2026-10-02T03:31:45Z"
-  details: "Main VM static egress (2026-10-02): the opening paragraph names the reserved egress address and drops the no-external-IP claim."
-  method: "Main VM static egress (2026-10-02, U8): read against main_vm.tf (google_compute_address.main_vm_egress, access_config nat_ip on the VM), network_app.tf (router and NAT removed; iap-ssh the only ingress rule), outputs.tf main_vm_egress_ip; control-plane terraform test 16 passed; a read-only plan against live state shows 1 add, 1 in-place update (access_config only), 2 destroys (router, NAT). Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): tls.sh's commands and client-secret behaviour this note cites are unchanged; only the certificates' extensions gained key identifiers (temporal-server.md says why)."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-03T00:54:08Z"
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; EC2 lane layer 2 (2026-10-02): the env-update snippet sets ALLOWED_LANES [gcpbatch, ec2], and a new item covers the EC2 lane's GE_EC2__ names, openssh-client and its readiness."
+  method: "EC2 lane layer 2 (2026-10-02): read against env.example, deployment_switches.py (prod_value [gcpbatch,ec2]), images/control-plane/Dockerfile (openssh-client) and run_group_lanes._ec2_reasons. Earlier: Review fixes, layer 3 (2026-10-02): the scratch-disk paragraph no longer says the trial-artifact cache writes to /mnt/ge-data; SN-U7 serves artifacts from stored manifests with no cache. Read against trial_artifacts.py and settings.py (no trial_artifact_cache_* setting)."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -83,7 +83,6 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
 | `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port, so it can never fetch the runtime account's token |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
-| AWS worker key | `/etc/ge/aws/credentials` from `ge-main-awsbatch-credentials`, uid 65532, mode 0400, mounted read-only into the API and worker with `AWS_SHARED_CREDENTIALS_FILE`; a missing version keeps the installed key and boot goes on |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
 
 Terraform delivers the three files as instance metadata, so a changed
@@ -125,17 +124,14 @@ re-mints every client.
   that stack before turning `legacy_public_management_enabled` off.
 - Deployment switches: the control-plane env carries every row of
   `packages/ge-core/src/ge_core/deployment_switches.py` that is `required` or `prod-only`,
-  at the value `env.example` shows (`GE_AWSBATCH` is the laptop line verbatim, profile
-  `ge-awsbatch-worker`). `test_deployment_switches.py` fails when the template drifts. To add
+  at the value `env.example` shows. `test_deployment_switches.py` fails when the template drifts. To add
   them to an existing version with the values held only in shell variables (bash, from the
   laptop checkout root; `P=general-envs-poc-20260824`):
 
   ```
   old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)"
   new="$(printf '%s\n' "$old" | grep -vE '^(GE_HARNESS_VERSIONS_ENABLED|GE_AWSBATCH|GE_RUNNER__ALLOWED_LANES|GE_WORKER_MAX_LAUNCHES_PER_TICK)='
-         printf '%s\n' 'GE_HARNESS_VERSIONS_ENABLED=true' 'GE_RUNNER__ALLOWED_LANES=["gcpbatch","awsbatch"]' 'GE_WORKER_MAX_LAUNCHES_PER_TICK=50'
-         grep -E '^GE_AWSBATCH=' .env)"
-  printf '%s\n' "$new" | uv run python -c 'import io,json,sys; from dotenv import dotenv_values; json.loads(dotenv_values(stream=io.StringIO(sys.stdin.read()))["GE_AWSBATCH"]); print("GE_AWSBATCH parses")'
+         printf '%s\n' 'GE_HARNESS_VERSIONS_ENABLED=true' 'GE_RUNNER__ALLOWED_LANES=["gcpbatch","ec2"]' 'GE_WORKER_MAX_LAUNCHES_PER_TICK=50')"
   old_names="$(printf '%s\n' "$old" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   new_names="$(printf '%s\n' "$new" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   printf '%s\n' "$new_names" | grep -vxF "$old_names"   # names added
@@ -143,26 +139,16 @@ re-mints every client.
   printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=-
   unset old new
   ```
-- `ge-main-awsbatch-credentials`: the `ge-awsbatch-worker` access key dev keeps in
-  `~/.aws/credentials` (`scripts/aws_batch_estate.py worker-profile`). Copy only that
-  section, never the rest of the file:
-
-  ```
-  python3 - <<'EOF' | gcloud secrets versions add ge-main-awsbatch-credentials --project=$P --data-file=-
-  import configparser, pathlib, sys
-  src = configparser.RawConfigParser()
-  src.read(pathlib.Path.home() / ".aws" / "credentials")
-  out = configparser.RawConfigParser()
-  out["ge-awsbatch-worker"] = {k: src["ge-awsbatch-worker"][k]
-                               for k in ("aws_access_key_id", "aws_secret_access_key")}
-  out.write(sys.stdout)
-  EOF
-  gcloud secrets versions access latest --secret=ge-main-awsbatch-credentials --project=$P \
-    | grep -oE '^\[[^]]+\]|^[a-z_]+'   # names only
-  ```
-
-  The worker also mints the AWS phases' registry pull token as the runtime account, which
-  `main_vm.tf` makes a token creator on `ge-registry-puller`.
+- The EC2 lane (2026-10-02): the worker on this VM runs one Harbor process per `ec2` job and
+  drives that trial's AWS VM over SSH, so the control-plane image installs `openssh-client`.
+  The four `GE_EC2__*` names come from `terraform output` in `infra/aws-ec2` (the puller from
+  `infra/gcpbatch`); the lane needs no AWS key, because the role trusts this VM's service
+  account. Readiness refuses the lane until the trial security group admits this VM's
+  reserved egress address.
+- The runtime account is a token creator on `ge-registry-puller` (`main_vm.tf`), so the
+  worker can mint a short-lived registry pull token for a VM outside GCP without a key.
+  The retired AWS Batch lane's `ge-main-awsbatch-credentials` secret and its
+  `/etc/ge/aws` mount are gone (2026-10-02); the grep above drops a stale `GE_AWSBATCH` line.
 - `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
   only route, `dev.general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
@@ -317,8 +303,8 @@ Set up once:
    the laptop; gcpbatch jobs keep running and the VM worker adopts them.
 2. Stop the laptop's API, worker and orchestrator, and confirm with the Temporal CLI that
    no poller remains on the laptop deployment's control queue.
-3. `ge-ingest credentials migrate-store --from file --to kms`, then point
-   `GE_GCPBATCH__WORKER_CREDENTIAL_REF` in `ge-main-control-plane-env` at the `kms:` ref.
+3. `ge-ingest credentials migrate-store --from file --to kms`. The Batch worker needs no
+   vault entry: `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` names the account it impersonates.
 4. `ge-ingest storage-sync --from-root <the laptop's local store root> --referenced-only`
    until it exits 0: nothing referenced is missing, corrupt or mismatched.
 5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's rows to the VM's
@@ -364,8 +350,6 @@ undo what was done, newest first:
 - Cloud Logging shows entries labelled `api`, `web`, `worker` and `identity-sync`.
 - The API's startup log has no `capability off:` line, and an admin's
   `GET /health/capabilities` lists nothing `off` (below).
-- From the worker and API containers, `boto3.Session(profile_name="ge-awsbatch-worker")`
-  resolves the `ge-awsbatch-worker` user, and an AWS Batch trial is graded.
 
 ## Deployment switches and the capability report (2026-09-30)
 
@@ -417,9 +401,10 @@ fails open.
 
 The API on this VM no longer writes task bundles to `/mnt/ge-data/bundles` on
 submit, on the trial page or for drafts and forks: it reads task files through
-their manifests. The trial-artifact cache still writes there, bounded by its own
-caps; a worker preparing local-lane jobs would too, bounded by
-`bundle_cache_max_bytes` (16 GiB), but this VM runs none (below).
+their manifests, and since SN-U7 it serves trial artifacts from their stored manifests
+with no cache, so nothing of a run is written there. A worker preparing local-lane jobs
+would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM runs none
+(below).
 
 ## What the main VM does not run
 

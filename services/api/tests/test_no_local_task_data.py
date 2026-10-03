@@ -164,26 +164,6 @@ async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
         )
 
 
-async def test_a_tarball_task_on_awsbatch_is_refused_by_name_not_a_500(
-    tmp_path, session
-) -> None:
-    from test_aws_sandbox_preflight import configured, seed_images, task_bundle
-
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_api.services.sandbox import resolve_aws_sandbox
-
-    storage, task = await task_bundle(tmp_path)
-    await seed_images(session, task=task)
-    root = write_bundle(tmp_path / "legacy", name="plain/legacy")
-    task.archive_digest = (await storage.put_dir(root)).digest
-
-    with pytest.raises(JobSubmissionRefused, match="restore-layered"):
-        await resolve_aws_sandbox(
-            settings=configured(), storage=storage, task=task, gateway=None,
-            session=session,
-        )  # fmt: skip
-
-
 async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
     tmp_path, monkeypatch
 ) -> None:
@@ -239,26 +219,6 @@ async def test_gcpbatch_single_submit_reads_only_admission_files(
 
     assert kwargs["images"] == {"alpine:3.22": APPROVED}
     assert world not in guard.reads
-
-
-async def test_awsbatch_submit_reads_only_admission_files(tmp_path, session) -> None:
-    from test_aws_sandbox_preflight import configured, seed_images, task_bundle
-
-    from ge_api.services.sandbox import resolve_aws_sandbox
-
-    storage, task = await task_bundle(tmp_path)
-    await seed_images(session, task=task)
-    guard = WholeBundleGuard(storage)
-
-    environment, _ = await resolve_aws_sandbox(
-        settings=configured(),
-        storage=guard,
-        task=task,
-        gateway=None,
-        session=session,
-    )
-
-    assert environment == "awsbatch"
 
 
 async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> None:
@@ -612,6 +572,7 @@ async def test_a_parse_view_parses_like_the_whole_tree(tmp_path, shape) -> None:
 
 
 async def test_a_compose_dockerfile_name_is_never_a_glob(tmp_path) -> None:
+    """A compose dockerfile name is never a glob."""
     from ge_core.bundle import admission_view
 
     root = _source_root(tmp_path / "source")
@@ -623,5 +584,138 @@ async def test_a_compose_dockerfile_name_is_never_a_glob(tmp_path) -> None:
     guard = WholeBundleGuard(storage)
 
     async with admission_view(guard, digest) as view:
-        assert not (view / WORLD).exists()
+        assert WORLD not in view.tree.files
     assert await _world_digest(storage, digest) not in guard.reads
+
+
+@pytest.mark.parametrize("shape", ["hidden", "dir-only-environment"])
+async def test_harbor_digest_from_manifest_matches_tree(tmp_path, shape) -> None:
+    """SN-2: the digest from entries equals Harbor's over the real tree."""
+    from ge_api.services.bundles import harbor_content_digest, parse_bundle
+    from ge_core.bundle import parse_view
+
+    root = write_bundle(tmp_path / "t", name="plain/t")
+    if shape == "hidden":
+        (root / "environment/.hidden").mkdir(parents=True)
+        (root / "environment/.hidden/f").write_text("hidden\n")
+        (root / ".gitignore").write_text("*.log\n")
+        (root / "tests/run.log").write_text("ignored\n")
+    else:
+        (root / "environment/empty").mkdir(parents=True)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    async with parse_view(storage, await _stored(storage, root)) as opened:
+        assert harbor_content_digest(opened.root) == harbor_content_digest(root)
+        assert parse_bundle(opened.root) == parse_bundle(root)
+
+
+async def test_a_view_refuses_bytes_it_did_not_fetch(tmp_path) -> None:
+    """A reader outside a view's file set fails loudly instead of reading an
+    empty placeholder (red before SN-U3: the skeleton view returned b"")."""
+    from ge_core.bundle import parse_view
+    from ge_core.task_tree import NotFetched
+
+    root = write_bundle(tmp_path / "t", name="plain/t")
+    (root / "solution").mkdir(exist_ok=True)
+    (root / "solution/solve.sh").write_text("echo solved\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    async with parse_view(storage, await _stored(storage, root)) as opened:
+        assert (opened.root / "solution/solve.sh").is_file()
+        with pytest.raises(NotFetched):
+            (opened.root / "solution/solve.sh").read_bytes()
+
+
+async def test_an_oversized_instruction_is_refused_before_transfer(tmp_path) -> None:
+    """An oversized instruction is refused before transfer."""
+    from ge_core.bundle import parse_view
+    from ge_core.storage_stream import TooLarge
+
+    root = write_bundle(tmp_path / "t", name="plain/t")
+    (root / "instruction.md").write_bytes(b"x" * (3 * 1024 * 1024))
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = await _stored(storage, root)
+    entries = decode_layer_manifest(await storage.get_bytes(digest))
+    [big] = [entry.digest for entry in entries if entry.path == "instruction.md"]
+    guard = WholeBundleGuard(storage)
+
+    with pytest.raises(TooLarge):
+        async with parse_view(guard, digest):
+            pass
+    assert big not in guard.reads
+
+
+async def test_a_parse_view_writes_nothing_to_disk(tmp_path, monkeypatch) -> None:
+    """A parse view writes nothing to disk."""
+    import tempfile
+
+    from ge_core.bundle import parse_view
+
+    root = _apex_root(tmp_path / "t", "apex-agents/t")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = await _stored(storage, root)
+
+    def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
+        raise AssertionError("a bundle view must not create a directory")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", refuse)
+    async with parse_view(storage, digest) as opened:
+        assert (opened.root / WORLD).is_file()
+
+
+async def test_an_uploaded_bundle_with_an_oversized_parsed_file_is_refused_by_name(
+    client, users, bundle_dir
+) -> None:
+    """Review (layer 2): a parsed file past its read cap was an unmapped 500; it is
+    a refusal naming the file."""
+    import io
+    import tarfile
+
+    from ge_api.testing import as_user
+
+    (bundle_dir / "instruction.md").write_bytes(b"x" * (3 * 1024 * 1024))
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        tar.add(bundle_dir, arcname=".")
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", buffer.getvalue(), "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "instruction.md" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [{"files": {"other": ("x.txt", b"x", "text/plain")}}, {"json": {"bundle": "x"}}],
+    ids=["no-bundle-part", "not-multipart"],
+)
+async def test_an_upload_without_a_bundle_part_keeps_fastapis_422(
+    client, users, request_kwargs
+) -> None:
+    """Review (layer 2): a missing part was FastAPI's field error before streaming;
+    clients keyed on `loc` still get it."""
+    from ge_api.testing import as_user
+
+    response = await client.post(
+        "/bundles", headers=as_user("dev-contributor"), **request_kwargs
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"] == ["body", "bundle"]
+
+
+async def test_a_zero_byte_bundle_part_is_an_empty_upload(client, users) -> None:
+    """A bundle part with no bytes stays the 400 it always was."""
+    from ge_api.testing import as_user
+
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", b"", "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 400, response.text

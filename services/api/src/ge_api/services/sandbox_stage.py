@@ -7,7 +7,6 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
 from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import RunStatus
@@ -46,11 +45,11 @@ _NOT_YET_RUNNING = frozenset(
 )
 
 
-def _record_stage(record: PhaseRecord | AwsPhaseRecord) -> SandboxStage:
+def _record_stage(record: PhaseRecord) -> SandboxStage:
     """One VM's own placement journey: placing, waiting on quota, booting, or
     running. Never `GRADING` -- callers map a grader's own `RUNNING` to that."""
     if record.job_name is None:
-        # AWS grants the host before the Batch job exists (Codex, PR 435).
+        # Reserve-then-run holds a VM before the Batch job exists (Codex, PR 435).
         if record.capacity_acquired_at is not None:
             return SandboxStage.BOOTING
         # frvNx: a quota wait with no Batch job is capacity acquisition, not placing.
@@ -95,18 +94,10 @@ def sandbox_stage(
         return held
     if status is not RunStatus.RUNNING:
         return None
-    if (
-        environment
-        not in {RunnerEnvironment.GCPBATCH.value, RunnerEnvironment.AWSBATCH.value}
-        or not external_ref
-    ):
+    if environment != RunnerEnvironment.GCPBATCH.value or not external_ref:
         return SandboxStage.RUNNING
     try:
-        handle = (
-            AwsBatchHandle.model_validate_json(external_ref)
-            if environment == RunnerEnvironment.AWSBATCH.value
-            else GcpBatchHandle.model_validate_json(external_ref)
-        )
+        handle = GcpBatchHandle.model_validate_json(external_ref)
     except ValidationError:
         return SandboxStage.RUNNING
     if handle.phase is BatchPhase.GRADER:
@@ -129,18 +120,10 @@ def run_group_phase_stage(
         return "agent", held  # a pre-flight hold always precedes the agent VM
     if status is not RunStatus.RUNNING:
         return None
-    if (
-        environment
-        not in {RunnerEnvironment.GCPBATCH.value, RunnerEnvironment.AWSBATCH.value}
-        or not external_ref
-    ):
+    if environment != RunnerEnvironment.GCPBATCH.value or not external_ref:
         return "agent", SandboxStage.RUNNING
     try:
-        handle = (
-            AwsBatchHandle.model_validate_json(external_ref)
-            if environment == RunnerEnvironment.AWSBATCH.value
-            else GcpBatchHandle.model_validate_json(external_ref)
-        )
+        handle = GcpBatchHandle.model_validate_json(external_ref)
     except ValidationError:
         return "agent", SandboxStage.RUNNING
     if handle.phase is not BatchPhase.GRADER:

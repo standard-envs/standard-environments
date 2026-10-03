@@ -2313,7 +2313,6 @@ async def test_the_gate_attaches_only_an_explicit_judge_credential(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
         judge_credential_id=credential.credential_id,
     )
@@ -2572,7 +2571,6 @@ async def test_the_gate_refuses_someone_elses_credential(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             submitted_by=users["lab"],
             credential_id=credential.credential_id,
         )
@@ -2669,14 +2667,13 @@ async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
     assert await secret_store.get(gateway_ref) == "sk-funded-gateway-key"
 
 
-def test_settings_secret_refs_names_the_platform_worker_key() -> None:
-    """One place names the refs only settings hold, for the CLI and the schedule."""
+def test_no_setting_keeps_a_vault_ref_since_the_worker_key_retired() -> None:
+    """OQ4: the Batch worker is impersonated, so a stale key ref keeps nothing alive."""
     from ge_api.services.credentials import settings_secret_refs
 
-    worker_ref = "kms:7a1700962352ed024c29ece30d4c410e"
-    configured = Settings(gcpbatch={"worker_credential_ref": worker_ref})
+    stale = Settings(gcpbatch={"worker_credential_ref": "kms:" + "7a" * 16})
 
-    assert settings_secret_refs(configured) == frozenset({worker_ref})
+    assert settings_secret_refs(stale) == frozenset()
     assert settings_secret_refs(Settings()) == frozenset()
 
 
@@ -3084,7 +3081,6 @@ async def test_the_database_refuses_a_credential_variable_directly(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         model_catalogs=[],
         agents=["claude-code"],
         submitted_by=users["contributor"],
@@ -3118,7 +3114,6 @@ async def test_the_gate_carries_the_judge_selector_too(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
         env={"REWARDKIT_JUDGE": "codex"},
     )
@@ -3146,7 +3141,6 @@ async def test_the_gate_refuses_a_credential_in_its_env_too(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             submitted_by=users["contributor"],
             env={"CODEX_AUTH_JSON": "smuggled"},
         )
@@ -3449,7 +3443,6 @@ async def test_a_named_credential_without_a_submitter_is_refused(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             model_catalogs=[],
             agents=["claude-code"],
             credential_id=uuid4(),
@@ -5728,3 +5721,108 @@ async def test_a_task_gate_is_refused_on_a_deployment_without_its_lane(
     )
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
+
+
+async def _listed(session: AsyncSession, *, user_id: str, credential_id: UUID) -> None:
+    """Record one Codex listing for `credential_id`, as the listing sweep does."""
+    from ge_api.services.user_cli_models import record_listing
+
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="codex",
+        credential_id=credential_id,
+        version="0.159.3",
+        models=[{"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"}],
+        reason=None,
+        reported_version="0.159.3",
+    )
+
+
+async def _listed_sign_ins(session: AsyncSession, *, user_id: str) -> set[str]:
+    """The sign-ins with a Codex 0.159.3 list on the user's row."""
+    from ge_api.services.user_cli_models import read_listing
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    return set(row.versions.get("0.159.3", {})) if row else set()
+
+
+async def test_revoking_a_sign_in_drops_its_model_lists_only(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Plan U4: a revoked sign-in's lists must not keep admitting its models."""
+    now = int(datetime.now(UTC).timestamp())
+    user_id = users["contributor"]
+    gone = await _codex_credential(
+        session, secret_store, user_id=user_id, exp=now + 86_400
+    )
+    kept = await register_credential(
+        session,
+        secret_store,
+        user_id=user_id,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=now + 86_400, refresh_token="rt-other"),
+        salt="codex-refresh-test-other",
+        label="Second Sub",
+    )
+    await _listed(session, user_id=user_id, credential_id=gone.credential_id)
+    await _listed(session, user_id=user_id, credential_id=kept.credential_id)
+
+    await revoke_credential(
+        session, secret_store, credential_id=gone.credential_id, user_id=user_id
+    )
+
+    assert await _listed_sign_ins(session, user_id=user_id) == {str(kept.credential_id)}
+
+
+async def test_replacing_a_sign_ins_secret_drops_its_model_lists(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A different login may see different models, so the old list is stale."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    now = int(datetime.now(UTC).timestamp())
+    user_id = users["contributor"]
+    credential = await _codex_credential(
+        session, secret_store, user_id=user_id, exp=now + 86_400
+    )
+    await _listed(session, user_id=user_id, credential_id=credential.credential_id)
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=user_id,
+        secret=_codex_auth_json(exp=now + 10 * 86_400, refresh_token="rt-swapped"),
+        salt="codex-refresh-test",
+    )
+
+    assert await _listed_sign_ins(session, user_id=user_id) == set()
+
+
+async def test_a_platform_refresh_keeps_the_sign_ins_model_lists(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A refresh rotates the same login's tokens; its models do not change."""
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    now = int(datetime.now(UTC).timestamp())
+    user_id = users["contributor"]
+    credential = await _codex_credential(
+        session, secret_store, user_id=user_id, exp=now + 600
+    )
+    await _listed(session, user_id=user_id, credential_id=credential.credential_id)
+
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=user_id,
+            http=http,
+        )
+
+    assert await _listed_sign_ins(session, user_id=user_id) == {
+        str(credential.credential_id)
+    }

@@ -8,16 +8,16 @@ import asyncio
 import logging
 import os
 import shutil
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
-from ge_core.config import RunnerEnvironment, Settings, StorageBackend
+from ge_core.config import Ec2Settings, RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
@@ -116,12 +116,52 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
     return reasons
 
 
-async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
-    reasons = services.settings.awsbatch.missing()
-    runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
-    if not reasons and isinstance(runner, AwsBatchRunner):
-        reasons.extend(await runner.contract_reasons())
-    return reasons
+_EC2_READINESS_SECONDS = 10.0
+
+
+async def _ec2_reasons(services: Services, session: AsyncSession) -> list[str]:
+    """Why the EC2 lane cannot run now: settings, a worker, then the SSH admission."""
+    del session
+    settings = services.settings.ec2
+    if missing := settings.missing():
+        return [f"EC2 lane is not configured: set {', '.join(missing)}"]
+    if services.runner_for(RunnerEnvironment.EC2.value) is None:
+        return ["no worker serves EC2 jobs"]
+    global _ec2_probe
+    probe = _ec2_probe
+    # Overlapping polls share the probe in flight; a finished one is never reused.
+    if (
+        probe is None
+        or probe.done()
+        or probe.get_loop() is not asyncio.get_running_loop()
+    ):
+        probe = _ec2_probe = asyncio.ensure_future(_ec2_admission(settings))
+    return list(await asyncio.shield(probe))
+
+
+#: The EC2 SSH-admission probe in flight, if any (a single flight, not a cache).
+_ec2_probe: asyncio.Future[list[str]] | None = None
+
+
+async def _ec2_admission(settings: Ec2Settings) -> list[str]:
+    """One bounded STS + DescribeSecurityGroups check of this host's SSH admission."""
+    from ge_core import aws_federation
+    from ge_core.adapters import ec2_lane
+
+    # `wait_for` cannot stop the thread, so every AWS call in it is bounded too.
+    bounded = aws_federation.bounded_config()
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                ec2_lane.ssh_admission_reasons,
+                settings,
+                lambda: aws_federation.session(settings, sts_config=bounded),
+                client_config=bounded,
+            ),
+            timeout=_EC2_READINESS_SECONDS,
+        )
+    except TimeoutError:
+        return ["AWS did not answer the EC2 readiness check in time"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,20 +169,14 @@ class ExecutionLane:
     provider: str
     label: str
     description: str
-    #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
-    supports_parallelism: bool
     readiness: Callable[[Services, AsyncSession], Awaitable[list[str]]]
     images: ImagePullPolicy
-    #: Most physical executions one group may create; None leaves it to the worker caps.
-    slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
-    #: False when the lane structurally refuses an unreviewed draft subject
-    #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
+    #: False when the lane structurally refuses an unreviewed draft subject (229d).
     accepts_drafts: bool = True
-    #: False while the lane's runner has no grader-only path over a retained
-    #: `cas:` output (AwsBatchRunner.submit always starts an agent phase).
-    grader_only_regrade: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
+    #: Sandbox kwargs admission derives per task, so a group's children may differ.
+    per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -150,7 +184,6 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         RunnerEnvironment.DOCKER.value,
         "Local Docker",
         "this worker (docker or gke)",
-        supports_parallelism=False,
         readiness=_docker_reasons,
         images=ImagePullPolicy("environment_images", "docker_config", "none"),
     ),
@@ -158,25 +191,39 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         RunnerEnvironment.GCPBATCH.value,
         "GCP Batch",
         "GCP Batch (private VM pair)",
-        supports_parallelism=False,
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
     ),
     ExecutionLane(
-        RunnerEnvironment.AWSBATCH.value,
-        "AWS Batch",
-        "AWS Batch (private host pair)",
-        supports_parallelism=True,
-        readiness=_awsbatch_reasons,
-        images=ImagePullPolicy(
-            "environment_images", "aws_phase_wif", "registry_secret"
-        ),
-        slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
-        accepts_drafts=False,
-        grader_only_regrade=False,
+        RunnerEnvironment.EC2.value,
+        "AWS EC2",
+        "AWS EC2 (a fresh VM per trial environment)",
+        readiness=_ec2_reasons,
+        images=ImagePullPolicy("environment_images", "registry_puller", "none"),
+        # Each task is sized onto its own instance row and disk (`_ec2_sandbox`).
+        per_task_kwargs=frozenset({"images", "resources", "machine_type", "disk_gb"}),
     ),
 )
+
+
+async def remote_lane_reasons(
+    provider: str, services: Services, session: AsyncSession
+) -> list[str]:
+    """Why a non-Docker lane cannot take work now, from its registered readiness;
+    run groups and single jobs both refuse on it before writing any job row."""
+    # gke has no lane row: the docker runner serves it and it reports no readiness.
+    if provider == RunnerEnvironment.DOCKER.value or provider not in lane_providers():
+        return []
+    lane = lane_for(provider)
+    started = time.monotonic()
+    reasons = await lane.readiness(services, session)
+    logger.info(
+        "lane preflight stage=contract_check context=%s elapsed_ms=%d",
+        lane.provider,
+        round((time.monotonic() - started) * 1000),
+    )
+    return reasons
 
 
 def lane_providers() -> tuple[str, ...]:

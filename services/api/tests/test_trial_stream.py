@@ -439,7 +439,6 @@ async def test_terminal_stream_bounds_the_raw_fallback_in_aggregate(
     add up to an unbounded terminal event (PR 243, Codex + CodeRabbit)."""
     import ge_api.services.trial_artifacts as trial_artifacts_module
 
-    trial_artifacts_module._PROJECTION_CACHE.clear()
     monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 20_000)
     monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
     job, trial = await _stream_job(session, stream_task, tmp_path)
@@ -493,7 +492,6 @@ async def test_projected_terminal_document_is_bounded_in_aggregate(
     cannot make a multi-megabyte terminal event (PR 243, Codex/Greptile/Macroscope)."""
     import ge_api.services.trial_artifacts as trial_artifacts_module
 
-    trial_artifacts_module._PROJECTION_CACHE.clear()
     monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
     monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 30_000)
     monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
@@ -562,7 +560,6 @@ async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_on
     non-empty sealed field still wins (PR 243, Codex)."""
     import ge_api.services.trial_artifacts as trial_artifacts_module
 
-    trial_artifacts_module._PROJECTION_CACHE.clear()
     monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
     job, trial = await _stream_job(session, stream_task, tmp_path)
     (trial / "agent").mkdir(parents=True)
@@ -623,7 +620,6 @@ async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
     import ge_api.services.trial_artifacts as trial_artifacts_module
     from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
 
-    trial_artifacts_module._PROJECTION_CACHE.clear()
     monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
     monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 1_000)
     job, trial = await _stream_job(session, stream_task, tmp_path)
@@ -1045,6 +1041,7 @@ async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
 async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
     client, session, users, stream_task, tmp_path, api_app
 ) -> None:
+    """Imported trial stream recovers its cross host snapshot."""
     job, trial_dir = await _stream_job(session, stream_task, tmp_path)
     _terminal_stream(SimpleNamespace(job_id=uuid4()), trial_dir)
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
@@ -1070,7 +1067,7 @@ async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
         source_trial_dir=trial_dir,
     )
     shutil.rmtree(Path(job.output_dir))
-    shutil.rmtree(tmp_path / "import-cache")
+    assert not (tmp_path / "import-cache").exists()  # the import keeps nothing
     job.output_dir = f"/other-host/cli-cache/{stored.snapshot_digest.replace(':', '-')}"
     await session.flush()
 

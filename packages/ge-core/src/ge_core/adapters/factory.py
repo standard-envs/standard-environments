@@ -14,14 +14,13 @@ production bundle to a container's filesystem and lose it on the next deploy.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import google.auth
 import google.cloud.storage as storage
 from google.auth.transport.requests import AuthorizedSession
-from google.oauth2 import service_account
 
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
@@ -59,6 +58,7 @@ from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
+from ge_core.ports.runner_state import HandleStore, UnconfiguredHandleStore
 from ge_core.ports.secrets import (
     EnumerableSecretStore,
     ReservedSecretStore,
@@ -74,6 +74,7 @@ def _not_built(port: str, setting: str, value: object) -> NotImplementedError:
 
 
 def build_object_storage(settings: Settings) -> ObjectStorage:
+    """The object store the settings name: GCS, or a local directory store."""
     match settings.storage.backend:
         case StorageBackend.LOCAL:
             return LocalFileStorage(settings.storage_root)
@@ -86,6 +87,7 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
                 project=settings.storage.project,
                 signing_service_account=settings.storage.signing_service_account,
                 upload_concurrency=settings.storage.upload_concurrency,
+                upload_chunk_bytes=settings.storage.upload_chunk_bytes,
             )
 
 
@@ -123,27 +125,25 @@ def build_job_runner(settings: Settings) -> JobRunner:
     )
 
 
-async def load_gcp_worker_credentials(
-    settings: Settings, secrets: SecretStore
-) -> tuple[dict, service_account.Credentials]:
-    """Load the configured Batch service account without ambient credentials."""
-    ref = settings.gcpbatch.worker_credential_ref
-    if not ref:
-        raise ValueError("GCP worker credential is not configured")
-    info = json.loads(await secrets.get(ref))
-    credentials = service_account.Credentials.from_service_account_info(
-        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
-    )
-    return info, credentials
+async def gcp_worker_credentials(settings: Settings) -> Any:
+    """The Batch worker account, impersonated from this host's identity (no key)."""
+    from ge_core.gcp_batch.credentials import worker_credentials
+
+    account = settings.gcpbatch.worker_service_account
+    if not account:
+        raise ValueError("GE_GCPBATCH__WORKER_SERVICE_ACCOUNT is not configured")
+    return await asyncio.to_thread(worker_credentials, account)
 
 
 def build_gcp_batch_runner(
-    settings: Settings, secrets: SecretStore
+    settings: Settings,
+    *,
+    handles: HandleStore | None = None,
 ) -> GcpBatchRunner | None:
     """The `gcpbatch` lane, or None when the estate names are not configured.
 
-    Google clients are built lazily on first use from the platform worker
-    credential in the vault, so constructing `Services` stays credential-free.
+    Google clients are built lazily on first use as the impersonated worker
+    account, so constructing `Services` stays credential-free.
     """
     batch = settings.gcpbatch
     if batch.missing():
@@ -157,8 +157,8 @@ def build_gcp_batch_runner(
         and settings.storage.project
         else None
     )
-    ref = batch.worker_credential_ref
-    assert ref is not None
+    worker = batch.worker_service_account
+    assert worker is not None
 
     async def clients() -> GcpBatchClients:
         from ge_core.gcp_batch.client import (
@@ -170,11 +170,13 @@ def build_gcp_batch_runner(
         from ge_core.gcp_batch.placement import GoogleCapacityClient
         from ge_core.gcp_batch.registry import RegistryImageResolver
 
-        info, credentials = await load_gcp_worker_credentials(settings, secrets)
+        credentials = await gcp_worker_credentials(settings)
         batch_client = GoogleBatchClient(
-            project=project, region=region, credentials_info=info
+            project=project, region=region, credentials=credentials
         )
-        secret_client = GoogleSecretClient(project=project, credentials_info=info)
+        secret_client = GoogleSecretClient(
+            project=project, credentials=credentials, worker_email=worker
+        )
         named = GcsNamedObjectStore(
             bucket,
             project=project,
@@ -187,13 +189,13 @@ def build_gcp_batch_runner(
             credentials=credentials,
         )
         reservations = (
-            GoogleReservationClient(project=project, credentials_info=info)
+            GoogleReservationClient(project=project, credentials=credentials)
             if batch.reserve_first
             else None
         )
 
-        capacity = GoogleCapacityClient(project=project, credentials_info=info)
-        images = RegistryImageResolver(credentials_info=info)
+        capacity = GoogleCapacityClient(project=project, credentials=credentials)
+        images = RegistryImageResolver(credentials=credentials)
 
         async def close() -> None:
             results = await asyncio.gather(
@@ -225,6 +227,29 @@ def build_gcp_batch_runner(
         settings=batch,
         task_cas=task_cas,
         clients=clients,
+        handles=handles or UnconfiguredHandleStore(),
+        n_concurrent_trials=settings.runner.n_concurrent_trials,
+    )
+
+
+def build_ec2_runner(settings: Settings) -> JobRunner | None:
+    """The `ec2` lane, or None until `infra/aws-ec2`'s outputs are configured."""
+    if settings.ec2.missing():
+        # ec2 as the default lane with these unset is an operator misconfiguration;
+        # deployments keep docker the default (prod sets no GE_RUNNER__ENVIRONMENT).
+        return None
+    from ge_core.adapters.ec2_lane import Ec2HarborRunner, Ec2Lane
+    from ge_core.aws_federation import session
+
+    lane = Ec2Lane(
+        settings=settings.ec2,
+        deployment=settings.deployment_name or settings.environment_name,
+        session=lambda: session(settings.ec2),
+    )
+    return Ec2HarborRunner(
+        settings.runner_work_dir / RunnerEnvironment.EC2.value,
+        lane=lane,
+        harbor_bin=settings.runner.harbor_bin,
         n_concurrent_trials=settings.runner.n_concurrent_trials,
     )
 
@@ -317,22 +342,18 @@ def build_services(
     *,
     principal_repository: PrincipalRepository | None = None,
     api_key_authenticator: ApiKeyAuthenticator | None = None,
+    handle_store: HandleStore | None = None,
 ) -> Services:
+    """The adapters *settings* select; remote runner handles go to *handle_store*."""
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
     storage = build_object_storage(resolved)
     runners: dict[str, JobRunner] = {}
-    if not resolved.awsbatch.missing():
-        from ge_core.adapters.aws_batch_runner import AwsBatchRunner
-
-        runners[RunnerEnvironment.AWSBATCH.value] = AwsBatchRunner(
-            resolved.runner_work_dir / "awsbatch",
-            settings=resolved.awsbatch,
-            storage=storage,
-        )
-    gcpbatch = build_gcp_batch_runner(resolved, secrets)
+    gcpbatch = build_gcp_batch_runner(resolved, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
+    if (ec2 := build_ec2_runner(resolved)) is not None:
+        runners[RunnerEnvironment.EC2.value] = ec2
     gateway_route_lifecycle = None
     litellm_proxy = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
