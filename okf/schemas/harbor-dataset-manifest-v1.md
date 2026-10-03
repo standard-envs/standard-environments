@@ -15,10 +15,10 @@ sources:
   - ".notes/planning/task-store-architecture.md"
   - "docs/adr/0001-dataset-conversion-import-boundary.md"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:14Z"
-  details: "OKF sweep (2026-10-02): replaced the invented JSON schema with the fields of HarborDatasetManifestV1 and its nested records."
-  method: "OKF sweep (2026-10-02): read against services/api/src/ge_api/services/harbor_dataset_import.py. Earlier: automated-schema-check"
+  by: "claude-opus-5-5"
+  at: "2026-10-03T09:38:51Z"
+  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Task record section says Compose is checked from the bundle, not the manifest; read against _validate_task_snapshot in services/api/src/ge_api/services/harbor_dataset_import.py (HarborDatasetManifestV1 itself is unchanged by PR 659)."
+  details: "Earlier: OKF sweep (2026-10-02): read against services/api/src/ge_api/services/harbor_dataset_import.py. Earlier: automated-schema-check OKF sweep (2026-10-02): replaced the invented JSON schema with the fields of HarborDatasetManifestV1 and its nested records."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -64,6 +64,8 @@ Each task carries `ordinal`, `source_task_id`, `harbor_name`, `bundle_path`, `bu
 - `conversion`: `status` is `converted`, plus `source_record_digest`.
 - `validation`: `status` is `passed`, plus `validator`, `validator_version` and `evidence_digest`.
 - `topology`: `step_count`, `verifier_environment_mode` (`separate` or `shared`), `environment_type` (`docker` or `non_docker`), `criterion_count`, `dimensions`.
+
+The record has no Compose field. The importer reads each task bundle's Compose files itself and refuses the import with `task_compose_refused`, naming the task, the file and the reason, when the runtime would refuse one.
 
 ## App record
 

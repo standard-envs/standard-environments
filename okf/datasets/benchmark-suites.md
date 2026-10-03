@@ -18,10 +18,10 @@ sources:
   - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/dataset_inventory.jsonl"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T04:05:48Z"
-  details: "OKF sweep (2026-10-02): replaced the invented suite list and completeness guarantees with inventory-derived counts and the manifest task checks. Review fix (2026-10-03): the overview calls the rows inventoried tasks and gives the count per conversion_status."
-  method: "OKF sweep (2026-10-02): counted .notes/planning/dataset_inventory.jsonl rows per dataset and read HarborDatasetManifestV1 and the task checks in services/api/src/ge_api/services/harbor_dataset_import.py. Review fix (2026-10-03): counted conversion_status over the dataset inventory file (16,597 converted_unvalidated, 2,790 partially_blocked, 1,351 conversion_in_progress, 810 validated). Earlier: automated-schema-check"
+  by: "claude-opus-5-5"
+  at: "2026-10-03T09:38:51Z"
+  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Task Checks section names the task_compose_refused refusal; read against _validate_task_snapshot and _Refusal in services/api/src/ge_api/services/harbor_dataset_import.py; test_task_compose_admission.py green."
+  details: "Earlier: OKF sweep (2026-10-02): counted .notes/planning/dataset_inventory.jsonl rows per dataset and read HarborDatasetManifestV1 and the task checks in services/api/src/ge_api/services/harbor_dataset_import.py. Review fix (2026-10-03): counted conversion_status over the dataset inventory file (16,597 converted_unvalidated, 2,790 partially_blocked, 1,351 conversion_in_progress, 810 validated). Earlier: automated-schema-check OKF sweep (2026-10-02): replaced the invented suite list and completeness guarantees with inventory-derived counts and the manifest task checks. Review fix (2026-10-03): the overview calls the rows inventoried tasks and gives the count per conversion_status."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -63,3 +63,5 @@ Each dataset above has `docker` environments. All but `enterpriseops` declare a 
 3. A task's `app_identities` or `topology.dimensions` is unsorted or repeats, or an app identity is missing from `apps`.
 
 The manifest has no task-count field.
+
+The importer also parses each task's bundle the way publish does (`parse_bundle` in `_validate_task_snapshot`). A task whose Compose file the runtime would refuse fails the import with `task_compose_refused`, and the diagnostic names the task, the file and the reason.
