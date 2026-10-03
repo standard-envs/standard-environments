@@ -33,6 +33,7 @@ import hashlib
 import json
 import logging
 import os
+import pwd
 import shutil
 import signal
 import stat
@@ -329,6 +330,16 @@ class EnvironmentBinding(Protocol):
     def environment_kwargs(self, spec: JobSpec, secrets_dir: Path) -> dict[str, Any]:
         """Kwargs for one job; credential files go under `secrets_dir` only."""
         ...
+
+
+def _has_home() -> bool:
+    """Whether Harbor can expand `~` without HOME, which it never inherits: only this
+    uid's passwd entry counts (the hosted worker has HOME=/ and no entry)."""
+    try:
+        pwd.getpwuid(os.getuid())
+    except KeyError:
+        return False
+    return True
 
 
 class LocalHarborRunner:
@@ -728,6 +739,8 @@ class LocalHarborRunner:
 
         1. the frozen PATH plus Docker client daemon/context settings
         2. spec.extra_env       -- the two reviewed selector values
+        3. HOME                 -- only for a worker user with no home (the hosted
+                                   container): a per-job directory the runner owns
 
         **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
         resolves `${VAR}` in contributor-controlled agent/MCP, verifier, and
@@ -779,6 +792,11 @@ class LocalHarborRunner:
             env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
         if plugin_root is not None:
             env["PYTHONPATH"] = str(plugin_root)
+        if job_dir is not None and not _has_home():
+            # Harbor expands `~/.cache/harbor` on import; a HOME-less user crashes it.
+            home = job_dir / ".home"
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            env["HOME"] = str(home)
         return env
 
     def _credential_channels(

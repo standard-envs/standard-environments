@@ -18,9 +18,10 @@ generated:
   by: "process:okf-protocol-sync"
   at: "2026-09-04T11:50:00-04:00"
 verified:
-  by: "ge-okf/0.1.0"
-  at: "2026-09-04T11:50:00-04:00"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:10Z"
+  details: "OKF sweep (2026-10-02): type unknown-value rule scoped to the ge-graph profile (VAL-S02), status list extended with superseded and archived, and the coverage-check CI claim now names the pre-push gate and the dispatch-only lint job."
+  method: "OKF sweep (2026-10-02): read the field template and coverage-check passages against validator.py (VAL-S02, VAL-S07 branch), models.py OKFStatus and ci.yml triggers. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -46,7 +47,7 @@ extra requirements are not part of Google's portability contract.
 # ==============================================================================
 # OKF v0.2 INTEROPERABILITY METADATA
 # ==============================================================================
-type: architecture               # Required open string; unknown values are valid
+type: architecture               # Required open string; the ge-graph profile flags unknown values (VAL-S02)
 title: "Architecture Document"   # Recommended
 description: "One-sentence summary." # Recommended
 
@@ -61,7 +62,7 @@ tags:                            # Optional list of domain and indexing keywords
 # ==============================================================================
 # TRUST SIGNALS & PROVENANCE (VAL-S06, VAL-S07)
 # ==============================================================================
-status: stable                   # draft | stable | deprecated
+status: stable                   # draft | stable | deprecated | superseded | archived (ge-graph, VAL-S07)
 sources:
   - id: implementation
     resource: packages/core/example.py
@@ -151,6 +152,6 @@ concept to change in the same diff. Coverage is evaluated in both the merge-base
 and current trees, so deleting a concept or removing coverage without a changed
 replacement concept cannot silently weaken governance for a changed source. A
 concept move or explicit governance transfer is accepted when a newly changed
-concept retains coverage for that source. CI runs the check for pull requests
-and again for pushes to `main`. It exits `1` for missing concept updates and `2`
+concept retains coverage for that source. The pre-push gate runs the check through
+`make contracts`, and the `lint` job in `ci.yml` runs it on dispatch only. It exits `1` for missing concept updates and `2`
 for invalid coverage or Git configuration.

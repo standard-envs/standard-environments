@@ -72,6 +72,17 @@ from ge_api.services.task_taxonomy import (
     resolve_taxonomy,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import (
+    COMPOSE_FILES,
+    MAX_STEP_COMPOSE_BYTES,
+    MAX_STEP_COMPOSE_STEPS,
+    STEP_COMPOSE_FILES,
+    step_compose_files,
+)
+from ge_core.harbor.compose_networks import (
+    egress_controlled_phases,
+    validate_compose_networks,
+)
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
@@ -274,6 +285,10 @@ class TaskIdentityInAuthoring(BundleError):
     """Immutable ingest cannot mint an identity reserved by another writer."""
 
 
+class TaskComposeRefused(BundleError):
+    """A task Compose file the runtime would refuse to start; the message says why."""
+
+
 async def lock_task_identity(session: AsyncSession, org: str, name: str) -> None:
     """Serialize decisions about one Harbor ``org/name`` until transaction end.
 
@@ -393,6 +408,28 @@ def parse_bundle(
         runtime = inspect_task_runtime(root)
     except ImageSourceError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc
+    # The runtime's own check, so a task that could never start is never published.
+    egress = egress_controlled_phases(root)
+    steps = step_compose_files(task_toml.read_bytes())
+    if steps is None:
+        if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
+            raise TaskComposeRefused(
+                f"a task with a malformed step list or more than "
+                f"{MAX_STEP_COMPOSE_STEPS} steps may not ship a step Compose file"
+            )
+        steps = ()
+    for compose in (*COMPOSE_FILES, *steps):
+        # Harbor loads only docker-compose.yaml, so only it meets the sidecar.
+        phase = compose.rpartition("/")[0]
+        sidecar = compose.endswith("compose.yaml") and phase in egress
+        path = root / compose
+        step_file = compose in steps and path.is_file()
+        if step_file and path.stat().st_size > MAX_STEP_COMPOSE_BYTES:
+            raise TaskComposeRefused(f"{compose}: over {MAX_STEP_COMPOSE_BYTES} bytes")
+        try:
+            validate_compose_networks(path, egress_controlled=sidecar)
+        except ValueError as exc:
+            raise TaskComposeRefused(f"{compose}: {exc}") from exc
     return BundleMetadata(
         org=org,
         name=name,

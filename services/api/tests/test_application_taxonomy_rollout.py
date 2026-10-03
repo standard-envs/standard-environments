@@ -1,5 +1,6 @@
 """Application-budget rollout stages share costs and reuse sampled answers."""
 
+import json
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from types import SimpleNamespace
@@ -1056,3 +1057,88 @@ async def test_retryable_journal_keeps_task_audit_and_primary_cache(
     assert await rollout.run_application_taxonomy_rollout(**call) == 0
     assert len(primary_calls) == 1
     assert replayed == [False, True]
+
+
+async def test_application_mode_with_no_fallback_gives_the_backfill_none(
+    monkeypatch, tmp_path
+):
+    """Jev decides: the stage names no fallback route and the backfill gets none."""
+    task_id = uuid4()
+    seen = {}
+
+    class Lease:
+        """An owned taxonomy lease with direct await semantics."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    class Session:
+        """No task is assigned yet."""
+
+        async def scalars(self, statement):
+            """Leave the task eligible."""
+            return []
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Select one task."""
+        return (task_id,)
+
+    async def backfill(session, *, fallback, apply, **kwargs):
+        """Record the fallback the stage built."""
+        seen["fallback"] = fallback
+        return ControlledBackfillReport(apply, 0, 0, 0, 0, 0, 0)
+
+    async def status(session):
+        """Leave the backlog pending."""
+        return ControlledTaxonomyStatus(1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="none",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "10",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+            "--current-only",
+            "--apply",
+        ]
+    )
+
+    await rollout.run_application_taxonomy_rollout(
+        args,
+        settings=settings,
+        core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
+        secret="shared-test-key",
+        commit_sha="a" * 40,
+        lease=Lease(),
+        storage=object(),
+    )
+
+    header = json.loads((tmp_path / "stage.jsonl").read_text().splitlines()[0])
+    assert header["identity"]["fallback_routes"] == "none"
+    assert seen["fallback"] is None

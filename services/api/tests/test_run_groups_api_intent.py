@@ -1719,6 +1719,12 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
 
     api_app.state.image_liveness = slow_liveness
     try:
+        # A first submit pays the cold path (0.24-0.36 s under the parallel gate, 2.1 s
+        # once); the timed one then measures the request alone (about 0.06 s).
+        warm_up = _request(dataset_id, tasks, key="gcpbatch-slow-liveness-warm-up")
+        warm_up["run"]["sandbox"] = {"provider": "gcpbatch"}
+        warmed = await client.post("/run-groups", json=warm_up, headers=as_user(USER))
+        assert warmed.status_code == 202, warmed.text
         request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
         request["run"]["sandbox"] = {"provider": "gcpbatch"}
 

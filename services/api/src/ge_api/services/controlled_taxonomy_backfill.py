@@ -423,7 +423,7 @@ async def backfill_controlled_taxonomy(
     storage: ObjectStorage,
     bundle_root: Path,
     primary: TaxonomyClassifier,
-    fallback: TaxonomyClassifier,
+    fallback: TaxonomyClassifier | None,
     apply: bool,
     limit: int = 100,
     concurrency: int = 4,
@@ -832,6 +832,20 @@ async def backfill_controlled_taxonomy(
                 _usage(primary_response),
                 _model_calls(primary_response),
                 False,
+            )
+        if fallback is None:
+            guess = best_guess_classification((primary_response,))
+            # An outright Jev failure stays unresolved; --retry-unresolved asks again.
+            return _ResolvedDecision(
+                first
+                if guess is None
+                else ClassificationResolution(assignments=guess[1]),
+                first.fallback_reason
+                if guess is None
+                else FallbackReason.LOW_CONFIDENCE_BEST_GUESS,
+                _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
+                _usage(primary_response),
+                _model_calls(primary_response),
             )
         # A transport failure here is an unresolved row, re-selected by the retry mode.
         fallback_response = await fallback.classify(candidate.evidence)

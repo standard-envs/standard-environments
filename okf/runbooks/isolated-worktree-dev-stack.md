@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Isolated Worktree Dev Stack for Real Trials"
-description: "Bring up a second API, web, and worker from a git worktree against the shared local database without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken."
+description: "Bring up a second API, web, and worker from a git worktree against a database of its own or the shared Cloud SQL one without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken."
 resource: "web/next.config.ts"
 tags:
   - runbook
@@ -13,9 +13,10 @@ tags:
   - worker-lanes
 timestamp: "2026-09-28T22:00:00Z"
 verified:
-  by: "claude/main-vm-3-release"
-  at: "2026-09-28T22:00:00Z"
-  method: "Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live. Review fix (2026-10-03): the port table names mise run dev, mise run web and mise run worker as three tasks."
+  method: "OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Review fix (2026-10-03): read it against the dev, web and worker tasks in mise.toml. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
   status: pass
 ---
 
@@ -51,29 +52,34 @@ The dev-header instructions below apply only to local development. With
 and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
 the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the
 [WorkOS foundation runbook](workos-auth-foundation.md) with an isolated database
-and explicit web/API origins. Its five synthetic browser checks passed; a real
+and explicit web/API origins. Its route, return-path and proxy checks run in Vitest
+(Playwright was retired on 2026-09-10); a real
 WorkOS login and production run authorization remain separate release gates.
 
 ## 1. Pick ports that do not collide
 
 | Stack | API | Web | Worker |
 | --- | --- | --- | --- |
-| main checkout (`mise run api/web/worker`) | 8001 | 3000 | one |
+| main checkout (`mise run dev`, `mise run web`, `mise run worker`) | 8001 | 3000 | one |
 | ticket-152 worktree | 8010 | 3010 | one |
 | ticket-164 worktree | 8020 | 3020 | one |
 
-Sharing the main database (`ge` on 5432) is a deliberate trade, not
-isolation: it is what makes real benchmarks, credentials, and harness registry
-rows available to the branch. The cost is schema coupling. The worker's
+There is no default database: `GE_API_DATABASE_URL` must be set. Sharing the
+Cloud SQL database (shared mode) is a deliberate trade, not isolation: it is what
+makes real benchmarks, credentials, and harness registry rows available to the
+branch. The cost is schema coupling. The worker's
 `assert_database_schema_current` raises `DatabaseSchemaMismatch` before polling
 when `alembic_version` differs from its own `ALEMBIC_HEAD`, so the moment a
 branch applies its migration, every other worktree's worker refuses that
 database until it carries the same head. Either accept that only one branch's
-worker runs at a time, or give a schema-changing branch its own database
-(`createdb ge_dev_<ticket>`, `GE_API_DATABASE_URL` on API and worker) and
-copy the rows it needs. Symlink the worktree's `.env` and `.ge-data` to the
-main checkout's copies either way; the worker refuses to start without the
-secret store.
+worker runs at a time, or give a schema-changing branch isolated mode
+(`mise run dev:db` creates `ge_test_dev_<user>` on the local Postgres) and
+import the rows it needs. Shared mode needs `GE_API_CLOUD_SQL_INSTANCE` and
+`GE_API_CLOUD_SQL_IMPERSONATE` in the worktree's `.env`; the app opens Cloud SQL
+in-process, with no proxy or socket. In isolated mode the file vault lives under
+`GE_DATA_DIR` (`.ge-data`), so a worktree starts with an empty vault unless
+`.ge-data` is symlinked to the main checkout's copy. Shared mode reads the KMS
+vault named in `.env` instead.
 
 ## 2. CORS: the API allowlist names each web origin
 
@@ -336,11 +342,12 @@ squatter before treating it as a Postgres outage.
 The same app held `127.0.0.1:7233`, Temporal's default port, and it answers
 gRPC well enough that the API's health check passed and `DatasetImagesWorkflow`
 was "started" on a Temporal that was not ours, so a submit refusal promised a
-publish nobody here would run. The shared `.env` now pins
-`GE_TEMPORAL__ENDPOINT=127.0.0.1:7234`; start the dev server with
-`temporal server start-dev --ip 127.0.0.1 --port 7234 --ui-port 8234` and the
-orchestrator (`uv run python -m ge_orchestrator.main`) from the worktree. Both
-must be running for "publishing images now" to be true.
+publish nobody here would run. On 2026-09-03 the shared `.env` pinned
+`GE_TEMPORAL__ENDPOINT=127.0.0.1:7234` and ran `temporal server start-dev` on
+7234 to avoid it. Today `.env.local.example` names `localhost:7233` and
+`mise run temporal` serves it (UI on 8233); if another app holds 7233, free the
+port first. The Temporal server and the orchestrator (`mise run orchestrator`)
+must both be running for "publishing images now" to be true.
 
 ## 13. Two backfills and one ceiling worth knowing
 

@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
+from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -44,6 +45,18 @@ COMPOSE_FILES: tuple[str, ...] = (
     "tests/docker-compose.yaml",
     "tests/docker-compose.yml",
 )
+#: A step's own verifier directory, which Harbor starts in place of `tests/` (globs
+#: for existence only; `step_compose_files` names the ones a view reads).
+STEP_COMPOSE_FILES: tuple[str, ...] = (
+    "steps/*/tests/docker-compose.yaml",
+    "steps/*/tests/docker-compose.yml",
+)
+#: Declared steps whose Compose a view reads; a task past this ships none.
+MAX_STEP_COMPOSE_STEPS = 32
+#: Bytes one step Compose file may hold (the largest published Compose is 6.7 KB),
+#: which bounds all 64 a view may read to 4 MiB.
+MAX_STEP_COMPOSE_BYTES = 64 * 1024
+_STEP_COMPOSE_CAPS = dict.fromkeys(STEP_COMPOSE_FILES, MAX_STEP_COMPOSE_BYTES)
 #: The small files admission, runtime indexing and image publish read; the next
 #: file a check needs is a row here, never another whole-bundle copy.
 ADMISSION_FILES: tuple[str, ...] = (
@@ -147,12 +160,13 @@ async def open_bundle(
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
 ) -> AsyncIterator[OpenedBundle]:
     """The bundle as an in-memory tree with the files matching *patterns* (plus
-    the exact paths *expand* names) fetched, each under its cap."""
+    the exact paths *expand* names) fetched, each under its cap (a step Compose
+    file's is `MAX_STEP_COMPOSE_BYTES`)."""
     if await storage.get_prefix(archive_digest, 1) != b"{":
         raise LegacyTarballBundle(archive_digest)
     try:
         tree = await load_manifest_tree(
-            storage, archive_digest, patterns, expand=expand
+            storage, archive_digest, patterns, caps=_STEP_COMPOSE_CAPS, expand=expand
         )
     except CorruptObject as exc:
         raise CorruptBundleObject(archive_digest, str(exc)) from exc
@@ -175,17 +189,38 @@ async def bundle_view(
 def admission_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[ManifestPath]:
-    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names."""
-    return bundle_view(
-        storage, archive_digest, ADMISSION_FILES, expand=source_build_files
-    )
+    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names and
+    each declared step's own Compose."""
+    return bundle_view(storage, archive_digest, ADMISSION_FILES, expand=_named_files)
 
 
 def parse_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[OpenedBundle]:
-    """`PARSE_FILES` (with source Dockerfiles); every other file only exists."""
-    return open_bundle(storage, archive_digest, PARSE_FILES, expand=source_build_files)
+    """`PARSE_FILES` (with source Dockerfiles and declared steps' Compose); every
+    other file only exists."""
+    return open_bundle(storage, archive_digest, PARSE_FILES, expand=_named_files)
+
+
+def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
+    """The Compose paths of each step `task.toml` declares, by exact name; None
+    when its step list is malformed or longer than `MAX_STEP_COMPOSE_STEPS`, so
+    none is read."""
+    try:
+        names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return ()
+    if len(names) > MAX_STEP_COMPOSE_STEPS or not all(map(is_step_name, names)):
+        return None
+    return tuple(
+        pattern.replace("*", name) for name in names for pattern in STEP_COMPOSE_FILES
+    )
+
+
+def _named_files(files: dict[str, bytes]) -> set[str]:
+    """What a view reads beyond its patterns, named by the files already read."""
+    steps = step_compose_files(files.get("task.toml", b""))
+    return source_build_files(files) | set(steps or ())
 
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:
