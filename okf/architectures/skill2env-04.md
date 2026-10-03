@@ -1,0 +1,33 @@
+---
+type: architecture
+title: "Conversion phase isolation"
+description: "Conversion phase isolation delivery boundary."
+status: draft
+tags: [skill2env, harbor]
+sources:
+  - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
+verified:
+  by: "codex/skill2env"
+  at: "2026-10-03T03:42:26Z"
+  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  status: pass
+stale_after: "2027-01-01"
+related:
+  - "okf/architectures/harbor-fork-chain.md"
+depends_on: []
+covers:
+  - "images/batch-runner/Dockerfile"
+  - "infra/gcpbatch/skill2env-runtime.md"
+  - "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
+  - "packages/ge-core/src/ge_core/config.py"
+  - "packages/ge-core/src/ge_core/deployment_switches.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/client.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/gcp_runner.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_generator_security.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_runtime.py"
+  - "packages/ge-core/tests/test_build_batch_runner_image_script.py"
+  - "scripts/build_batch_runner_image.py"
+---
+
+The common runtime bounds candidate handoff, runs Harbor validation without the creator login and refuses unenforced native credential protections. The optional Batch adapter retains separate phase receipts and cleanup. Hosted acceptance is deferred; no Terraform resources ship with this feature.

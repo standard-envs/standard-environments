@@ -28,6 +28,7 @@ from enum import StrEnum
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from pydantic import (
@@ -862,6 +863,79 @@ class RunnerPublicationSettings(BaseModel):
     build_work_dir: Path | None = None
 
 
+class Skill2EnvSettings(BaseModel):
+    """Operator-controlled isolation and resource limits for private conversion VMs."""
+
+    enabled: bool = False
+    backend: Literal["gcpbatch", "docker"] = "gcpbatch"
+    generator_image: str | None = None
+    validation_image: str | None = None
+    codex_image: str | None = None
+    generation_service_account: str | None = None
+    validation_service_account: str | None = None
+    isolation_policy_version: str | None = None
+    machine_type: str = "n2-custom-8-16384"
+    cpus: int = Field(default=8, ge=1, le=32)
+    memory_mb: int = Field(default=16384, ge=1024, le=131072)
+    max_run_seconds: int = Field(default=86400, ge=60, le=86400)
+    max_parallel_workers: int = Field(default=4, ge=1, le=4)
+    generation_allowed_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "chatgpt.com",
+            "auth.openai.com",
+            "api.openai.com",
+            "github.com",
+            "raw.githubusercontent.com",
+            "pypi.org",
+            "files.pythonhosted.org",
+            "registry.npmjs.org",
+            "docs.python.org",
+            "developer.nvidia.com",
+        ]
+    )
+
+    build_allowed_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "registry-1.docker.io",
+            "auth.docker.io",
+            "production.cloudfront.docker.com",
+            "deb.debian.org",
+            "security.debian.org",
+            "archive.ubuntu.com",
+            "security.ubuntu.com",
+            "pypi.org",
+            "files.pythonhosted.org",
+            "registry.npmjs.org",
+        ]
+    )
+
+    def missing(self) -> list[str]:
+        """Explain incomplete deployment authority before admitting any conversion."""
+        missing = []
+        if not self.enabled:
+            missing.append("enabled")
+        if self.backend == "docker":
+            if not self.codex_image or not re.fullmatch(
+                r"(?:[^\s]+@)?sha256:[a-f0-9]{64}", self.codex_image
+            ):
+                missing.append("codex_image")
+            if self.isolation_policy_version != "1":
+                missing.append("isolation_policy_version")
+            return missing
+        for name in ("generator_image", "validation_image", "codex_image"):
+            value = getattr(self, name)
+            if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
+                missing.append(name)
+        for name in ("generation_service_account", "validation_service_account"):
+            if not getattr(self, name):
+                missing.append(name)
+        if self.generation_service_account == self.validation_service_account:
+            missing.append("distinct_service_accounts")
+        if self.isolation_policy_version != "1":
+            missing.append("isolation_policy_version")
+        return missing
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -896,6 +970,7 @@ class Settings(BaseSettings):
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     ec2: Ec2Settings = Field(default_factory=Ec2Settings)
+    skill2env: Skill2EnvSettings = Field(default_factory=Skill2EnvSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.

@@ -1,0 +1,516 @@
+"""Durable, isolated two-VM Skill2Env conversion on the existing Batch estate."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_core.adapters.gcp_batch_runner import GcpBatchClients, ReconcileReport
+from ge_core.config import Settings, StorageBackend
+from ge_core.gcp_batch.client import (
+    TERMINAL_STATES,
+    BatchJobExists,
+    BatchJobMissing,
+    BatchJobRequest,
+)
+from ge_core.gcp_batch.objects import NamedObjectMissing
+from ge_core.plugins.skill2env.contracts import (
+    MAX_VARIANTS,
+    PROGRESS_STATUSES,
+    GenerationInput,
+    GenerationResult,
+)
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.runner_code import RunnerCode
+from ge_core.runner_contract import image_contract_digest, worker_runner_contract_digest
+
+SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
+
+
+def object_name(job_id: UUID, phase: str, file: str) -> str:
+    """Return the phase-scoped object path used by VM IAM restrictions."""
+    return f"skill2env/{phase}/{job_id}/{file}"
+
+
+@dataclass(slots=True)
+class ConversionReconcileReport(ReconcileReport):
+    """Report cross-database conversion secrets alongside foreign Batch jobs."""
+
+    foreign_secrets: list[str] = field(default_factory=list)
+
+
+class ConversionHandle(BaseModel):
+    """Recoverable control state; credential material never enters this model."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1] = 1
+    job_id: UUID
+    phase: Literal["generation", "validation"] = "generation"
+    status: RunStatus = RunStatus.PENDING
+    created_at: datetime
+    batch_name: str
+    secret_id: str
+    secret_version: str | None = None
+    error: str | None = None
+    cancel_requested: bool = False
+    auth_reconciled: bool = False
+    candidate_progress: list[dict[str, int | str]] = Field(
+        default_factory=list, max_length=MAX_VARIANTS
+    )
+
+
+class Skill2EnvGcpRunner:
+    """Use distinct Batch VMs, identities, and completion receipts for each phase."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        clients: Callable[[], Awaitable[GcpBatchClients]],
+        code: RunnerCode | None = None,
+    ) -> None:
+        """Reuse the estate's authenticated clients without exposing them to agents."""
+        self.settings = settings
+        self._clients = clients
+        self._code = code or RunnerCode()
+
+    async def ensure_ready(self) -> None:
+        """Refuse unconfigured images or isolation before consuming capacity."""
+        reasons = self.settings.skill2env.missing() + self.settings.gcpbatch.missing()
+        if self.settings.storage.backend is not StorageBackend.GCS:
+            reasons.append("GCS task storage")
+        if not self.settings.gcpbatch.egress_sidecar_image:
+            reasons.append("trusted egress sidecar image")
+        if not self.settings.gcpbatch.network or not self.settings.gcpbatch.subnetwork:
+            reasons.append("private Batch network/subnetwork")
+        if reasons:
+            raise ValueError("Skill2Env unavailable: " + ", ".join(reasons))
+        c = await self._clients()
+        if c.images is None:
+            raise ValueError("Skill2Env image inspection unavailable")
+        for image in {
+            self.settings.skill2env.generator_image,
+            self.settings.skill2env.validation_image,
+        }:
+            assert image is not None
+            entrypoint = await c.images.entrypoint_for(image)
+            if entrypoint != [
+                "python",
+                "/opt/ge/runner_bootstrap.py",
+                "ge_core.plugins.skill2env.runtime",
+            ]:
+                raise ValueError("Skill2Env image has the wrong runner entrypoint")
+            expected = worker_runner_contract_digest()
+            if (
+                expected is None
+                or image_contract_digest(await c.images.labels_for(image)) != expected
+            ):
+                raise ValueError("Skill2Env image toolchain differs from this worker")
+
+    def _batch_name(self, job_id: UUID, phase: str) -> str:
+        """Use deterministic names to adopt an uncertain create after worker failure."""
+        s = self.settings.gcpbatch
+        return (
+            f"projects/{s.project}/locations/{s.region}/jobs/"
+            f"ge-s2e-{job_id.hex}-{phase}"
+        )
+
+    async def _save(self, state: ConversionHandle) -> RunHandle:
+        """Journal every phase transition remotely before its external side effect."""
+        c = await self._clients()
+        await c.named.write(
+            object_name(state.job_id, "control", "handle.json"),
+            state.model_dump_json().encode(),
+        )
+        return self._handle(state)
+
+    def _handle(self, state: ConversionHandle) -> RunHandle:
+        """Translate control state into the worker's existing runner port."""
+        terminal = state.status in (
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        )
+        return RunHandle(
+            job_id=state.job_id,
+            external_ref=state.model_dump_json(),
+            status=state.status,
+            started_at=state.created_at,
+            finished_at=datetime.now(UTC) if terminal else None,
+            error=state.error,
+            failure_stage=state.phase if state.status is RunStatus.FAILED else None,
+            failure_reason="skill2env_runtime_failure"
+            if state.status is RunStatus.FAILED
+            else None,
+            failure_retryable=False if state.status is RunStatus.FAILED else None,
+        )
+
+    async def read_handle(self, job_id: UUID) -> RunHandle | None:
+        """Recover a phase whose create or worker acknowledgment was interrupted."""
+        c = await self._clients()
+        name = object_name(job_id, "control", "handle.json")
+        try:
+            raw = await c.named.read(name)
+        except NamedObjectMissing:
+            return None
+        return self._handle(ConversionHandle.model_validate_json(raw))
+
+    async def _state(self, handle: RunHandle) -> ConversionHandle:
+        """Prefer the durable journal over a workflow's older phase snapshot."""
+        recovered = await self.read_handle(handle.job_id)
+        raw = recovered.external_ref if recovered else handle.external_ref
+        if not raw:
+            raise ValueError("Skill2Env handle missing")
+        state = ConversionHandle.model_validate_json(raw)
+        if state.job_id != handle.job_id:
+            raise ValueError("Skill2Env handle identity mismatch")
+        return state
+
+    async def submit(self, spec: JobSpec) -> RunHandle:
+        """Stage a frozen request and its owner credential before generation."""
+        await self.ensure_ready()
+        previous = await self.read_handle(spec.job_id)
+        if previous:
+            return await self.status(previous)
+        request = GenerationInput.model_validate(spec.harbor_job_config["skill2env"])
+        if request.job_id != spec.job_id or request.owner_id != spec.submitted_by:
+            raise ValueError("Skill2Env request ownership mismatch")
+        if request.revalidate_task_id is not None:
+            c = await self._clients()
+            await c.named.write(
+                object_name(spec.job_id, "control", "request.json"),
+                request.model_dump_json().encode(),
+            )
+            state = ConversionHandle(
+                job_id=spec.job_id,
+                phase="validation",
+                created_at=datetime.now(UTC),
+                batch_name=self._batch_name(spec.job_id, "validation"),
+                secret_id=f"ge-skill2env-{spec.job_id}",
+            )
+            await self._save(state)
+            await self._launch(state)
+            state.status = RunStatus.RUNNING
+            return await self._save(state)
+        auth = spec.credential.env.get("CODEX_AUTH_JSON") if spec.credential else None
+        if not auth or spec.judge_credential or spec.gateway_runtime:
+            raise ValueError(
+                "Skill2Env requires only its owner's saved Codex credential"
+            )
+        json.loads(auth)
+        c = await self._clients()
+        await c.named.write(
+            object_name(spec.job_id, "control", "request.json"),
+            request.model_dump_json().encode(),
+        )
+        state = ConversionHandle(
+            job_id=spec.job_id,
+            created_at=datetime.now(UTC),
+            batch_name=self._batch_name(spec.job_id, "generation"),
+            secret_id=f"ge-skill2env-{spec.job_id}",
+        )
+        account = self.settings.skill2env.generation_service_account
+        assert account is not None
+        state.secret_version = await c.secrets.ensure_secret(
+            state.secret_id,
+            auth.encode(),
+            accessor=account,
+            labels={"ge-skill2env-managed": "true", "ge-job-id": str(spec.job_id)},
+        )
+        await self._save(state)
+        await self._launch(state)
+        state.status = RunStatus.RUNNING
+        return await self._save(state)
+
+    async def _launch(self, state: ConversionHandle) -> None:
+        """Create or adopt one fresh phase VM, with no credential in validation."""
+        c = await self._clients()
+        s, g = self.settings.skill2env, self.settings.gcpbatch
+        generation = state.phase == "generation"
+        image = s.generator_image if generation else s.validation_image
+        account = (
+            s.generation_service_account if generation else s.validation_service_account
+        )
+        assert image and account and g.region and g.bucket
+        environment = await self._code.env(c.batch_cas, f"gs://{g.bucket}")
+        environment.update(
+            {
+                "GE_SKILL2ENV_BUCKET": g.bucket,
+                "GE_SKILL2ENV_PROJECT": str(g.project),
+                "GE_SKILL2ENV_CAS_BUCKET": str(self.settings.storage.bucket),
+                "GE_SKILL2ENV_CAS_PROJECT": str(self.settings.storage.project),
+                "GE_SKILL2ENV_AUTH_VERSION": state.secret_version or "",
+                "GE_SKILL2ENV_POLICY": json.dumps(
+                    {
+                        "allowed_hosts": s.generation_allowed_hosts,
+                        "max_parallel_workers": s.max_parallel_workers,
+                        "cpus": s.cpus,
+                        "memory_mb": s.memory_mb,
+                        "codex_image": s.codex_image,
+                        "build_allowed_hosts": s.build_allowed_hosts,
+                        "egress_sidecar_image": g.egress_sidecar_image,
+                    }
+                ),
+            }
+        )
+        request = BatchJobRequest(
+            job_id=state.batch_name.rsplit("/", 1)[-1],
+            image=image,
+            args=[
+                "--job-id",
+                str(state.job_id),
+                "--phase",
+                state.phase,
+            ],
+            secret_env={SECRET_ENV: state.secret_version}
+            if generation and state.secret_version
+            else {},
+            plain_env=environment,
+            boot_image=g.boot_image,
+            boot_disk_gb=g.boot_disk_gb,
+            provisioning_model="STANDARD",
+            service_account=account,
+            machine_type=s.machine_type,
+            max_run_seconds=max(
+                1,
+                s.max_run_seconds
+                - int((datetime.now(UTC) - state.created_at).total_seconds()),
+            ),
+            labels={
+                "ge-skill2env-managed": "true",
+                "ge-job-id": str(state.job_id),
+                "ge-phase": state.phase,
+            },
+            region=g.region,
+            network=g.network,
+            subnetwork=g.subnetwork,
+        )
+        try:
+            await c.batch.create_job(request)
+        except BatchJobExists:
+            await c.batch.get_job(state.batch_name)
+
+    async def read_auth_rotation(self, job_id: UUID) -> tuple[str, str] | None:
+        """Read login versions only after the authoring VM stopped."""
+        c = await self._clients()
+        handle = await self.read_handle(job_id)
+        if handle is None:
+            return None
+        state = ConversionHandle.model_validate_json(handle.external_ref or "")
+        if state.secret_version is None or state.auth_reconciled:
+            return None
+        try:
+            view = await c.batch.get_job(self._batch_name(job_id, "generation"))
+        except BatchJobMissing:
+            return None
+        if view.state not in TERMINAL_STATES:
+            return None
+        read = getattr(c.secrets, "read_secret_version", None)
+        if read is None:
+            raise RuntimeError("conversion credential reconciliation is unavailable")
+        original = (await read(state.secret_version)).decode()
+        latest_name = (
+            state.secret_version.rsplit("/versions/", 1)[0] + "/versions/latest"
+        )
+        rotated = (await read(latest_name)).decode()
+        return original, rotated
+
+    async def release_auth_rotation(self, job_id: UUID) -> None:
+        """Delete the login channel after stopped-creator reconciliation."""
+        c = await self._clients()
+        handle = await self.read_handle(job_id)
+        if handle is None:
+            return
+        state = ConversionHandle.model_validate_json(handle.external_ref or "")
+        if state.secret_version is None:
+            return
+        try:
+            view = await c.batch.get_job(self._batch_name(job_id, "generation"))
+        except BatchJobMissing:
+            return
+        if view.state not in TERMINAL_STATES:
+            return
+        state.auth_reconciled = True
+        await self._save(state)
+        await c.secrets.delete_secret(state.secret_id)
+        state.secret_version = None
+        await self._save(state)
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        """Advance only after successful VM termination and a phase-bound receipt."""
+        state = await self._state(handle)
+        if state.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
+            return self._handle(state)
+        c = await self._clients()
+        progress = []
+        async for name in c.named.names(
+            object_name(state.job_id, "generation", "progress/"), limit=MAX_VARIANTS
+        ):
+            event = json.loads(await c.named.read_prefix(name, 4096))
+            if event.get("job_id") != str(state.job_id):
+                raise ValueError("conversion progress identity mismatch")
+            if (
+                type(event.get("variant")) is int
+                and event.get("status") in PROGRESS_STATUSES
+            ):
+                progress.append(
+                    {"variant": event["variant"], "status": event["status"]}
+                )
+        state.candidate_progress = progress
+        try:
+            view = await c.batch.get_job(state.batch_name)
+        except BatchJobMissing:
+            if state.cancel_requested:
+                state.status = RunStatus.FAILED if state.error else RunStatus.CANCELLED
+                return await self._save(state)
+            await self._launch(state)
+            return self._handle(state)
+        if (
+            not state.cancel_requested
+            and view.state not in TERMINAL_STATES
+            and (datetime.now(UTC) - state.created_at).total_seconds()
+            >= self.settings.skill2env.max_run_seconds
+        ):
+            state.error = "Skill2Env conversion deadline exceeded"
+            await self._save(state)
+            return await self.cancel(handle)
+        if view.state not in TERMINAL_STATES:
+            if state.cancel_requested:
+                await c.batch.cancel_job(state.batch_name)
+            state.status = RunStatus.RUNNING
+            return await self._save(state)
+        if state.cancel_requested or view.state == "CANCELLED":
+            state.status = RunStatus.FAILED if state.error else RunStatus.CANCELLED
+        elif view.state != "SUCCEEDED":
+            state.status, state.error = RunStatus.FAILED, "Skill2Env phase VM failed"
+        else:
+            done_name = object_name(state.job_id, state.phase, "done.json")
+            try:
+                raw_done = await c.named.read(done_name)
+            except NamedObjectMissing:
+                state.status, state.error = (
+                    RunStatus.FAILED,
+                    "Skill2Env phase succeeded without its completion receipt",
+                )
+            else:
+                done = json.loads(raw_done)
+                if (
+                    done.get("job_id") != str(state.job_id)
+                    or done.get("phase") != state.phase
+                ):
+                    raise ValueError("Skill2Env completion receipt identity mismatch")
+                if state.phase == "generation":
+                    state.phase, state.batch_name = (
+                        "validation",
+                        self._batch_name(state.job_id, "validation"),
+                    )
+                    await self._save(state)
+                    await self._launch(state)
+                    return self._handle(state)
+                state.status = RunStatus.SUCCEEDED
+        return await self._save(state)
+
+    async def cancel(self, handle: RunHandle) -> RunHandle:
+        """Journal cancellation before sending it, and wait for proof the VM stopped."""
+        state = await self._state(handle)
+        state.cancel_requested = True
+        await self._save(state)
+        c = await self._clients()
+        try:
+            await c.batch.cancel_job(state.batch_name)
+        except BatchJobMissing:
+            state.status = RunStatus.FAILED if state.error else RunStatus.CANCELLED
+            return await self._save(state)
+        return await self.status(self._handle(state))
+
+    async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        """Collect only the trusted credential-free validation result."""
+        state = await self._state(handle)
+        if state.status is not RunStatus.SUCCEEDED:
+            return {}
+        c = await self._clients()
+        result = GenerationResult.model_validate_json(
+            await c.named.read(object_name(state.job_id, "validation", "result.json"))
+        )
+        if result.job_id != handle.job_id:
+            raise ValueError("Skill2Env result identity mismatch")
+        return result.model_dump(mode="json")
+
+    async def runtime_state(
+        self, job_id: UUID, external_ref: str | None = None
+    ) -> RuntimeState:
+        """Probe every conversion VM before the worker retries or releases capacity."""
+        c = await self._clients()
+        for phase in ("generation", "validation"):
+            try:
+                view = await c.batch.get_job(self._batch_name(job_id, phase))
+            except BatchJobMissing:
+                continue
+            if view.state not in TERMINAL_STATES:
+                return RuntimeState.ACTIVE
+        return RuntimeState.INACTIVE
+
+    async def reconcile(
+        self, active_jobs: list[UUID], known_jobs: list[UUID]
+    ) -> ConversionReconcileReport:
+        """Clean orphan VMs and secrets while protecting live conversions."""
+        c = await self._clients()
+        active, known = set(active_jobs), set(known_jobs) | set(active_jobs)
+        report = ConversionReconcileReport()
+        region = self.settings.gcpbatch.region
+        if region is None:
+            return report
+        views = await c.batch.list_jobs(
+            'labels.ge-skill2env-managed="true"', regions=[region]
+        )
+        for view in views:
+            raw_id = view.labels.get("ge-job-id")
+            try:
+                job_id = UUID(raw_id or "")
+            except ValueError:
+                continue
+            if job_id not in known:
+                report.foreign_jobs.append(view.name)
+                continue
+            if job_id in active:
+                continue
+            age = (
+                (datetime.now(UTC) - view.create_time).total_seconds()
+                if view.create_time
+                else 0
+            )
+            if job_id in known and age < self.settings.gcpbatch.job_retention_seconds:
+                continue
+            if view.state not in TERMINAL_STATES:
+                await c.batch.cancel_job(view.name)
+            else:
+                await c.batch.delete_job(view.name)
+                report.deleted_jobs.append(view.name)
+        for secret_id in await c.secrets.list_secret_ids("ge-skill2env-"):
+            try:
+                job_id = UUID(secret_id.removeprefix("ge-skill2env-"))
+            except ValueError:
+                continue
+            if job_id not in known:
+                report.foreign_secrets.append(secret_id)
+                continue
+            if (
+                job_id in active
+                or await self.runtime_state(job_id) is not RuntimeState.INACTIVE
+            ):
+                continue
+            await c.secrets.delete_secret(secret_id)
+            report.deleted_secrets.append(secret_id)
+        return report
+
+    async def discard_secrets(self, job_id: UUID) -> None:
+        """Remove the conversion-only secret after liveness proves cleanup is safe."""
+        if await self.runtime_state(job_id) is not RuntimeState.INACTIVE:
+            raise RuntimeError("Skill2Env runtime still active")
+        c = await self._clients()
+        await c.secrets.delete_secret(f"ge-skill2env-{job_id}")

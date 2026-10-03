@@ -1,0 +1,48 @@
+# Skill2Env isolated conversion runtime
+
+The feature stays disabled until this estate has configured `GE_SKILL2ENV__ENABLED=true` and `GE_SKILL2ENV__ISOLATION_POLICY_VERSION=1` after the acceptance checks below.
+This adapter runs NVIDIA Research's [Skill2Env](https://github.com/NVlabs/Skill2Env) generation pipeline and GE's Harbor fork, with its upstream license and notices retained in `ge_core/plugins/skill2env/_upstream`.
+
+## Images and identities
+
+Build the trusted outer image using `scripts/build_batch_runner_image.py --provider skill2env`; its dedicated registry repository is `skill2env-runner`.
+The `skill2env` Dockerfile target contains GE's locked Harbor toolchain and bootstrap; the worker ships its own wheels through the existing content-addressed `RunnerCode` channel for every phase.
+Configure `GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` with the returned immutable image reference, and configure `GE_SKILL2ENV__CODEX_IMAGE` with the separately built upstream generator image at an immutable digest.
+The outer image starts `ge_core.plugins.skill2env.runtime`; rebuild images that
+still name `ge_core.skill2env.runtime`. Its entrypoint and toolchain labels are
+checked before submission; the native Codex version must match the vendored upstream runner's version check.
+The trusted egress sidecar must be pinned in `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`.
+
+Hosted provisioning is deferred to the infrastructure owners; this feature ships no Terraform resources.
+If they later provision isolated phase identities, assign them to `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` after hosted acceptance.
+The generation identity can read inputs and write generation objects; the validation identity writes validation objects and accepted CAS bundles, and receives no user credential.
+Neither phase can overwrite control state or the other phase's result receipt; the worker owns that journal.
+Native Codex may append only a changed, valid same-account login to its sealed conversion secret; the worker compares the original launch login against the current owner vault under credential locks before publishing a replacement.
+The private login channel is deleted after reconciliation and before validation starts.
+
+## Isolation and resource policy
+
+Batch provisions a fresh private VM for each phase in the configured private network and subnetwork; both consume the existing global VM admission ceiling.
+Only the trusted host adapter mounts the VM's Docker socket and host network; generated creator and Harbor workload containers have no socket, host namespace, or cloud credentials.
+The creator uses a Codex permission profile that extends workspace access and denies reads and writes to its native login directory; approval escalation is disabled.
+A startup probe uses fake login bytes and refuses conversion when the host cannot enforce that profile; the network root is created with mode 0700 before its public policy files.
+GE's packet-filtered allowlist proxy enforces creator network access.
+The proxy denies private IPv4/IPv6, cloud metadata, and direct socket bypass; configure additional reviewed public documentation hosts through `GE_SKILL2ENV__GENERATION_ALLOWED_HOSTS`.
+Oracle/NOP use GE's disposable source builder, immutable base-image approvals, reviewed build-host allowlists, and Harbor's no-network runtime policy.
+Generated shell code remains untrusted; passing Oracle/NOP is runtime acceptance, not publication security approval.
+
+Defaults allow four concurrent creators, eight VM CPUs, 16 GiB RAM, and a 24-hour conversion deadline; each creator receives a proportional CPU/RAM allocation and a 512-process cap.
+Candidate archives reject escaping paths, links, special files, over 10,000 entries, or more than 128 MiB expanded data before crossing into validation.
+The remote control journal, deterministic Batch names, separate completion receipts, cancel intent, token reconciliation, and cleanup sweep survive worker restarts; sweeps report and retain jobs and secrets absent from this database.
+Revalidation of an edited private version uses only the credential-free validation VM and cannot repin or rewrite the selected bytes.
+
+## Acceptance before enabling
+
+Run a controlled GCP conversion using an owner Codex credential and verify standalone task execution and custom-benchmark membership with the same validated digest.
+Exercise generation cancellation, validation cancellation, uncertain create recovery, worker restart, partial failure, and private edited-version revalidation.
+Probe private addresses, metadata, proxy bypass, generated archive links, and source-build network denial from the actual workload containers.
+Verify that rotated login state updates only the unchanged owner credential and that result bundles, progress records, logs, and Temporal payloads contain no login material.
+Verify creator IAM cannot write a validation receipt and validator IAM cannot access the conversion secret, then confirm terminal and orphan cleanup.
+Local Docker and Harbor validation needs no cloud resources; do not apply feature-branch Terraform to the shared backend for development testing.
+On 2026-10-02, a branch apply created phase identities and IAM bindings before merge; the user took over GCP cleanup and further validation was restricted to local execution.
+Published phase and child images do not establish cloud acceptance; no Skill2Env Batch job was launched, and hosted enablement remains off.

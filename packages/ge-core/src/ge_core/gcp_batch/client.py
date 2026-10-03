@@ -501,6 +501,13 @@ class GoogleSecretClient:
 
         return await asyncio.to_thread(_run)
 
+    async def read_secret_version(self, name: str) -> bytes:
+        """Read a conversion login version for trusted token reconciliation."""
+        result = await asyncio.to_thread(
+            self._client.access_secret_version, request={"name": name}
+        )
+        return bytes(result.payload.data)
+
     async def delete_secret(self, secret_id: str) -> None:
         name = f"projects/{self._project}/secrets/{secret_id}"
 
