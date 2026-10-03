@@ -80,6 +80,9 @@ class SkillConfigurationRead(BaseModel):
 
     enabled: bool
     reasoning_efforts: list[str]
+    default_model: str
+    default_effort: str
+    max_upload_bytes: int
 
 
 class SkillTaskVersionRead(BaseModel):

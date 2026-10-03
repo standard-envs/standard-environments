@@ -233,7 +233,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Remove the isolated conversion tables and their guards."""
+    """Refuse to erase generated lineage; remove an unused conversion schema."""
+    if op.get_bind().scalar(
+        sa.text("SELECT EXISTS(SELECT 1 FROM skill2env_task_origins)")
+    ):
+        raise RuntimeError("cannot downgrade: Skill2Env task origins exist")
     op.drop_column("run_purge_previews", "owner_id")
     for table, trigger in (
         ("tasks", "trg_skill2env_task"),

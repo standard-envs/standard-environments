@@ -155,20 +155,6 @@ async def submit_generation(
         preflight_refresh,
     )
 
-    try:
-        await preflight_refresh(
-            session, secrets, user_id=owner_id, credential_ids=[credential_id]
-        )
-    except CredentialUnusable as exc:
-        raise Skill2EnvRefused(str(exc)) from exc
-    await lock_credential_admission_scope(session, credential_id=credential_id)
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"ge:credential-refresh:{credential_id}"},
-    )
-    await session.refresh(credential)
-    if credential_health(credential) not in RUNNABLE_HEALTH:
-        raise Skill2EnvRefused("selected credential became unavailable")
     await session.scalar(
         sa.select(User.user_id).where(User.user_id == owner_id).with_for_update()
     )
@@ -191,6 +177,34 @@ async def submit_generation(
                 "idempotency key already describes a different request"
             )
         return old
+    await _assert_no_active_generation(session, owner_id)
+    try:
+        await preflight_refresh(
+            session, secrets, user_id=owner_id, credential_ids=[credential_id]
+        )
+    except CredentialUnusable as exc:
+        raise Skill2EnvRefused(str(exc)) from exc
+    await lock_credential_admission_scope(session, credential_id=credential_id)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ge:credential-refresh:{credential_id}"},
+    )
+    await session.refresh(credential)
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise Skill2EnvRefused("selected credential became unavailable")
+    request = GenerationInput(
+        job_id=uuid4(),
+        owner_id=owner_id,
+        source=SkillSource.model_validate(source.snapshot),
+        options=options,
+    )
+    return await _enqueue_generation(
+        session, request, source_id, idempotency_key, cfg.backend, credential_id
+    )
+
+
+async def _assert_no_active_generation(session: AsyncSession, owner_id: str) -> None:
+    """Refuse parallel conversion admission while the caller holds the owner lock."""
     active = await session.scalar(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.kind == GENERATION_KIND,
@@ -200,39 +214,90 @@ async def submit_generation(
     )
     if active:
         raise Skill2EnvRefused("one Skill2Env conversion is already active")
+
+
+async def _enqueue_generation(
+    session: AsyncSession,
+    request: GenerationInput,
+    source_id: UUID,
+    idempotency_key: str,
+    environment: str,
+    credential_id: UUID | None = None,
+) -> Skill2EnvGeneration:
+    """Persist one frozen request and its queued generation in the same transaction."""
+    config = {"skill2env": request.model_dump(mode="json")}
+    if request.revalidate_task_id is not None:
+        config["skill2env_revalidate"] = {
+            "task_id": str(request.revalidate_task_id),
+            "digest": request.revalidate_task_digest,
+            "archive_digest": request.revalidate_archive_digest,
+            "owner_id": request.owner_id,
+            "variant": 0,
+        }
     job = JobSubmission(
-        job_id=uuid4(),
+        job_id=request.job_id,
         kind=GENERATION_KIND,
-        submitted_by=owner_id,
+        submitted_by=request.owner_id,
         status=RunStatus.PENDING,
-        environment=cfg.backend,
-        harbor_job_config={},
-        credentials=[
-            JobCredential(role=CredentialRole.AGENT, credential_id=credential_id)
-        ],
+        environment=environment,
+        harbor_job_config=config,
+        credentials=(
+            [JobCredential(role=CredentialRole.AGENT, credential_id=credential_id)]
+            if credential_id is not None
+            else []
+        ),
         max_attempts=1,
     )
-    request = GenerationInput(
-        job_id=job.job_id,
-        owner_id=owner_id,
-        source=SkillSource.model_validate(source.snapshot),
-        options=options,
-    )
-    job.harbor_job_config = {"skill2env": request.model_dump(mode="json")}
     session.add(job)
     await session.flush()
     generation = Skill2EnvGeneration(
-        job_id=job.job_id,
+        job_id=request.job_id,
         source_id=source_id,
-        owner_id=owner_id,
+        owner_id=request.owner_id,
         idempotency_key=idempotency_key,
-        options=options.model_dump(mode="json"),
+        options=request.options.model_dump(mode="json"),
         candidates=[],
         stage="queued",
     )
     session.add(generation)
     await session.flush()
     return generation
+
+
+async def submit_revalidation(
+    session: AsyncSession, task: Task, settings: Settings
+) -> Skill2EnvGeneration:
+    """Admit credential-free validation of an owned generated task's exact bundle."""
+    if not task.archive_digest:
+        raise Skill2EnvRefused("task bundle unavailable")
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    assert origin is not None
+    parent = await session.get(Skill2EnvGeneration, origin.generation_id)
+    assert parent is not None
+    source = await session.get(Skill2EnvSource, parent.source_id)
+    assert source is not None
+    await session.scalar(
+        sa.select(User.user_id)
+        .where(User.user_id == task.contributor_id)
+        .with_for_update()
+    )
+    await _assert_no_active_generation(session, task.contributor_id)
+    request = GenerationInput(
+        job_id=uuid4(),
+        owner_id=task.contributor_id,
+        source=SkillSource.model_validate(source.snapshot),
+        options=GenerationOptions.model_validate(parent.options),
+        revalidate_task_id=task.task_id,
+        revalidate_task_digest=task.digest,
+        revalidate_archive_digest=task.archive_digest,
+    )
+    return await _enqueue_generation(
+        session,
+        request,
+        parent.source_id,
+        f"revalidate:{request.job_id}",
+        settings.skill2env.backend,
+    )
 
 
 async def prepare_generation(
