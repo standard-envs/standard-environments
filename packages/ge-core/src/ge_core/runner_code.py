@@ -7,6 +7,7 @@ import asyncio
 import atexit
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -24,7 +25,6 @@ from ge_core.runner_contract import repo_root
 REQUIREMENTS_EXPORT_ARGS: tuple[str, ...] = (
     "export",
     "--frozen",
-    "--no-hashes",
     "--no-dev",
     "--package",
     "ge-core",
@@ -46,9 +46,10 @@ class CodeWheel:
     path: Path
 
 
-def uv_export(root: Path, *extra: str) -> str:
+def uv_export(root: Path, *extra: str, hashes: bool = False) -> str:
+    """Export frozen dependencies; editable workspace builds omit hashes."""
     return subprocess.run(
-        ["uv", *REQUIREMENTS_EXPORT_ARGS, *extra],
+        ["uv", *REQUIREMENTS_EXPORT_ARGS, *([] if hashes else ["--no-hashes"]), *extra],
         cwd=root,
         check=True,
         capture_output=True,
@@ -72,17 +73,29 @@ def workspace_members(export_text: str) -> list[str]:
 
 def export_requirements(root: Path) -> str:
     """The image's `requirements.txt`: every workspace member left out."""
-    return uv_export(root, "--no-emit-workspace")
+    return uv_export(root, "--no-emit-workspace", hashes=True)
 
 
 def requirements_digest(export_text: str) -> str:
-    """Hash of the pinned lines only, so annotations never move the contract."""
-    pins = sorted(
-        line.strip()
-        for line in export_text.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    )
-    return hashlib.sha256("\n".join(pins).encode()).hexdigest()[:16]
+    """Bind each logical requirement and marker to its permitted artifact hashes."""
+    pins: list[str] = []
+    fragments: list[str] = []
+    for raw in export_text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        continued = line.endswith("\\")
+        fragments.append(line[:-1].rstrip() if continued else line)
+        if continued:
+            continue
+        logical = " ".join(fragments)
+        hashes = sorted(re.findall(r"(?:^|\s)--hash=(\S+)", logical))
+        requirement = re.sub(r"(?:^|\s)--hash=\S+", "", logical).strip()
+        pins.append(" ".join([requirement, *("--hash=" + value for value in hashes)]))
+        fragments.clear()
+    if fragments:
+        raise CodeBundleUnavailable("unterminated requirement continuation")
+    return hashlib.sha256("\n".join(sorted(pins)).encode()).hexdigest()[:16]
 
 
 def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
