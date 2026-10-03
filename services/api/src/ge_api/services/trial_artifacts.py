@@ -731,13 +731,14 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         return []
     entries: list[_Entry] = []
     seen: set[str] = set()
+    directory_files: list[str] | None = None
     for record in manifest:
         if not isinstance(record, dict):
             continue
         destination = record.get("destination")
         if (
             record.get("status") != "ok"
-            or record.get("type") != "file"
+            or record.get("type") not in {"file", "directory"}
             or not isinstance(destination, str)
         ):
             continue
@@ -751,18 +752,36 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             or destination in seen
         ):
             continue
-        seen.add(destination)
-        kind = "output-archive" if _is_tar_archive(destination) else "output-file"
-        entries.append(
-            _Entry(
-                name=destination,
-                kind=kind,
-                root=resolved.trial_dir,
-                segments=tuple(path.parts[:-1]),
-                filename=path.name,
-                tree=resolved.tree,
+        destinations = [destination]
+        if record["type"] == "directory":
+            if directory_files is None:
+                folder, _ = _run_folder(resolved)
+                prefix = resolved.trial_dir.name + "/"
+                directory_files = [
+                    entry.name.removeprefix(prefix)
+                    for entry, _ in folder
+                    if entry.name.startswith(prefix)
+                ]
+            destinations = [
+                name for name in directory_files if name.startswith(destination + "/")
+            ]
+        for name in destinations:
+            if name in seen:
+                continue
+            seen.add(name)
+            member = PurePosixPath(name)
+            entries.append(
+                _Entry(
+                    name=name,
+                    kind="output-archive" if _is_tar_archive(name) else "output-file",
+                    root=resolved.trial_dir,
+                    segments=tuple(member.parts[:-1]),
+                    filename=member.name,
+                    tree=resolved.tree,
+                )
             )
-        )
+            if len(entries) >= MAX_OUTPUT_MEMBERS:
+                return entries
     return entries
 
 
