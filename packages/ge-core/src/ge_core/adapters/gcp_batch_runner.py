@@ -369,6 +369,7 @@ class GcpBatchRunner:
         #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
         #: must not add a registry round trip per call.
         self._contract_reason_cache: tuple[float, str | None] | None = None
+        self._contract_reason_generation = 0
         #: 233a: {digest, source_commit, source_branch, built_at,
         #: contract_mismatch} of the last runner image resolved -- read-only
         #: introspection, not a gate.
@@ -414,7 +415,9 @@ class GcpBatchRunner:
         if clients.images is None:
             return reference
         if "@sha256:" in reference:
-            await self._confirm_pin(clients.images, reference, setting)
+            await self._confirm_pin(
+                clients.images, reference, setting, raise_missing=raise_missing
+            )
             return reference
         try:
             return await clients.images.digest_for(reference)
@@ -454,7 +457,10 @@ class GcpBatchRunner:
             if candidate is None:
                 self._prepared_runner_image = None
                 self.runner_image_info = None
-                raise GcpBatchRefused(f"runner_image_missing: {reference}") from exc
+                raise GcpBatchRefused(
+                    f"runner_image_missing: {reference}; "
+                    "repoint GE_GCPBATCH__RUNNER_IMAGE to a tag or a live digest"
+                ) from exc
             self.adopt_runner_image(candidate)
             digest = candidate
         if digest == reference and "@sha256:" not in reference:
@@ -496,15 +502,19 @@ class GcpBatchRunner:
         return digest
 
     @staticmethod
-    async def _confirm_pin(images: Any, reference: str, setting: str) -> None:
-        """Refuse a pinned runner digest the registry reports gone (404); any other
-        fault fails open like a tag lookup, and Batch's own pull is the last check."""
+    async def _confirm_pin(
+        images: Any, reference: str, setting: str, *, raise_missing: bool = False
+    ) -> None:
+        """Missing runner pins may recover; ordinary pins refuse and transport
+        faults remain tolerated."""
         confirm = getattr(images, "confirm", None)
         if confirm is None:
             return
         try:
             await confirm(reference)
         except ImageNotFound as exc:
+            if raise_missing:
+                raise ImageMissingError(str(exc)) from exc
             raise GcpBatchRefused(
                 f"image {reference} is gone from the registry ({exc}); "
                 f"repoint {setting} to a tag or a live digest"
@@ -636,6 +646,8 @@ class GcpBatchRunner:
         cached = self._contract_reason_cache
         if not refresh and cached is not None and cached[0] > now:
             return cached[1]
+        self._contract_reason_generation += 1
+        generation = self._contract_reason_generation
         try:
             digest = await self._runner_image(refresh=refresh)
             if refresh and "@sha256:" in digest:
@@ -650,7 +662,8 @@ class GcpBatchRunner:
                 "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
             )
             reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
-        self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
+        if generation == self._contract_reason_generation:
+            self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 
     async def _prepare_launch_image(self) -> str | None:
@@ -1393,10 +1406,12 @@ class GcpBatchRunner:
         released: set[str] = set()
 
         if target is not None:
-            typed = self._apply_preparation_hold(typed, False)
-            await self._write_handle(typed)
             adopted = await self._adopt_intended(
-                clients, typed, target, attempt, reserving=reserving
+                clients,
+                self._apply_preparation_hold(typed, False),
+                target,
+                attempt,
+                reserving=reserving,
             )
             if adopted is not None:
                 return adopted

@@ -6571,3 +6571,176 @@ async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
     assert resumed.status is RunStatus.RUNNING
     assert len(second.batch.requests) == 1 and len(seen) == 1
     assert not second.runner._budget_expired(seen[0])
+
+
+@pytest.mark.parametrize("first_refuses", [False, True])
+async def test_newest_started_probe_owns_readiness_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_refuses: bool
+) -> None:
+    """An older completion retains its result without replacing a newer verdict."""
+    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    resolver._head = AsyncMock(side_effect=[old, new, new, new])
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            WORKER_PIN
+            if (digest == repository + "@" + old) == first_refuses
+            else SAME_PIN
+        )
+    )
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+    check = h.runner._check_source_commit
+
+    async def delayed_check(reference, digest, *, refresh=False):
+        """Let the newer probe finish while the older result is suspended."""
+        result = await check(reference, digest, refresh=refresh)
+        if digest == repository + "@" + old:
+            arrived.set()
+            await release.wait()
+        return result
+
+    async def probe():
+        """Observe the reason and captured digest in the same probe task."""
+        reason = await h.runner.contract_reason(refresh=True)
+        return reason, h.runner._launch_runner_image.get()
+
+    monkeypatch.setattr(h.runner, "_check_source_commit", delayed_check)
+    first = asyncio.create_task(probe())
+    await asyncio.wait_for(arrived.wait(), timeout=5)
+    second_reason, second_digest = await probe()
+    release.set()
+    first_reason, first_digest = await first
+    if first_refuses:
+        assert (
+            first_reason is not None and "runner_image_behind_contract" in first_reason
+        )
+        assert first_digest is None
+        assert second_reason is None and second_digest == repository + "@" + new
+    else:
+        assert first_reason is None and first_digest == repository + "@" + old
+        assert (
+            second_reason is not None
+            and "runner_image_behind_contract" in second_reason
+        )
+        assert second_digest is None
+    calls = resolver._head.await_count
+    assert await h.runner.contract_reason() == second_reason
+    assert resolver._head.await_count == calls
+
+
+@pytest.mark.parametrize("adopted", [False, True])
+@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize("trusted", [False, True])
+@pytest.mark.parametrize("legacy_missing", [False, True])
+async def test_missing_runner_pin_recovers_only_verified_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    adopted: bool,
+    published: bool,
+    trusted: bool,
+    legacy_missing: bool,
+) -> None:
+    """Ordinary configured or adopted pins recover only an authenticated toolchain."""
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageNotFound
+
+    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    pinned = repository + "@" + old
+    if adopted:
+        h.runner.adopt_runner_image(pinned)
+    else:
+        h.settings.runner_image = pinned
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200 if published else 404
+    statuses[new] = 200
+    missing = ImageNotFound if legacy_missing else ImageMissingError
+    confirm = resolver.confirm
+
+    async def confirm_pin(reference):
+        """Delete only the old pin, preserving live replacement confirmation."""
+        if reference == pinned:
+            raise missing("manifest missing")
+        await confirm(reference)
+
+    monkeypatch.setattr(resolver, "confirm", confirm_pin)
+    h.runner.publication_verifier = AsyncMock(return_value=trusted)
+    if published and trusted:
+        assert await h.runner._runner_image() == repository + "@" + new
+        assert h.runner._prepared_runner_image == repository + "@" + new
+        h.runner.publication_verifier.assert_awaited_once()
+    else:
+        with pytest.raises(GcpBatchRefused, match="runner_image_missing"):
+            await h.runner._runner_image()
+        assert h.runner._prepared_runner_image is None
+        assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("intended_exists", [False, True])
+async def test_failed_intended_adoption_preserves_preparation_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intended_exists: bool
+) -> None:
+    """A failed provider read cannot consume a durable pause or expire recovery."""
+    from ge_core.gcp_batch.handle import AdvanceTarget, PhaseRecord
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    created = _typed(await h.launch(spec))
+    record = created.agent
+    assert record.job_name is not None
+    h.batch.set_state(record.job_name, RUNNING)
+    h.now += timedelta(seconds=h.settings.placement_total_seconds - 1)
+    held_at = h.now
+    pending = created.model_copy(
+        update={
+            "agent": PhaseRecord(
+                attempt=record.attempt, runner_preparation_held_at=held_at
+            ),
+            "advance_pending": AdvanceTarget(
+                candidate_index=record.candidate_index,
+                region=record.region,
+                zone=record.zone,
+                machine_type=record.machine_type,
+                capacity_acquired_at=record.capacity_acquired_at,
+            ),
+        }
+    )
+    await h.runner._write_handle(pending)
+    if not intended_exists:
+        del h.batch.jobs[record.job_name]
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    read = h.batch.get_job
+    failed = False
+
+    async def interrupted_read(name):
+        """Fail the first recovery read after more than the remaining active budget."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            h.now += timedelta(seconds=2)
+            raise RuntimeError("provider read unavailable")
+        return await read(name)
+
+    monkeypatch.setattr(h.batch, "get_job", interrupted_read)
+    resumed = await h.runner.read_handle(spec.job_id)
+    assert resumed is not None
+    with pytest.raises(RuntimeError, match="provider read unavailable"):
+        await h.runner.status(resumed)
+    saved = await h.runner.read_typed_handle(spec.job_id)
+    assert saved is not None
+    assert saved.live().runner_preparation_held_at == held_at
+    assert saved.placement_started_at == pending.placement_started_at
+    h.now += timedelta(seconds=10)
+    assert not h.runner._budget_expired(saved)
+    recovered = await h.runner.status(resumed)
+    typed = _typed(recovered)
+    assert recovered.status is RunStatus.RUNNING
+    assert typed.advance_pending is None
+    assert typed.live().runner_preparation_held_at is None
+    assert len(h.batch.requests) == (1 if intended_exists else 2)
+    assert typed.placement_started_at == pending.placement_started_at + (
+        h.now - held_at
+    )
+    assert not h.runner._budget_expired(typed)
