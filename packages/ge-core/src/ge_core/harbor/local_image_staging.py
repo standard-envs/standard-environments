@@ -143,6 +143,9 @@ def stage_local_images(
     """Pull and tag every `local -> registry@digest` pair the daemon lacks; a
     non-central pull is verified against its digest before Harbor sees it."""
     central = {remote: _is_central(remote, repository) for remote in images.values()}
+    # Review (PR 652): a present image is matched on digest and platform, not
+    # repository. A manifest digest fixes the content, so the same digest under
+    # another repository is the same image; only a fresh pull is checked by name.
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
