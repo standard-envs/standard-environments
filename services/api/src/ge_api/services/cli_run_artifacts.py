@@ -465,8 +465,10 @@ def _selected_analysis_directories(
     return frozenset(included)
 
 
-_HEREDOC_OPEN = r"<<[ \t]*'(?P<delimiter>\w+)'"
-_EQUIVALENT_QUOTING = re.compile(r"<<[ \t]*(?:\"(\w+)\"|\\(\w+))")
+# Quoting that suppresses expansion: 'EOF', "EOF" or \EOF.
+_HEREDOC_OPEN = (
+    r"""<<[ \t]*(?:(?P<sq>')|(?P<dq>")|\\)(?P<delimiter>\w+)(?(sq)'|(?(dq)"))"""
+)
 _WRITE_TARGET = r">[ \t]*/app/analysis\.json"
 _ANALYSIS_HEREDOCS = tuple(
     re.compile(
@@ -484,9 +486,6 @@ def _heredoc_analysis_content(command: object) -> str | None:
     """The exact body a lone quoted-heredoc `cat` writes to the analysis path."""
     if not isinstance(command, str):
         return None
-    # `<<"EOF"` and `<<\EOF` suppress expansion exactly as `<<'EOF'` does; only the
-    # first operator is rewritten, so a later look-alike inside the body is untouched.
-    command = _EQUIVALENT_QUOTING.sub(lambda m: f"<<'{m[1] or m[2]}'", command, count=1)
     for pattern in _ANALYSIS_HEREDOCS:
         match = pattern.match(command)
         # The shell ends the heredoc at the first delimiter line, so a greedy body that

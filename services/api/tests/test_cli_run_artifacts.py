@@ -2860,3 +2860,11 @@ def test_heredoc_content_is_the_exact_body() -> None:
     """The heredoc parser returns exactly the body the shell would write."""
     command = "cat > /app/analysis.json << 'EOF'\n{\"a\": 1}\nEOF\n"
     assert _heredoc_analysis_content(command) == '{"a": 1}'
+
+
+def test_heredoc_body_is_never_rewritten_and_quotes_must_match() -> None:
+    """A `<<` look-alike in the body stays as written; mismatched quotes fail."""
+    body = '{"k": "see <<\\nfoo"}'
+    command = f"cat <<'EOF' > /app/analysis.json\n{body}\nEOF"
+    assert _heredoc_analysis_content(command) == body
+    assert _heredoc_analysis_content(command.replace("<<'EOF'", "<<'EOF\"")) is None
