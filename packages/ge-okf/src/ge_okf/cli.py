@@ -17,9 +17,11 @@ from ge_okf.external_roots import normalise_external_roots
 from ge_okf.freshness import check_freshness
 from ge_okf.freshness_diff import compare_freshness
 from ge_okf.graph import (
+    GRAPH_EXPORTS,
     build_knowledge_graph,
     export_all,
     export_graph_report,
+    graph_export_formats,
 )
 from ge_okf.impact import ImpactConfigurationError, check_impact
 from ge_okf.validator import ValidationProfile, validate_directory, validate_file
@@ -37,6 +39,11 @@ app = typer.Typer(
 
 console = Console(stderr=False)
 err_console = Console(stderr=True)
+
+_GRAPH_FORMAT_HELP = (
+    f"Export format: {', '.join(graph_export_formats())}; 'all' writes "
+    f"{', '.join(export.key for export in GRAPH_EXPORTS if export.in_all)}."
+)
 
 
 @app.command("impact")
@@ -307,7 +314,7 @@ def graph_cmd(
         typer.Option(
             "--format",
             "-f",
-            help="Export format: 'json', 'jsonl', 'graphml', 'report', or 'all'.",
+            help=_GRAPH_FORMAT_HELP,
         ),
     ] = "all",
     name: Annotated[
@@ -334,8 +341,7 @@ def graph_cmd(
     ] = False,
 ) -> None:
     """Extract structural Graphify knowledge graph and export artifacts."""
-    supported_formats = {"all", "json", "jsonl", "graphml", "report", "md", "markdown"}
-    if format.lower() not in supported_formats:
+    if format.lower() not in graph_export_formats():
         err_console.print(
             f"[bold red]error:[/bold red] unsupported graph format '{format}'."
         )

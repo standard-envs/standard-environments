@@ -7,7 +7,7 @@ Provides:
 - `ge-graph` validation for General Environments' stricter graph conventions.
 - Frontmatter and Markdown AST parsing with line-accurate error reporting.
 - Link integrity verification, anchor validation, and cycle detection.
-- Structural Knowledge Graph extraction (Graphify-compatible) exporting to JSON, JSONL, GraphML, and Markdown.
+- Structural Knowledge Graph extraction (Graphify-compatible) exporting to JSON, JSONL, GraphML, Markdown, and a self-contained HTML viewer page (`ge-okf graph okf/ -o <dir> --format html`, not part of `--format all`).
 - Deterministic freshness, expiration, transitive staleness, and source code drift auditing.
 - Dedicated CLI entry points (`ge-okf`, `okf`, and `ge okf`).
 
