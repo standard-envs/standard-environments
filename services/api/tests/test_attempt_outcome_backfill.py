@@ -217,7 +217,7 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
         """Returns the trial's job row."""
 
         async def get(self, _model, _key):
-            """Any job or submission: unprojected, and the stored branch reads neither."""
+            """Any job or submission: unprojected; the stored branch reads neither."""
             return SimpleNamespace(harbor_job_id="h", harbor_job_config={})
 
     monkeypatch.setattr(attempt_outcome_backfill, "read_retained_reward_details", read)
