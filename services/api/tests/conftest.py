@@ -28,11 +28,18 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
 
 
 def fake_live_catalog_service(**slugs_by_provider: list):
-    """Hermetic live catalogs by provider id (191): CI has no CLIs or keys.
-    An entry is a slug, or `(slug, efforts)` for a model with reasoning tiers."""
+    """Hermetic live catalogs by provider id (191): CI has no keys. An entry is
+    a slug, or `(slug, efforts)`; stored CLI lists use `seed_cli_listing`."""
     from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
     from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    listed = [
+        pid
+        for pid in slugs_by_provider
+        if MODEL_PROVIDERS[pid].catalog_source is CatalogSource.USER_LISTED
+    ]
+    assert not listed, f"{listed} read stored lists: seed them with seed_cli_listing"
 
     def source_for(provider_id: str, slugs: list[str]):
         row = MODEL_PROVIDERS[provider_id]
@@ -72,10 +79,7 @@ def fake_live_catalog_service(**slugs_by_provider: list):
 
     fakes = {pid: source_for(pid, slugs) for pid, slugs in slugs_by_provider.items()}
     return build_model_catalog_service(
-        _NoOpenRouterGateway(),
-        cli_adapters={pid: fake for pid, fake in fakes.items() if pid == "codex"},
-        secret_store=object(),
-        http_adapters={pid: fake for pid, fake in fakes.items() if pid != "codex"},
+        _NoOpenRouterGateway(), secret_store=object(), http_adapters=fakes
     )
 
 

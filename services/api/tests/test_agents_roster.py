@@ -41,90 +41,6 @@ from ge_core.models.credential import (
 )
 
 
-def _service_with_fake_codex(
-    slugs: list[str], default_efforts: dict[str, str] | None = None
-):
-    """The catalog service with codex served by a hermetic fake, not the CLI."""
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        ModelCatalog,
-    )
-
-    observed = datetime.now(UTC)
-    row = MODEL_PROVIDERS["codex"]
-    default_efforts = default_efforts or {}
-
-    class _FakeCodex:
-        def __init__(self, provider) -> None:
-            del provider
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del credential, freshness
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=None,
-                endpoint="fake codex",
-                freshness=CatalogFreshness.FRESH,
-                models=tuple(
-                    CatalogModel(
-                        provider_model_id=slug,
-                        harbor_model_name=row.harbor_model_name(slug),
-                        display_name=slug,
-                        efforts=("low", "ultra") if slug in default_efforts else (),
-                        default_effort=default_efforts.get(slug),
-                    )
-                    for slug in slugs
-                ),
-                observed_at=observed,
-                fresh_until=observed + timedelta(seconds=300),
-                stale_until=observed + timedelta(seconds=1800),
-                provider_total=len(slugs),
-            )
-
-    return build_model_catalog_service(
-        _NoOpenRouterGateway(), cli_adapters={"codex": _FakeCodex}
-    )
-
-
-def _service_with_fake_claude(slugs: list[str]):
-    """The catalog service with Claude served by a hermetic fake."""
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
-
-    row = MODEL_PROVIDERS["claude-code"]
-
-    class _FakeClaude:
-        def __init__(self, provider) -> None:
-            del provider
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del credential, freshness
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=None,
-                endpoint="fake claude",
-                freshness=CatalogFreshness.FRESH,
-                models=tuple(
-                    CatalogModel(
-                        provider_model_id=slug,
-                        harbor_model_name=row.harbor_model_name(slug),
-                        display_name=slug,
-                    )
-                    for slug in slugs
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=len(slugs),
-            )
-
-    return build_model_catalog_service(
-        _NoOpenRouterGateway(), cli_adapters={"claude-code": _FakeClaude}
-    )
-
-
 class _FakeSecretStore:
     async def get(self, ref: str) -> str:
         del ref
@@ -1078,27 +994,7 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
                 provider_total=len(live_models),
             )
 
-    class _FakeCodex:
-        def __init__(self, provider) -> None:
-            del provider
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del credential, freshness
-            return ModelCatalog(
-                provider=CredentialProvider.OPENAI,
-                credential_id=None,
-                endpoint="fake codex",
-                freshness=CatalogFreshness.FRESH,
-                models=(),
-                observed_at=observed,
-                fresh_until=observed + timedelta(seconds=300),
-                stale_until=observed + timedelta(seconds=1800),
-                provider_total=0,
-            )
-
-    catalogs = build_model_catalog_service(
-        _PublicOpenRouterGateway(), cli_adapters={"codex": _FakeCodex}
-    )
+    catalogs = build_model_catalog_service(_PublicOpenRouterGateway())
 
     roster = await list_agent_roster(
         session,
@@ -2253,53 +2149,6 @@ _AGY_MODELS_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/agy-models-2026-09-22.tsv"
 )
-
-
-def _service_with_fake_agy(rows: list[tuple[str, str]], received: list | None = None):
-    """The catalog service with agy served by a hermetic fake, not the CLI --
-    fed the real recorded rows; `received` collects the credential each call got."""
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.models.model_shapes import agy_model_efforts
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        ModelCatalog,
-    )
-
-    row = MODEL_PROVIDERS["agy"]
-
-    class _FakeAgy:
-        def __init__(self, provider) -> None:
-            del provider
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del freshness
-            if received is not None:
-                received.append(credential)
-            return ModelCatalog(
-                provider=row.credential_provider,
-                # As the real agy source now does: the list is that credential's.
-                credential_id=None if credential is None else credential.credential_id,
-                endpoint="fake agy",
-                freshness=CatalogFreshness.FRESH,
-                models=tuple(
-                    CatalogModel(
-                        provider_model_id=slug,
-                        harbor_model_name=row.harbor_model_name(slug),
-                        display_name=display_name,
-                        efforts=tuple(sorted(agy_model_efforts(slug))),
-                    )
-                    for slug, display_name in rows
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=len(rows),
-            )
-
-    return build_model_catalog_service(
-        _NoOpenRouterGateway(), cli_adapters={"agy": _FakeAgy}
-    )
 
 
 async def test_an_antigravity_token_makes_the_agy_harness_selectable(

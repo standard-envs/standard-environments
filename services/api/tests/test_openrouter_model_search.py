@@ -327,7 +327,6 @@ async def test_a_revoked_openrouter_key_never_blanks_the_public_catalog(
                     ),
                 )
             ),
-            cli_adapters={},
             secret_store=object(),
             http_adapters={},
         )
