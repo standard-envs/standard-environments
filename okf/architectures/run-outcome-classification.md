@@ -939,3 +939,7 @@ comparable configurations and the leaderboard prints the label. Any other
 unchanged. `RunRead.continuation` projects the job config's record (`applied`,
 `unsupported`; null for a single-turn run), and the completed-runs table adds
 "continuation" or "continuation unsupported: <harness>" under Configuration.
+
+## Skill2Env integration (2026-10-01)
+
+Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.

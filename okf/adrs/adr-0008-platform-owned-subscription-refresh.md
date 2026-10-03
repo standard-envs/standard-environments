@@ -144,3 +144,7 @@ Job deletion releases the references for serialized garbage collection. Missing
 or corrupt copies refuse the diagnostic read. This is read-time masking, not
 capture-time sanitization of raw artifacts. See the retained-job-log section in
 [run submission](../architectures/run-submission.md).
+
+## Skill2Env integration (2026-10-01)
+
+The Skill2Env creator can rotate native Codex login state. After its VM stops, the worker reads the sealed generation-only Secret Manager channel and updates the admitted credential only if its vault bytes still match the launch value. A concurrently replaced credential is preserved. The worker then destroys the channel before validation; refreshed login state never enters task CAS or result manifests.

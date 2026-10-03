@@ -603,3 +603,7 @@ they must not be chosen silently by the implementer.
 The `dev` role (migration 470a1b2c3d4e) carries the owner's admin reach: `Principal.is_admin` is true for `admin` and `dev`. `Principal.is_owner` is true for `admin` alone and gates three things: platform-funded launches and retries (except local `dev_header` fixtures), invitations, and role changes (`deps.Owner`). Local OIDC logins require the owner for platform spend. People moves accounts only between `contributor` and `dev`; it refuses the owner's own row, `lab` accounts and a deleted identity. Each dev registers their own provider credentials; no route returns another user's secret.
 
 Unless a local `dev_header` fixture is in use (`may_spend_platform`), a non-owner operator-retries only run groups they launched: replacements run on the group submitter's credentials, so a dev's admin reach never spends another user's keys.
+
+## Skill2Env integration (2026-10-01)
+
+Skill2Env admission checks the saved native Codex credential owner, health, stored CLI model listing, and requested reasoning effort. Local generation receives only that credential; the separate validation process receives none. Native login rotation compares against the admitted vault bytes, preserving concurrent replacement. Source snapshots and candidate manifests contain no login material. Hosted enablement still requires live isolation proof.

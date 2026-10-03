@@ -1,17 +1,32 @@
-# Skill2Env core plugin
+# Skill2Env in My Tasks
 
-This bundled creation tool converts a selected external skill into Harbor task
-candidates. It is based on [NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env),
-pinned to `3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. The Apache-2.0 license,
-notices and generator image definition remain in `_upstream/`; no skill corpus
-is bundled. Imported skills and target projects retain their own licenses.
+Skill2Env converts an external agent skill into a Harbor task: an instruction,
+project or other working environment, verifier, rubric, and reference solution.
+Harbor then runs an agent against that task and grades its output.
 
-The built-in descriptor in `plugin.py` registers `skill2env_generate` with the
-creation-tool registry. Its factory selects the explicitly configured Docker
-or Batch runner. Local generation uses a job-owned supervisor and isolated
-credential material; validation runs separately without the creator login.
-Conversion is disabled by default. The application and portfolio integration
-are supplied by the platform layers above this core package.
+The converter is based on [NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env),
+pinned to `3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. NVIDIA's Apache-2.0 license
+and notices remain in [_upstream](./_upstream/). Imported skills and project assets
+retain their own licenses. The [paper](https://github.com/NVlabs/Skill2Env/blob/main/paper/Skill2Env_arXiv.pdf)
+describes the generation pipeline, Oracle/NOP controls, and manually reviewed S2EBench.
+
+## Package and platform integration
+
+Skill2Env ships inside `ge-core` as `ge_core.plugins.skill2env`. Its built-in
+registration declares the job kind, selected backend, runner and NVIDIA source.
+GE's platform handlers live in `ge_api.plugins.skill2env`; the shared worker
+calls preparation, progress, credential reconciliation and completion through the
+lifecycle registry. Ownership, private portfolio import and sharing approval stay
+in the existing platform services.
+
+To add another bundled creation tool, register its descriptor in
+`ge_core.plugins.registry` and its platform handlers in `ge_api.plugins.registry`.
+The worker derives its kinds from those descriptors and dispatches the handlers;
+it does not load external plugin code at runtime.
+
+The phase image starts `ge_core.plugins.skill2env.runtime`. Rebuild an older
+image before using this namespace; entrypoint validation refuses the old module
+path. Each phase still receives the launching worker's wheels through `RunnerCode`.
 
 Local Docker also requires the existing egress sidecar image setting. Set
 `SIDECAR_DIGEST_REFERENCE` to an operator-verified repository reference ending
@@ -26,3 +41,429 @@ pull its pinned digest and include that reference in a trusted, process-local
 Harbor build context. Its content-addressed aliases cover the creator network
 and the native Docker platform, so another image pin cannot overwrite them.
 Readiness refuses a missing or mutable reference and invalid hostname allowlists.
+
+## Using the app
+
+1. In **My Tasks**, click the **Skill2Env** tile to open the conversion form.
+   Supply a public GitHub skill URL, upload a ZIP,
+   or search the GitHub-backed SkillHub index.
+2. Preview and select the skill. A skill can be one `SKILL.md` or a directory
+   containing references, scripts, and assets. Preserve the files it references.
+3. Choose a saved native Codex credential, an available model, and a task limit.
+   The default conversion model is `gpt-5.6-sol`, with `xhigh` reasoning.
+   The picker intersects the credential's live model choices with the converter's
+   accepted reasoning levels.
+4. Start conversion and inspect its progress. The planner identifies workflows;
+   creators build tasks; a separate validator freezes dependencies and runs Harbor.
+5. Inspect the retained private draft in the portfolio. Run the exact validated
+   version as a standalone task or append it to an owned benchmark.
+
+The tile starts collapsed. Closing it preserves your inputs and continues polling
+active conversions; it does not cancel a job.
+
+Conversion is disabled by default. Hosted generation requires the configured generation
+and validation images, service accounts, and isolation controls. The local results
+below do not prove the hosted worker or browser workflow works. See the
+[architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
+
+### Local conversion
+
+For a local GE development stack with local task storage, set these values in
+that stack's repository `.env`:
+
+```dotenv
+GE_SKILL2ENV__ENABLED=true
+GE_SKILL2ENV__BACKEND=docker
+GE_SKILL2ENV__CODEX_IMAGE=<Docker image ID or repository@sha256:digest>
+GE_SKILL2ENV__ISOLATION_POLICY_VERSION=1
+GE_SKILL2ENV__MAX_PARALLEL_WORKERS=1
+GE_SKILL2ENV__CPUS=2
+GE_SKILL2ENV__MEMORY_MB=4096
+```
+
+Use an immutable Codex image built from `_upstream/generator.Dockerfile`, with
+the explicit `CODEX_VERSION` build argument, and stage GE's trusted egress
+sidecar locally. Startup tests native command isolation before mounting a usable
+login. The worker must include the registered `skill2env_generate` kind if its
+kind list is explicitly configured. Restart the local API and worker after
+changing their configuration. No cloud identities or cloud resources are needed.
+
+The local supervisor records launch identity and phase progress under
+`Settings.runner_work_dir/skill2env`. Separate processes run creation and
+validation. The creator gets a protected native login mount; validation starts
+after that mount has been removed. Cancellation removes this job's containers,
+build state and egress network. A stopped runtime without a completion receipt
+fails rather than launching another creator. This local backend is restricted to
+the local development environment; it does not establish hosted isolation.
+
+An earlier conversion's **Use this skill again** button selects its retained
+source snapshot. It does not download a newer GitHub revision or upload files again.
+
+Sharing requests a security review of an exact task version. Conversion acceptance
+does not approve publication or disclosure of trials and transcripts.
+
+## Testing a skill on a real project
+
+Start with one bounded change whose defects can be confirmed independently. For a
+code-review skill, the project and PR diff are the target; the skill supplies review
+standards. A trace is useful evidence for reconstructing that target, but an ATIF
+trajectory alone is not a runnable task.
+
+For a first proof, prefer a small Python change with one confirmed defect, public
+APIs that run locally, and a few explicit passing controls. Preserve the actual
+project and tests. Reduce the scope of the review rather than replacing the code
+with invented fixtures. An incomplete bug fix can be a useful review target;
+identify a remaining bug as existing behavior, not as a newly introduced regression.
+
+### 1. Recover the review snapshots
+
+Record the repository, comparison-base commit, reviewed commit, and later repair
+commit. An early review records its reviewed commit; traces and force-push events
+can identify other revisions. Verify that each Git object is available locally.
+
+The reviewed version need not be the PR's exact opening state. Likewise, an open
+PR can contain a completed review-and-repair pair. Record the actual scope rather
+than calling those snapshots the opening and closing states.
+
+Use an isolated clone or archives to preserve the working project. Include the
+real source, relevant existing tests, dependency manifests, and license. When
+reconstructing a two-commit Git history from archives, record the original SHAs in
+provenance; reconstructed commits have different IDs.
+
+### 2. Confirm the expected defects
+
+Treat prior reviews and fixes as leads. Reproduce each failure on the reviewed
+version and verify the same check passes after the repair. Check that the defect
+was introduced within the requested diff or prevents that proposal from meeting
+its stated objective. Label existing behavior accordingly. Use synthetic
+credentials and local stand-ins for external services.
+
+Separate bugs from preferences, refactors, and unrelated later changes. A closing
+diff is not automatically an answer key. Investigate additional plausible findings
+before labeling them incorrect.
+
+### 3. Supply the target to the converter
+
+Place a target brief and project assets alongside the skill's references and assets
+in a private source bundle. Reference the brief from `SKILL.md`, recording that
+local addition and the original skill hash. The current app accepts these through
+the ZIP bundle; it has no separate PR-to-task form.
+
+For a PR fixture, prepare the assets in an isolated project checkout. Replace the
+commit names below with verified object IDs; retain the selected repository URL,
+PR URL, and original skill hash alongside them.
+
+```sh
+git archive --format=tar.gz COMPARISON_BASE > private-skill/assets/base.tar.gz
+git diff --binary COMPARISON_BASE REVIEWED_COMMIT > private-skill/assets/candidate.patch
+git diff --binary REVIEWED_COMMIT VERIFIED_REPAIR -- src/affected_module.py > private-skill/assets/private-repair.patch
+```
+
+The private skill directory must already exist. Use a repair limited to the
+confirmed behavior, then reproduce it independently before giving it to the creator.
+
+The brief should identify the exact project/change, review assignment, available
+assets, expected deliverable, runtime dependencies, and private verification
+evidence. Supply the base archive and reviewed patch to keep generation grounded
+in the selected project. Retain later repairs and regression tests as creator-only
+evidence. Inspect the generated task to ensure they were not copied into the
+solver environment or its skill files.
+
+ZIP intake accepts at most 32 MiB compressed, 128 MiB expanded, and 10,000 entries.
+It rejects links, special files, duplicate paths, encryption, and traversal.
+Keep private traces, credentials, and unrelated project data out of the bundle.
+
+### 4. Inspect and freeze the grading contract
+
+The generated `instruction.md` must describe an ordinary review request without
+revealing expected bugs. The environment must contain the actual candidate and
+comparison base. Put reference answers, repaired source, and grading probes under
+`tests/` or `solution/`, outside the initial environment.
+
+Define correctness from independently confirmed behavior. For a review task,
+check defect coverage, relevant locations, triggering conditions, and observable
+impact. Executable reproduction probes can substantiate a finding. Test the
+probes against both the candidate and a verifier-only repaired copy; a script's
+self-reported result or exit code is insufficient evidence by itself.
+
+Assess free-text explanation, severity, and remediation with a calibrated rubric
+judge or human review when deterministic checks cannot assess them. Record which
+parts of the review remain ungraded. Accept equivalent explanations and avoid
+public catalogs of the correct finding IDs. State any required control cases in the
+assignment; hidden exact-case requirements can penalize a valid review. Freeze the
+verifier and rubric before running the reference solution and solver trial.
+
+A reproduction probe may assert that a defect exists, then fail that assertion
+on repaired source. Its observed API calls can still demonstrate the repair.
+If the verifier requires normal exit on both versions, state that requirement in
+the assignment and ask for observation probes whose assertions tolerate both
+outcomes. Do not silently discard valid observations from an expected assertion.
+When multiple readers are allowed, replay their actual semantics. For example,
+python-dotenv's `get_key` interpolates values, while `dotenv_values` can disable
+interpolation. Comparing one against the other can reject valid evidence and
+discard unrelated passing cases.
+
+### 5. Run setup and grading controls
+
+Use the trusted GE validation adapter (`engine.validate_candidates` with
+`SecuredHarborTrialRunner`) to build pinned images and run Oracle/NOP through
+`SourceDockerEnvironment`. Oracle must receive full reward; NOP must receive zero.
+These establish that the reference answer is accepted and untouched state receives
+no credit. They do not demonstrate model competence or review quality.
+
+Check the artifact manifest even when a trial reports no exception. Precreate an
+output directory and collect that directory so a NOP run can retain an empty
+artifact set. A missing output file should not produce a misleading clean result.
+
+If generation or validation fails, retain the original result and inspect the
+error. Materialize required documentation links because GE rejects task symlinks;
+install the project and its required package metadata in the image. Record manual
+repairs, recompute the task digest, and validate in a fresh Harbor job directory.
+A repaired local task does not establish that conversion succeeds automatically.
+
+Submit deliberately wrong locations, incorrect impacts, and placeholder
+explanations. Inspect their scores. A grader that accepts superficial output needs
+repair before its scores can support a benchmark claim. Distinguish a genuine
+zero reward from an infrastructure or grading exception. A Python verifier must
+not catch its own successful `SystemExit` in a broad exception handler.
+
+### 6. Run and inspect an actual solver
+
+Run the accepted task with a real Harbor agent and model. Record the exact task
+digest, harness/CLI version, model, reasoning effort, skill digest, and runtime
+network overrides. Use the existing native login without copying secrets into
+the task or committed configuration.
+
+Allow required package hosts during harness installation and provider hosts during
+the agent phase through Harbor's run-specific overrides. Keep the verifier offline;
+do not change the task to public network access merely to make a run succeed.
+
+Inspect the trajectory, delivered review, reproduction evidence, verifier logs,
+reward, and artifact manifest. Check that the agent actually worked on the project
+and that the score follows from its output. Oracle/NOP, mocked adapters, unit tests,
+and an importer call are separate evidence from this solver trial.
+
+After one task works, run the same task/model configuration with and without the
+original skill. Keep the task fixed and use multiple attempts before claiming the
+skill improves performance. Harbor supports job-provided skills through `--skill`;
+the conversion input is not automatically installed into the solver.
+
+### 7. Retain private evidence and document the result
+
+Retain task bytes and digest, source provenance, commands, logs, review artifacts,
+and the reasons for grading each finding. Record partial results and exceptions.
+Import only the exact validated version into the private portfolio. Editing or
+forking that version requires revalidation. Publishing requires a separate approval.
+
+## Local evidence
+
+The initial one-file conversion on 2026-10-01 produced a Starlette body-replay
+review task. Oracle received full reward and NOP received zero, but NOP logged a
+best-effort artifact-copy failure because no review file existed. Wrong locations
+and impacts received zero; placeholder prose with correct coded findings received
+full reward. Those controls expose a grading limitation, not a successful model review.
+
+The first real-project candidate uses [Harbor PR 6](https://github.com/davidbzyk/harbor-patches/pull/6)'s
+incremental review from
+`4f028e505c9bef647d95f8fa800e87a6e4a6f8e2` to
+`cf6197d05c786134f67795de7a5f7d8e4232eb24`, repaired at
+`ed5e3bd2ce5fac5b811da806b5f75785d585f312`. Independent adapter checks reproduced
+two failures with four passing controls before the repair; all six passed after it.
+Those checks used mocked execution and synthetic credentials.
+
+Automatic generation rejected two documentation symlinks. The retained creator
+output was adapted locally: materialize those links, preserve the real source and
+tests, install the project package metadata, collect the precreated output
+directory, and propagate verifier failures. All 807 source and test files still
+match the reviewed commit. The adapted task passed real GE/Harbor validation:
+Oracle received 1 and NOP received 0 across all five metrics, with no trial
+exceptions or artifact-copy failures. This is evidence for the repaired task;
+automatic conversion has not been demonstrated for this input.
+
+An actual Harbor trial then ran Codex 0.146.0 with `openai/gpt-5.6-sol`, `high`
+reasoning, and the original installed Sentry code-review skill. Its trajectory
+shows it reading the skill and reviewing the real diff. It reported both confirmed
+defects and supplied probes that failed on the candidate and passed after the
+private repair. Repository preservation, both defect probes, and report
+traceability received 1; the control-matrix metric received 0. The trial had no
+exception, artifact collection succeeded, and the task digest stayed unchanged.
+
+The submitted controls passed but covered isolation, alias-only selection, and
+constructor precedence. The verifier instead required canonical-nonempty with
+alias-blank and both-nonempty with canonical precedence for each adapter. The
+instruction asked for nearby controls without stating that exact matrix. Clarify
+those requirements in a new task version, rerun Oracle/NOP and a solver, and
+retain this original score. Manual inspection confirmed that the two explanations
+match the reproduced defects; severity and remediation quality remain unscored.
+This one trial demonstrates execution, not benchmark readiness or skill benefit.
+
+A smaller case uses [python-dotenv PR 662](https://github.com/theskumar/python-dotenv/pull/662),
+from `751f8c148222e58aa173c83c4e5e6cfccb2cc124` to
+`2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6`. A parser-only repair from
+[PR 680](https://github.com/theskumar/python-dotenv/pull/680), commit
+`439f4fe44d632a7a207ed6813053317c44a3a263`, independently fixes the remaining
+round-trip defect. Before repair, one terminal-backslash case fails and four
+controls pass; after repair, all five pass. This is an incomplete fix of an
+existing bug, not an introduced regression.
+
+The first automatic task failed actual Oracle validation because its verifier
+caught its own successful `SystemExit(0)` and removed the reward. GE rejected it.
+After correcting the creator guidance, a fresh conversion preserved all 21 source
+and test files without manual task edits. Oracle scored 1 and NOP scored 0 on all
+four metrics, with no exceptions or artifact-copy failures.
+
+The real Codex trial found the defect, compared parent and candidate, passed the
+project suite (225 passed, 2 skipped), and submitted a report and API probe. Its
+probe validated all three requested controls and reproduced loss of both bindings.
+All four metrics nevertheless scored zero: the verifier required normal exit on
+both candidate and repaired source, and the probe asserted that the bug existed.
+That replay requirement was absent from the assignment. The score is retained;
+correcting it requires a new task version and fresh trials. A separate fabricated
+evidence control also scored zero in all metrics, with no exception or task changes.
+The control supplied a plausible report and printed invented observations without
+calling the project APIs.
+
+A third automatic conversion made the replay protocol explicit and passed
+Oracle/NOP in five metrics. Its real solver found the parser defect and a separate
+existing interpolation limitation. Probe protocol and repository preservation
+scored 1; the other three metrics scored 0 because independent replay used only
+non-interpolating `dotenv_values`, while the assignment also allowed `get_key`.
+The valid interpolation case made the entire submitted matrix differ from that
+oracle. The original score and task bytes are retained.
+
+A new local version changes only `tests/oracle_runner.py` and `tests/verify.py`.
+It independently replays both declared readers and checks captured observations
+against those results. Additional cases still require actual public-API calls;
+only candidate failures fixed by the private repair count as confirmed parser
+counterexamples. Oracle/NOP passed again. The exact saved report, case manifest,
+and probe moved from two passing metrics to all five, with no submission edits or
+trial exception. This is a manual verifier repair, not automatic conversion proof.
+
+A fresh Harbor Codex trial on that corrected version passed all five metrics.
+It read the original one-file Sentry skill, reproduced the terminal-backslash
+defect, supplied all three required controls, and distinguished existing behavior
+from the candidate's genuine improvement. The existing suite passed (225 passed,
+2 skipped). A fresh fabricated-evidence control scored zero on all five metrics.
+Both trials had no exception, collected artifacts successfully, and preserved
+task digest `sha256:d9152a34eb193b6e25805e5759432cfd03a7cfc83b0385607a09535401ae99c9`.
+Free-text severity and remediation still rely on qualitative inspection. These
+runs establish local execution of the corrected task, not skill benefit or hosted
+portfolio readiness. The isolated browser user has no saved Codex credential;
+normal browser conversion and portfolio launch remain unvalidated.
+
+This grader instruments APIs in the same Python process as submitted probes.
+Those probes can inspect or alter process state, so the fake-output control does
+not establish resistance to hostile code. Publication review must check this
+boundary and the verifier's private files; stronger isolation is still required
+before treating these scores as tamper-resistant evidence.
+Prefer data-only case manifests replayed by trusted code when that grades the
+skill's output adequately. If submitted programs must execute, isolate them from
+private grader files and writable audit state, deny network access, and bound
+runtime and resources. Retain their artifacts separately from the authoritative
+grade. These additional boundaries have not been demonstrated by the local runs.
+
+### Plugin refactor proof: 2026-10-02
+
+A fresh conversion through `ge_core.plugins.skill2env` used the original installed
+Sentry `code-review` skill and the python-dotenv PR 662 snapshots above. No generated
+task files were edited manually. All 21 project source and test files matched the
+reviewed commit. Harbor Oracle passed all four metrics and NOP scored zero.
+
+An actual Harbor trial ran Codex 0.146.0 with `openai/gpt-5.6-sol` and `high`
+reasoning. Its trajectory records reading the skill; the submitted review explains
+the terminal-backslash parsing defect, cites source lines and supplies four public-API
+probes. All four metrics passed. A separate plausible report with probes that printed
+fabricated observations scored zero on all four metrics. Both trials collected the
+output directory, had no exception and preserved task digest
+`sha256:c4c7cf4c7e7354f7e616431f84df0bd2d4e9535d9f700d8389a2cb89b351df19`.
+The solver could not collect the full project test suite because the generated
+environment omitted `click`; these results validate the submitted probes and grader,
+not execution of that suite. Review severity and remediation remain qualitative.
+
+The registered platform handlers imported that exact result into a disposable test
+portfolio as a private draft. A foreign reader could not see it, a wrong digest was
+refused, and repeated import and benchmark append retained one task and one member.
+This was a fixture owner, not the normal browser user's portfolio.
+
+The rebuilt local phase image, `skill2env-runner:plugin-refactor-20261002`, started
+the new runtime module with freshly built wheels. It was not pushed or executed on
+GCP. Browser checks on port 3004 confirmed source preview, a collapsed tile and
+preserved inputs after reopening. That isolated user has no saved Codex credential;
+browser conversion, standalone portfolio execution and hosted isolation remain
+unvalidated. PR 606 remains closed pending those checks and the later Graphite split.
+
+The evidence directory is `~/.cache/skill2env/plugin-refactor-functional-20261002/`.
+Its README links the review, trajectory, grader results, source comparison, private
+import proof and image logs. Preserve prior task versions and scores when comparing
+these results; one successful trial does not establish that the skill improves an agent.
+
+## Local dependency and credential checks — 2026-10-02
+
+The authoring prompt now requires the dependencies used by retained test fixtures
+and an offline collection check during image build. A fresh automatic conversion
+installed pinned Click and pytest dependencies and preserved all 21 project source
+and test files. Oracle passed five metrics and NOP scored zero. Its actual Codex
+solver ran the full project suite: 228 passed and one skipped.
+
+That solver received 1 for controls, defect evidence, probe contract and repository
+preservation, and 0.75 for review traceability. Its accurate wording, "older
+interacting parser defect, not a regression introduced by this proposal", missed
+the verifier's attribution regex. The task and partial score remain unchanged.
+A second fabricated-evidence control submitted real output artifacts but called
+no dotenv APIs; all five metrics scored zero. An earlier attempt supplied no
+artifacts and is recorded as an invalid control.
+
+Native command permissions now deny access to `/skill2env-codex-home`, where the
+CLI keeps login state. Before mounting real authentication, startup probes the
+same container policy using a fake auth file and refuses if denial cannot be
+enforced. Docker probes denied direct, symlink and procfs reads while allowing
+workspace writes; a native inference smoke also completed under that policy.
+Root containers that cannot establish the command sandbox fail closed.
+
+The local allowlist proxy reached GitHub but refused an unlisted host, metadata,
+private addresses and direct bypass attempts. The probe had no auth mount or host
+Docker socket. These checks establish the tested local boundary; they do not
+certify hosted VM isolation or resistance to malicious verifier code.
+
+Evidence is in `~/.cache/skill2env/dependency-completion-functional-20261002/`.
+Local conversion and Harbor trials require Docker and the existing native CLI
+credential, without cloud resources. The browser conversion endpoint now follows
+the explicitly configured backend; the default remains Batch for compatibility.
+
+A separate fresh conversion for the isolated browser owner passed all five
+Oracle/NOP metrics and imported privately through the registered handlers. Its
+evidence is in `~/.cache/skill2env/local-browser-functional-20261002/`. Browser
+launch testing found that local source admission dropped the exact validation
+receipt and then lost the admitted image pins when persisting the job. The fixes
+retain private draft eligibility and persist the pins for GE's bounded builder.
+Codex setup hosts and inference hosts are distinct registry entries; the task's
+explicit offline verifier stays offline. A normal browser launch through the local
+worker completed trial `e62c942b-9766-42f9-ae23-5c95b01fa2ff`: all five metrics
+were 1, with no Harbor exception or task digest change. Its retained trajectory
+reports Codex 0.160.0 and `gpt-5.6-sol`. The browser created a private benchmark
+and appended that exact version. Owner reads succeeded; another contributor's
+task, benchmark and trial reads returned 404. The Grades tab now displays Harbor's
+named reward dimensions when the verifier supplies no aggregate grade.
+
+The normal browser conversion also completed locally, using the owner's retained
+seven-file skill snapshot. Task `7fe3facb-44b7-4727-a785-86545ab7ee74` has digest
+`sha256:982341971ecc2376563344615cab4447262a309816936f674afddd92db957b38`.
+Its worker was killed during creation; the replacement adopted the same supervisor
+identity, and the completed job records one attempt. The creator's credential
+directory was removed before validation. Oracle scored one and NOP scored zero.
+Browser-launched solver trial `8e91c2d9-f4df-47e3-b4fc-7cf4d672fa86` scored one
+in all five dimensions; its probe, review and Codex 0.160.0 trajectory are retained.
+The browser appended that exact version to the private benchmark. Another
+contributor's task, benchmark, trial and conversion reads returned 404.
+
+The browser cancelled a running revalidation of that version. The cancellation
+receipt was recorded after its processes, Docker containers, build network and
+Compose networks and volumes were cleaned up. No credential directory remained,
+and the task digest stayed unchanged. A real Docker regression check confirmed
+that resource cleanup preserves another job's network and volume. These local
+results do not establish hosted isolation or approval to publish.
+
+Local source bundles, traces, repairs, and transcripts stay outside Git under
+`~/.cache/skill2env/`. Their presence on one developer's machine is not a portable
+fixture or evidence of deployment. The application stores imported task versions
+and validation receipts in content-addressed storage.

@@ -387,6 +387,12 @@ admission; `/health/ready` stays generic. On the VM, docker is `off_by_design`.
 it until the pre-U9 tree copy in the two-vm-gcp-batch note has run, when it becomes a
 `required` row at `true`.
 
+`skill2env.enabled` is registered as `off` by design. Deploying this change does
+not enable conversion: dedicated digest-pinned images, separate generation and
+validation service accounts, and live GCP isolation acceptance remain required.
+See [Skill2Env](../architectures/skill2env.md) and
+[its runtime setup](../../infra/gcpbatch/skill2env-runtime.md).
+
 ## Beast's dataset worker
 
 Dataset publish, image builds, catalog sync and the submit-time registry probe run on

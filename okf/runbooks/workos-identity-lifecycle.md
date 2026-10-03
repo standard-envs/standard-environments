@@ -204,3 +204,7 @@ unchanged.
 ## Runner preparation schema follow-up (2026-10-03)
 
 The schema readiness head advances to `b95e8a0c7d21`. Revision `c81a9e20f601` adds per-job runner preparation fields and the hold reason; `b95e8a0c7d21` adds deployment/environment policy selection. Apply them and restart pre-protocol evaluation workers before enabling automatic holds. The policy downgrade refuses unfinished dependent jobs, including missing-policy holds; identity tables and deletion reconciliation remain unchanged.
+
+## Skill2Env integration (2026-10-01)
+
+Apply schema head `2ea34cde8901` before starting this API/worker revision. Skill2Env source, generation, lineage, and sharing records use restricted foreign keys to preserve retained owner history and publication containment. WorkOS subject mapping and identity reconciliation are unchanged; generation remains disabled until separate runtime acceptance.

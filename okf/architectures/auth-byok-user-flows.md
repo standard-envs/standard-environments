@@ -288,3 +288,7 @@ No vendor provisioning or application implementation has been performed for thes
 ## Implemented: invite-only sign-in, required for every page (2026-09-25, 2026-09-30)
 
 Every page asks a signed-out visitor to sign in; the visitor browsing of benchmarks that shipped on 2026-09-25 was removed on 2026-09-30. The page goes to `/auth/sign-in?returnTo=<path>`: a plain page saying access is by invitation, whose Continue button starts the WorkOS hosted form (email code, Google or GitHub) through `/auth/start` and returns to that path. Only invited emails can register. The owner then grants Dev in Settings → People ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
+
+## Skill2Env owner flow (2026-10-01)
+
+My Tasks now includes Skill2Env source preview and a saved native Codex credential selector. The live selected-account catalog governs model and effort admission, and a missing default is refused. Tasks remain private after quality validation; optional sharing requests start with no selected trial evidence and await a future security approval workflow.

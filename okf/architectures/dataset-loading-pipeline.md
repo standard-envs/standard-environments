@@ -873,3 +873,7 @@ The launch reads the same constant to turn continue-until-budget on by default, 
 the two rules cannot drift.
 
 Owner-confirmed terminal-run deletion removes stored transcript projection rows with the selected trials' rewards and criterion results. The projected-transcript route checks the owning job's purge tombstone before reading a cached document; a stale cache row cannot reopen the transcript to either its owner or public-task readers. Trial identity and audit history remain retained.
+
+## Skill2Env integration (2026-10-01)
+
+Skill2Env is a private task-authoring path, separate from dataset publication. Its worker terminalization imports only exact trusted validator receipts. Generated trial and transcript visibility uses the common trial predicate, so promoting a task later cannot implicitly expose its historical trials. Dataset catalog publication and retained evidence projection keep their existing path.
