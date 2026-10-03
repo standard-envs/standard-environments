@@ -987,10 +987,13 @@ class JobService:
         """KTD6: only runners declaring `accepts_placement_observer` get one."""
         if not getattr(runner, "accepts_placement_observer", False):
             return None
+        settings, _ = phase_placement(
+            self._services.settings.gcpbatch, job.environment_kwargs or {}
+        )
         return PlacementDecisionObserver(
             self._sessionmaker,
             job_id=job.job_id,
-            placements=self._services.settings.gcpbatch.placements,
+            placements=settings.placements,
             group_eligible_from=self._group_eligible_from(job, runner),
         )
 

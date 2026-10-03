@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission
+from ge_core.gcp_batch.gpus import gpu_of
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementCandidate,
@@ -48,9 +49,19 @@ class GroupPick(Protocol):
     ) -> tuple[EligibleCandidate | None, str | None, float, float]: ...
 
 
-def _settled(decision: store.PlacementDecision) -> SettledPlacement:
+def _settled(
+    decision: store.PlacementDecision, gpu_shapes: frozenset[str]
+) -> SettledPlacement:
+    """The decision as this job reads it: in a group mixing GPU and CPU tasks, a
+    shape this job cannot place on names no shape, so it follows the index only."""
+    shape = decision.machine_type
+    foreign = (
+        shape not in gpu_shapes
+        if gpu_shapes
+        else shape is not None and gpu_of(shape) is not None
+    )
     return SettledPlacement(
-        decision.candidate_index, decision.machine_type, decision.quota_paced
+        decision.candidate_index, None if foreign else shape, decision.quota_paced
     )
 
 
@@ -68,6 +79,10 @@ class PlacementDecisionObserver:
         self._sessionmaker = sessionmaker
         self._job_id = job_id
         self._placements = list(placements)
+        #: This job's GPU shapes (its candidates are GPU-only); empty for a CPU job.
+        self._gpu_shapes = frozenset(
+            m for c in self._placements for m in c.machine_types if gpu_of(m)
+        )
         self._group_eligible_from = group_eligible_from
         self._group_id: UUID | None = None
         self._group_resolved = False
@@ -170,7 +185,7 @@ class PlacementDecisionObserver:
             current = await store.placement_decision(
                 session, self._group_id, for_update=False
             )
-        return None if current is None else _settled(current)
+        return None if current is None else _settled(current, self._gpu_shapes)
 
     async def _resolve_group(self, session: AsyncSession) -> None:
         if self._group_resolved:
@@ -198,7 +213,9 @@ class PlacementDecisionObserver:
             if seen is None:
                 return None
             if left is not None and seen.candidate_index != left:
-                return _settled(seen)  # a stale report: the group already moved
+                return _settled(
+                    seen, self._gpu_shapes
+                )  # a stale report: the group already moved
             vm_count = await store.run_group_vm_count(session, self._group_id)
             stockouts = await store.recent_zone_stockouts(session)
             # A stall avoids its candidate; a re-check prefers the decision (183).
@@ -234,7 +251,7 @@ class PlacementDecisionObserver:
             )
             if current is None or current.candidate_index != seen.candidate_index:
                 await session.commit()
-                return None if current is None else _settled(current)
+                return None if current is None else _settled(current, self._gpu_shapes)
             target, region = fitted.index, fitted.region
             zone = fitted.zones[0] if fitted.zones else None
             if at is not None and target == start:
@@ -254,7 +271,7 @@ class PlacementDecisionObserver:
                 await session.commit()
                 if (shape_changed or pacing_changed) and current is not None:
                     self._log_pacing(target, region, quota_paced)
-                return None if current is None else _settled(current)
+                return None if current is None else _settled(current, self._gpu_shapes)
             moved = await store.move_placement_decision(
                 session,
                 group_id=self._group_id,
@@ -281,7 +298,7 @@ class PlacementDecisionObserver:
             )
             if quota_paced is not None:
                 self._log_pacing(target, region, quota_paced)
-        return None if after is None else _settled(after)
+        return None if after is None else _settled(after, self._gpu_shapes)
 
     async def _persist_waiting(
         self,

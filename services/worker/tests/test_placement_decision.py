@@ -1569,6 +1569,53 @@ async def test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types(
     assert all(s.environment_kwargs["gpus"] == gpus for s in runner.submissions)
 
 
+async def test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class(
+    session, users
+) -> None:
+    """Sonnet review (PR 641): a GPU sibling reads a CPU decision shape as no shape,
+    and a CPU sibling a GPU one, so each follows the index and never thrashes."""
+    group_id, jobs = await _seed_group(session, count=2)
+    session.add(
+        JobSandboxGpu(job_id=jobs[0].job_id, phase="agent", count=1, gpu_types=["T4"])
+    )
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    for job in jobs:
+        await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    gpu, cpu = (service._placement_observer(job, runner) for job in jobs)
+    assert gpu is not None and cpu is not None
+    t4 = "n1-standard-4+nvidia-tesla-t4:1"
+    for shape, gpu_reads, cpu_reads in (
+        ("e2-standard-4", None, "e2-standard-4"),
+        (t4, t4, None),
+        ("g2-standard-4", None, None),  # an L4 this T4-only task never declared
+    ):
+        await store.seed_placement_decision(
+            session,
+            group_id=group_id,
+            candidate_index=1,
+            region="us-east4",
+            zone=None,
+            machine_type=shape,
+            quota_paced=None,
+        )
+        await session.execute(
+            sa.update(RunGroupPlacementDecision)
+            .where(RunGroupPlacementDecision.group_id == group_id)
+            .values(machine_type=shape)
+        )
+        await session.commit()
+        gpu_settled = await gpu.current_placement()
+        cpu_settled = await cpu.current_placement()
+        assert gpu_settled is not None and cpu_settled is not None
+        assert (gpu_settled.candidate_index, cpu_settled.candidate_index) == (1, 1)
+        assert (gpu_settled.machine_type, cpu_settled.machine_type) == (
+            gpu_reads,
+            cpu_reads,
+        )
+
+
 # --- stock-out marks and re-ranking in either direction (2026-09-28) ---------
 
 CENTRAL = DEFAULT_US_PLACEMENTS[2]
