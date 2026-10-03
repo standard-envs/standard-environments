@@ -7022,13 +7022,13 @@ async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(
     claimed = typed.model_copy(update={typed.phase.value: live})
     held = held.model_copy(update={"external_ref": claimed.model_dump_json()})
     if already_claimed:
-        h.runner.restore_preparation_slot(claimed.model_dump_json())
+        await h.runner.restore_preparation_slot(claimed.model_dump_json())
     original_create = h.batch.create_job
     observed = []
 
     async def create(request):
         """Provider creation sees the copied, persisted slot before allocating."""
-        durable = h.runner.read_typed_handle(held.job_id)
+        durable = await h.runner.read_typed_handle(held.job_id)
         observed.append(durable.live().runner_preparation_slot_acquired_at)
         return await original_create(request)
 
@@ -7036,7 +7036,7 @@ async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(
 
     async def prepare():
         """Sync the worker checkpoint into the adapter only after the DB commit."""
-        h.runner.restore_preparation_slot(claimed.model_dump_json())
+        await h.runner.restore_preparation_slot(claimed.model_dump_json())
         if not ready:
             raise RunnerPreparationPending()
 
@@ -7073,11 +7073,11 @@ async def test_confirmed_quota_wait_releases_worker_slot_without_resetting_clock
 
     async def claim():
         """The worker reacquires an idle quota phase before this placement pass."""
-        current = h.runner.read_typed_handle(held.job_id)
+        current = await h.runner.read_typed_handle(held.job_id)
         live = current.live().model_copy(
             update={"runner_preparation_slot_acquired_at": h.now}
         )
-        h.runner.restore_preparation_slot(
+        await h.runner.restore_preparation_slot(
             current.model_copy(update={current.phase.value: live}).model_dump_json()
         )
 
