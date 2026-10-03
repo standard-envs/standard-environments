@@ -47,6 +47,8 @@ from ge_core.ports.storage import ObjectStorage
 
 def task_digest(root: Path) -> str:
     """Use Harbor's content hash to match trial locks and portfolio versions."""
+    if (root / ".gitignore").exists():
+        raise ValueError("candidate root cannot override Harbor's content inventory")
     return "sha256:" + Packager.compute_content_hash(root)[0]
 
 
@@ -68,6 +70,8 @@ def generate_candidates(
     output = work_dir / "candidates"
     state.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
+    # The owned phase runtime admits image pins and supplies isolation arguments.
+    # Neither source content nor user options can choose Docker launch arguments.
     runner = ContainerizedCodexRunner(
         auth_json=auth_json,
         model=request.options.model,
@@ -76,78 +80,86 @@ def generate_candidates(
         container_args=tuple(container_args),
         max_parallel_workers=max_parallel_workers,
     )
-    runner.prepare()
     try:
-        workflows = list(
-            runner.analyze(bundle, state_dir=state, max_workflows=MAX_VARIANTS)
-        )
-    except (RuntimeError, ValueError, OSError):
-        workflows = []
-    count = min(
-        request.options.max_tasks_per_skill or MAX_VARIANTS, max(1, len(workflows))
-    )
-
-    def create(variant: int) -> dict:
-        """Hand off checked tasks and keep creator diagnostics private."""
-        name = f"generation-{request.job_id.hex}-v{variant}"
-        attempt: dict = {"variant": variant, "task_name": name, "path": None}
+        runner.prepare()
         try:
-            workflow = workflows[variant] if variant < len(workflows) else None
-            axes = sample_axes(bundle, variant, workflow)
-            run = runner.create(
-                bundle,
-                task_name=name,
-                variant_index=variant,
-                state_dir=state,
-                axes=axes,
-                workflow=workflow,
+            workflows = list(
+                runner.analyze(bundle, state_dir=state, max_workflows=MAX_VARIANTS)
             )
-            if run.result.status != "created" or run.task_dir is None:
-                attempt.update(status="skipped", reason_code="creator_skipped")
-                return attempt
-            validate_regular_tree(run.task_dir)
-            write_authoritative_task_toml(
-                run.task_dir,
-                task_name=name,
-                bundle=bundle,
-                creator_result=run.result,
-                axes=axes,
-            )
-            checked = TaskPostChecker().check(
-                run.task_dir,
-                expected_name=name,
-                bundle=bundle,
-                creator_result=run.result,
-                axes=axes,
-            )
-            if not checked.ok:
-                attempt.update(status="failed", reason_code="postcheck_failed")
-                return attempt
-            shutil.copytree(run.task_dir, output / name)
-            attempt.update(status="candidate", path=name)
         except (RuntimeError, ValueError, OSError):
-            attempt.update(status="failed", reason_code="creation_failed")
-        finally:
-            if progress:
-                progress(attempt)
-        return attempt
-
-    try:
-        with ThreadPoolExecutor(max_workers=max_parallel_workers) as pool:
-            attempts = list(pool.map(create, range(count)))
-    finally:
-        runner.cancel_all()
-    (output / "inventory.json").write_text(
-        json.dumps(
-            {
-                "job_id": str(request.job_id),
-                "owner_id": request.owner_id,
-                "source_bundle_digest": request.source.bundle_digest,
-                "attempts": attempts,
-            }
+            workflows = []
+        count = min(
+            request.options.max_tasks_per_skill or MAX_VARIANTS, max(1, len(workflows))
         )
-    )
-    return output
+
+        def create(variant: int) -> dict:
+            """Hand off checked tasks and keep creator diagnostics private."""
+            name = f"generation-{request.job_id.hex}-v{variant}"
+            attempt: dict = {"variant": variant, "task_name": name, "path": None}
+            try:
+                workflow = workflows[variant] if variant < len(workflows) else None
+                axes = sample_axes(bundle, variant, workflow)
+                run = runner.create(
+                    bundle,
+                    task_name=name,
+                    variant_index=variant,
+                    state_dir=state,
+                    axes=axes,
+                    workflow=workflow,
+                )
+                if run.result.status != "created" or run.task_dir is None:
+                    attempt.update(status="skipped", reason_code="creator_skipped")
+                    return attempt
+                validate_regular_tree(run.task_dir)
+                write_authoritative_task_toml(
+                    run.task_dir,
+                    task_name=name,
+                    bundle=bundle,
+                    creator_result=run.result,
+                    axes=axes,
+                )
+                checked = TaskPostChecker().check(
+                    run.task_dir,
+                    expected_name=name,
+                    bundle=bundle,
+                    creator_result=run.result,
+                    axes=axes,
+                )
+                if not checked.ok:
+                    attempt.update(status="failed", reason_code="postcheck_failed")
+                    return attempt
+                shutil.copytree(run.task_dir, output / name)
+                attempt.update(status="candidate", path=name)
+            except (RuntimeError, ValueError, OSError):
+                attempt.update(status="failed", reason_code="creation_failed")
+            finally:
+                if progress:
+                    progress(attempt)
+            return attempt
+
+        with ThreadPoolExecutor(max_workers=max_parallel_workers) as pool:
+            try:
+                attempts = list(pool.map(create, range(count)))
+            except BaseException:
+                runner.cancel_all()
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
+        (output / "inventory.json").write_text(
+            json.dumps(
+                {
+                    "job_id": str(request.job_id),
+                    "owner_id": request.owner_id,
+                    "source_bundle_digest": request.source.bundle_digest,
+                    "attempts": attempts,
+                }
+            )
+        )
+        return output
+    finally:
+        try:
+            runner.cancel_all()
+        finally:
+            runner.close()
 
 
 def _write_config(root: Path, config: TaskConfig) -> None:
@@ -325,15 +337,20 @@ async def validate_candidates(
                 if task_digest(root) != before_digest:
                     raise ValueError("auditor mutated the pinned revalidation task")
             digest = task_digest(root)
-            stored = await storage.put_dir_layered(root)
+            try:
+                stored = await storage.put_dir_layered(root)
+            except Exception:
+                candidate.status = "infra_failed"
+                candidate.reason_code = "storage_unavailable"
+                candidates.append(candidate)
+                continue
             if (
                 request.revalidate_task_id
                 and stored.digest != request.revalidate_archive_digest
             ):
                 raise ValueError("revalidation archive differs from admitted bytes")
-            # These constants summarize enforced gates: SecuredHarborTrialRunner
-            # rejects every exception, and checked.ok requires Harbor schema validity.
-            # They do not replace either check or the audit report retained below.
+            # SecuredHarborTrialRunner rejects exceptions; checked.ok requires schema
+            # validity. Retain the observed Harbor report with these gate summaries.
             evidence = {
                 "job_id": str(request.job_id),
                 "variant": variant,
@@ -347,9 +364,15 @@ async def validate_candidates(
                 "quality_check_passed": True,
                 "harbor": report.to_dict(),
             }
-            receipt = await storage.put_bytes(
-                json.dumps(evidence, sort_keys=True).encode()
-            )
+            try:
+                receipt = await storage.put_bytes(
+                    json.dumps(evidence, sort_keys=True).encode()
+                )
+            except Exception:
+                candidate.status = "infra_failed"
+                candidate.reason_code = "storage_unavailable"
+                candidates.append(candidate)
+                continue
             candidate.status = "retained"
             candidate.task_digest, candidate.archive_digest = digest, stored.digest
             candidate.evidence_digest = receipt.digest

@@ -16,9 +16,12 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
   - "packages/ge-core/tests/plugins/skill2env/test_buildaudit.py"
   - "packages/ge-core/tests/plugins/skill2env/test_engine.py"
 ---
 
 The creator emits bounded task variants. Trusted validation checks the exact candidate bytes, approves immutable base images, and runs Harbor Oracle and NOP. An accepted runtime receipt does not approve publication or establish verifier tamper resistance.
+
+Generation cancels active creators before waiting after an unexpected failure and disposes private CLI state on every exit. Candidate roots cannot supply a `.gitignore` that hides verifier bytes from Harbor identity. A storage adapter outage marks only the affected variant as infrastructure-failed and preserves validated sibling receipts. The generation phase alone receives native authentication; the separately launched validator checks request identity, source digest, immutable image policy and offline runtime settings.

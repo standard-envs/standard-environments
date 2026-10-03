@@ -188,6 +188,62 @@ async def test_duplicate_variants_refused(tmp_path):
         )
 
 
+async def test_candidate_cannot_hide_verifier_bytes_from_task_digest(
+    tmp_path, monkeypatch
+):
+    """An untrusted root ignore file cannot remove verifier files from task identity."""
+    request, candidates, root = handoff(tmp_path)
+    (root / ".gitignore").write_text("tests/\n")
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+    )
+    assert result.candidates[0].status == "failed"
+    assert result.candidates[0].evidence_digest is None
+
+
+async def test_storage_failure_retains_successful_sibling(tmp_path, monkeypatch):
+    """A later storage failure preserves a validated sibling and its exact receipt."""
+    request, candidates, root = handoff(
+        tmp_path,
+        variants=[
+            {"variant": 0, "status": "candidate", "path": "task"},
+            {"variant": 1, "status": "candidate", "path": "task"},
+        ],
+    )
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+
+    class StorageUnavailable(Exception):
+        """Represent an adapter failure outside the built-in exception hierarchy."""
+
+    class Storage(LocalFileStorage):
+        """Fail only the second variant's artifact write."""
+
+        writes = 0
+
+        async def put_dir_layered(self, root):
+            """Store one exact task before simulating the next adapter outage."""
+            self.writes += 1
+            if self.writes == 2:
+                raise StorageUnavailable("private adapter detail")
+            return await super().put_dir_layered(root)
+
+    result = await engine.validate_candidates(
+        request, tmp_path, candidates, Storage(tmp_path / "store"), auditor=Auditor()
+    )
+    retained, failed = result.candidates
+    assert retained.status == "retained"
+    assert retained.task_digest == engine.task_digest(root)
+    assert retained.evidence_digest is not None
+    assert failed.status == "infra_failed"
+    assert failed.reason_code == "storage_unavailable"
+    assert "private adapter detail" not in result.model_dump_json()
+
+
 def test_generation_decomposes_and_stages_without_quality_authority(
     tmp_path, monkeypatch
 ):
@@ -198,6 +254,7 @@ def test_generation_decomposes_and_stages_without_quality_authority(
 
     request, _, template = handoff(tmp_path)
     cancelled = []
+    closed = []
 
     class Runner:
         """Expose planned workflows and one failing creator without invoking a model."""
@@ -233,6 +290,10 @@ def test_generation_decomposes_and_stages_without_quality_authority(
             """Record cleanup after every creator completes."""
             cancelled.append(True)
 
+        def close(self):
+            """Record disposal of generator-owned temporary state."""
+            closed.append(True)
+
     monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
     monkeypatch.setattr(engine, "sample_axes", lambda *args: None)
     (tmp_path / "candidates" / "inventory.json").unlink(missing_ok=True)
@@ -247,8 +308,80 @@ def test_generation_decomposes_and_stages_without_quality_authority(
     assert [row["status"] for row in inventory["attempts"]] == ["candidate", "failed"]
     assert "private diagnostic" not in (output / "inventory.json").read_text()
     assert cancelled == [True]
+    assert closed == [True]
     assert not list(output.rglob("*transcript*"))
     assert "retained" not in (output / "inventory.json").read_text()
+
+
+@pytest.mark.parametrize("stage", ["prepare", "analyze", "create"])
+def test_generation_failure_cancels_before_join_and_closes_state(
+    tmp_path, monkeypatch, stage
+):
+    """Unexpected failures cancel active creators before waiting and dispose state."""
+    from threading import Barrier, Event
+
+    from ge_core.plugins.skill2env._upstream.generator import CreationRun
+
+    request, _, _ = handoff(tmp_path)
+    cancelled, joined = Event(), Event()
+    creators = Barrier(2)
+    closed = []
+
+    class Runner:
+        """Model two creators with one failure and one waiting for cancellation."""
+
+        def __init__(self, **kwargs):
+            """Accept the production runner's constructor arguments."""
+
+        def prepare(self):
+            """Fail after allocating state when preparation is under test."""
+            if stage == "prepare":
+                raise LookupError(stage)
+
+        def analyze(self, *args, **kwargs):
+            """Plan two creators or fail during analysis."""
+            if stage == "analyze":
+                raise LookupError(stage)
+            return [None, None]
+
+        def create(self, *args, **kwargs):
+            """Wait for a live sibling before failing or observing cancellation."""
+            creators.wait(timeout=2)
+            if kwargs["variant_index"] == 0:
+                raise LookupError(stage)
+            if cancelled.wait(timeout=0.5):
+                joined.set()
+            return CreationRun(
+                workspace=tmp_path,
+                task_dir=None,
+                result=CreatorResult(
+                    "skipped", None, None, "", [], [], "no-network", []
+                ),
+                transcript="",
+                prompt="",
+            )
+
+        def cancel_all(self):
+            """Signal active creators to stop."""
+            cancelled.set()
+
+        def close(self):
+            """Record private state disposal."""
+            closed.append(True)
+
+    monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
+    with pytest.raises(LookupError, match=stage):
+        engine.generate_candidates(
+            request,
+            tmp_path / "auth.json",
+            tmp_path,
+            generator_image="pinned-image",
+            max_parallel_workers=2,
+        )
+    assert cancelled.is_set()
+    assert closed == [True]
+    if stage == "create":
+        assert joined.is_set()
 
 
 async def test_exact_revalidation_preserves_archive_and_network_policy(
