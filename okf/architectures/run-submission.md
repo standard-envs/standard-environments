@@ -7,10 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-03T09:31:01Z"
 status: stable
 verified:
-  by: "claude/gcp-batch-into-cas"
-  at: "2026-10-03T09:31:01Z"
-  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U9 (2026-10-02): GCP Batch phase trees and per-job wheels move to the shared -cas bucket; the handle records where (trees), the manifest tells the VM (tree_cas), legacy runs keep -batch until GE_GCPBATCH__LEGACY_TREES_MIGRATED."
-  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
+  by: "claude-opus-5-5"
+  at: "2026-10-03T15:45:56Z"
+  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort. OKF sweep (2026-10-02): the grading-regrade refusal now names lane_for, retained output ref and single-slot checks; result recovery names phase_of; the log-read passages say no cache exists (LOG_READS admission only); the 1d9e2f3a4b5c schema head is marked superseded."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -756,9 +756,13 @@ and credential requirements continue to gate launch.
 ## Compose network admission (232 follow-up)
 
 The direct Harbor runtime rejects task-authored Compose networking that can escape the
-managed bridges before startup, including extra Compose overlays: `network_mode`,
-custom/external network definitions, nondefault attachment options, includes and
-extensions.
+managed bridges before startup, including extra Compose overlays: `network_mode` other
+than `none` or a sibling service in the file, network definitions beyond `internal`,
+`driver: bridge`, `attachable` and `labels` (so `name`, `external`, `ipam`, `driver_opts`
+and `enable_ipv6`), attachment options beyond `aliases`, `extra_hosts` naming the metadata
+server or a link-local address, includes and extensions, and, when Harbor's egress
+sidecar applies, `ports`, `expose`, `hostname` or `extra_hosts` on a service the sidecar joins. Since 2026-10-02 `parse_bundle`
+runs the same check on a task's Compose files, so no submit reaches a task it would refuse.
 Frozen task selection, durable job workflows, retry lineage and gateway-route persistence
 retain their existing contracts.
 

@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-10-02T19:52:04Z"
+timestamp: "2026-10-03T14:35:35Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
@@ -36,10 +36,10 @@ sources:
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T05:09:13Z"
-  details: "OKF sweep (2026-10-02): the publication diagram now ends in the dataset_publish activity instead of a datasets/import route and an unsigned manifest; the lifecycle states section is replaced by the import_attempts outcomes; the taxonomy cache path names the 32-character digest prefixes. Review fix (2026-10-03, round 5): Publication Outcomes says only accepted and duplicate attempts carry dataset_id, while a refused or unsupported attempt keeps the parsed dataset identity."
-  method: "OKF sweep (2026-10-02): read the taxonomy-cache path, publication diagram and lifecycle section against services/orchestrator/src/ge_orchestrator/taxonomy_classification.py, services/orchestrator/src/ge_orchestrator/dataset_activities.py (dataset_publish import) and services/api/src/ge_api/db/tables/canonical_datasets.py (import_attempts); no dataset status column exists. Review fix (2026-10-03, round 5): read it against _record_attempt and record_terminal in ge_api/services/harbor_dataset_publish.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; taxonomy's beast CLIs keep their pinned rows."
+  by: "claude/taxonomy-jev-decides"
+  at: "2026-10-03T14:35:35Z"
+  details: "Jev decides, adapter (2026-10-03): the OpenRouter classifiers refuse an answer another model served or one that names no model, read against _OpenRouterTaxonomyClassifier._classify_once; test_jev_refuses_an_answer_another_model_served failed before and passes. Jev decides, provenance (2026-10-03): the worker records the served Jev revision and retries an answer another model served, read against classify_evidence/_jev_revision and taxonomy_report.model_revision_matches; a Jev-only ledger asks again after a schema failure, read against ApplicationTaxonomyBudget.cache; the four new tests failed before and pass. Jev decides, ledger (2026-10-03): an application ledger opened under a fallback route reopens with fallback_routes none, keeps its charges and records fallback_dropped so it never reopens with a route, read against ApplicationTaxonomyBudget.__init__ and dataset_workflow._RETRY_POLICY; test_dropping_the_fallback_keeps_the_ledger_and_its_spend failed before and passes. Jev decides (2026-10-02): the transport paragraph names the `none` default and its best-guess and retry behaviour, read against classify_evidence/_jev_best_guess, controlled_taxonomy_backfill.classify_one, taxonomy_fallback/taxonomy_fallback_route, application mode and DatasetActivities._taxonomy_fallback_route. Earlier: OKF sweep (2026-10-02): the publication diagram now ends in the dataset_publish activity instead of a datasets/import route and an unsigned manifest; the lifecycle states section is replaced by the import_attempts outcomes; the taxonomy cache path names the 32-character digest prefixes. Review fix (2026-10-03, round 5): Publication Outcomes says only accepted and duplicate attempts carry dataset_id, while a refused or unsupported attempt keeps the parsed dataset identity."
+  method: "Jev decides (2026-10-02): best-guess, retry, unresolved-backfill, no-route, application-mode and default-transport tests failed on origin/main and pass; 365 focused core, API and orchestrator taxonomy tests passed. Earlier: OKF sweep (2026-10-02): read the taxonomy-cache path, publication diagram and lifecycle section against services/orchestrator/src/ge_orchestrator/taxonomy_classification.py, services/orchestrator/src/ge_orchestrator/dataset_activities.py (dataset_publish import) and services/api/src/ge_api/db/tables/canonical_datasets.py (import_attempts); no dataset status column exists. Review fix (2026-10-03, round 5): read it against _record_attempt and record_terminal in ge_api/services/harbor_dataset_publish.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; taxonomy's beast CLIs keep their pinned rows."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -106,12 +106,24 @@ Evidence extraction tolerates
 non-UTF-8 prose by using a deterministic replacement character, and
 classification memory is bounded by the concurrency window. OpenRouter's Jev
 decisions endpoint (`typesafe/jev-1.13`) is
-the primary classifier. The fallback runs only
+the primary classifier. The hidden setting
+`taxonomy_fallback_transport` (`GE_API_TAXONOMY_FALLBACK_TRANSPORT`) picks what happens
+when Jev is not confident. `none`, the default since 2026-10-02 ("Jev decides"), calls
+no other model: a parseable low-confidence Jev answer is committed as its
+`low_confidence_best_guess` (resolved model Jev), and an outright Jev failure, after the
+adapter's backoff retries, raises `taxonomy_provider_unavailable` or
+`taxonomy_primary_unusable` so the next activity attempt asks Jev again; after the
+workflow's five attempts the publish fails with that code, and a re-run keeps the tasks
+already classified. The controlled backfill leaves it unresolved for
+`--retry-unresolved`. Without a fallback the application ledger does not replay a paid
+Jev schema failure, so that retry asks Jev again. The OpenRouter adapter keeps an answer only when the provider names the model asked
+for or its dated revision; any other model, or no model named, is a schema failure with
+the cost kept, so the backfill
+leaves it unresolved. The worker names the Jev revision the provider reports serving and
+raises the retryable `taxonomy_primary_model_mismatch` for any other. Otherwise the fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. With `subscription`
-selected, Jev is the only paid call and fallbacks use subscriptions; the default
-`openrouter` still makes the paid fallback call. The hidden setting
-`taxonomy_fallback_transport` (`GE_API_TAXONOMY_FALLBACK_TRANSPORT`) picks the
-route: `openrouter` (the default) is the structured `openai/gpt-5.4-mini` chat
+selected, Jev is the only paid call and fallbacks use subscriptions;
+`openrouter` makes the paid fallback call, the structured `openai/gpt-5.4-mini` chat
 call, and `subscription` runs the logged-in CLIs in order (default `agy`
 `gemini-3.8-flash`, then `codex` `gpt-6-sol`, effort low) moving on when one fails, times out or returns anything but
 strict schema-valid JSON in its `structured_output` field. Codex takes its prompt on stdin, so evidence past the per-argument limit that AGY cannot receive still reaches it. Under `subscription`

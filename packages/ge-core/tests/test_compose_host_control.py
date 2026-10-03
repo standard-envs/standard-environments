@@ -64,12 +64,14 @@ SAFE_COMPOSE = {
     "context_dir": "services:\n  main:\n    volumes: ['${CONTEXT_DIR}/data:/data']\n",
 }
 
-# The localstack sidecar's real socket mount, from the sha256-12e7cdc1e... bundle.
-# `driver: bridge` and `aliases` are dropped: the network check already refuses both.
+# The localstack sidecar's real socket mount, from the sha256-12e7cdc1e... bundle,
+# with its real `driver: bridge` network and aliases.
 APEX_COMPOSE = """services:
   main:
     image: apex-swe-main:0.1.0
-    networks: &id001 [demo-network]
+    networks: &id001
+      demo-network:
+        aliases: [client]
     volumes:
     - agent-app:/app
     - task-config:/config
@@ -77,7 +79,9 @@ APEX_COMPOSE = """services:
     image: apex-swe-localstack:4.0.3
     environment:
     - SERVICES=s3
-    networks: [demo-network]
+    networks:
+      demo-network:
+        aliases: [localstack]
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     - ${CONTEXT_DIR}/data/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh
@@ -90,7 +94,8 @@ volumes:
   task-config: null
   agent-app: {}
 networks:
-  demo-network: {}
+  demo-network:
+    driver: bridge
 """
 
 # LocalStack here only starts SERVICES=s3, so it never needs the Docker socket

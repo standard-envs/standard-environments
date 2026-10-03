@@ -26,9 +26,10 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
-  by: "claude/gcp-batch-into-cas"
-  at: "2026-10-03T09:37:42Z"
-  method: "Read against gcp_batch_runner.phase_tree/_tree_store and batch_evidence.load_phase_tree; test_gcp_batch_trees 10 passed, 4 of them failing on main's batch-bucket-only read; ge-core + worker + job_logs + sweep 4675 passed. Earlier: Codex round (2026-10-02): read against GcpBatchRunner._tree_store (location vs self._task_cas); test_a_handle_naming_another_cas_is_refused_not_read_from_this_one red then green. Earlier: Codex round (2026-10-02): read against gcp_batch/runner.py run_phase grader source selection, GcpBatchRunner._tree_store and job_logs.phase_storage; test_a_legacy_source_mid_copy_is_read_from_the_batch_bucket red then green. Earlier: Codex round (2026-10-02): read against handle.HANDLE_SCHEMA_VERSION/upgrade_older_versions and job_logs.phase_storage; test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched and test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket (client not closed) red then green. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names."
+  by: "claude-opus-5-5"
+  at: "2026-10-03T15:45:56Z"
+  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the shared-runtime section's allowed and refused Compose forms, the egress-sidecar rule, the namespace-join rules, the node, character and type caps and the plain-hostname rule read against compose_networks.py and source_environment.start; a local reproduction of METADATA_GUARD blocked each allowed network form and docker run --add-host with a newline wrote a second /etc/hosts line; test_compose_bridge_networking.py green. Re-read after merging the PR 662 sweep. Round 13: the reserved sidecar name and the merge-key budget read against compose_networks.validate_compose_networks and _ComposeLoader.flatten_mapping. Round 14: the merge budget sentence re-read against _ComposeLoader.flatten_mapping. Earlier: Read against gcp_batch_runner.phase_tree/_tree_store and batch_evidence.load_phase_tree; test_gcp_batch_trees 10 passed, 4 of them failing on main's batch-bucket-only read; ge-core + worker + job_logs + sweep 4675 passed. Earlier: Codex round (2026-10-02): read against GcpBatchRunner._tree_store (location vs self._task_cas); test_a_handle_naming_another_cas_is_refused_not_read_from_this_one red then green. Earlier: Codex round (2026-10-02): read against gcp_batch/runner.py run_phase grader source selection, GcpBatchRunner._tree_store and job_logs.phase_storage; test_a_legacy_source_mid_copy_is_read_from_the_batch_bucket red then green. Earlier: Codex round (2026-10-02): read against handle.HANDLE_SCHEMA_VERSION/upgrade_older_versions and job_logs.phase_storage; test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched and test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket (client not closed) red then green. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names."
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. OKF sweep (2026-10-02): boot image baking now names the bake script and Terraform image-family lookup instead of Packer and a timing claim; ObjectStorage.delete exists but purge never calls it; SourceDockerEnvironment is named for the GCP phase runner; the source token channel is described as opened only when a token source is passed, which the phase entry point does not do."
   status: pass
 stale_after: "2027-08-29"
 covers:
@@ -211,9 +212,18 @@ the trees. Two pollers of one job each read the same manifests from the bucket.
    before any agent starts if it never can. It holds no shell variable, because Batch
    substitutes them before the shell runs. It assumes a bridged, unprivileged container: task
    Compose may set only permitted keys and in-directory paths, with no per-dataset exception,
-   so `privileged`, `cap_add`, `pid: host` and any host path outside the task directory (the
+   so `privileged`, `pid: host`, `devices`, any `cap_add` outside Docker's default set, any
+   `security_opt` but `no-new-privileges` and any host path outside the task directory (the
    Docker socket included) are refused; the platform's own log and artifact folders are allowed
-   (`compose_networks.py`, ticket 456).
+   (`compose_networks.py`, ticket 456). Since 2026-10-02 task networking may stay on bridges the
+   rule filters: named networks setting only `internal`, `driver: bridge`, `attachable` or
+   `labels`, attachments with `aliases`, `network_mode: none` or `service:<another service in the
+   file>` (that namespace sits on the file's bridges), and `extra_hosts` naming no metadata host
+   or link-local address. `name`, `external`, other drivers, `driver_opts`, `ipam`,
+   `enable_ipv6` (the rule is IPv4 only), `network_mode: host`, `bridge` and `container:` stay
+   refused. A local reproduction of the rule (stub metadata server in its own namespace, routed
+   through FORWARD) showed every allowed form reaching it without the rule and timing out with
+   it, while a host-network container still reached it.
    Live probes on 2026-09-20 (ticket 454): before, an agent-like container got a working token
    holding create, delete, get and list on the whole bucket; after, it is refused while DNS and
    internet access still work.
@@ -262,8 +272,24 @@ trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Be
 
 The GCP Batch phase runner, through `LocalHarborRunner`, uses `SourceDockerEnvironment` for Harbor startup. It now
 checks task-authored Compose and extra overlays before starting or building:
-`network_mode`, custom/external network definitions, nondefault attachment
-options, includes and extensions refuse. Default managed bridges remain allowed.
+`network_mode` other than `none` or a sibling service, network definitions beyond
+`internal`, `driver: bridge`, `attachable` and `labels`, attachment options beyond
+`aliases`, includes and extensions refuse. Compose-made bridges remain allowed.
+When Harbor starts the environment with its egress sidecar (any non-public policy),
+a service with no `network_mode` or `networks` of its own that keeps `ports`,
+`expose`, `hostname` or `extra_hosts` also refuses, because the sidecar joins it to its namespace and Docker will
+not start that pair (`egress_controlled_phases` derives the phases from Harbor's
+network plan for admission; the runtime passes `_enable_egress_control`). Both
+apply it only to the files Harbor loads (`docker-compose.yaml` and extra overlays).
+A service that sets `network_mode` may not also set `networks`, and one that joins a
+sibling may not set `ports`, `expose`, `hostname` or `extra_hosts`; a `service:` chain
+that loops refuses, and the chain walk reads each service once. A file whose aliases expand
+past 20,000 nodes, or past 2 MiB of string characters, refuses before any per-service scan
+(the largest published file holds 260 nodes and 6.7 KB). Only Compose's own value types load:
+`!!binary`, `!!set`, `!!omap` and `!!pairs` values refuse, so the caps count everything the checks read. Parsing itself stops at 50,000 YAML nodes, and `<<` merges stop at 50,000 pairs: each merged map is charged at its flattened size before it is copied.
+A task may not define a service named `harbor-docker-egress-control-sidecar`: Compose would merge it into Harbor's sidecar, which holds `NET_ADMIN`.
+An `extra_hosts` host must be a plain hostname (letters, digits, `.`, `_`, `-`), because Docker
+writes it into `/etc/hosts` as given, line breaks included.
 GCP admission, separate phase VMs, artifact handoff and credential channels are
 unchanged by that change.
 

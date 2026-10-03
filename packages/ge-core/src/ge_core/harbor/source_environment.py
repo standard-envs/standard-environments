@@ -43,12 +43,19 @@ class SourceDockerEnvironment(DockerEnvironment):
         return [*paths, self._source_overlay] if self._source_overlay else paths
 
     async def start(self, force_build: bool) -> None:
+        # Only the files Harbor loads meet its egress sidecar; admission agrees.
+        loaded = {
+            self._environment_docker_compose_path,
+            *self.extra_docker_compose_paths,
+        }
         for path in [
             self.environment_dir / "docker-compose.yaml",
             self.environment_dir / "docker-compose.yml",
             *self.extra_docker_compose_paths,
         ]:
-            validate_compose_networks(path)
+            validate_compose_networks(
+                path, egress_controlled=self._enable_egress_control and path in loaded
+            )
         root = self.environment_dir.parent
         if not (root / "task.toml").is_file():
             await super().start(force_build)

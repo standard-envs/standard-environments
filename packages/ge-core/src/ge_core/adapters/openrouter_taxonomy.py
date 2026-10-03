@@ -36,6 +36,7 @@ from ge_core.task_taxonomy import (
     TaxonomyRegistry,
 )
 from ge_core.taxonomy_evidence import taxonomy_classifier_record
+from ge_core.taxonomy_report import model_revision_matches
 
 _DEFAULT_BASE_URL = "https://openrouter.ai"
 _JEV_PATH = "/api/alpha/decisions"
@@ -331,6 +332,11 @@ class _OpenRouterTaxonomyClassifier:
                 input_name=self._input_tokens_name,
                 output_name=self._output_tokens_name,
             )
+            # An answer is kept only when the provider names the model asked for or its
+            # dated revision; any other, or none, is refused with its cost kept.
+            served = None if usage is None else usage.model
+            if served is None or not model_revision_matches(served, self._model):
+                raise _SchemaFailure
             return ClassifierResponse(
                 decisions=self._parse(payload),
                 usage=usage,

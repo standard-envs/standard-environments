@@ -1,11 +1,22 @@
-"""Keep task-authored Compose off host networks, namespaces, and bind mounts."""
+"""Keep task Compose on guarded bridges, off host namespaces and bind mounts."""
 
+import ipaddress
 import re
+import tomllib
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import yaml
+from harbor.models.task.config import NetworkMode, TaskConfig
+from harbor.models.task.verifier_mode import (
+    resolve_step_verifier_mode,
+    resolve_task_verifier_mode,
+)
+from harbor.models.trial.config import AgentConfig, EnvironmentConfig
+from harbor.trial.network_policy import resolve_trial_network_plan
 
+from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.task_tree import TaskPath
 
 
@@ -15,8 +26,35 @@ class _ComposeTag:
     reset: bool
 
 
+#: Keys and values one file may spell out: parsing stops there, before any is built
+#: (the largest published file spells about 500).
+_MAX_PARSED_NODES = 50_000
+
+
 class _ComposeLoader(yaml.SafeLoader):
-    pass
+    """SafeLoader that stops at `_MAX_PARSED_NODES`."""
+
+    parsed_nodes = 0
+    merged_pairs = 0
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        """Count each node as it is composed, and stop past the limit."""
+        self.parsed_nodes += 1
+        if self.parsed_nodes > _MAX_PARSED_NODES:
+            raise ValueError(
+                f"task Compose holds more than {_MAX_PARSED_NODES} YAML nodes"
+            )
+        return super().compose_node(parent, index)
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        """Charge each map at its size once flattened. PyYAML flattens a `<<` source
+        through this method just before it copies it, so every copy is paid for."""
+        super().flatten_mapping(node)
+        self.merged_pairs += len(node.value)
+        if self.merged_pairs > _MAX_PARSED_NODES:
+            raise ValueError(
+                f"task Compose merges more than {_MAX_PARSED_NODES} YAML pairs"
+            )
 
 
 def _compose_tag(loader: yaml.SafeLoader, node: yaml.Node) -> _ComposeTag:
@@ -41,7 +79,11 @@ def _plain(value: Any, *, apply_resets: bool) -> Any:
 
     def visit(item: Any, resets: bool) -> Any:
         if not isinstance(item, (_ComposeTag, dict, list)):
-            return item
+            # Bytes, sets and pairs (`!!binary`, `!!set`, `!!omap`) are not Compose
+            # types, and the size caps below count only what Compose can hold.
+            if item is None or isinstance(item, (str, int, float, date)):
+                return item
+            raise ValueError("task Compose holds a value Compose has no type for")
         identity, key = id(item), (id(item), resets)
         if identity in active or len(active) >= 128:
             raise ValueError("task Compose aliases must be acyclic and bounded")
@@ -70,6 +112,38 @@ def _plain(value: Any, *, apply_resets: bool) -> Any:
     return visit(value, apply_resets)
 
 
+#: Nodes a file may hold once its aliases are expanded: every check below scans the
+#: expanded tree, and the largest published file holds 260 (census of 2026-10-02).
+_MAX_EXPANDED_NODES = 20_000
+#: Characters it may hold expanded: the 2 MiB file cap, so only aliases exceed it.
+_MAX_EXPANDED_CHARS = 2 * 1024 * 1024
+
+
+def _expanded_size(document: Any) -> tuple[int, int]:
+    """The nodes and string characters *document* holds with every alias expanded,
+    in one pass over its distinct nodes (`_plain` bounded depth, refused cycles)."""
+    sizes: dict[int, tuple[int, int]] = {}
+
+    def size(item: Any) -> tuple[int, int]:
+        if not isinstance(item, (dict, list)):
+            return 1, len(item) if isinstance(item, str) else 0
+        if id(item) not in sizes:
+            keys = item if isinstance(item, dict) else ()
+            values = [size(child) for child in _values(item)]
+            sizes[id(item)] = (
+                1 + sum(nodes for nodes, _ in values),
+                sum(len(str(key)) for key in keys) + sum(chars for _, chars in values),
+            )
+        return sizes[id(item)]
+
+    return size(document)
+
+
+def _values(item: dict[Any, Any] | list[Any]) -> list[Any]:
+    """A list's items, or a map's values."""
+    return list(item.values()) if isinstance(item, dict) else item
+
+
 # 456: what a task may set, from a census of every admitted task's Compose file.
 # A key that is no row here is refused, so a new host-control option is closed.
 _TOP_LEVEL_KEYS = frozenset({"services", "volumes", "networks", "name", "version"})
@@ -82,10 +156,39 @@ _SERVICE_KEYS = frozenset(
         "platform", "ports", "pull_policy", "restart",
         "shm_size", "stdin_open", "stop_grace_period", "stop_signal", "tmpfs", "tty",
         "user", "volumes", "working_dir",
+        # Checked by value below: networking, then keys that only narrow a container.
+        "network_mode", "extra_hosts", "cap_add", "cap_drop", "read_only",
+        "security_opt",
     }
 )  # fmt: skip
 _BUILD_KEYS = frozenset({"context", "dockerfile", "args", "target"})
 _RESOURCE_KEYS = frozenset({"cpus", "memory", "pids"})
+
+#: What a network definition may set and stay a fresh Compose bridge under DOCKER-USER;
+#: no `name`, because Compose joins any existing network so named, `host` included.
+_NETWORK_KEYS = frozenset({"internal", "driver", "attachable", "labels"})
+#: What a service's attachment may set: `ipv4_address` or `link_local_ips` may not.
+_ATTACHMENT_KEYS = frozenset({"aliases"})
+#: Docker's default capability set (CapBnd a80425fb): restoring one after cap_drop
+#: grants nothing a plain container lacks; NET_ADMIN, SYS_ADMIN and the rest stay out.
+_DEFAULT_CAPABILITIES = frozenset(
+    {
+        "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+        "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID",
+        "SYS_CHROOT",
+    }
+)  # fmt: skip
+_NO_NEW_PRIVILEGES = frozenset(
+    {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
+)
+#: What Docker refuses on a container that joins another's network namespace.
+_JOINED_NAMESPACE_KEYS = ("ports", "expose", "hostname", "extra_hosts")
+#: Harbor's egress sidecar; Compose merges a same-named task service into it.
+_HARBOR_SIDECAR = "harbor-docker-egress-control-sidecar"
+_HOST_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+_METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal"})
+#: GCP's IPv6 metadata address; the IPv4 one is link-local and refused as such.
+_METADATA_IPV6 = ipaddress.ip_address("fd20:ce::254")
 
 _VARIABLE_OR_COLON = re.compile(r"\$\{[^{}]*\}|:")
 #: Log and artifact folders the platform mounts by variable; a whole source only.
@@ -182,8 +285,213 @@ def _check_service_shape(name: str, service: dict[str, Any]) -> None:
         raise _refuse(f"deploy on service {name!r} may only size cpus, memory and pids")
 
 
-def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
-    """The Compose file at *path* parsed, after refusing networks and host access."""
+def _check_network(name: Any, config: Any) -> None:
+    """Refuse a network definition that is not a plain Compose-made bridge."""
+    if config is None:
+        return
+    if not isinstance(config, dict) or not set(config) <= _NETWORK_KEYS:
+        raise _refuse(f"network {name!r} may set only {sorted(_NETWORK_KEYS)}")
+    flags = (config.get("internal", False), config.get("attachable", False))
+    if config.get("driver", "bridge") != "bridge" or not all(
+        isinstance(flag, bool) for flag in flags
+    ):
+        raise _refuse(f"network {name!r} must be a bridge with boolean flags")
+    # Review (Codex, PR 659) asked for each label entry to be checked. Not done:
+    # labels reach no host control, Compose refuses a malformed entry at load, and
+    # no published file labels a network; service labels are unchecked the same way.
+    if not isinstance(config.get("labels", {}), (dict, list)):
+        raise _refuse(f"network {name!r} labels must be a map or list")
+
+
+def _check_service_network(
+    name: str, service: dict[str, Any], services: dict[str, Any]
+) -> None:
+    """Refuse a network_mode or attachment that leaves the file's own bridges."""
+    mode = service.get("network_mode")
+    if mode is not None and mode != "none":
+        sibling = mode.removeprefix("service:") if isinstance(mode, str) else None
+        # A sibling's namespace sits on this file's bridges, so the guard holds.
+        if sibling in (None, mode, name) or sibling not in services:
+            raise _refuse(
+                f"network_mode {mode!r} on service {name!r} is not permitted: "
+                "only none or service:<another service in this file>"
+            )
+        # Docker gives a joined namespace no ports, hostname or hosts of its own.
+        for key in _JOINED_NAMESPACE_KEYS:
+            if service.get(key) is not None:
+                raise _refuse(
+                    f"{key} on service {name!r} cannot be set beside "
+                    f"network_mode {mode!r}"
+                )
+    attached = service.get("networks")
+    if mode is not None and attached is not None:
+        raise _refuse(f"service {name!r} sets both network_mode and networks")
+    if attached is None or (
+        isinstance(attached, list) and all(isinstance(n, str) for n in attached)
+    ):
+        return
+    if isinstance(attached, dict) and all(
+        isinstance(network, str) and _plain_attachment(options)
+        for network, options in attached.items()
+    ):
+        return
+    raise _refuse(f"network attachments on service {name!r} may set only aliases")
+
+
+def _check_namespace_chains(services: dict[str, Any]) -> None:
+    """Refuse network_mode service: links that loop; Compose would never start them.
+    Each service is read once, so a long chain costs its length, not its square."""
+    settled: set[str] = set()
+    for start in services:
+        walk: dict[str, None] = {}
+        name = start
+        while name not in settled:
+            if name in walk:
+                raise _refuse(
+                    f"network_mode on service {start!r} loops back to {name!r}"
+                )
+            walk[name] = None
+            mode = services[name].get("network_mode")
+            if not isinstance(mode, str) or not mode.startswith("service:"):
+                break
+            name = mode.removeprefix("service:")
+        settled.update(walk)
+
+
+def _plain_attachment(options: Any) -> bool:
+    """Whether a service's attachment sets nothing but a list of aliases."""
+    if options is None:
+        return True
+    aliases = options.get("aliases", []) if isinstance(options, dict) else None
+    return (
+        isinstance(options, dict)
+        and set(options) <= _ATTACHMENT_KEYS
+        and isinstance(aliases, list)
+        and all(isinstance(alias, str) for alias in aliases)
+    )
+
+
+def _host_entries(value: Any) -> list[tuple[str, Any]]:
+    """extra_hosts as (host, address) pairs, from its list or map spelling."""
+    if isinstance(value, dict):
+        # A host with no address still yields a pair, so it is refused, not skipped.
+        return [
+            (str(host), item)
+            for host, addresses in value.items()
+            for item in _listed(addresses) or [None]
+        ]
+    pairs = []
+    for entry in _listed(value):
+        text = str(entry)
+        host, _, address = text.partition("=" if "=" in text else ":")
+        pairs.append((host, address))
+    return pairs
+
+
+def _check_extra_hosts(name: str, value: Any) -> None:
+    """Refuse a host entry naming the metadata server or any link-local address."""
+    for host, address in _host_entries(value):
+        try:
+            ip = ipaddress.ip_address(str(address).strip().strip("[]"))
+        except ValueError:
+            raise _refuse(
+                f"extra_hosts on service {name!r} must map {host!r} to an address"
+            ) from None
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        # Docker writes the host into /etc/hosts as given, line breaks included.
+        if not _HOST_NAME.fullmatch(host):
+            raise _refuse(
+                f"extra_hosts on service {name!r} names {host!r}, which is not a "
+                "plain hostname"
+            )
+        metadata = host.rstrip(".").lower() in _METADATA_HOSTS
+        if metadata or ip.is_link_local or ip == _METADATA_IPV6:
+            raise _refuse(
+                f"extra_hosts on service {name!r} may not name the metadata "
+                f"server or a link-local address: {host}={ip}"
+            )
+
+
+def _check_narrowing(name: str, service: dict[str, Any]) -> None:
+    """Admit only the values of cap_add, cap_drop, read_only and security_opt that
+    leave a container no more able than Docker's default."""
+    for cap in _listed(service.get("cap_add")):
+        if str(cap).upper().removeprefix("CAP_") not in _DEFAULT_CAPABILITIES:
+            raise _refuse(f"cap_add {cap!r} on service {name!r} is not permitted")
+    for option in _listed(service.get("security_opt")):
+        if not isinstance(option, str) or option not in _NO_NEW_PRIVILEGES:
+            raise _refuse(
+                f"security_opt {option!r} on service {name!r} is not permitted"
+            )
+    # Review (Codex, PR 659) asked for cap_drop names to be checked against the
+    # kernel's list. Not done: a drop can only narrow, Docker refuses an unknown
+    # name at create, and a list kept here would refuse each capability the kernel
+    # adds (BPF, PERFMON and CHECKPOINT_RESTORE arrived in 5.8 and 5.9).
+    drops = _listed(service.get("cap_drop"))
+    if not all(isinstance(cap, str) for cap in drops) or not isinstance(
+        service.get("read_only", False), bool
+    ):
+        raise _refuse(f"cap_drop or read_only on service {name!r} is malformed")
+
+
+def egress_controlled_phases(root: TaskPath) -> set[str]:
+    """The phase directories Harbor starts with its egress sidecar: any policy it
+    hands that environment (baseline or phase, every step) is not public; a step
+    with its own `steps/<name>/tests` answers for that directory, not `tests`."""
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text())
+        if not all(map(is_step_name, declared_step_names(raw))):
+            return set()  # a malformed or oversized step list, as below
+        task = TaskConfig.model_validate(raw)
+    except (OSError, ValueError):
+        return set()  # an unreadable task.toml is the parser's refusal, not this one
+    phases: set[str] = set()
+    for step in task.steps or [None]:
+        mode = (
+            resolve_task_verifier_mode(task)
+            if step is None
+            else resolve_step_verifier_mode(task, step)
+        )
+        plan = resolve_trial_network_plan(
+            task, AgentConfig(), EnvironmentConfig(), step, verifier_mode=mode
+        )
+        separate = plan.verifier_env_baseline is not None
+        agent = [plan.agent_env_baseline, plan.agent_phase]
+        verifier = [plan.verifier_env_baseline, plan.verifier_phase]
+        own = f"steps/{step.name}/tests" if step is not None else "tests"
+        tests = own if (root / own).is_dir() else "tests"
+        for phase, policies in (
+            ("environment", agent if separate else [*agent, plan.verifier_phase]),
+            (tests, verifier if separate else []),
+        ):
+            if any(p and p.network_mode != NetworkMode.PUBLIC for p in policies):
+                phases.add(phase)
+    return phases
+
+
+def _check_egress_sidecar(services: dict[str, Any]) -> None:
+    """Refuse what a joined namespace cannot keep on a service Harbor's sidecar joins
+    (no network_mode or networks of its own); Docker will not start that pair."""
+    for name, service in services.items():
+        # Review (Codex, PR 659) asked for `!reset` networking to count as absent
+        # here. Not done: Harbor picks these services with yaml.safe_load, which
+        # raises on `!reset`, so no overlay is built for a tagged file, and no
+        # published file carries a tag.
+        if "network_mode" in service or "networks" in service:
+            continue
+        for key in _JOINED_NAMESPACE_KEYS:
+            if service.get(key):
+                raise _refuse(
+                    f"service {name!r} cannot keep {key} under the egress sidecar, "
+                    "which joins it to its own namespace"
+                )
+
+
+def validate_compose_networks(
+    path: TaskPath, *, egress_controlled: bool = False
+) -> dict[str, Any] | None:
+    """The Compose file at *path* parsed, after refusing any way off its own bridges."""
     if not path.is_file():
         return None
     try:
@@ -193,13 +501,19 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
         raise ValueError(f"invalid task Compose YAML: {path.name}") from exc
     if not isinstance(document, dict) or "include" in document:
         raise ValueError("task Compose networks require a self-contained service map")
+    nodes, chars = _expanded_size(document)
+    if nodes > _MAX_EXPANDED_NODES:
+        raise _refuse(f"expands past {_MAX_EXPANDED_NODES} nodes through its aliases")
+    if chars > _MAX_EXPANDED_CHARS:
+        raise _refuse(
+            f"expands past {_MAX_EXPANDED_CHARS} characters through its aliases"
+        )
     services = document.get("services", {})
     networks = document.get("networks") or {}
     if not isinstance(services, dict) or not isinstance(networks, dict):
         raise ValueError("task Compose services and networks must be maps")
-    # Empty definitions create ordinary br-* bridges covered by host metadata rules.
-    if any(config not in (None, {}) for config in networks.values()):
-        raise ValueError("task Compose networks must use default managed bridges")
+    for name, config in networks.items():
+        _check_network(name, config)
     for key in document:
         if key not in _TOP_LEVEL_KEYS and not str(key).startswith("x-"):
             raise _refuse(f"top-level key {key!r} is not permitted")
@@ -213,12 +527,15 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
     # Compose reads `.env` beside the file, which could define a platform path variable.
     if (directory / ".env").exists():
         raise _refuse("directory may not ship a .env file")
+    if _HARBOR_SIDECAR in services:
+        raise _refuse(f"service name {_HARBOR_SIDECAR!r} is reserved for Harbor")
     for name, service in services.items():
         if not isinstance(service, dict) or "extends" in service:
             raise ValueError("task Compose networks cannot resolve extended services")
-        if "network_mode" in service:
-            raise ValueError("task Compose network_mode bypasses managed bridges")
         _check_service_shape(name, service)
+        _check_service_network(name, service, services)
+        _check_extra_hosts(name, service.get("extra_hosts"))
+        _check_narrowing(name, service)
         entries = _listed(service.get("volumes"))
         mounts = [("bind mount", _bind_source(entry)) for entry in entries]
         for kind, source in [*mounts, *_paths_in(service)]:
@@ -226,17 +543,9 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
                 raise _refuse(
                     f"{kind} on service {name!r} escapes its task directory: {source!r}"
                 )
-        attached = service.get("networks")
-        if attached is None:
-            continue
-        if isinstance(attached, list) and all(isinstance(n, str) for n in attached):
-            continue
-        if isinstance(attached, dict) and all(
-            isinstance(n, str) and options in (None, {})
-            for n, options in attached.items()
-        ):
-            continue
-        raise ValueError("task Compose network attachments must use default options")
+    _check_namespace_chains(services)
+    if egress_controlled:
+        _check_egress_sidecar(services)
 
     resolved = _plain(tagged, apply_resets=True)
     if not isinstance(resolved, dict):

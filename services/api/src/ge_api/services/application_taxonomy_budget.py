@@ -32,6 +32,9 @@ class TaxonomyBudgetExhausted(RuntimeError):
     """The operation cannot start another paid request."""
 
 
+_FALLBACK_DROPPED = "fallback_dropped"
+
+
 def append_record(path: Path, record: dict[str, Any]) -> None:
     """Append and flush a record before the caller performs its next action."""
     if path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
@@ -103,34 +106,55 @@ class ApplicationTaxonomyBudget:
         self.reconciliation_receipts: dict[str, tuple[Decimal, str]] = {}
         self.completed: set[str] = set()
         self.classifier_version = identity.get("classifier_version")
+        self.has_fallback = identity.get("fallback_routes") != "none"
         if self.classifier_version is not None and (
             not isinstance(self.classifier_version, str) or not self.classifier_version
         ):
             raise ControlledTaxonomyAccountingBlocked("invalid classifier version")
-        header = {"type": "header", "limit_usd": str(limit), "identity": identity}
+        header: dict[str, Any] = {
+            "type": "header",
+            "limit_usd": str(limit),
+            "identity": identity,
+        }
         records = read_records(path)
+        recorded: dict[str, Any] = records[0] if records else header
+        if isinstance(recorded.get("identity"), dict) and any(
+            record.get("type") == _FALLBACK_DROPPED for record in records[1:]
+        ):
+            jev_only = {**recorded["identity"], "fallback_routes": "none"}
+            recorded = {**recorded, "identity": jev_only}
         if not records:
             append_record(path, header)
-        elif records[0] != header:
-            original_identity = records[0].get("identity")
+        elif recorded != header:
+            original_identity = recorded.get("identity")
             original_version = (
                 original_identity.get("classifier_version")
                 if isinstance(original_identity, dict)
                 else None
             )
-            compatible_header = {
-                **header,
-                "identity": {**identity, "classifier_version": original_version},
-            }
+            carried = {"classifier_version": original_version}
+            # Dropping the fallback keeps the ledger and its Jev charges, one way: the
+            # move is recorded, so the ledger never reopens with a fallback route.
+            routes = (
+                original_identity.get("fallback_routes")
+                if isinstance(original_identity, dict)
+                else "none"
+            )
+            drops = identity.get("fallback_routes") == "none" and routes != "none"
+            if drops:
+                carried["fallback_routes"] = routes
+            compatible_header = {**header, "identity": {**identity, **carried}}
             if (
                 not isinstance(original_version, str)
                 or not original_version
                 or self.classifier_version is None
-                or records[0] != compatible_header
+                or recorded != compatible_header
             ):
                 raise ControlledTaxonomyAccountingBlocked(
                     "taxonomy budget identity changed"
                 )
+            if drops:
+                append_record(path, {"type": _FALLBACK_DROPPED})
         self.original_classifier_version = (
             records[0]["identity"].get("classifier_version")
             if records
@@ -138,6 +162,8 @@ class ApplicationTaxonomyBudget:
         )
         for record in records[1:]:
             kind = record.get("type")
+            if kind == _FALLBACK_DROPPED:
+                continue
             request_id = record.get("id")
             if (
                 not isinstance(request_id, str)
@@ -295,8 +321,12 @@ class ApplicationTaxonomyBudget:
             != self.classifier_version
         ):
             return
+        # A schema failure is replayed only for a fallback to answer; alone, Jev is
+        # asked again on the next retry.
         if response.error is None or (
-            response.error is ClassificationError.SCHEMA and request["paid"]
+            response.error is ClassificationError.SCHEMA
+            and request["paid"]
+            and self.has_fallback
         ):
             self.cached[(request["route"], request["digest"])] = request
 

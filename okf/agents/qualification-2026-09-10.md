@@ -139,3 +139,12 @@ The committed ledger now also holds the 17 self-hosted smokes the ticket-415 swe
 recorded on 2026-09-15 (model `sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66`),
 copied from the operator's data-dir ledger after each source hash matched the current
 registry at pin `104d81c8`; it holds 58 proofs. Nothing else on this page changed.
+
+## Attestation 2026-10-03
+
+`test_gateway_smoke.py`: the two submit-timeout tests with a 2-second hang guard now
+take the registry from a module-scoped snapshot of the real `discover_harness_registry()`
+instead of discovering it inside the guard, where a cold discovery (about 2.4 s of
+litellm import) failed them when run first. Their assertions and the timeout,
+rollback and revocation behaviour this page cites are unchanged. Nothing else on this
+page changed.

@@ -17,10 +17,10 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:10Z"
-  details: "OKF sweep (2026-10-02): the private-save paragraph now says docker, gcpbatch and ec2 run an edited draft version with no review."
-  method: "OKF sweep (2026-10-02): read the private-saves paragraph against services/api/src/ge_api/services/run_group_lanes.py (EXECUTION_LANES, accepts_drafts default) and services/api/src/ge_api/services/sandbox.py (_ec2_sandbox). Earlier: Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green."
+  by: "claude-opus-5-5"
+  at: "2026-10-03T09:38:05Z"
+  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Forking section says a parent whose Compose the runtime refuses is refused with ForkRefused before anything is stored; read against forks.fork_task (parse_bundle before derive_bundle, TaskComposeRefused mapped); test_task_compose_admission.py and test_forks.py green. Re-read after merging the PR 662 sweep."
+  details: "Earlier: OKF sweep (2026-10-02): read the private-saves paragraph against services/api/src/ge_api/services/run_group_lanes.py (EXECUTION_LANES, accepts_drafts default) and services/api/src/ge_api/services/sandbox.py (_ec2_sandbox). Earlier: Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green. OKF sweep (2026-10-02): the private-save paragraph now says docker, gcpbatch and ec2 run an edited draft version with no review."
   status: pass
 stale_after: "2027-09-30"
 related:
@@ -77,7 +77,10 @@ in-memory `task.toml` of the parent's manifest tree, so no bundle is copied:
 `test_a_fork_stores_one_file_and_a_manifest`), and is `accepted` when its parent is, so the
 approved-source checks in `sandbox.py` treat it like its parent. Any
 other parent state starts the fork as `draft`: a mid-review state has no
-submission or gate row behind it on the fork.
+submission or gate row behind it on the fork. A parent whose Compose the runtime
+refuses (published before admission checked it, 2026-10-02) is refused with
+`ForkRefused` naming the file and reason before any object is stored
+(`test_forking_a_task_published_before_admission_is_a_refusal`).
 `inherit_image_bindings` copies the parent's `TaskEnvironmentImage` rows, so the
 fork resolves the same registry images without a rebuild. A missing or invisible
 parent refuses the whole request with 404 and nothing is written; an archived or
