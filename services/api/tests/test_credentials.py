@@ -5826,3 +5826,108 @@ async def test_a_platform_refresh_keeps_the_sign_ins_model_lists(
     assert await _listed_sign_ins(session, user_id=user_id) == {
         str(credential.credential_id)
     }
+
+
+async def test_a_refresh_if_due_leaves_a_fresh_token_alone(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A token not due within the lead is left as it is."""
+    from ge_api.services.credentials import refresh_subscription_credential_if_due
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 10 * 86_400
+    )
+    before = credential.secret_ref
+
+    def must_not_call(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a fresh token must not be refreshed")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(must_not_call)) as http:
+        refreshed = await refresh_subscription_credential_if_due(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            within=timedelta(hours=1),
+            http=http,
+        )
+
+    assert refreshed is None
+    assert credential.secret_ref == before
+
+
+async def test_a_refresh_if_due_rotates_an_expiring_token(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A token due within the lead is rotated before the listing uses it."""
+    from ge_api.services.credentials import refresh_subscription_credential_if_due
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    before = credential.secret_ref
+
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        refreshed = await refresh_subscription_credential_if_due(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            within=timedelta(hours=1),
+            http=http,
+        )
+
+    assert refreshed is not None and refreshed.secret_ref != before
+
+
+async def test_a_rotated_sign_in_is_published_with_its_expiry(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A CLI that rotated `auth.json` during a listing hands it back."""
+    from ge_api.services.credential_import import jwt_expiry
+    from ge_api.services.credentials import publish_rotated_sign_in
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    started_from = credential.secret_ref
+    rotated = _codex_auth_json(exp=now + 9 * 86_400, refresh_token="rt-cli")
+
+    published = await publish_rotated_sign_in(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        source_ref=started_from,
+        blob=rotated,
+    )
+
+    assert published.secret_ref != started_from
+    assert published.expires_at == jwt_expiry(_codex_jwt(now + 9 * 86_400))
+    stored = json.loads(await secret_store.get(published.secret_ref))
+    assert stored["tokens"]["refresh_token"] == "rt-cli"
+
+
+async def test_a_rotation_from_a_superseded_secret_is_refused(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A secret replaced while the listing ran wins; the CLI's copy is stale."""
+    from ge_api.services.credentials import publish_rotated_sign_in
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+
+    with pytest.raises(CredentialUnusable):
+        await publish_rotated_sign_in(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            source_ref="file:" + "0" * 32,
+            blob=_codex_auth_json(exp=now + 86_400, refresh_token="rt-stale"),
+        )
