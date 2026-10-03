@@ -38,6 +38,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
+from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
 
 
 def _default_data_dir() -> Path:
@@ -104,6 +105,8 @@ class SecretsBackend(StrEnum):
 
 
 class StorageSettings(BaseModel):
+    """Object storage backend, bucket and upload settings."""
+
     backend: StorageBackend = StorageBackend.LOCAL
     #: Unset means "under `data_dir`" -- read it through `Settings.storage_root`
     #: so moving `data_dir` moves everything with it.
@@ -121,6 +124,14 @@ class StorageSettings(BaseModel):
     #: guidance and leaves the API-call bound (`max_concurrency`) as the outer
     #: limit. Set to 1 to get the old strictly-serial behaviour back.
     upload_concurrency: int = 32
+    #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.
+    upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES
+
+    @field_validator("upload_chunk_bytes")
+    @classmethod
+    def upload_chunk_is_valid(cls, value: int) -> int:
+        """Refuse a chunk size GCS would reject, at load rather than mid-upload."""
+        return validate_upload_chunk(value)
 
     @model_validator(mode="after")
     def gcs_requires_bucket_project_and_signer(self) -> StorageSettings:

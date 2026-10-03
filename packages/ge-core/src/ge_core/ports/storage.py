@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import IO, BinaryIO, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
 from ge_core.layer_manifest import LayerEntry
+from ge_core.storage_stream import STREAM_CHUNK_BYTES
 
 MAX_MATERIALISATION_LOGICAL_SIZE_BYTES = 256 * 1024**3
 
@@ -120,6 +121,28 @@ class ObjectStorage(Protocol):
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         """Read at most the leading bytes needed to identify an object format."""
+        ...
+
+    def open_reader(
+        self,
+        digest: str,
+        *,
+        expected_size: int,
+        chunk_bytes: int = STREAM_CHUNK_BYTES,
+    ) -> BinaryIO:
+        """A blocking stream of one object that raises `CorruptObject` at end of
+        stream on a size or digest mismatch; use it inside `asyncio.to_thread`."""
+        ...
+
+    async def put_stream(
+        self,
+        reader: IO[bytes],
+        *,
+        size: int,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Store *size* bytes read from *reader* at their content address without
+        a local file; the reader is consumed exactly once."""
         ...
 
     async def extract_dir(self, digest: str, target: Path) -> None:

@@ -10,17 +10,17 @@ tags:
   - gcs
   - typed-references
   - immutability
-timestamp: "2026-10-02T06:40:44Z"
+timestamp: "2026-10-02T19:49:49Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
   - ".notes/planning/gcs.md"
   - ".notes/tickets/PROGRESS.md"
 verified:
-  by: "publish-transient-storage-retry"
-  at: "2026-10-02T06:40:44Z"
-  method: "Transient storage retry (2026-10-02): new paragraph under Physical CAS keys says requests timeouts, connection errors and truncated bodies join provider 5xx/429 in the bounded retry, and a lost upload reply settles by metadata; re-read against gcs_storage._TRANSIENT, _call, _upload_bytes and _upload_file; test_gcs_storage transport tests red then green. Earlier: PR 551 review (2026-09-29): restore_layered_bundles records a read or write failure per archive and goes on; re-read against bundle_restore.py; test_one_unreadable_tarball_stops_no_other_restore red then green. Earlier: No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check"
-  details: "Earlier: AWS Batch retired (2026-10-02): read against content_store_sweep.configured_content_stores (CAS + gcpbatch) and the deleted adapters/s3_storage.py; storage-sync and runner-code suites green."
+  by: "store-nothing"
+  at: "2026-10-02T19:49:49Z"
+  method: "Store nothing, layer 1 (SN-U1, 2026-10-02): new section 'Verified streams on every adapter' (open_reader/VerifyingReader, put_stream through a staging object above SMALL_OBJECT_BYTES, upload_chunk_bytes, the GCS presence cache removed); read against storage_stream.py, ports/storage.py, gcs_storage.py and local_storage.py; test_storage_streams.py, test_gcs_storage.py and test_local_storage.py green."
+  details: "Earlier: Transient storage retry (2026-10-02): new paragraph under Physical CAS keys says requests timeouts, connection errors and truncated bodies join provider 5xx/429 in the bounded retry, and a lost upload reply settles by metadata; re-read against gcs_storage._TRANSIENT, _call, _upload_bytes and _upload_file; test_gcs_storage transport tests red then green. Earlier: PR 551 review (2026-09-29): restore_layered_bundles records a read or write failure per archive and goes on; re-read against bundle_restore.py; test_one_unreadable_tarball_stops_no_other_restore red then green. Earlier: No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check Earlier: AWS Batch retired (2026-10-02): read against content_store_sweep.configured_content_stores (CAS + gcpbatch) and the deleted adapters/s3_storage.py; storage-sync and runner-code suites green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -151,6 +151,22 @@ manifest and 3 tarball task archives in the dev database;
 `ge-ingest restore-layered` re-stores tarballs as manifests after re-checking the
 Harbor digest and repoints their rows; an archive it cannot read is reported as a
 failure and the rest are still restored.
+
+## Verified streams on every adapter (SN-U1, 2026-10-01)
+
+The port reads a whole object as a verified stream: `open_reader(digest, *,
+expected_size)` returns a blocking `storage_stream.VerifyingReader` that fetches ranges
+and raises `CorruptObject` at end of stream when the size or SHA-256 differ, so a
+consumer that reads to the end has been verified without holding the object. Writes
+from a stream need no local file: `put_stream(reader, *, size)` stores an object up to
+`SMALL_OBJECT_BYTES` (2 MiB) with `put_bytes`, and otherwise uploads through a
+`HashingReader` to a `staging/` object (`if_generation_match=0`), checks the declared
+length, copies it to its digest's key and deletes the staging object either way. GCS
+resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 KiB
+multiple, refused at settings load otherwise). The GCS adapter no longer keeps a
+per-process set of digests it believes present: after another process's sweep deleted
+an object, that set let a `put_*` skip the upload and acknowledge an object that was
+gone.
 
 ## Immutability and Copy-on-Write Invariants
 

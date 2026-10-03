@@ -74,6 +74,7 @@ def _not_built(port: str, setting: str, value: object) -> NotImplementedError:
 
 
 def build_object_storage(settings: Settings) -> ObjectStorage:
+    """The object store the settings name: GCS, or a local directory store."""
     match settings.storage.backend:
         case StorageBackend.LOCAL:
             return LocalFileStorage(settings.storage_root)
@@ -86,6 +87,7 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
                 project=settings.storage.project,
                 signing_service_account=settings.storage.signing_service_account,
                 upload_concurrency=settings.storage.upload_concurrency,
+                upload_chunk_bytes=settings.storage.upload_chunk_bytes,
             )
 
 

@@ -505,15 +505,28 @@ class WholeBundleGuard:
     `materialise_dir`, or `extract_dir`) and records every object read."""
 
     def __init__(self, inner: Any) -> None:
+        """Wrap the store *inner*, recording what is read."""
         self._inner = inner
         self.reads: list[str] = []
+        self.bounded_reads: list[tuple[str, int]] = []
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
     async def get_bytes(self, digest: str) -> bytes:
+        """Record and forward a whole-object read."""
         self.reads.append(digest)
         return await self._inner.get_bytes(digest)
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Record and forward a bounded read, with its cap."""
+        self.bounded_reads.append((digest, max_bytes))
+        return await self._inner.get_prefix(digest, max_bytes)
+
+    def open_reader(self, digest: str, **kwargs: Any) -> Any:
+        """Record and forward a streamed read."""
+        self.reads.append(digest)
+        return self._inner.open_reader(digest, **kwargs)
 
     async def materialise_dir(self, digest: str, target: Path, *, select=None) -> None:
         if select is None:
