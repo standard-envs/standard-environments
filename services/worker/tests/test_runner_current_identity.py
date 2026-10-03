@@ -146,9 +146,11 @@ async def test_unsupported_vm_fails_clearly_but_local_runner_skips(
     assert job.wait_reason is None
 
 
+@pytest.mark.parametrize("resume", ["recover", "expire"])
+@pytest.mark.parametrize("attempt", ["first", "last"])
 @pytest.mark.parametrize("unavailable", [False, True])
 async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
-    session, tmp_path, monkeypatch, unavailable
+    session, tmp_path, monkeypatch, unavailable, attempt, resume
 ):
     """Worker submission and GCP creation retain A after the tag becomes B."""
     repository = "us-east1-docker.pkg.dev/proj/ge/runner"
@@ -182,7 +184,8 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     row.sandbox_project_id = spec.environment_kwargs["project_id"]
     row.sandbox_region = spec.environment_kwargs["region"]
     row.status = RunStatus.RUNNING
-    row.attempts = 1
+    charged_attempt = 1 if attempt == "first" else row.max_attempts
+    row.attempts = charged_attempt
     row.workflow_run_id = "owner"
     row.runner_image_workflow_id = request.workflow_id
     row.runner_image_digest = first
@@ -193,9 +196,39 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     if unavailable:
+        await session.commit()
+        await session.refresh(row)
         assert row.external_ref is None
         assert not h.batch.requests
         assert row.last_error and "prepared launch image unavailable" in row.last_error
+        assert row.status is RunStatus.PENDING
+        assert row.wait_reason == "runner_image"
+        assert row.workflow_run_id == "owner"
+        assert row.attempts == charged_attempt - 1
+        assert row.runner_image_digest == first
+        assert row.runner_image_workflow_id == request.workflow_id
+        held_at = row.runner_image_started_at
+        assert held_at is not None
+        assert await service._prepare_runner_image(session, row) == 10
+        assert row.attempts == charged_attempt - 1
+        assert row.runner_image_started_at == held_at
+        if resume == "expire":
+            row.runner_image_started_at = held_at - timedelta(minutes=46)
+            assert await service._check_runner_image(session, row) is None
+            assert row.status is RunStatus.FAILED
+            assert row.failure_reason == "runner_image_preparation_failed"
+            assert row.failure_retryable is False
+            assert row.last_error == "runner image inspection exceeded 45 minutes"
+            assert row.attempts == charged_attempt - 1
+            assert row.runner_image_digest == first
+            assert not h.batch.requests
+            return
+        unavailable = False
+        assert await service._prepare_runner_image(session, row) is None
+        assert row.runner_image_started_at is None
+        assert row.runner_image_digest == first
+        assert row.attempts == charged_attempt - 1
+        assert row.wait_reason is None
         assert h.runner._prepared_runner_image is None
         return
     assert row.external_ref and row.status is RunStatus.RUNNING
@@ -203,3 +236,26 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     assert [item.image for item in h.batch.requests] == [first]
     assert h.runner._prepared_runner_image is None
     assert await h.runner._runner_image() == second
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "runner_image_behind_contract: incompatible",
+        "runner_image_wrong_provider: foreign",
+        "runner_publication_configuration: missing key",
+    ],
+)
+async def test_launch_refusals_do_not_become_transient_preparation_holds(
+    preparation, reason
+):
+    """Permanent launch refusals retain failure classification at the fresh gate."""
+    service, job, runner, _, _, request = preparation
+    job.runner_image_digest = request.repository + "@sha256:" + "c" * 64
+    job.runner_image_started_at = None
+    runner._probe_mock.side_effect = None
+    runner._probe_mock.return_value = reason
+    with pytest.raises(
+        RunnerPreparationFailed, match="prepared launch image unavailable"
+    ):
+        await service._prepared_launch_runner(job)

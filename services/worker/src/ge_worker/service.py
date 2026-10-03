@@ -1650,6 +1650,18 @@ class JobService:
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise
+        except RunnerPreparationPending as exc:
+            if job.runner_image_started_at is None:
+                job.runner_image_started_at = datetime.now(UTC)
+            job.wait_reason = "runner_image"
+            await self._discard_grading_retry_wrapper(job)
+            await store.defer_unstarted_launch(
+                session,
+                job,
+                error=str(exc),
+                retry_in_seconds=IMAGE_PUBLISH_LOOK_SECONDS,
+            )
+            return job
         except PlacementDecisionUnresolvable as exc:
             await self._nack(
                 session,
@@ -2017,6 +2029,10 @@ class JobService:
         if repository_of(digest) != request.repository:
             raise RunnerPreparationFailed("stored runner digest is foreign")
         reasons, verified = await runner.inspect_runner_image(digest)
+        if probe_failed(reasons):
+            raise RunnerPreparationPending(
+                "prepared launch image unavailable: " + "; ".join(reasons)
+            )
         if reasons or verified != digest:
             raise RunnerPreparationFailed(
                 "prepared launch image unavailable: " + "; ".join(reasons)

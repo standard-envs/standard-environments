@@ -349,6 +349,7 @@ class GcpBatchRunner:
         self._handles = handles
         self._task_cas = task_cas
         self._clients_factory = clients
+        self._clients_owner = self
         self._clients: GcpBatchClients | None = None
         self._clients_lock = asyncio.Lock()
         self._closed = False
@@ -431,6 +432,9 @@ class GcpBatchRunner:
     # -- plumbing --------------------------------------------------------
 
     async def _c(self) -> GcpBatchClients:
+        """Job-local copies lazily acquire the registered owner's client bundle."""
+        if self._clients_owner is not self:
+            return await self._clients_owner._c()
         async with self._clients_lock:
             if self._closed:
                 raise RuntimeError("GCP Batch runner is closed")
@@ -797,6 +801,9 @@ class GcpBatchRunner:
         return {sidecar_local_name(): resolved}
 
     async def close(self) -> None:
+        """Only the registered owner shuts down the shared client bundle."""
+        if self._clients_owner is not self:
+            return
         async with self._clients_lock:
             self._closed = True
             clients = self._clients
@@ -814,6 +821,10 @@ class GcpBatchRunner:
             logger.warning("closing GCP client bundle failed", exc_info=True)
 
     async def _discard_clients(self, failed: GcpBatchClients) -> None:
+        """Transport recovery replaces the owner's bundle for every copy."""
+        if self._clients_owner is not self:
+            await self._clients_owner._discard_clients(failed)
+            return
         async with self._clients_lock:
             if self._clients is not failed:
                 return

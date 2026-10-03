@@ -1019,10 +1019,12 @@ def test_a_deepseek_byok_route_passes_the_funding_route_check(
 
 
 def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"deepseek-migration-{uuid4()}"
     credential_id = uuid4()
     try:
@@ -1062,10 +1064,12 @@ def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
 
 
 def test_dev_role_downgrade_is_refused_while_a_dev_exists(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"dev-role-{uuid4()}"
     try:
         with engine.begin() as connection:
@@ -1126,10 +1130,12 @@ def test_live_claude_model_shape_reaches_the_database(migrated_database: str) ->
 
 
 def test_live_claude_model_downgrade_refuses_and_preserves_rules(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     job_id = uuid4()
     try:
         with engine.begin() as connection:
@@ -1357,11 +1363,11 @@ def test_draft_gate_migration_binds_legacy_history_and_restores_append_only(
 
 
 def test_draft_gate_migration_refuses_lossy_downgrade(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """The task-only parent schema must never erase immutable draft evidence."""
-    config = _alembic_config(migrated_database)
-    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    config = _alembic_config(downgrade_refusal_database)
+    sync_url = downgrade_refusal_database.replace("+asyncpg", "+psycopg")
     engine = sa.create_engine(sync_url)
     user_id = f"draft-gate-downgrade-{uuid4()}"
     draft_id, revision_id = uuid4(), uuid4()
@@ -1474,11 +1480,13 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
 
 
 def test_draft_approval_downgrade_refuses_and_preserves_review_evidence(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """PR36 must refuse, not erase, every newly durable approval subject."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"draft-approval-downgrade-{uuid4()}"
     draft_id, revision_id, task_id, submission_id = (
         uuid4(),
@@ -1627,10 +1635,12 @@ def test_draft_approval_downgrade_refuses_and_preserves_review_evidence(
 
 
 def test_draft_quality_migration_refuses_to_drop_paid_evidence(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"draft-quality-downgrade-{uuid4()}"
     draft_id, revision_id, oracle_id, quality_id = (uuid4() for _ in range(4))
     digest = "sha256:" + "d" * 64
@@ -3007,10 +3017,12 @@ def test_legacy_group_total_remains_unknown_after_migration(
 
 
 def test_complete_legacy_group_backfills_slots_and_initial_jobs(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"group-slot-backfill-{uuid4()}"
     dataset_id, group_id = uuid4(), uuid4()
     task_ids = [uuid4(), uuid4()]
@@ -3597,10 +3609,12 @@ async def test_new_task_draft_identity_index_is_unique_and_partial(session) -> N
 
 
 def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"openrouter-migration-{uuid4()}"
     credential_id = uuid4()
     try:
@@ -3653,9 +3667,11 @@ def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
 
 
 def test_model_route_schema_precision_secrecy_and_immutability(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"model-route-migration-{uuid4()}"
     credential_id, job_id, route_id = uuid4(), uuid4(), uuid4()
     try:
@@ -3741,9 +3757,11 @@ def test_model_route_schema_precision_secrecy_and_immutability(
                 {"r": route_id},
             )
         with pytest.raises(sa.exc.DBAPIError, match="admitted model routes exist"):
-            command.downgrade(_alembic_config(migrated_database), "118a1b2c3d4e")
+            command.downgrade(
+                _alembic_config(downgrade_refusal_database), "118a1b2c3d4e"
+            )
     finally:
-        command.upgrade(_alembic_config(migrated_database), "head")
+        command.upgrade(_alembic_config(downgrade_refusal_database), "head")
         with engine.begin() as connection:
             connection.execute(
                 sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
@@ -3876,10 +3894,12 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
 
 
 def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"anthropic-route-downgrade-{uuid4()}"
     job_id = uuid4()
 
@@ -3944,12 +3964,12 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
 
 
 def test_aws_fanout_downgrade_refuses_to_collapse_physical_jobs(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """Codex PR 248: run_group_jobs with two physical jobs for one task cannot
     satisfy the old (group_id, task_id) unique; the downgrade must say so."""
-    config = _alembic_config(migrated_database)
-    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    config = _alembic_config(downgrade_refusal_database)
+    sync_url = downgrade_refusal_database.replace("+asyncpg", "+psycopg")
     engine = sa.create_engine(sync_url)
     seed = uuid4()
     group_id, dataset_id, task_id = uuid4(), uuid4(), uuid4()
@@ -4427,11 +4447,13 @@ def test_temporal_job_execution_downgrade_restores_the_image_publish_hold(
 
 
 def test_temporal_job_execution_downgrade_refuses_a_hold_it_cannot_rebuild(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """A held row with neither task nor draft run would come back unheld."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     orphan = uuid4()
     try:
         with engine.begin() as connection:
@@ -4673,22 +4695,20 @@ def test_benchmark_import_acceptance_migration_round_trip(
 
 
 @pytest.fixture
-def custom_benchmark_downgrade_database(database_url: str) -> Iterator[str]:
+def downgrade_refusal_database(database_url: str) -> Iterator[str]:
     """A refused downgrade can commit earlier DDL, so it owns a disposable schema."""
-    with temporary_migrated_database(
-        database_url, purpose="custom-benchmark-downgrade"
-    ) as url:
+    with temporary_migrated_database(database_url, purpose="downgrade-refusal") as url:
         yield url
 
 
 def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
-    custom_benchmark_downgrade_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """Code review, PR 575: with no run group over one, the downgrade dropped the
     tables and every user's benchmarks with them; it refuses while any exist."""
-    config = _alembic_config(custom_benchmark_downgrade_database)
+    config = _alembic_config(downgrade_refusal_database)
     engine = sa.create_engine(
-        custom_benchmark_downgrade_database.replace("+asyncpg", "+psycopg")
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
     )
     user_id = f"custom-benchmark-migration-{uuid4()}"
     try:
@@ -4731,12 +4751,12 @@ def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
 
 
 def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
-    custom_benchmark_downgrade_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """The downgrade refuses while any run group names a custom benchmark."""
-    config = _alembic_config(custom_benchmark_downgrade_database)
+    config = _alembic_config(downgrade_refusal_database)
     engine = sa.create_engine(
-        custom_benchmark_downgrade_database.replace("+asyncpg", "+psycopg")
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
     )
     user_id = f"custom-benchmark-migration-{uuid4()}"
     benchmark_id = uuid4()

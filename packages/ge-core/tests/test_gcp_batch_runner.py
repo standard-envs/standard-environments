@@ -1215,6 +1215,105 @@ async def test_close_disposes_the_current_client_bundle_exactly_once(
         await h.runner.ensure_ready()
 
 
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("operation", ["configured_probe", "pinned_probe", "submit"])
+async def test_adapter_copies_share_lazy_client_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: bool, operation: str
+) -> None:
+    """Private probes and launches share a lazy bundle owned by the original."""
+    h, _, _, _, repository, old, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    pinned = repository + "@" + old
+    original_factory = h.runner._clients_factory
+    close = AsyncMock()
+
+    async def clients() -> GcpBatchClients:
+        """Track the production bundle's single shutdown callback."""
+        return replace(await original_factory(), close=close)
+
+    factory = AsyncMock(side_effect=clients)
+    h.runner._clients_factory = factory
+    if warm:
+        await h.runner._c()
+    candidate = h.runner.for_runner_image(pinned)
+    nested = candidate.for_runner_image(pinned)
+    assert factory.await_count == int(warm)
+
+    if operation == "submit":
+        handle = await nested.submit(h.spec())
+        await nested.status(handle)
+        assert h.batch.requests[0].image == pinned
+    else:
+        for _ in range(2):
+            if operation == "configured_probe":
+                result = await h.runner.inspect_runner_image()
+            else:
+                result = await nested.inspect_runner_image(pinned)
+            assert result == ([], pinned)
+    assert factory.await_count == 1
+    close.assert_not_awaited()
+
+    await nested.close()
+    await candidate.close()
+    close.assert_not_awaited()
+    assert await nested._c() is await h.runner._c()
+    assert factory.await_count == 1
+    await h.runner.close()
+    await h.runner.close()
+    close.assert_awaited_once()
+    for runner in (h.runner, candidate, nested):
+        with pytest.raises(RuntimeError, match="runner is closed"):
+            await runner._c()
+
+
+async def test_copied_adapter_transport_recovery_updates_shared_owner(
+    tmp_path: Path,
+) -> None:
+    """Recovery replaces the original's bundle, including preexisting copies."""
+    h = RecoveryHarness(tmp_path)
+    candidate = h.runner.for_runner_image(IMAGE_PIN)
+    sibling = h.runner.for_runner_image(IMAGE_PIN)
+
+    async def read(clients: GcpBatchClients) -> object:
+        """Fail only the first bundle at the normal provider transport boundary."""
+        if clients.batch is h.stale:
+            raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+        return clients.batch
+
+    assert await candidate._provider_read("batch.get", read) is h.fresh
+    assert (await h.runner._c()).batch is h.fresh
+    assert (await sibling._c()).batch is h.fresh
+    assert h.built == 2 and h.closed == ["stale"]
+    await candidate.close()
+    assert h.closed == ["stale"]
+    await h.runner.close()
+    await h.runner.close()
+    assert h.closed == ["stale", "fresh"]
+
+
+async def test_copied_adapters_discard_the_shared_bundle_once(
+    tmp_path: Path,
+) -> None:
+    """Concurrent stale copies cannot close or retain the owner's replacement."""
+    h = RecoveryHarness(tmp_path)
+    candidate = h.runner.for_runner_image(IMAGE_PIN)
+    sibling = candidate.for_runner_image(IMAGE_PIN)
+    stale = await h.runner._c()
+    assert await candidate._c() is stale
+    await asyncio.gather(
+        candidate._discard_clients(stale),
+        sibling._discard_clients(stale),
+        h.runner._discard_clients(stale),
+    )
+    assert h.closed == ["stale"]
+    fresh = await sibling._c()
+    await candidate._discard_clients(stale)
+    assert await h.runner._c() is fresh
+    assert await candidate._c() is fresh
+    assert h.built == 2 and h.closed == ["stale"]
+    await h.runner.close()
+    assert h.closed == ["stale", "fresh"]
+
+
 async def test_factory_bundle_close_invokes_every_gcp_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
