@@ -194,6 +194,8 @@ class ModelCatalog:
     provider_total: int = 0
     truncated: bool = False
     reason: CatalogUnavailableReason | None = None
+    #: The CLI release a stored per-release list was taken at (`user_cli_models`).
+    listed_release: str | None = None
 
 
 class GatewayKind(StrEnum):

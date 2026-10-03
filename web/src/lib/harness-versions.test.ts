@@ -3,9 +3,15 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
 import {
+  LISTING_DEADLINE_MS,
+  cardRow,
+  cardRowKey,
   carryHarnessVersions,
   harnessVersionsFor,
+  listingPollInterval,
+  stalledIfOverdue,
   resolvedHarnessVersion,
+  withListingWait,
   siblingRunGroups,
   siblingDuplicateRefusal,
   withHarnessVersion,
@@ -174,5 +180,94 @@ describe("withHarnessVersion", () => {
     expect(withHarnessVersion(card, "0.155.0")).toEqual({ ...card, harnessVersion: "0.155.0" });
     expect(withHarnessVersion({ ...card, harnessVersion: "0.155.0" }, undefined)).toEqual(card);
     expect(withHarnessVersion(card, undefined)).not.toHaveProperty("harnessVersion");
+  });
+});
+
+describe("cardRowKey and cardRow", () => {
+  const listedAt = (listedVersion: string | undefined, choices: string[]) =>
+    ({
+      name: "codex",
+      ...(listedVersion ? { listedVersion } : {}),
+      modelCatalog: { state: "credential_derived", choices },
+    }) as unknown as AgentRosterEntry;
+
+  it("keys a picked release apart from the default read", () => {
+    expect(cardRowKey({ harness: "codex" })).toBe("codex");
+    expect(cardRowKey({ harness: "codex", harnessVersion: "0.158.0" })).toBe("codex@0.158.0");
+  });
+
+  it("gives each card the row read at its own release, never a sibling's (AE2)", () => {
+    const newest = listedAt(undefined, ["gpt-6.1-sol"]);
+    const older = listedAt("0.158.0", ["gpt-5.4"]);
+    const rows = [newest, older];
+
+    expect(cardRow(rows, { harness: "codex" })).toBe(newest);
+    expect(cardRow(rows, { harness: "codex", harnessVersion: "0.158.0" })).toBe(older);
+    // Still loading: no row, so the card waits instead of showing the newest list.
+    expect(cardRow([newest], { harness: "codex", harnessVersion: "0.158.0" })).toBeUndefined();
+  });
+});
+
+describe("withListingWait and listingPollInterval", () => {
+  const listing = {
+    name: "codex",
+    modelCatalog: { state: "credential_derived", choices: [], freshness: "unavailable", reason: "listing" },
+  } as unknown as AgentRosterEntry;
+  const listed = {
+    name: "codex",
+    modelCatalog: { state: "credential_derived", choices: ["openai/gpt-6.1-sol"], freshness: "fresh" },
+  } as unknown as AgentRosterEntry;
+
+  it("polls a listing row every 3 s from the first read that saw it", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+    const later = withListingWait(listing, first, 61_000);
+
+    expect(first.listingWait).toEqual({ since: 1_000, stalled: false });
+    expect(later.listingWait).toEqual({ since: 1_000, stalled: false });
+    expect(listingPollInterval(later, 61_000)).toBe(3_000);
+  });
+
+  it("ends the poll at the deadline even when no read stamped it stalled (L5 review #3)", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+
+    expect(listingPollInterval(first, 1_000 + LISTING_DEADLINE_MS - 1)).toBe(3_000);
+    expect(listingPollInterval(first, 1_000 + LISTING_DEADLINE_MS)).toBe(false);
+  });
+
+  it("marks an overdue wait stalled for a failed read, and leaves others alone", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+
+    expect(stalledIfOverdue(first, 1_000 + LISTING_DEADLINE_MS)?.listingWait).toEqual({
+      since: 1_000,
+      stalled: true,
+    });
+    expect(stalledIfOverdue(first, 2_000)).toBeUndefined();
+    expect(stalledIfOverdue(listed, 1_000 + LISTING_DEADLINE_MS)).toBeUndefined();
+  });
+
+  it("stops polling once the wait passes the deadline, and says so", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+    const late = withListingWait(listing, first, 1_000 + LISTING_DEADLINE_MS);
+
+    expect(late.listingWait).toEqual({ since: 1_000, stalled: true });
+    expect(listingPollInterval(late)).toBe(false);
+  });
+
+  it("drops the wait once the list arrives, so the next wait starts afresh", () => {
+    const first = withListingWait(listing, undefined, 1_000);
+    const done = withListingWait(listed, first, 9_000);
+
+    expect(done).not.toHaveProperty("listingWait");
+    expect(listingPollInterval(done)).toBe(false);
+    expect(withListingWait(listing, done, 20_000).listingWait?.since).toBe(20_000);
+  });
+
+  it("waits on a credential choice's list as well as the row's own", () => {
+    const choiceListing = {
+      ...listed,
+      credentialChoices: [{ credentialId: "c", kind: "api_key", source: "byo_api_key", label: "k", preferred: false, modelCatalog: listing.modelCatalog }],
+    } as unknown as AgentRosterEntry;
+
+    expect(withListingWait(choiceListing, undefined, 5).listingWait?.stalled).toBe(false);
   });
 });

@@ -9,6 +9,7 @@
  */
 
 import {
+  type QueryClient,
   useMutation,
   useQueries,
   useQuery,
@@ -36,6 +37,14 @@ import {
   redactArtifact,
   redactSecrets,
 } from "@/lib/atif";
+import {
+  type CardPick,
+  cardRowKey,
+  listingPollInterval,
+  stalledIfOverdue,
+  withListingWait,
+  withoutListingWait,
+} from "@/lib/harness-versions";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
@@ -105,9 +114,10 @@ export const queryKeys = {
       ? (["judge-catalog", devUserId, credentialId] as const)
       : (["judge-catalog", devUserId] as const),
   agents: (devUserId: string) => ["agents", devUserId] as const,
-  // Under `agents`, so invalidating the roster refetches every picked agent too.
-  agentModels: (devUserId: string, name: string) =>
-    ["agents", devUserId, "models", name] as const,
+  // Under `agents`, so invalidating the roster refetches every picked agent too;
+  // `version` is the card's picked release, "" for the default (newest) read.
+  agentModels: (devUserId: string, name: string, version = "") =>
+    ["agents", devUserId, "models", name, version] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
     ["launch-task", taskId, devUserId] as const,
@@ -642,61 +652,103 @@ const NO_VERDICTS: readonly AgentVerdict[] = [];
 const NO_UNREADABLE: readonly UnreadableAgent[] = [];
 
 export interface PickedAgentRows {
-  /** Full rows of picked agents; a row keeps its last data across a failed refetch. */
+  /** Full rows of picked cards by `cardRowKey`; a row keeps its last data across
+   *  a failed refetch. */
   readonly rows: ReadonlyMap<string, AgentRosterEntry>;
-  /** Picked agents whose full read failed with no row to fall back on. */
+  /** Picked cards whose full read failed with no row to fall back on. */
   readonly rowErrors: ReadonlyMap<string, Error>;
 }
 
-/** The picker's roster: the verdict list for options, and each picked agent's
- *  full row for its card and the launch gate. Model lists are read fresh on every pick. */
-export function usePickerRoster(devUserId: string, pickedNames: readonly string[]) {
+/** One card's full row at its release, stamped with its wait on the main VM; a read
+ *  that fails past the deadline still marks that wait stalled, then rethrows. */
+async function readCardRow(
+  queryClient: QueryClient,
+  devUserId: string,
+  pick: CardPick,
+  signal: AbortSignal,
+): Promise<AgentRosterEntry> {
+  const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
+  try {
+    const row = await api.fetchAgentModels(pick.harness, signal, pick.harnessVersion);
+    return withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+  } catch (error) {
+    const stalled = stalledIfOverdue(queryClient.getQueryData(queryKey), Date.now());
+    if (stalled) queryClient.setQueryData(queryKey, stalled);
+    throw error;
+  }
+}
+
+/** The picker's roster: verdicts for options, and each picked card's full row at its
+ *  release for the card and launch gate, read on every pick and polled while listing. */
+export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
   const list = useAgentRoster(devUserId);
-  // Only picked agents stay observed, so a roster invalidation never re-reads
+  const queryClient = useQueryClient();
+  // Only picked cards stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
-  const names = useMemo(() => Array.from(new Set(pickedNames)).sort(), [pickedNames]);
+  const keys = useMemo(() => Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
   // A stable `combine` keeps these maps' identity until a picked row changes.
   const combine = useCallback(
     (results: readonly { data?: AgentRosterEntry; error: Error | null }[]): PickedAgentRows => {
       const rows = new Map<string, AgentRosterEntry>();
       const rowErrors = new Map<string, Error>();
       results.forEach((result, index) => {
-        const name = names[index];
-        if (name === undefined) return;
-        if (result.data) rows.set(name, result.data);
-        else if (result.error) rowErrors.set(name, result.error);
+        const key = keys[index];
+        if (key === undefined) return;
+        if (result.data) rows.set(key, result.data);
+        else if (result.error) rowErrors.set(key, result.error);
       });
       return { rows, rowErrors };
     },
-    [names],
+    [keys],
   );
   const picked = useQueries({
-    queries: names.map((name) => ({
-      queryKey: queryKeys.agentModels(devUserId, name),
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.fetchAgentModels(name, signal),
-      staleTime: 0,
-      // The pick has just read this row; observing it must not read it again.
-      refetchOnMount: false,
-    })),
+    queries: keys.map((key) => {
+      const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? {
+        harness: key,
+      };
+      const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
+      return {
+        queryKey,
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          readCardRow(queryClient, devUserId, pick, signal),
+        staleTime: 0,
+        // The pick has just read this row; observing it must not read it again.
+        refetchOnMount: false,
+        refetchInterval: (query: { state: { data?: AgentRosterEntry } }) =>
+          listingPollInterval(query.state.data),
+      };
+    }),
     combine,
   });
-  const queryClient = useQueryClient();
   const loadAgentModels = useCallback(
     // Always a fresh read (staleTime 0); an in-flight one is shared. The
     // selector adds the target from the row this resolves with.
     (name: string) =>
       queryClient.fetchQuery({
         queryKey: queryKeys.agentModels(devUserId, name),
-        queryFn: ({ signal }) => api.fetchAgentModels(name, signal),
+        queryFn: ({ signal }) => readCardRow(queryClient, devUserId, { harness: name }, signal),
         staleTime: 0,
       }),
+    [devUserId, queryClient],
+  );
+  const relist = useCallback(
+    // The card waits afresh from the re-read, so it polls again instead of
+    // staying stalled on the wait that ran out.
+    async (pick: CardPick, credentialId: string) => {
+      await api.refreshCredentialModels(credentialId);
+      const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
+      queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
+        row ? withoutListingWait(row) : row,
+      );
+      await queryClient.refetchQueries({ queryKey, exact: true });
+    },
     [devUserId, queryClient],
   );
   return {
     verdicts: list.data?.verdicts ?? NO_VERDICTS,
     unreadable: list.data?.unreadable ?? NO_UNREADABLE,
     rows: picked.rows,
+    relist,
     rowErrors: picked.rowErrors,
     error: list.error,
     isError: list.isError,

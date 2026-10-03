@@ -353,6 +353,17 @@
               }
             ]
           },
+          "listed_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed Release"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AgentCatalogModelRead"
