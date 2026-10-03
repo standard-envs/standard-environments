@@ -17,6 +17,7 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.launch_options import (
     admit_launch_options,
     provider_row_for_harness,
@@ -25,6 +26,7 @@ from ge_core.harbor.launch_options import (
 from ge_core.harbor.provider_support import (
     gateway_channel_for,
 )
+from ge_core.harbor.source_approval import image_digest
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -99,6 +101,7 @@ _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_allowed_hosts": [],
 }
 _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
+_PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 _SOURCE_BUILD_KWARGS = {
     "source_build_state",
     "source_build_images",
@@ -307,6 +310,23 @@ def _safe_retained_env(
     return True
 
 
+def _pinned_kwargs(kwargs: object) -> bool:
+    """Exactly the runner's shape: `frozen_images`, each alias to a pinned digest."""
+    if type(kwargs) is not dict or set(kwargs) != {"frozen_images"}:
+        return False
+    frozen = kwargs["frozen_images"]
+    if type(frozen) is not dict or not frozen:
+        return False
+    for alias, reference in frozen.items():
+        if not isinstance(alias, str) or not isinstance(reference, str):
+            return False
+        try:
+            image_digest(reference)
+        except ImageSourceError:
+            return False
+    return True
+
+
 def _safe_environment(value: object) -> dict[str, object] | None:
     """Project default or runner-owned source-build environment controls."""
     if not isinstance(value, Mapping):
@@ -316,7 +336,8 @@ def _safe_environment(value: object) -> dict[str, object] | None:
         return None
     import_path = environment.get("import_path")
     source_build = import_path == _SOURCE_BUILD_IMPORT
-    if import_path not in (None, _SOURCE_BUILD_IMPORT):
+    pinned = import_path == _PINNED_IMPORT
+    if import_path not in (None, _SOURCE_BUILD_IMPORT, _PINNED_IMPORT):
         return None
     environment_type = environment.get("type", "docker")
     if (
@@ -338,6 +359,11 @@ def _safe_environment(value: object) -> dict[str, object] | None:
     if not _uses_only_defaults(controls, defaults):
         return None
     kwargs = environment.get("kwargs", {})
+    if pinned:
+        # The pins are the digests the job froze at submit, so the identity is Docker's.
+        if environment_type != "docker" or not _pinned_kwargs(kwargs):
+            return None
+        return {"type": environment_type, "source_build": False}
     if not source_build:
         if type(kwargs) is not dict or kwargs:
             return None

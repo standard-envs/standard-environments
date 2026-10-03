@@ -88,14 +88,26 @@ def _inspect(local: str, *, run: Runner) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _present(local: str, digest: str, *, run: Runner) -> bool:
-    """The local tag already is the frozen digest, built for the runner platform."""
-    inspected = _inspect(local, run=run)
+def _carries(inspected: subprocess.CompletedProcess[str], remote: str) -> bool:
+    """Whether an inspect result is `remote`'s exact repository@digest for the
+    runner platform; Docker may record docker.io under a familiar name."""
+    platform, _, recorded = inspected.stdout.strip().partition(" ")
+    try:
+        carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
+        wanted = normalized_image(remote)
+    except (ValueError, TypeError, ImageSourceError):
+        return False
     return (
         inspected.returncode == 0
-        and inspected.stdout.startswith(CENTRAL_REGISTRY_PLATFORM)
-        and digest in inspected.stdout
+        and platform == CENTRAL_REGISTRY_PLATFORM
+        and wanted in carried
     )
+
+
+def _present(local: str, remote: str, *, run: Runner) -> bool:
+    """The local tag already is the frozen `repository@digest`, for the runner
+    platform; the pinned environment starts that exact reference."""
+    return _carries(_inspect(local, run=run), remote)
 
 
 def _is_central(remote: str, repository: str) -> bool:
@@ -114,18 +126,9 @@ def _is_central(remote: str, repository: str) -> bool:
 
 def _verify_pulled(local: str, remote: str, *, run: Runner) -> None:
     """Fail closed unless `local` is now `remote`'s exact repository@digest,
-    for the runner platform; Docker may record docker.io under a familiar name."""
+    for the runner platform."""
     inspected = _inspect(local, run=run)
-    platform, _, recorded = inspected.stdout.strip().partition(" ")
-    try:
-        carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
-    except (ValueError, TypeError, ImageSourceError):
-        carried = set()
-    if (
-        inspected.returncode != 0
-        or platform != CENTRAL_REGISTRY_PLATFORM
-        or normalized_image(remote) not in carried
-    ):
+    if not _carries(inspected, remote):
         found = inspected.stdout.strip() or inspected.stderr.strip()
         raise LocalImageUnavailable(
             f"{local}: pulled image does not carry {remote} ({found})"
@@ -143,13 +146,10 @@ def stage_local_images(
     """Pull and tag every `local -> registry@digest` pair the daemon lacks; a
     non-central pull is verified against its digest before Harbor sees it."""
     central = {remote: _is_central(remote, repository) for remote in images.values()}
-    # Review (PR 652): a present image is matched on digest and platform, not
-    # repository. A manifest digest fixes the content, so the same digest under
-    # another repository is the same image; only a fresh pull is checked by name.
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
-        if not _present(local, remote.rsplit("@", 1)[1], run=run)
+        if not _present(local, remote, run=run)
     ]
     if not wanted:
         return []

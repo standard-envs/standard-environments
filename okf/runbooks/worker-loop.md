@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T17:40:46Z"
+timestamp: "2026-10-03T18:06:36Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,10 +17,10 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
-  by: "claude/local-docker-public-digests"
-  at: "2026-10-03T17:40:46Z"
-  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
-  method: "Local Docker public digests (2026-10-02): attestation only: local_runner._stage_frozen_images is unchanged except its docstring; the worker's LocalImageUnavailable classification and claim path are untouched. Earlier: GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  by: "claude/local-docker-pin-build-contexts"
+  at: "2026-10-03T18:06:36Z"
+  details: "Docker-lane image pins (2026-10-03): new section on the pinned environment a docker job with frozen aliases launches. Earlier: Restacked on main onto main after store-nothing (2026-10-03): both sides kept; GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
+  method: "Docker-lane image pins (2026-10-03): new section read against local_runner._render_config (aliases only) and pinned_environment (effective_services, pin_overlay, the pending pin in _run_docker_compose_command); a live bun-server-bench oracle run on this box wrote pinned-images-tests.json and scored 1. Earlier: Local Docker public digests (2026-10-02): attestation only: local_runner._stage_frozen_images is unchanged except its docstring; the worker's LocalImageUnavailable classification and claim path are untouched. Earlier: GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -438,6 +438,23 @@ These procedures were reconciled against the worker entrypoint, activities,
 workflows and store source on 2026-09-25.
 [Outcome classification](../architectures/run-outcome-classification.md)
 describes why a terminal job is not sufficient evidence of a valid score.
+
+## Docker-lane image pins (2026-10-03)
+
+A docker job that froze at least one image alias at submit launches Harbor with
+`ge_core.harbor.pinned_environment:PinnedDockerEnvironment` and the alias map as
+its only environment kwarg (`local_runner._render_config`). A job that froze
+nothing, or only digests named as themselves, keeps Harbor's own environment.
+Before a start's first Compose command the class asks Compose for its resolved
+model (`docker compose config --format json`, over the same files and
+environment Harbor passes), so later-file overrides, `!reset` and interpolated
+images are Compose's answer. From that model it writes
+`pinned-images-<role>.json` in the trial directory and passes it as the last
+Compose file: a build resolves `FROM <alias>` to the frozen digest whatever the
+daemon's tag says. If the model cannot be read the start fails; nothing comes up
+unpinned. Harbor must be able to import `ge_core`, which holds for the stack's
+own `harbor` (`uv run` puts `.venv/bin` first on `PATH`). Tests:
+`packages/ge-core/tests/test_pinned_environment.py` (two need Docker).
 
 ## Per-task source builds (GE-265)
 
