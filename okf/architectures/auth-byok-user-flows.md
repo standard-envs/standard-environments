@@ -8,7 +8,7 @@ tags: [user-flows, security, byok, identity]
 verified:
   by: "claude/okf-stale-claims"
   at: "2026-10-03T01:25:06Z"
-  details: "Stale-claim repair (2026-10-02): Flow 4's copy note says retry already refuses rather than substituting."
+  details: "Stale-claim repair (2026-10-02): Flow 4's copy note says run-group retries already refuse rather than substituting."
   method: "Stale-claim repair (2026-10-02): searched the flows for retry, substitution, replacement and vault after the spec baseline was corrected; read Flow 4 against credentials.reresolve_for_retry; the other flows describe proposals and stand. Earlier: U11 (2026-10-02): searched for the worker key, worker credential, service-account key and vault-held platform credentials; no hit; the BYOK flows it describes are untouched by the impersonation change. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the onboarding, replace and revoke flows here keep their steps; read against the credentials.py diff, so no claim here moved."
   status: pass
 sources:
@@ -154,8 +154,8 @@ Stopping future use cannot undo provider requests already accepted.
 
 **Proposed copy:** “No other credential was used. Reconnect this credential to retry,
 or start a new run with a different credential.” Only show this statement when the
-backend can substantiate it; retry already refuses rather than substituting
-(`reresolve_for_retry`), so it can for retries.
+backend can substantiate it; run-group retries already refuse rather than
+substituting (`reresolve_for_retry`), so it can for those.
 
 ## Flow 5 — Disable a credential and stop affected work
 

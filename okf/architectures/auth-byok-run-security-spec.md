@@ -14,8 +14,8 @@ tags:
 verified:
   by: "claude/okf-stale-claims"
   at: "2026-10-03T01:24:03Z"
-  details: "Stale-claim repair (2026-10-02, external repository review): section 2's identity, retry and secret-store rows and the retry-rule text now describe current code (OIDC built, retry never substitutes, KMS store shipped); VAULT-01 names the shipped KMS backend."
-  method: "Stale-claim repair (2026-10-02): read section 2 and VAULT-01 against factory.build_identity_provider, credentials.reresolve_for_retry and factory.build_secret_store at 8e492d9ac; proposal sections not re-read. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the run-security controls here do not read stored lists; read against the credentials.py diff, so no claim here moved."
+  details: "Stale-claim repair (2026-10-02, external repository review): section 2's identity, retry and secret-store rows and the retry-rule text now describe current code (OIDC built; run-group retries never substitute, per-job retries take only a credential the request names; KMS store shipped); VAULT-01 names the shipped KMS backend."
+  method: "Stale-claim repair (2026-10-02): read section 2 and VAULT-01 against factory.build_identity_provider, credentials.reresolve_for_retry, run_group_retries.py, jobs.retry_agent_job, AgentRetryRequest, GradingRetryRequest and factory.build_secret_store at 8e492d9ac (per-job retry scope from Codex review on PR 656); proposal sections not re-read. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Attestation only (user_cli_models, 2026-10-02): replace_credential_secret and revoke_credential now also call drop_credential_listings, which deletes only that credential's stored CLI model lists; the run-security controls here do not read stored lists; read against the credentials.py diff, so no claim here moved."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
@@ -98,20 +98,26 @@ identity, retry and secret-store rows were re-read against `8e492d9ac` on
 | Credentials carry `user_id`, provider, kind, metadata, and opaque `secret_ref`. | Preserve ownership and reference separation; add version/use/consent evidence. |
 | `job_credentials` binds one credential per job and agent/judge role. | Preserve role bindings; include child/attempt/payer/version provenance. |
 | Worker resolves ownership and secret material immediately before execution. | Preserve late resolution; add durable run authority, suspension/revocation checks, and narrowly scoped delivery. |
-| Retry keeps the original credential and refuses when it is not runnable; it never substitutes another saved credential. | A different credential identity requires an approved replacement receipt. |
+| Run-group retries keep the original credential and refuse when it is not runnable, never picking another saved credential; a per-job agent or grading retry uses a credential only when the request names it. | A different credential identity requires an approved replacement receipt. |
 | SecretStore has two backends: local mode-0600 files, and `KmsSecretStore` (KMS-wrapped data keys over a GCS vault bucket), which hosted deployments select. | Managed production secret storage, narrow workload access, tested lifecycle. |
 | Gateway has a hosted independent database. | Prove private administration, encrypted credential recovery, scoped user-funded routes, and distributed revocation. |
 
 ### The exact existing retry rule
 
-`reresolve_for_retry` (`services/api/src/ge_api/services/credentials.py`) keeps
-each original credential binding. When a bound credential's health is not runnable
-it raises `CredentialUnusable`. Retry requires the original credential, and saved
-credentials and defaults do not authorize replacement. The user reconnects the
-credential in Settings or explicitly selects one for a new run.
+Run-group retries (`services/api/src/ge_api/services/run_group_retries.py`) call
+`reresolve_for_retry` (`services/api/src/ge_api/services/credentials.py`), which
+keeps each original credential binding. When a bound credential's health is not
+runnable it raises `CredentialUnusable`. Saved credentials and defaults do not
+authorize replacement; the user reconnects the credential in Settings or
+explicitly selects one for a new run.
 
-Implicit substitution on retry is therefore already gone; the approved replacement
-receipt above remains the open part of this draft.
+A per-job retry can carry a different credential, but only one the request names.
+`POST /jobs/{job_id}/retry-agent` takes `AgentRetryRequest.credential_id` and
+`judge_credential_id`, and `retry_agent_job` prefers them over the source
+bindings; the trial grading retry takes `GradingRetryRequest.judge_credential_id`.
+
+Implicit substitution on retry is therefore gone, while explicit per-request
+replacement exists without the approved replacement receipt this draft requires.
 
 ## 3. Scope, actors, and trust boundaries
 
