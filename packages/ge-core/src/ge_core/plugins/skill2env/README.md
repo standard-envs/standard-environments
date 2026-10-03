@@ -467,3 +467,20 @@ Local source bundles, traces, repairs, and transcripts stay outside Git under
 `~/.cache/skill2env/`. Their presence on one developer's machine is not a portable
 fixture or evidence of deployment. The application stores imported task versions
 and validation receipts in content-addressed storage.
+
+### Restacked local delivery proof: 2026-10-03
+
+A fresh isolated delivery database imported the exact browser-converted task above.
+This import reused a retained conversion; it was not a new generation. A browser
+launch ran Codex 0.160.0 with `gpt-5.6-sol` and `high` reasoning through local Harbor.
+Trial `9e967897-6bd0-45c9-9f9a-7beb3c118461` passed all five reward dimensions with
+no exception. Its trajectory records the real project suite: 225 passed, 2 skipped.
+The Outputs tab exposes the retained `probe.py` and `review.json` collected from
+the output directory, with bounded reads and existing credential scrubbing.
+
+The browser created a fresh private benchmark and appended that exact task version.
+The owner read the benchmark and membership successfully; another contributor's
+benchmark read returned 404. The evidence is retained alongside the earlier runs
+in `~/.cache/skill2env/local-browser-functional-20261002/`, under `delivery-*`.
+These checks used local storage, the existing native login and Docker. They created
+no cloud resources and provide no hosted-isolation or skill-benefit comparison.
