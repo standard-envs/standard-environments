@@ -56,16 +56,17 @@ async def test_catalog_worker_registers_storage_but_no_signing_activity(monkeypa
     assert registered["activities"] == ["dataset", "catalog"]
 
 
+@pytest.mark.parametrize(
+    "key_setting", ["signing_key_file", "admission_signing_key_file"]
+)
 async def test_catalog_worker_refuses_private_key_before_connection(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, key_setting
 ):
-    """A signing key cannot enter a catalog worker's configured environment."""
-    settings = SimpleNamespace(
-        temporal=TemporalSettings(),
-        runner_publication=RunnerPublicationSettings(
-            signing_key_file=tmp_path / "private.pem"
-        ),
-    )
+    """Neither publication nor evaluator admission private keys may enter catalog."""
+    settings = signing_settings(tmp_path, monkeypatch)
+    private = settings.runner_publication.signing_key_file
+    settings.runner_publication.signing_key_file = None
+    setattr(settings.runner_publication, key_setting, private)
     connection, worker = install_worker(monkeypatch, dataset_main, settings)
     activities = MagicMock(
         side_effect=AssertionError("catalog instantiated before refusal")

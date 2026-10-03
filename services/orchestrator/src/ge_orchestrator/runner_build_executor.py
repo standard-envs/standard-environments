@@ -27,9 +27,10 @@ from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 from .runner_build_budget import claim_build_budget, complete_build_budget
+from .runner_build_identity import TERMINAL
+from .runner_build_identity import matches as _matches
 from .runner_cloud_build import BuildIntent, GoogleCloudBuild
 
-TERMINAL = {"SUCCESS", "FAILURE", "INTERNAL_ERROR", "TIMEOUT", "CANCELLED", "EXPIRED"}
 POLL_SECONDS = 5
 RECONCILE_SECONDS = 60
 
@@ -246,28 +247,6 @@ def build_config(
         "timeout": f"{timeout}s",
         "queueTtl": f"{queue}s",
     }
-
-
-def _matches(build: dict[str, Any], expected: dict[str, Any]) -> bool:
-    """Only exact accepted source/configuration can satisfy a recovered invocation."""
-    for field in ("source", "images", "serviceAccount", "tags", "timeout", "queueTtl"):
-        if build.get(field) != expected.get(field):
-            return False
-    if any(
-        build.get("options", {}).get(key) != value
-        for key, value in expected["options"].items()
-    ):
-        return False
-    actual_steps = build.get("steps", [])
-    if len(actual_steps) != len(expected["steps"]):
-        return False
-    for actual, wanted in zip(actual_steps, expected["steps"], strict=True):
-        for field, value in wanted.items():
-            left = json.dumps(actual.get(field), sort_keys=True).replace("$$", "$")
-            right = json.dumps(value, sort_keys=True).replace("$$", "$")
-            if left != right:
-                return False
-    return True
 
 
 async def _call(operation: Awaitable[Any], checkpoint: dict[str, Any]) -> Any:

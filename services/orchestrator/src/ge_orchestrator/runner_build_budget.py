@@ -8,6 +8,7 @@ from typing import Any
 from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
+from .runner_build_identity import TERMINAL, matches
 from .runner_cloud_build import BuildIntentConflict
 
 LEDGER_NAME = "runner-build-admission/admission.json"
@@ -33,8 +34,6 @@ async def claim_build_budget(
             )
         active = data.get("active")
         if active is not None and active != permit:
-            from .runner_build_executor import TERMINAL, _matches
-
             previous = await client.load_intent(
                 f"runner-builds/{active.split('/')[0]}/intent.json"
             )
@@ -58,7 +57,7 @@ async def claim_build_budget(
                     and build.get("id") == previous.data["build_id"]
                     and build.get("name", expected_name) == expected_name
                     and build.get("projectId", config.project) == config.project
-                    and _matches(build, previous.data["config"])
+                    and matches(build, previous.data["config"])
                     and build.get("status") in TERMINAL
                 ):
                     await complete_build_budget(

@@ -23,7 +23,10 @@ logger = logging.getLogger("ge_orchestrator")
 async def run() -> None:
     """Serve catalog execution and receipt storage without access to signing keys."""
     configured = get_settings()
-    if configured.runner_publication.signing_key_file is not None:
+    if (
+        configured.runner_publication.signing_key_file is not None
+        or configured.runner_publication.admission_signing_key_file is not None
+    ):
         raise ValueError(
             "catalog worker must not be configured with a runner signing key"
         )

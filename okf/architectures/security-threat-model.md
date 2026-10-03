@@ -599,7 +599,7 @@ Image reuse also verifies the provider bootstrap after checking matching contrac
 
 The builder private key is a Restricted asset under TB13 and TM-17. Its compromise lets an attacker sign a shape-valid digest for every runtime trusting the corresponding public key; signatures alone do not contain that blast radius.
 
-Keep private-key and registry write access on the isolated builder identity, separate from catalog scripts and API/job workers. This layer implements receipt verification and key generation; deployment isolation and runtime adoption are enabled by later stack layers and must be verified before activation.
+Keep private-key and registry write access on the isolated builder identity, separate from catalog scripts and API/job workers. Catalog startup refuses either the publication or evaluator admission private-key setting before connection and activity construction. Execution and allowance recovery share one exact provider-build identity comparator. This layer implements receipt verification and key generation; deployment isolation and runtime adoption are enabled by later stack layers and must be verified before activation.
 
 For suspected compromise, stop the signer and new phase admission, replace the key pair and distribute the new public key to every verifier, then restart those processes to clear retained trust and re-publish approved toolchains. The authority fingerprint changes workflow/publication identities, so receipts from the revoked authority cannot satisfy new requests; old public keys must be removed from every runtime. Already launched VMs require a separate incident decision because rotation does not replace running workloads.
 
