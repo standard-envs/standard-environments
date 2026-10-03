@@ -15,6 +15,7 @@ import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -22,7 +23,7 @@ from temporalio.exceptions import ApplicationError
 from ge_core.config import RunnerCloudBuildSettings, get_settings
 from ge_core.harbor.pin import HarborPin
 from ge_core.runner_build_admission import verify_build_admission
-from ge_core.runner_contract import repo_root
+from ge_core.runner_contract import repo_root, validate_recipe_configuration
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
@@ -149,10 +150,10 @@ def recipe_registry_hosts(checkout: Path) -> list[str]:
             continue
         reference = words[2] if words[1].startswith("--platform=") else words[1]
         host = reference.split("/", 1)[0]
-        if not host.endswith("-docker.pkg.dev"):
+        if not (urlsplit("//" + host).hostname or "").endswith("-docker.pkg.dev"):
             continue
         if not re.fullmatch(
-            r"[a-z0-9-]+-docker\.pkg\.dev/[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64}",
+            r"[a-z0-9-]+-docker\.pkg\.dev(?::[0-9]+)?/[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64}",
             reference,
         ):
             raise RunnerPublicationConfigurationError(
@@ -184,6 +185,7 @@ def build_config(
     recipe_root = checkout or repo_root()
     if recipe_root is None:
         raise RunnerPublicationConfigurationError("runner build recipe is unavailable")
+    validate_recipe_configuration(recipe_root)
     registries = sorted({registry.split("/")[0], *recipe_registry_hosts(recipe_root)})
     auth = shlex.join(
         [

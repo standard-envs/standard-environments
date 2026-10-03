@@ -252,3 +252,40 @@ def test_backend_artifact_hash_changes_invalidate_recipe(recipe_tree):
     lock.write_text("hatchling==1.32.0 --hash=sha256:" + "b" * 64 + "\n")
     runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    ["no-build-isolation = true\n", '[config-settings]\nunsafe = "selected"\n'],
+)
+def test_root_uv_configuration_refuses_untracked_build_inputs(
+    recipe_tree, configuration
+):
+    """Auto-discovered uv settings cannot bypass the recipe configuration identity."""
+    (recipe_tree / "uv.toml").write_text(configuration)
+    with pytest.raises(ValueError, match="standalone uv configuration"):
+        runner_contract.recipe_ingredient()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "sitecustomize.py",
+        "scripts/usercustomize.py",
+        "packages/ge-core/src/sitecustomize.py",
+        "services/example/src/sitecustomize/__init__.py",
+        "cli/src/usercustomize.pyc",
+        "packages/ge-core/src/sitecustomize.cpython-313-x86_64-linux-gnu.so",
+        "scripts/usercustomize.so",
+        "services/example/src/sitecustomize/__init__.so",
+    ],
+)
+def test_implicit_python_startup_sources_refuse_before_recipe_evaluation(
+    recipe_tree, path
+):
+    """Python startup entrypoints never retain an otherwise clean recipe identity."""
+    source = recipe_tree / path
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("raise RuntimeError('implicit startup')\n")
+    with pytest.raises(ValueError, match="Python startup"):
+        runner_contract.recipe_ingredient()

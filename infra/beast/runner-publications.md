@@ -170,6 +170,40 @@ those Compose mounts. Set the catalog service's public path in its stable
 `~/.config/ge/orchestrator.env`; omit the private-key setting there. Local stacks
 set their public path in each runtime environment and use a separate runner role.
 
+Generate the separate admission pair on the evaluation host, running the helper
+as the identity that runs the evaluator (replace `EVALUATOR_USER` below):
+
+```sh
+sudo install -d -o EVALUATOR_USER -g EVALUATOR_USER -m 0700 /etc/ge/runner-admission
+sudo -u EVALUATOR_USER /srv/ge-runner-release/.venv/bin/python /srv/ge-runner-release/infra/beast/runner_publication_keys.py --purpose admission --directory /etc/ge/runner-admission
+```
+
+Keep `runner-admission-private.pem` mode 0600 on that host. In the evaluator's
+runtime environment, set:
+
+```dotenv
+GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE=/etc/ge/runner-admission/runner-admission-private.pem
+```
+
+Copy only `runner-admission-public.pem` to the signing controller and install it:
+
+```sh
+sudo install -o ge-runner-builder -g ge-runner-builder -m 0444 /path/to/copied-runner-admission-public.pem /etc/ge/runner-builder/runner-admission-public.pem
+```
+
+In `/etc/ge/runner-builder.env`, set the separate verification path:
+
+```dotenv
+GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE=/etc/ge/runner-builder/runner-admission-public.pem
+```
+
+The evaluator also needs the publication public PEM configured above. The signer
+gets no admission private key; API and catalog services get neither private key.
+Container deployments must mount the evaluator's private file read-only at its
+configured runtime path before enabling automatic preparation. This layer does
+not add those deployment mounts. Complete both key distributions before starting
+the signer: startup checks both public authorities before connecting to Temporal.
+
 Missing, malformed, mismatched or permissive private key files refuse runner
 startup. Missing public trust refuses preparation before launch attempts.
 A verified existing receipt remains reusable across code-only revisions. The
@@ -177,7 +211,10 @@ recipe epoch binds runner Docker instructions, the build script's static local
 imports, and ge-core/workspace-dependency backend configuration and custom hooks.
 Managed probe/build steps synchronize only ge-core without dev dependencies.
 Unsupported backend paths, dynamic metadata/loaders and backend environment
-overrides refuse. Ordinary Python comments, formatting, unimported job code and
+overrides refuse. The controller also refuses root `uv.toml` and Python startup
+modules (`sitecustomize` and `usercustomize`) in repository import roots before
+submitting a build; recipe evaluation applies the same refusal. Ordinary Python
+comments, formatting, unimported job code and
 catalog-only Dockerfile edits preserve the epoch. A receipt for a changed
 executable epoch cannot authorize its image after a clean-source revert.
 For a new build, the deployed revision is authorized directly. Other requested

@@ -145,8 +145,38 @@ def _recipe_environment(uv: dict) -> dict:
     }
 
 
+def validate_recipe_configuration(root: Path) -> None:
+    """Refuse auto-discovered configuration and implicit Python startup entrypoints."""
+    if (root / "uv.toml").exists():
+        raise ValueError("runner recipe has unsupported standalone uv configuration")
+    source_roots = [
+        root,
+        root / "scripts",
+        *root.glob("packages/*/src"),
+        *root.glob("services/*/src"),
+        root / "cli/src",
+    ]
+    for source_root in source_roots:
+        for name in ("sitecustomize", "usercustomize"):
+            if any(
+                (source_root / (name + suffix)).exists()
+                for suffix in (".py", ".pyc", "/__init__.py", "/__init__.pyc")
+            ) or any(
+                path.is_file()
+                for pattern in (
+                    name + ".so",
+                    name + ".*.so",
+                    name + "/__init__.so",
+                    name + "/__init__.*.so",
+                )
+                for path in source_root.glob(pattern)
+            ):
+                raise ValueError("runner recipe has unsupported Python startup source")
+
+
 def _recipe_builds(root: Path) -> tuple[str, list[Path]]:
     """Bind ge-core's selected workspace backend configuration and hook sources."""
+    validate_recipe_configuration(root)
     config = tomllib.loads((root / "pyproject.toml").read_text())
     uv = config.get("tool", {}).get("uv", {})
     workspace = uv.get("workspace", {})

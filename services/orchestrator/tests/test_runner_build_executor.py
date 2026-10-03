@@ -939,3 +939,62 @@ def test_auth_hosts_come_from_selected_pinned_recipe(tmp_path, config, image_req
             1700,
             checkout=tmp_path,
         )
+
+
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "europe-west1-docker.pkg.dev",
+        "europe-west1-docker.pkg.dev:443",
+        "europe-west1-docker.pkg.dev:5000",
+    ],
+)
+def test_private_recipe_auth_retains_explicit_port(
+    tmp_path, config, image_request, authority
+):
+    """Docker auth keys keep the full private authority including an explicit port."""
+    recipe = tmp_path / "images/batch-runner/Dockerfile"
+    recipe.parent.mkdir(parents=True)
+    recipe.write_text("FROM " + authority + "/project/base@sha256:" + "a" * 64 + "\n")
+    build = module.build_config(
+        image_request,
+        config,
+        HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+        1700,
+        checkout=tmp_path,
+    )
+    assert "--registry " + authority in build["steps"][0]["args"][1]
+    recipe.write_text("FROM " + authority + "/project/base:tag\n")
+    with pytest.raises(ValueError, match="private base must be pinned"):
+        module.build_config(
+            image_request,
+            config,
+            HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+            1700,
+            checkout=tmp_path,
+        )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "uv.toml",
+        "packages/ge-core/src/sitecustomize.py",
+        "scripts/usercustomize.py",
+        "packages/ge-core/src/sitecustomize.cpython-313-x86_64-linux-gnu.so",
+    ],
+)
+async def test_managed_configuration_refuses_implicit_source_before_cloud_execution(
+    tmp_path, context, archive_stub, image_request, path
+):
+    """Controller validation refuses startup sources before paid execution."""
+    implicit = tmp_path / path
+    implicit.parent.mkdir(parents=True, exist_ok=True)
+    implicit.write_text("selected = true\n")
+    service = ManagedService()
+    with pytest.raises(ValueError, match="standalone uv configuration|Python startup"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.builds == []
+    assert service.intent is None
