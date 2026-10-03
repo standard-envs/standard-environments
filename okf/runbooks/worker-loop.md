@@ -816,3 +816,7 @@ The worker executes benchmarks populated through [owned-version append](../datas
 Owner-confirmed run deletion refuses retained regrade sources, recoverable group
 results and public canonical scores. A purged imported snapshot cannot supply
 agent evidence for a later retry. See [run deletion](../architectures/run-submission.md).
+
+## Skill2Env integration (2026-10-01)
+
+The worker kind registry dispatches `skill2env_generate` through the configured creation backend. Prepare binds the frozen source request; poll records phase progress and reconciles native login rotation after generation stops; terminalization imports exact validator receipts. Durable handle recovery now accepts either synchronous local or asynchronous remote readers. Apply migration head `2ea34cde8901` before restart, and leave hosted conversion disabled until dedicated images, IAM, and live GCP acceptance pass.

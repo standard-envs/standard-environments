@@ -61,6 +61,7 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
+from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -179,6 +180,7 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import litellm_byok_provider
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.plugins.registry import task_creation_plugins
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
@@ -859,13 +861,26 @@ class JobService:
         backoff: dict[UUID, float] = getattr(self, "_credential_backoff", {})
         self._credential_backoff = {k: v for k, v in backoff.items() if v > now}
         try:
+            active_native = await session.scalars(
+                sa.select(JobCredential.credential_id)
+                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
+                .where(
+                    JobSubmission.kind.in_(
+                        plugin.job_kind
+                        for plugin in task_creation_plugins()
+                        if plugin.owns_native_auth
+                    ),
+                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                    JobCredential.role == CredentialRole.AGENT,
+                )
+            )
             sweep = await refresh_expiring_subscription_credentials(
                 session,
                 self._services.secrets,
                 within=timedelta(
                     seconds=self._settings.credential_refresh_lead_seconds
                 ),
-                exclude=tuple(self._credential_backoff),
+                exclude=tuple(set(self._credential_backoff).union(active_native)),
             )
         except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
             logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
@@ -937,9 +952,21 @@ class JobService:
 
     async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
         """Sweep every registered remote lane on its interval (121); `0` disables."""
-        if self._settings.reconcile_interval_seconds <= 0 or not self._services.runners:
+        if self._settings.reconcile_interval_seconds <= 0 or not (
+            self._services.runners or self._services.kind_runners
+        ):
             return
-        for environment, runner in self._services.runners.items():
+        registered = [
+            *(
+                (environment, None, runner)
+                for environment, runner in self._services.runners.items()
+            ),
+            *(
+                ("gcpbatch", kind, runner)
+                for kind, runner in self._services.kind_runners.items()
+            ),
+        ]
+        for environment, kind, runner in registered:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
@@ -947,6 +974,7 @@ class JobService:
                 await session.scalars(
                     sa.select(JobSubmission.job_id).where(
                         JobSubmission.environment == environment,
+                        *([JobSubmission.kind == kind] if kind else []),
                         JobSubmission.status.in_(
                             (RunStatus.PENDING, RunStatus.RUNNING)
                         ),
@@ -960,7 +988,8 @@ class JobService:
             known = list(
                 await session.scalars(
                     sa.select(JobSubmission.job_id).where(
-                        JobSubmission.environment == environment
+                        JobSubmission.environment == environment,
+                        *([JobSubmission.kind == kind] if kind else []),
                     )
                 )
             )
@@ -1091,12 +1120,33 @@ class JobService:
         return await call(*args, observer=observer)
 
     async def _runner_status(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
+        """Poll the runner and checkpoint login rotation and authoring stages."""
         runner = self._runner_for(job)
-        return await self._with_observer(job, runner, runner.status, handle)
+        await self._reconcile_runner_credential(job, runner)
+        current = await self._with_observer(job, runner, runner.status, handle)
+        lifecycle = lifecycle_for(job.kind)
+        if lifecycle is not None:
+            async with self._sessionmaker() as progress_session:
+                await lifecycle.checkpoint(progress_session, job, current)
+                await progress_session.commit()
+        return current
+
+    async def _reconcile_runner_credential(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> None:
+        """Reconcile native login rotation before deleting the private channel."""
+        lifecycle = lifecycle_for(job.kind)
+        if lifecycle is not None:
+            async with self._sessionmaker() as credential_session:
+                await lifecycle.reconcile_credential(
+                    credential_session, self._services, job, runner
+                )
 
     async def _runner_cancel(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
         runner = self._runner_for(job)
-        return await self._with_observer(job, runner, runner.cancel, handle)
+        current = await self._with_observer(job, runner, runner.cancel, handle)
+        await self._reconcile_runner_credential(job, runner)
+        return current
 
     async def _with_placement_candidate(
         self,
@@ -1230,7 +1280,7 @@ class JobService:
         A job whose environment no runner on this worker serves is a
         configuration fault, never something to run locally by accident.
         """
-        runner = self._services.runner_for(job.environment)
+        runner = self._services.runner_for(job.environment, job.kind)
         if runner is None:
             raise UnservedEnvironment(job.environment)
         return runner
@@ -1391,7 +1441,10 @@ class JobService:
                     session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
                 )
                 await session.commit()
-            if job.kind == GATE_KIND:
+            lifecycle = lifecycle_for(job.kind)
+            if lifecycle is not None:
+                await lifecycle.prepare(session, self._services, job)
+            elif job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
@@ -3222,6 +3275,12 @@ class JobService:
         try:
             runner = self._runner_for(job)
             result = await runner.collect(handle)
+            lifecycle = lifecycle_for(job.kind)
+            if lifecycle is not None:
+                await lifecycle.complete(
+                    session, self._services, job, current.status, result
+                )
+                return await self._cleanup_and_ack_terminal(session, job, current, None)
             # SN-U11: a remote lane's output is read from its shipped manifests.
             output_dir: str | ManifestPath | None = job.output_dir
             if job.environment in REMOTE_PHASE_LANES:
