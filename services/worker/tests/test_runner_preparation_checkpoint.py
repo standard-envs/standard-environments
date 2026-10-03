@@ -6,10 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSubmission, RunnerHandle
+from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import StartedImages
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.gcp_batch.handle import GcpBatchHandle
@@ -57,6 +59,7 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
     )
     factory = async_sessionmaker(engine, expire_on_commit=False)
     first = Harness(tmp_path / "first")
+    first.runner._handles = PostgresHandleStore(factory)
 
     class Images(FakeImages):
         """Allow real adapter metadata validation with an uncached digest read."""
@@ -110,16 +113,20 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
 
     original_write = first.runner._write_handle
 
-    def crash_after_local_write(typed):
-        """Lose the host after its local hold is written but before poll returns."""
-        original_write(typed)
+    async def crash_after_durable_write(typed):
+        """Lose the host only after the handle and its preparation checkpoint commit."""
+        await original_write(typed)
         if typed.live().runner_preparation_held_at is not None:
-            raise HostLost()
+            async with factory() as reader:
+                row = await reader.get(JobSubmission, typed.job_id)
+                saved = GcpBatchHandle.model_validate_json(row.external_ref)
+                if saved.live().runner_preparation_held_at is not None:
+                    raise HostLost()
 
     if during_probe:
         client.runner_image_result.side_effect = HostLost()
     else:
-        monkeypatch.setattr(first.runner, "_write_handle", crash_after_local_write)
+        monkeypatch.setattr(first.runner, "_write_handle", crash_after_durable_write)
     try:
         with pytest.raises(HostLost):
             await service_for(first).poll_once(handle.job_id, "owner")
@@ -130,6 +137,11 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
             assert not saved.live().job_name
             assert row.runner_image_started_at is not None
         resumed = Harness(tmp_path / "second", first.settings)
+        resumed.runner._handles = PostgresHandleStore(factory)
+        assert not resumed.runner.job_dir(handle.job_id).exists()
+        durable = await resumed.runner.read_typed_handle(handle.job_id)
+        assert durable is not None
+        assert durable.live().runner_preparation_held_at == first.now
         resumed.batch, resumed.secrets = first.batch, first.secrets
         resumed.named, resumed.cas, resumed.images = (
             first.named,
@@ -165,6 +177,9 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
         assert not resumed.runner._budget_expired(checkpoint)
     finally:
         async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(RunnerHandle).where(RunnerHandle.job_id == handle.job_id)
+            )
             row = await cleanup.get(JobSubmission, handle.job_id)
             if row is not None:
                 await cleanup.delete(row)

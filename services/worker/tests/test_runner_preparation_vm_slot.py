@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 from test_runner_preparation_capacity_recovery import _held_handle
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSubmission, RunnerHandle
+from ge_api.services.runner_handles import PostgresHandleStore
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import (
@@ -64,6 +65,9 @@ async def _cleanup(factory, ids):
     """Remove only committed rows this physical transaction test owns."""
     async with factory() as session:
         await session.execute(
+            sa.delete(RunnerHandle).where(RunnerHandle.job_id.in_(ids))
+        )
+        await session.execute(
             sa.delete(JobSubmission).where(JobSubmission.job_id.in_(ids))
         )
         await session.commit()
@@ -74,6 +78,10 @@ class PhaseCapacityAdapter:
 
     from ge_core.adapters.gcp_batch_runner import GcpBatchRunner as _Gcp
 
+    def __init__(self, handles):
+        """Share the durable handle rows across independent worker instances."""
+        self.handles = handles
+
     def inspect_preparation_slot(self, external_ref):
         """Use the real provider's phase allocation inspection."""
         return self._Gcp.inspect_preparation_slot(external_ref)
@@ -82,9 +90,10 @@ class PhaseCapacityAdapter:
         """Use the real provider's immutable slot serialization."""
         return self._Gcp.claim_preparation_slot(external_ref, acquired_at)
 
-    def restore_preparation_slot(self, external_ref):
-        """The physical DB test has no adapter-local file; GCP tests cover copies."""
-        pass
+    async def restore_preparation_slot(self, external_ref):
+        """Commit the slot claim through the same store as the production adapter."""
+        typed = GcpBatchHandle.model_validate_json(external_ref)
+        await self.handles.save(typed.job_id, "gcpbatch", external_ref)
 
 
 def _service(factory, creates, *, crash=True):
@@ -92,7 +101,8 @@ def _service(factory, creates, *, crash=True):
     service = JobService.__new__(JobService)
     service._sessionmaker = factory
     service._settings = WorkerSettings(max_concurrent_vms=1)
-    service._services = SimpleNamespace(runner_for=lambda _: PhaseCapacityAdapter())
+    adapter = PhaseCapacityAdapter(PostgresHandleStore(factory))
+    service._services = SimpleNamespace(runner_for=lambda _: adapter)
     service._prepare_runner_image = AsyncMock(return_value=None)
     service._schedule_live_preview = lambda _: None
     service._retire_live_if_terminal = lambda *_: None
@@ -106,6 +116,13 @@ def _service(factory, creates, *, crash=True):
         async with factory() as reader:
             durable = await reader.get(JobSubmission, job.job_id)
             typed = GcpBatchHandle.model_validate_json(durable.external_ref)
+            saved = await PostgresHandleStore(factory).load(job.job_id)
+            assert saved is not None
+            stored = GcpBatchHandle.model_validate_json(saved)
+            assert (
+                stored.live().runner_preparation_slot_acquired_at
+                == typed.live().runner_preparation_slot_acquired_at
+            )
             creates.append(
                 (
                     job.job_id,
@@ -439,6 +456,7 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
         job_id = row.job_id
         await session.commit()
     h = Harness(tmp_path)
+    h.runner._handles = PostgresHandleStore(factory)
 
     async def pending():
         """Build a real prepared manifest/secret handle with an idle agent phase."""
@@ -526,3 +544,58 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
             assert current.workflow_run_id == "same-owner"
     finally:
         await _cleanup(factory, [job_id])
+
+
+async def test_vm_slot_handle_store_sql_failure_prevents_provider_create(engine):
+    """A failed durable handle save cannot authorize an uncheckpointed allocation."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    ids = await _rows(factory)
+    creates = []
+    service = _service(factory, creates)
+
+    class FailedHandleStore(PostgresHandleStore):
+        """An incompatible store schema refuses the actual physical SQL write."""
+
+        async def save(self, job_id, provider, handle):
+            """Execute a write the installed schema cannot commit."""
+            async with factory() as session, session.begin():
+                await session.execute(
+                    sa.text(
+                        "INSERT INTO runner_handles "
+                        "(job_id, provider, handle, unsupported_handle_column) "
+                        "VALUES (:job_id, :provider, :handle, NULL)"
+                    ),
+                    {"job_id": job_id, "provider": provider, "handle": handle},
+                )
+
+    adapter = PhaseCapacityAdapter(FailedHandleStore(factory))
+    service._services = SimpleNamespace(runner_for=lambda _: adapter)
+
+    async def phase_status(job, handle):
+        """The provider would create immediately after its preparation callback."""
+        await prepare_before_launch()
+        creates.append(job.job_id)
+        return handle
+
+    service._runner_status = phase_status
+    try:
+        async with factory() as session:
+            replacement = await session.get(JobSubmission, ids[2])
+            replacement.status = RunStatus.CANCELLED
+            await session.commit()
+        assert await service.poll_once(ids[0], "owner-0") is True
+        assert creates == []
+        async with factory() as session:
+            current = await session.get(JobSubmission, ids[0])
+            typed = GcpBatchHandle.model_validate_json(current.external_ref)
+            assert typed.live().runner_preparation_slot_acquired_at is not None
+            counted = await store.running_count(session, environments=["gcpbatch"])
+            counted -= await store.quota_waiting_count(
+                session,
+                environments=["gcpbatch"],
+                include_runner_preparation=True,
+            )
+            assert counted == 1
+        assert await PostgresHandleStore(factory).load(ids[0]) is None
+    finally:
+        await _cleanup(factory, ids)

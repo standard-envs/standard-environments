@@ -5449,11 +5449,16 @@ async def test_runner_preparation_at_a_phase_boundary_preserves_observation(
 
 
 async def test_gcp_preparation_pause_is_committed_in_the_job_handle(
-    session, users, runner, worker_settings, monkeypatch, tmp_path
+    session, engine, users, runner, worker_settings, monkeypatch, tmp_path
 ):
-    """A host replacement recovers the preparation clock from the durable job row."""
+    """A host replacement recovers the preparation clock from durable handle rows."""
     from unittest.mock import AsyncMock
 
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import RunnerHandle
+    from ge_api.services.runner_handles import PostgresHandleStore
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
     from ge_core.gcp_batch.handle import GcpBatchHandle
     from ge_core.gcp_batch.testing import Harness
 
@@ -5461,27 +5466,49 @@ async def test_gcp_preparation_pause_is_committed_in_the_job_handle(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
+    factory = async_sessionmaker(engine, expire_on_commit=False)
     h = Harness(tmp_path)
-    handle = await h.runner.submit(h.spec(job.job_id))
-    job.environment = "gcpbatch"
-    job.external_ref = handle.external_ref
-    monkeypatch.setattr(service, "_prepare_runner_image", AsyncMock(return_value=10))
-    monkeypatch.setattr(service, "_schedule_live_preview", lambda _: None)
+    h.runner._handles = PostgresHandleStore(factory)
+    try:
+        handle = await h.runner.submit(h.spec(job.job_id))
+        job.environment = "gcpbatch"
+        job.external_ref = handle.external_ref
+        monkeypatch.setattr(
+            service, "_prepare_runner_image", AsyncMock(return_value=10)
+        )
+        monkeypatch.setattr(service, "_schedule_live_preview", lambda _: None)
 
-    async def status(_, handle):
-        """Use the real GCP phase boundary beneath the worker callback."""
-        return await h.runner.status(handle)
+        async def status(_, handle):
+            """Use the real GCP phase boundary beneath the worker callback."""
+            return await h.runner.status(handle)
 
-    monkeypatch.setattr(service, "_runner_status", status)
-    assert (await service.poll(session, job)).status is RunStatus.RUNNING
-    await session.commit()
-    await session.refresh(job)
-    persisted = GcpBatchHandle.model_validate_json(job.external_ref)
-    assert persisted.live().runner_preparation_held_at == h.now
-    assert persisted.live().job_name is None
-    assert h.batch.requests == []
-    h.runner._handle_path(job.job_id).unlink()
-    recovered = h.runner._rehydrate(
-        RunHandle(job_id=job.job_id, external_ref=job.external_ref)
-    )
-    assert recovered.live().runner_preparation_held_at == h.now
+        monkeypatch.setattr(service, "_runner_status", status)
+        assert (await service.poll(session, job)).status is RunStatus.RUNNING
+        await session.commit()
+        await session.refresh(job)
+        persisted = GcpBatchHandle.model_validate_json(job.external_ref)
+        assert persisted.live().runner_preparation_held_at == h.now
+        assert persisted.live().job_name is None
+        assert h.batch.requests == []
+        saved = await PostgresHandleStore(factory).load(job.job_id)
+        assert saved is not None
+        assert GcpBatchHandle.model_validate_json(saved) == persisted
+        replacement = GcpBatchRunner(
+            tmp_path / "replacement-host" / "runs",
+            settings=h.settings,
+            task_cas=h.runner._task_cas,
+            clients=h._clients,
+            handles=PostgresHandleStore(factory),
+            clock=lambda: h.now,
+        )
+        assert not replacement.job_dir(job.job_id).exists()
+        recovered = await replacement._rehydrate(RunHandle(job_id=job.job_id))
+        assert recovered.live().runner_preparation_held_at == h.now
+        assert recovered.live().job_name is None
+        assert h.batch.requests == []
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(RunnerHandle).where(RunnerHandle.job_id == job.job_id)
+            )
+            await cleanup.commit()

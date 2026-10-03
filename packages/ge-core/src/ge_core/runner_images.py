@@ -97,7 +97,7 @@ class RunnerPhaseCapacity(Protocol):
         """Serialize a slot claim without changing provider timing or allocation."""
         ...
 
-    def restore_preparation_slot(self, external_ref: str) -> None:
+    async def restore_preparation_slot(self, external_ref: str) -> None:
         """Carry the worker's committed claim through job-local placement copies."""
         ...
 

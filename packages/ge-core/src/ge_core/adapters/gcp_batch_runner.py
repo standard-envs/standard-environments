@@ -752,9 +752,9 @@ class GcpBatchRunner:
             ),
         ).model_dump_json()
 
-    def restore_preparation_slot(self, external_ref: str) -> None:
-        """Sync the worker's committed slot into this job's durable handle."""
-        self._write_handle(GcpBatchHandle.model_validate_json(external_ref))
+    async def restore_preparation_slot(self, external_ref: str) -> None:
+        """Commit the worker's slot claim into the shared durable handle row."""
+        await self._write_handle(GcpBatchHandle.model_validate_json(external_ref))
 
     async def _prepare_launch_image(self) -> str | None:
         """Capture the fresh immutable image for this task's placement pass."""
@@ -1583,7 +1583,7 @@ class GcpBatchRunner:
             )
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
-        durable = self.read_typed_handle(typed.job_id)
+        durable = await self.read_typed_handle(typed.job_id)
         if (
             durable is not None
             and durable.phase is typed.phase

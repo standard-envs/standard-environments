@@ -3951,7 +3951,7 @@ class JobService:
             or current.external_ref != checkpoint_ref
         ):
             raise store.StaleRun(f"job {job.job_id} lost ownership of its VM slot")
-        runner.restore_preparation_slot(current.external_ref)
+        await runner.restore_preparation_slot(current.external_ref)
         return True
 
     async def _checkpoint_runner_preparation(
