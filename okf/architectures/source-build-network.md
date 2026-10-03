@@ -1,4 +1,37 @@
-# Source-build networking (GE-265A)
+---
+type: architecture
+title: "Source-Build Networking"
+description: "The build-time network policy a source task declares in task.toml, and the proxy and packet rules that hold BuildKit to it."
+resource: "packages/ge-core/src/ge_core/harbor/source_network.py"
+tags:
+  - architecture
+  - source-builds
+  - egress
+  - buildkit
+timestamp: "2026-10-03T18:32:42Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/harbor/source_network.py"
+  - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "packages/ge-core/src/ge_core/retry_policy.py"
+  - "scripts/build_egress_sidecar_image.py"
+verified:
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
+  details: "Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
+  status: pass
+stale_after: "2027-03-30T00:00:00Z"
+related:
+  - "okf/architectures/source-image-approval.md"
+  - "okf/runbooks/dataset-image-readiness.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Source-Build Networking
 
 Source builds need an explicit build policy, separate from Harbor's runtime
 network policy. Package downloads may be permitted during a build while the

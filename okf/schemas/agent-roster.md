@@ -12,7 +12,6 @@ tags:
 timestamp: "2026-10-02T12:00:00Z"
 status: stable
 sources:
-  - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
@@ -20,10 +19,10 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:42:30Z"
-  details: "OKF sweep (2026-10-02): effort_agent_kwarg is bound by codex and agy; the codex cold and warm timings are labelled as measured before stored CLI lists."
-  method: "OKF sweep (2026-10-02): read the accepts_model_effort and deferred-roster timing passages against model_providers.py (codex and agy rows, USER_LISTED source). Earlier: Stored CLI lists, launcher (2026-10-02): the stored-lists section adds listed_release; read against agent-selector.tsx (pickHarness, the card's listedElsewhere and stall), harness-versions.ts (catalogIsListing, listingStalledMessage, cardRowKey), hooks.ts usePickerRoster, client.ts and agents.py listed_release."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/harbor-harness-provider-matrix.md as a source and superseded document, deleted with the docs/ tree. Body unchanged. Earlier: OKF sweep (2026-10-02): effort_agent_kwarg is bound by codex and agy; the codex cold and warm timings are labelled as measured before stored CLI lists."
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): read the accepts_model_effort and deferred-roster timing passages against model_providers.py (codex and agy rows, USER_LISTED source). Earlier: Stored CLI lists, launcher (2026-10-02): the stored-lists section adds listed_release; read against agent-selector.tsx (pickHarness, the card's listedElsewhere and stall), harness-versions.ts (catalogIsListing, listingStalledMessage, cardRowKey), hooks.ts usePickerRoster, client.ts and agents.py listed_release."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -33,7 +32,9 @@ depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 implements:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
-supersedes:
+supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/harbor-harness-provider-matrix.md"
 ---
 

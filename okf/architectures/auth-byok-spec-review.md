@@ -6,13 +6,13 @@ status: draft
 timestamp: "2026-10-03T00:57:05Z"
 tags: [security, byok, specification, review]
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:47:09Z"
-  details: "OKF sweep (2026-10-02): the implementation-readiness paragraph says the WorkOS foundation work landed on main; the worktree lane it named no longer exists."
-  method: "OKF sweep (2026-10-02): searched the ledger for the two claims the spec changed (the foundation worktree lane and non-owner operator retries); read the implementation-readiness paragraph against the repo, where the WorkOS adapter and its runbook are on main and no such worktree exists. Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; the review findings here do not concern the sweep; read against the diff."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Docs folded into okf (2026-10-03): the multi-PR rollout plan moved out of the repository to .notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md; the source entry and the inline link follow it. No other text changed. Earlier: OKF sweep (2026-10-02): the implementation-readiness paragraph says the WorkOS foundation work landed on main; the worktree lane it named no longer exists."
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Confirmed the plan file exists at the new .notes path. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): searched the ledger for the two claims the spec changed (the foundation worktree lane and non-owner operator retries); read the implementation-readiness paragraph against the repo, where the WorkOS adapter and its runbook are on main and no such worktree exists. Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; the review findings here do not concern the sweep; read against the diff."
   status: pass
 sources:
-  - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+  - resource: ".notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
   - resource: "okf/architectures/auth-byok-run-security-spec.md"
   - resource: "services/api/src/ge_api/services/credentials.py"
 related:
@@ -21,6 +21,9 @@ related:
 depends_on: []
 implements: []
 supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
+  - "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
 ---
 
 # Identity and BYOK Specification Review Ledger
@@ -38,7 +41,7 @@ replacement-consent system is deferred. This does not mark either full review co
 ## Review sequence
 
 The user subsequently agreed to WorkOS-first integration and requested a comprehensive
-[multi-PR plan](../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md), explicitly
+[multi-PR plan](../../.notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md), explicitly
 for documentation. Its PR00–PR16 sequence and deferred extensions do not authorize
 implementation or mark these design-review rounds complete.
 

@@ -1,7 +1,40 @@
-# Per-task image builds (GE-265)
+---
+type: architecture
+title: "Per-Task Image Builds"
+description: "How an on_demand task builds its own agent and verifier images on the execution host: the supported Compose and Dockerfile subset, admission, evidence and cleanup."
+resource: "packages/ge-core/src/ge_core/harbor/image_sources.py"
+tags:
+  - architecture
+  - source-builds
+  - images
+  - compose
+timestamp: "2026-10-03T18:32:42Z"
+status: draft
+sources:
+  - "packages/ge-core/src/ge_core/harbor/image_sources.py"
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
+  - "services/api/src/ge_api/services/dataset_images.py"
+verified:
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Moved from docs/implementation/per-task-image-builds.md (2026-10-03). Checked by search, not a full read: image_sources.py has POLICY on_demand, the Compose include, extends and profiles refusals, target and platform handling, heredoc-aware instruction parsing and the stage and image dependency-cycle refusals; dataset_images.py reports build_on_run; manifest.py carries source_build_protocol. The AWS Batch sentences were removed because that lane was retired on 2026-10-02. The cleanup-journal, evidence-file and acceptance passages were carried over without a re-read, which is why the status is draft."
+  details: "Docs folded into okf (2026-10-03): the legacy page becomes this note, minus its AWS Batch sentences."
+  status: pass
+stale_after: "2027-03-30T00:00:00Z"
+related:
+  - "okf/architectures/source-image-approval.md"
+  - "okf/architectures/source-build-network.md"
+  - "okf/runbooks/dataset-image-readiness.md"
+depends_on: []
+implements: []
+supersedes: []
+---
 
-Opted-in task bundles build their images on the selected GCP Batch or AWS Batch
-execution host. Existing shared-image tasks retain their registry protocol.
+# Per-Task Image Builds
+
+Opted-in task bundles build their images on the selected GCP Batch execution host
+(ticket GE-265; the AWS Batch lane this also covered was retired on 2026-10-02). Existing shared-image tasks retain their registry protocol.
 Harbor still owns environment setup, trials, grading, and failure isolation.
 
 ## Dataset handoff
@@ -52,7 +85,7 @@ build failures remain errors, never a fallback to an archived image or a zero sc
 `runtime_image_policy` indexes the immutable policy. Existing indexed shared-image
 inventories remain readable without opening their source bundles. On-demand image
 readiness validates packaged source, reports `build_on_run`, and excludes those
-outputs from image publishing. AWS disk sizing includes recorded external source-base image sizes.
+outputs from image publishing.
 Individual and grouped cloud submissions use source
 requirements rather than stale image aliases from the flattened runtime index.
 
@@ -75,13 +108,12 @@ backstop for a VM/runner failure. Never use a global Docker prune for this featu
 
 ## Deployment and acceptance
 
-Apply the task-policy migration and rebuild both cloud runner variants before
-launching opted-in tasks. `PhaseManifest.source_build_protocol` changes the existing
+Apply the task-policy migration before launching opted-in tasks. `PhaseManifest.source_build_protocol` changes the existing
 manifest compatibility hash, so old runner images cannot silently accept the new
 execution contract. Keep existing provider enablement and estate gates in force.
 
 Before resuming image publication or grouped source-build admission, complete the
-[required forced runtime backfill](../../okf/runbooks/worker-loop.md#required-upgrade-backfill).
+[required forced runtime backfill](../runbooks/worker-loop.md#required-upgrade-backfill).
 Older fully indexed bundles can already declare `on_demand`; the automatic worker
 sweep does not revisit them. The forced pass replaces their stale alias inventory
 and derives the new policy. No production backfill is performed by migration.

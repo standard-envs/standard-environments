@@ -46,7 +46,7 @@ failing the agent phase at manifest load. Rebuild on beast whenever
 
 the `:main` tag is picked up at the next launch, nothing to re-pin.
 
-See also `docs/benchmark-onboarding.md` for the per-dataset checklist.
+See also `okf/runbooks/benchmark-onboarding.md` for the per-dataset checklist.
 
 ## Boot image with pre-pulled platform images
 

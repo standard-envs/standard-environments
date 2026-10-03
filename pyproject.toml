@@ -75,7 +75,7 @@ target-version = "py312"
 # calls emitted by autogenerate -- reflowing them by hand makes the next
 # regeneration a conflict, and a migration is a historical record rather than
 # code anyone reads for style.
-extend-exclude = ["docs/spike", "services/api/migrations/versions"]
+extend-exclude = ["services/api/migrations/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

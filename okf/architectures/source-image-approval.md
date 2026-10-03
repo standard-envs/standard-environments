@@ -1,4 +1,37 @@
-# Source image approval
+---
+type: architecture
+title: "Source Image Approval"
+description: "How an on_demand task approves every external image it builds from by digest in task.toml, and how the builder refuses anything outside that table."
+resource: "packages/ge-core/src/ge_core/harbor/source_approval.py"
+tags:
+  - architecture
+  - source-builds
+  - images
+  - supply-chain
+timestamp: "2026-10-03T18:32:42Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/harbor/source_approval.py"
+  - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+verified:
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
+  details: "Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
+  status: pass
+stale_after: "2027-03-30T00:00:00Z"
+related:
+  - "okf/architectures/source-build-network.md"
+  - "okf/runbooks/dataset-image-readiness.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Source Image Approval
 
 An `on_demand` task names every external image dependency in its immutable
 `task.toml`. Publishing and accepting that task version approves those exact

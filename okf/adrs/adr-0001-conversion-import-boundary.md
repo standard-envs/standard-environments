@@ -2,7 +2,6 @@
 type: adr
 title: "ADR-0001: Separate Dataset Conversion from Harbor Import"
 description: "Architectural Decision Record establishing the strict boundary between asynchronous dataset conversion and deterministic Postgres dataset import."
-resource: "docs/adr/0001-dataset-conversion-import-boundary.md"
 tags:
   - adr
   - dataset-conversion
@@ -11,12 +10,12 @@ tags:
   - content-addressed
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - "docs/adr/0001-dataset-conversion-import-boundary.md"
+sources: []
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Compared the legacy file's section outline with this note before deleting it; no legacy text was ported. Earlier: automated-schema-check"
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/adr/0001-dataset-conversion-import-boundary.md as its resource, source and superseded document, deleted with the docs/ tree. Body unchanged. This note is now the only committed copy of ADR-0001; the longer legacy text (data flow, minimal onboarding and acceptance sections) was not ported."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -24,7 +23,9 @@ related:
   - "okf/schemas/harbor-dataset-manifest-v1.md"
 depends_on: []
 implements: []
-supersedes:
+supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/adr/0001-dataset-conversion-import-boundary.md"
 ---
 

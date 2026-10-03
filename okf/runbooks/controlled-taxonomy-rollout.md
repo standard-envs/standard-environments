@@ -1,4 +1,35 @@
-# Controlled taxonomy rollout
+---
+type: runbook
+title: "Runbook: Controlled Taxonomy Rollout"
+description: "Apply taxonomy v1 to the existing benchmark tasks with ge-ingest: baseline, dry run, canary, backlog, correction, and the strict completion proof."
+resource: "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
+tags:
+  - runbook
+  - taxonomy
+  - backfill
+  - beast
+timestamp: "2026-10-03T18:32:42Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
+verified:
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Moved from docs/runbooks/controlled-taxonomy-rollout.md (2026-10-03). Checked that ge-ingest is registered in services/api/pyproject.toml and that every ge-ingest flag the runbook uses (22 of them, from --max-cost-usd to --acknowledge-accounting-block) is defined in cli.py or the controlled_taxonomy services. The procedure text was carried over as last edited in PR 653 and no command was run."
+  details: "Docs folded into okf (2026-10-03): the legacy runbook becomes this note; text unchanged apart from the title."
+  status: pass
+stale_after: "2027-03-30T00:00:00Z"
+related:
+  - "okf/datasets/dataset-taxonomy-publication.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Runbook: Controlled Taxonomy Rollout
 
 This runbook applies taxonomy `v1` to the finite backlog of reachable benchmark
 tasks. A deployed migration creates the tables; it does not classify the

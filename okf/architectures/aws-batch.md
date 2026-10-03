@@ -8,12 +8,11 @@ timestamp: "2026-10-02T02:52:10Z"
 status: deprecated
 sources:
   - resource: "services/api/migrations/versions/20261002_0100_retire_aws_batch.py"
-  - resource: "docs/implementation/aws-batch.md"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:36:50Z"
-  details: "Retired (2026-10-02): the note is a tombstone; every module, test, Terraform root and table it described is deleted in the same change."
-  method: "Retired (2026-10-02): checked that rg for awsbatch/aws_batch/AwsBatch outside okf, docs, migrations and historical test strings finds nothing, that the retirement migration drops the three journal tables, run_groups.aws_admission_deadline, run_groups.parallelism and the aws_resources_complete check (test_migrations round trip), and that prod held no awsbatch job or allocation (read-only query, 2026-10-02)."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/implementation/aws-batch.md (the historical implementation ledger) as a source, deleted with the docs/ tree. Body unchanged. Earlier: Retired (2026-10-02): the note is a tombstone; every module, test, Terraform root and table it described is deleted in the same change."
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Retired (2026-10-02): checked that rg for awsbatch/aws_batch/AwsBatch outside okf, docs, migrations and historical test strings finds nothing, that the retirement migration drops the three journal tables, run_groups.aws_admission_deadline, run_groups.parallelism and the aws_resources_complete check (test_migrations round trip), and that prod held no awsbatch job or allocation (read-only query, 2026-10-02)."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -35,6 +34,8 @@ covers:
   - "scripts/aws*.py"
   - "services/api/tests/test_aws_sandbox_preflight.py"
   - "services/api/tests/test_aws_configuration_admission.py"
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
+  - "docs/implementation/aws-batch.md"
 implements: []
 supersedes: []
 ---

@@ -1,9 +1,0 @@
-{
-    "job_name": "rk-oracle3",
-    "jobs_dir": "/Users/djb/Projects/general-environments/docs/spike/jobs",
-    "tasks": [
-        {
-            "path": "examples/tasks/reward-kit-example"
-        }
-    ]
-}
