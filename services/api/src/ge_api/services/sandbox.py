@@ -9,13 +9,14 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -27,6 +28,7 @@ from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
 from ge_api.services.task_runtime import (
     COMPOSE_FILES,
+    harbor_built_images,
     inspect_image_references,
     inspect_task_runtime,
 )
@@ -45,6 +47,7 @@ from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_resources import task_resources
 from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
@@ -68,6 +71,7 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+EC2 = RunnerEnvironment.EC2.value
 
 
 @asynccontextmanager
@@ -278,9 +282,73 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
     if host is None:
         return []
     return [
-        f"gateway address {host} is not reachable from GCP Batch VMs; set "
+        f"gateway address {host} is not reachable from {environment} VMs; set "
         f"GE_METER__LITELLM_RUNTIME_BASE_URLS for {environment}"
     ]
+
+
+async def _ec2_sandbox(
+    task: StoredRunSubject,
+    *,
+    settings: Settings,
+    storage: ObjectStorage | None,
+    session: AsyncSession | None,
+    gateway: str | None,
+    catalog: asyncio.Lock | None = None,
+) -> dict[str, Any]:
+    """An `ec2` job's frozen images, size and the smallest instance row that fits;
+    `catalog` serializes session use when a group admits tasks concurrently."""
+    reasons = [f"lane is not configured: set {name}" for name in settings.ec2.missing()]
+    if gateway == "litellm":
+        reasons.extend(gateway_reach_reasons(settings.meter, EC2))
+    if storage is None or task.archive_digest is None:
+        reasons.append("task has no stored bundle to run")
+    if session is None:
+        reasons.append("image freezing requires the catalog session")
+    if reasons:
+        raise JobSubmissionRefused(f"{EC2} refused at submit: " + "; ".join(reasons))
+    assert storage is not None and session is not None and task.archive_digest
+    async with _admission(storage, task.archive_digest, EC2) as root:
+        if _admission_sources(root, EC2) is not None:
+            # Harbor would build it on the VM, whose group allows all egress.
+            raise JobSubmissionRefused(
+                f"{EC2} refused at submit: a source-built task image needs its build "
+                "network enforced, which this lane cannot do; run it on gcpbatch"
+            )
+        if built := harbor_built_images(root):
+            # Its RUN steps would execute on the VM, whose group allows all egress.
+            raise JobSubmissionRefused(
+                f"{EC2} refused at submit: Harbor builds on the VM, with open egress, "
+                f"{', '.join(built)}; publish a prebuilt docker_image for it"
+            )
+        async with catalog or contextlib.nullcontext():
+            kwargs = await _docker_images_from(root, task, session, lane=EC2)
+            # Frozen digests size by identity, so a task with no id yet is sized too.
+            image_bytes = await _recorded_image_bytes(
+                session, list(kwargs.get("images", {}).values()), task_id=task.task_id
+            )
+        try:
+            resources = task_resources(root, image_bytes=image_bytes)
+        except ValueError as exc:
+            raise JobSubmissionRefused(f"{EC2} refused at submit: {exc}") from exc
+    if resources.disk_gib > settings.ec2.max_disk_gib:
+        raise JobSubmissionRefused(
+            f"{EC2} refused at submit: the task needs a {resources.disk_gib} GiB disk, "
+            f"more than GE_EC2__MAX_DISK_GIB ({settings.ec2.max_disk_gib})"
+        )
+    size = settings.ec2.size_for(resources.vcpus, resources.memory_mib)
+    if size is None:
+        raise JobSubmissionRefused(
+            f"{EC2} refused at submit: the task needs {resources.vcpus} vCPUs and "
+            f"{resources.memory_mib} MiB, more than any GE_EC2__INSTANCE_TYPES row"
+        )
+    # `machine_type` and `disk_gb` are the job row's columns, read back for the lane.
+    return {
+        **kwargs,
+        "resources": resources.model_dump(),
+        "machine_type": size.name,
+        "disk_gb": resources.disk_gib,
+    }
 
 
 async def resolve_sandbox(
@@ -299,6 +367,14 @@ async def resolve_sandbox(
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
         environment = settings.runner.environment.value
+        if environment == EC2:
+            return EC2, await _ec2_sandbox(
+                task,
+                settings=settings,
+                storage=storage,
+                session=session,
+                gateway=gateway,
+            )
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
         return environment, await _docker_frozen_images(
@@ -307,6 +383,10 @@ async def resolve_sandbox(
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
             task, storage=storage, session=session
+        )
+    if selection.provider == EC2:
+        return EC2, await _ec2_sandbox(
+            task, settings=settings, storage=storage, session=session, gateway=gateway
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -484,31 +564,35 @@ async def _docker_frozen_images(
 
 
 async def _docker_images_from(
-    root: TaskPath, task: StoredRunSubject, session: AsyncSession
+    root: TaskPath,
+    task: StoredRunSubject,
+    session: AsyncSession,
+    *,
+    lane: str = RunnerEnvironment.DOCKER.value,
 ) -> dict[str, Any]:
-    """The Docker lane's image map from the task's Compose files."""
+    """Freeze every image a host lane's Harbor pulls to its central-registry digest."""
     policies = _compose_pull_policies(root)
     if policies:
         raise JobSubmissionRefused(
-            "docker refused at submit: "
+            f"{lane} refused at submit: "
             + "; ".join(
                 f"compose service {service!r} sets pull_policy {policy!r}, which "
                 "re-pulls a frozen image from its registry at run time"
                 for service, policy in sorted(policies.items())
             )
         )
-    sources = _admission_sources(root, "docker")
+    sources = _admission_sources(root, lane)
     if sources is not None:
         # The local lane has no source builder (build_job_runner): Harbor builds
         # the Dockerfile itself, so its approved bases are staged like any image,
         # which means each approval must already be a central-registry digest.
-        approved = _approved_sources(root, sources, task, "docker")
+        approved = _approved_sources(root, sources, task, lane)
         for base, target in sorted(approved.items()):
             try:
                 require_registry_digest(target, CENTRAL_REPOSITORY)
             except ValueError as exc:
                 raise JobSubmissionRefused(
-                    f"docker refused at submit: approved source for {base!r} is "
+                    f"{lane} refused at submit: approved source for {base!r} is "
                     f"not stageable on this lane: {exc}; mirror it into the "
                     "central registry and re-approve"
                 ) from exc
@@ -523,11 +607,11 @@ async def _docker_images_from(
         try:  # already a digest: admitted as itself, central registry only
             require_registry_digest(pinned, CENTRAL_REPOSITORY)
         except ValueError as exc:
-            raise JobSubmissionRefused(f"docker refused at submit: {exc}") from exc
+            raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
         images[pinned] = pinned
     if ambiguous:
         raise JobSubmissionRefused(
-            "docker refused at submit: "
+            f"{lane} refused at submit: "
             + "; ".join(
                 f"image {ref!r} is bound to more than one central registry digest "
                 "for this task version"
@@ -540,7 +624,7 @@ async def _docker_images_from(
         bound = await bound_references(session, missing, task_id=task.task_id)
         if bound:
             raise JobSubmissionRefused(
-                "docker refused at submit: "
+                f"{lane} refused at submit: "
                 + "; ".join(
                     f"image {ref!r} is bound to this task version without a "
                     "central registry digest; publish and re-review the version"
@@ -551,7 +635,7 @@ async def _docker_images_from(
         images.update(fallback)
     if missing:
         raise JobSubmissionRefused(
-            "docker refused at submit: "
+            f"{lane} refused at submit: "
             + "; ".join(
                 f"image {ref!r} has no recorded central registry digest; "
                 "publish it with `ge-ingest dataset-images publish`"
@@ -588,6 +672,29 @@ async def resolve_run_group_sandboxes(
             )
             for task in tasks
         ]
+    if selection.provider == EC2:
+        # Bundle reads overlap, bounded as on gcpbatch; the session is taken in turn.
+        reads, catalog = asyncio.Semaphore(_ADMISSION_READS), asyncio.Lock()
+
+        async def admit(task: StoredRunSubject) -> dict[str, Any]:
+            """One task's EC2 admission inside the group's read bound."""
+            async with reads:
+                return await _ec2_sandbox(
+                    task,
+                    settings=settings,
+                    storage=storage,
+                    session=session,
+                    gateway=gateway,
+                    catalog=catalog,
+                )
+
+        # All admissions settle before a refusal is raised; none outlives the request.
+        settled = await asyncio.gather(
+            *(admit(task) for task in tasks), return_exceptions=True
+        )
+        if failed := next((o for o in settled if isinstance(o, BaseException)), None):
+            raise failed
+        return [(EC2, cast(dict[str, Any], kwargs)) for kwargs in settled]
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
@@ -783,7 +890,7 @@ async def _unmapped_reasons(
 
 
 async def _recorded_image_bytes(
-    session: AsyncSession | None, references: Sequence[str], *, task_id: UUID
+    session: AsyncSession | None, references: Sequence[str], *, task_id: UUID | None
 ) -> int:
     """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
     so a VM lane's disk reservation covers what the host will actually pull."""

@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-02T20:34:50Z"
+timestamp: "2026-10-03T00:54:08Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "store-nothing"
-  at: "2026-10-02T20:34:50Z"
-  method: "Review fixes, layer 3 (2026-10-02): the scratch-disk paragraph no longer says the trial-artifact cache writes to /mnt/ge-data; SN-U7 serves artifacts from stored manifests with no cache. Read against trial_artifacts.py and settings.py (no trial_artifact_cache_* setting)."
-  details: "Earlier: AWS Batch retired (2026-10-02): read against compose.yaml (api and worker take *temporal, no /etc/ge/aws mount), startup.sh (no ge-main-awsbatch-credentials block), env.example (GE_RUNNER__ALLOWED_LANES=[\"gcpbatch\"], no GE_AWSBATCH), main_vm.tf (secret and reader removed; main_vm_mints_registry_pulls kept), deployment_switches.py (no awsbatch row); test_main_vm_compose, test_env_local_example, test_deployment_switches green; control-plane terraform test 16 passed. Earlier: Main VM static egress (2026-10-02, U8): read against main_vm.tf (google_compute_address.main_vm_egress, access_config nat_ip on the VM), network_app.tf (router and NAT removed; iap-ssh the only ingress rule), outputs.tf main_vm_egress_ip; control-plane terraform test 16 passed; a read-only plan against live state shows 1 add, 1 in-place update (access_config only), 2 destroys (router, NAT). Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): tls.sh's commands and client-secret behaviour this note cites are unchanged; only the certificates' extensions gained key identifiers (temporal-server.md says why). Restacked on main after #615/#616 (2026-10-02): both sides kept; AWS Batch retired (2026-10-02): the AWS worker key row, the GE_AWSBATCH switch handling, the ge-main-awsbatch-credentials step and the AWS acceptance line are gone; the puller token-creator grant is kept."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-03T00:54:08Z"
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; EC2 lane layer 2 (2026-10-02): the env-update snippet sets ALLOWED_LANES [gcpbatch, ec2], and a new item covers the EC2 lane's GE_EC2__ names, openssh-client and its readiness."
+  method: "EC2 lane layer 2 (2026-10-02): read against env.example, deployment_switches.py (prod_value [gcpbatch,ec2]), images/control-plane/Dockerfile (openssh-client) and run_group_lanes._ec2_reasons. Earlier: Review fixes, layer 3 (2026-10-02): the scratch-disk paragraph no longer says the trial-artifact cache writes to /mnt/ge-data; SN-U7 serves artifacts from stored manifests with no cache. Read against trial_artifacts.py and settings.py (no trial_artifact_cache_* setting)."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -131,7 +131,7 @@ re-mints every client.
   ```
   old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)"
   new="$(printf '%s\n' "$old" | grep -vE '^(GE_HARNESS_VERSIONS_ENABLED|GE_AWSBATCH|GE_RUNNER__ALLOWED_LANES|GE_WORKER_MAX_LAUNCHES_PER_TICK)='
-         printf '%s\n' 'GE_HARNESS_VERSIONS_ENABLED=true' 'GE_RUNNER__ALLOWED_LANES=["gcpbatch"]' 'GE_WORKER_MAX_LAUNCHES_PER_TICK=50')"
+         printf '%s\n' 'GE_HARNESS_VERSIONS_ENABLED=true' 'GE_RUNNER__ALLOWED_LANES=["gcpbatch","ec2"]' 'GE_WORKER_MAX_LAUNCHES_PER_TICK=50')"
   old_names="$(printf '%s\n' "$old" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   new_names="$(printf '%s\n' "$new" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   printf '%s\n' "$new_names" | grep -vxF "$old_names"   # names added
@@ -139,6 +139,12 @@ re-mints every client.
   printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=-
   unset old new
   ```
+- The EC2 lane (2026-10-02): the worker on this VM runs one Harbor process per `ec2` job and
+  drives that trial's AWS VM over SSH, so the control-plane image installs `openssh-client`.
+  The four `GE_EC2__*` names come from `terraform output` in `infra/aws-ec2` (the puller from
+  `infra/gcpbatch`); the lane needs no AWS key, because the role trusts this VM's service
+  account. Readiness refuses the lane until the trial security group admits this VM's
+  reserved egress address.
 - The runtime account is a token creator on `ge-registry-puller` (`main_vm.tf`), so the
   worker can mint a short-lived registry pull token for a VM outside GCP without a key.
   The retired AWS Batch lane's `ge-main-awsbatch-credentials` secret and its

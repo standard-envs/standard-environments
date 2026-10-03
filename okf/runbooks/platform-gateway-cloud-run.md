@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-30T21:17:48Z"
+timestamp: "2026-10-02T04:37:20Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,9 +22,9 @@ sources:
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
-  by: "parity-lane-c"
-  at: "2026-09-30T21:17:48Z"
-  method: "Attestation only (parity lane C, 2026-09-30): config.py gained only the derived Settings.cli_home_root property; re-read the gateway settings this runbook sets, unchanged. Earlier: Invite friends (2026-09-25): re-read section 2 against config.py and infra/hosted-vm/env.example. Earlier: Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: harness versions layer 2 (2026-09-23): config.py gained two top-level Settings fields, harness_versions_enabled (default off) and harness_version_window (default 20), for the harness version picker; re-read the settings this note documents, none of them changed. Earlier: 420 revert: the runbook describes the restored six-hourly Cloud Scheduler trigger again, with no worker key and no manual-run guard. Earlier: re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-02T04:37:20Z"
+  method: "EC2 lane layer 2 (2026-10-02): read the runtime-URL and cloud_unreachable_host passages against MeterSettings (unchanged) and the lock diff (harbor entries only). Earlier: Attestation only (parity lane C, 2026-09-30): config.py gained only the derived Settings.cli_home_root property; re-read the gateway settings this runbook sets, unchanged. Earlier: Invite friends (2026-09-25): re-read section 2 against config.py and infra/hosted-vm/env.example. Earlier: Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: harness versions layer 2 (2026-09-23): config.py gained two top-level Settings fields, harness_versions_enabled (default off) and harness_version_window (default 20), for the harness version picker; re-read the settings this note documents, none of them changed. Earlier: 420 revert: the runbook describes the restored six-hourly Cloud Scheduler trigger again, with no worker key and no manual-run guard. Earlier: re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"

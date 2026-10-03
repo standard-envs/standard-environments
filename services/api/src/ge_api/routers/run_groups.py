@@ -7,7 +7,6 @@ import binascii
 import json
 import logging
 import struct
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -62,6 +61,7 @@ from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_group_lanes import (
     lane_for,
     lane_readiness,
+    remote_lane_reasons,
     require_docker_lane,
 )
 from ge_api.services.run_group_retries import (
@@ -220,17 +220,8 @@ async def _preflight_lane(
         raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
-    if run.sandbox.provider == RunnerEnvironment.GCPBATCH.value:
-        lane = lane_for(run.sandbox.provider)
-        contract_check_started = time.monotonic()
-        reasons = await lane.readiness(services, session)
-        logger.info(
-            "run-group preflight stage=contract_check context=%s elapsed_ms=%d",
-            lane.provider,
-            round((time.monotonic() - contract_check_started) * 1000),
-        )
-        if reasons:
-            raise RunGroupRefused("; ".join(reasons))
+    elif reasons := await remote_lane_reasons(run.sandbox.provider, services, session):
+        raise RunGroupRefused("; ".join(reasons))
 
 
 async def _check_launch(
@@ -284,7 +275,7 @@ async def _resolve_sandboxes(
                 sorted(
                     (key, repr(value))
                     for key, value in kwargs.items()
-                    if key not in {"images", "resources"}
+                    if key not in lane_for(environment).per_task_kwargs
                 )
             ),
         )

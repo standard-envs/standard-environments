@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-10-02T11:30:00Z"
+timestamp: "2026-10-02T16:09:47Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -19,10 +19,10 @@ sources:
   - "images/batch-runner/Dockerfile"
   - "images/control-plane/Dockerfile"
 verified:
-  by: "claude/pyjwt-2.14.0"
-  at: "2026-10-02T11:30:00Z"
-  method: "Attestation only (pyjwt 2.14.0, 2026-10-02): this branch changes only the pyjwt[crypto] pin in packages/ge-core/pyproject.toml (2.13.0 to 2.14.0, token-forgery CVE fixes) and its uv.lock entry; re-read The pin and Changing the pin against the diff: the harbor and harbor-rewardkit pin lines, pin.py, wheel staging and proof identity are unchanged."
-  details: "Earlier: Pin b881e89d (2026-10-02): the Changing the pin steps now name ge-criteria's rewardkit line; read against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (uv lock --check passes); pin.py, the wheel staging and proof identity this note describes are unchanged. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after. Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-02T16:09:47Z"
+  method: "EC2 lane layer 2 (2026-10-02): read against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (harbor and harbor-rewardkit entries only); scripts/check_dependency_policy.py ok. Earlier: Attestation only (pyjwt 2.14.0, 2026-10-02): this branch changes only the pyjwt[crypto] pin in packages/ge-core/pyproject.toml (2.13.0 to 2.14.0, token-forgery CVE fixes) and its uv.lock entry; re-read The pin and Changing the pin against the diff: the harbor and harbor-rewardkit pin lines, pin.py, wheel staging and proof identity are unchanged."
+  details: "Restacked on main after #615/#616 (2026-10-02): both sides kept; EC2 lane layer 2 (2026-10-02): the pin moved to a050fe15 (harbor-patches PR 18) with only the three pin lines and the lock entries; the control-plane Dockerfile change is openssh-client, not pin staging."
   status: pass
 stale_after: "2027-03-30"
 related:
@@ -102,7 +102,9 @@ To change the pin:
 1. Edit the two pin lines in `packages/ge-core/pyproject.toml` and the
    `harbor-rewardkit` line in `packages/ge-criteria/pyproject.toml`, then run
    `uv lock`; `uv lock --check` must pass. (The 2026-10-02 move to `b881e89d`
-   changed only those three lines and the five lock entries.)
+   changed only those three lines and the five lock entries, and so did the same
+   day's move to `a050fe15`, harbor-patches PR 18's EC2 launch options and
+   `_before_compose` hook.)
 2. Rebuild the control-plane and batch-runner images. Staging records the new
    commit and hashes itself.
 3. Nothing else: retained proofs stay admitted, and discovery re-derives each
