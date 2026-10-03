@@ -42,4 +42,4 @@ Validation receipts use the bounded storage port and verify their content addres
 
 Forking and owned-version append share ordinal allocation and member persistence while keeping their separate admission rules. The router describes both routes accurately. The later security acceptance layer exercises receipt refusal, replay, transactional rollback, sharing approval and exact-version benchmark membership against a local test database.
 
-Failed and infrastructure-failed revalidation preserve their reason without renewing the task origin. Owner deletion extends the existing hashed-token preview table with a nullable owner scope; admin previews retain null scope. Migration round-trip and ORM drift checks run against a local test database.
+Failed and infrastructure-failed revalidation preserve their reason without renewing the task origin. Owner deletion extends the existing hashed-token preview table with a nullable owner scope. Admin previews retain null scope; each owner keeps at most five previews within the existing global limit. Migration round-trip and ORM drift checks run against a local test database.

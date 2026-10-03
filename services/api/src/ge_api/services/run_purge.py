@@ -233,8 +233,8 @@ async def _store_preview(
     *,
     owner_id: str | None = None,
 ) -> tuple[str, datetime]:
-    """Mint a token for this preview and its expiry, dropping expired previews
-    and any older than the newest `_PREVIEW_LIMIT`."""
+    """Mint a scoped preview, dropping expired rows and keeping five per owner
+    within the global `_PREVIEW_LIMIT`."""
     now = await session.scalar(sa.select(sa.func.now()))
     assert now is not None
     expires_at = now + timedelta(seconds=_PREVIEW_TTL_SECONDS)
@@ -286,8 +286,8 @@ async def _store_preview(
 async def _consume_preview(
     session: AsyncSession, token: str, *, owner_id: str | None = None
 ) -> _PreviewEntry:
-    """One-shot: a token is good for exactly one purge attempt, successful or
-    not, so a stale confirm can never replay an admin's earlier preview."""
+    """Atomically consume the requesting scope's preview before purge admission.
+    Null scope retains admin-preview compatibility."""
     now = await session.scalar(sa.select(sa.func.now()))
     row = await session.scalar(
         sa.delete(RunPurgePreviewToken)
