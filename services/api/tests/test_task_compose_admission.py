@@ -211,3 +211,14 @@ def test_parse_refuses_an_exposed_service_the_egress_sidecar_joins(tmp_path):
         parse_bundle(tmp_path)
     (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n')
     assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+
+
+def test_parse_leaves_the_egress_rule_off_a_yml_harbor_never_loads(tmp_path):
+    """Review (Codex, PR 659): admission and runtime agree on which files meet it."""
+    _task(tmp_path, "services:\n  main: {}\n")
+    (tmp_path / "environment" / "docker-compose.yml").write_text(TB4_EXPOSED_SIBLING)
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "fixture/compose"\n[environment]\n'
+        "network_mode = 'allowlist'\nallowed_hosts = ['a.example']\n"
+    )
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"

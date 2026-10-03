@@ -276,7 +276,8 @@ When Harbor starts the environment with its egress sidecar (any non-public polic
 a service with no `network_mode` or `networks` of its own that keeps `expose` or
 `ports` also refuses, because the sidecar joins it to its namespace and Docker will
 not start that pair (`egress_controlled_phases` derives the phases from Harbor's
-network plan for admission; the runtime passes `_enable_egress_control`).
+network plan for admission; the runtime passes `_enable_egress_control`). Both
+apply it only to the files Harbor loads (`docker-compose.yaml` and extra overlays).
 GCP admission, separate phase VMs, artifact handoff and credential channels are
 unchanged by that change.
 

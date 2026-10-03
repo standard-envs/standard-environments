@@ -495,3 +495,29 @@ async def test_runtime_refuses_an_exposed_service_under_egress(tmp_path, monkeyp
     with pytest.raises(ValueError, match="egress sidecar"):
         await env.start(False)
     start.assert_not_awaited()
+
+
+async def test_egress_rule_skips_a_compose_file_harbor_never_loads(
+    tmp_path, monkeypatch
+):
+    """Review (Codex, PR 659): Harbor loads docker-compose.yaml, not .yml, so the
+    runtime and admission both leave the sidecar rule off a .yml file."""
+    directory = bundle(tmp_path, "services:\n  main: {}\n")
+    (directory / "docker-compose.yml").write_text(TB4_NEXTJS_PERFORMANCE)
+    monkeypatch.setattr(
+        DockerEnvironment, "_egress_control_kernel_support", staticmethod(lambda: True)
+    )
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="egress",
+        session_id="egress",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+        network_policy=NetworkPolicy(
+            network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["a.example"]
+        ),
+    )
+    await env.start(False)
+    start.assert_awaited_once_with(False)
