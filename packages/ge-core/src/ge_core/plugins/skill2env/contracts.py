@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, Self
 from uuid import UUID
 
@@ -26,6 +27,16 @@ MAX_CANDIDATE_FILES = 10_000
 MAX_CANDIDATE_BYTES = 128 * 1024**2
 # The phase runtime consumes this bound before mounting the native login file.
 MAX_AUTH_BYTES = 1024**2
+PASSING_VALIDATION_SUMMARY = MappingProxyType(
+    {
+        "oracle_reward": 1,
+        "nop_reward": 0,
+        "oracle_exceptions": 0,
+        "nop_exceptions": 0,
+        "schema_valid": True,
+        "quality_check_passed": True,
+    }
+)
 
 
 def iter_regular_tree(root: Path) -> Iterator[Path]:
