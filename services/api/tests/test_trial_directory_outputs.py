@@ -17,7 +17,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 
 @pytest.mark.parametrize("shipped", [False, True])
 async def test_manifest_directory_lists_only_retained_descendants(tmp_path, shipped):
-    """Local and stored readers expose declared directory outputs through the catalog."""
+    """Local and stored readers list declared directory outputs."""
     trial_dir = tmp_path / "job" / "trial"
     output = trial_dir / "artifacts/workspace/output"
     output.mkdir(parents=True)
