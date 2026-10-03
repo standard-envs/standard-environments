@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T04:11:08Z"
+timestamp: "2026-10-03T17:28:48Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,10 +17,10 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T09:22:45Z"
-  details: "OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
-  method: "OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  by: "claude/gcpbatch-gpu-tasks"
+  at: "2026-10-03T17:28:48Z"
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
+  method: "GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -497,7 +497,6 @@ contract, supported dependency forms, receipts, and rollout limits.
 
 A new runner refuses protocols 1 and 2 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 and protocol-2 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.
 
-
 ## Isolated source-build networking (GE-265A)
 
 A source builder records network_created before any helper/network allocation. Cleanup removes BuildKit first, then its owned namespace/proxy/network, and retries partial startup through the private journal. Network setup failure stays a named, retryable infrastructure error; cleanup failure preserves evidence and the original phase failure/cancellation. No global Docker prune is involved. A builder with no state directory keeps its root in the system temp directory, where no journal scan can find it, so that root is removed when the builder object is released (and on a failed construction), even after a cleanup failure; a builder with a state directory keeps the journal for `cleanup_image_builds`.
@@ -547,7 +546,6 @@ handle and existing terminalization path; it must not call `runner.cancel` again
 The cancellation lane continues to own cleanup and retries rather than excluding
 these rows and stranding their unfinished work.
 
-
 ## Runner code ships per job (2026-09-23)
 
 The batch runner image carries only the toolchain: the pinned Harbor wheels,
@@ -557,8 +555,8 @@ ge-core's locked dependencies, the Docker CLI plugins, deno and
 from the worker's checkout once per process into a temp directory it removes at process
 exit, or at once if the build fails, and `RunnerCode.env` puts each wheel
 in the lane's CAS by digest (skipped when `exists`) and names them in
-`GE_CODE_STORE` / `GE_CODE_WHEELS` on the Batch job. GCP uses the batch bucket
-(`gs://<bucket>`); the bootstrap's `s3://` reader went with the Harbor pin bump that moved
+`GE_CODE_STORE` / `GE_CODE_WHEELS` on the Batch job. GCP uses the shared CAS
+bucket the VM already reads tasks from (`gs://<project>-cas`, U9); the bootstrap's `s3://` reader went with the Harbor pin bump that moved
 the runner contract anyway (2026-10-02). The bootstrap downloads each wheel with the VM's own identity, refuses one
 whose bytes do not hash to its digest, installs it with `pip --no-deps --no-index`
 and execs the phase module. A deployed image carries the wheels it was built
@@ -609,3 +607,7 @@ unsafe route.
 `bind_all` and `store.claim`, so a test on a shared worker database binds, readies
 and launches only its own job.
 `test_live_acceptance` uses it; production claiming is unchanged.
+
+## GPU run groups (2026-10-02)
+
+Group sizing reads the job's `gpus` kwarg through `placement.phase_placement`: a GPU job's group is sized and seeded on its GPU shapes (T4 then L4 for worldauditbench-threejs), never the estate's CPU types, and siblings submit the decided GPU shape as `machine_type`. In a group mixing GPU and CPU tasks, the observer hands each sibling only a shape of its own class (for a GPU task, one of its own shapes); otherwise it follows the decision's candidate index with no shape, so neither class chases the other's shape. A CPU job places exactly as before.

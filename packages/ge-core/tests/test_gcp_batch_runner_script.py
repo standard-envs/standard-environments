@@ -594,3 +594,96 @@ async def test_legacy_protocol_source_is_refused_before_staging(
             secret=None,
             stage=lambda _: pytest.fail("legacy source reached staging"),
         )
+
+
+async def test_a_phase_writes_its_tree_where_the_manifest_names(tmp_path: Path) -> None:
+    """U9: a manifest naming `tree_cas` sends the phase tree to the shared CAS
+    bucket, never the batch bucket; the done record names the same digest."""
+    harbor = _fake_harbor(tmp_path)
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    tree_cas = LocalFileStorage(tmp_path / "tree-cas")
+    manifest = manifest.model_copy(
+        update={"tree_cas": CasLocation(bucket="tree-cas", project="p")}
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    stores = {"task-cas": task_cas, "tree-cas": tree_cas}
+
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda location: stores[location.bucket],
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+
+    assert await tree_cas.exists(done.output_digest)
+    assert not await batch_cas.exists(done.output_digest)
+
+
+async def test_a_grader_reads_a_legacy_source_from_the_batch_bucket(
+    tmp_path: Path,
+) -> None:
+    """U9: a regrade's source may be a pre-U9 agent tree still in the batch bucket;
+    the grader reads it from whichever store holds it and writes to `tree_cas`."""
+    harbor = _fake_harbor(tmp_path)
+    named, batch_cas, task_cas, agent_manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    legacy = await run_phase(
+        job_id=agent_manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work-agent",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    tree_cas = LocalFileStorage(tmp_path / "tree-cas")
+    grader_manifest = PhaseManifest(
+        job_id=agent_manifest.job_id,
+        phase=BatchPhase.GRADER,
+        harbor_job_config={
+            "tasks": list(agent_manifest.harbor_job_config["tasks"]),
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+        task_archive_digests=agent_manifest.task_archive_digests,
+        task_cas=agent_manifest.task_cas,
+        tree_cas=CasLocation(bucket="tree-cas", project="p"),
+        source_output_digest=legacy.output_digest,
+    )
+    await named.write(
+        manifest_object(grader_manifest.job_id, BatchPhase.GRADER),
+        grader_manifest.model_dump_json().encode(),
+    )
+    stores = {"task-cas": task_cas, "tree-cas": tree_cas}
+
+    done = await run_phase(
+        job_id=grader_manifest.job_id,
+        phase=BatchPhase.GRADER,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda location: stores[location.bucket],
+        work=tmp_path / "work-grader",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+
+    assert done.status is RunStatus.SUCCEEDED
+    assert await tree_cas.exists(done.output_digest)

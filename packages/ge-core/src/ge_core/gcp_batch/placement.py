@@ -16,6 +16,16 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
+from ge_core.gcp_batch.gpus import (
+    GLOBAL_GPUS_METRIC,
+    GpuUnavailable,
+    ShapeGpu,
+    gpu_of,
+    gpu_requests,
+    gpu_shapes,
+    machine_of,
+)
+
 if TYPE_CHECKING:
     from ge_core.config import GcpBatchSettings
 
@@ -51,6 +61,8 @@ __all__ = [
     "is_zero_wave",
     "machine_family",
     "machine_vcpus",
+    "phase_placement",
+    "phase_shapes",
     "quota_metric_for",
 ]
 
@@ -61,7 +73,8 @@ class PlacementConfigError(ValueError):
 
 
 #: Family prefix -> regional CPU quota metric (KTD10). Add a row, never a branch.
-QUOTA_METRIC_BY_FAMILY: dict[str, str] = {
+#: None: the family draws on no CPU row; its GPU rows bind it (G2, per GCP).
+QUOTA_METRIC_BY_FAMILY: dict[str, str | None] = {
     "e2": "CPUS",
     "n1": "CPUS",
     "f1": "CPUS",
@@ -71,6 +84,7 @@ QUOTA_METRIC_BY_FAMILY: dict[str, str] = {
     "c2": "C2_CPUS",
     "c2d": "C2D_CPUS",
     "c3": "C3_CPUS",
+    "g2": None,
 }
 INSTANCES_METRIC = "INSTANCES"
 #: Concurrent Compute reads per eligibility pass; the SDK's HTTP pool holds 10.
@@ -82,6 +96,8 @@ BOOT_DISK_METRIC = "SSD_TOTAL_GB"
 GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
 #: Spot capacity is one regional pool regardless of family.
 PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
+#: Project-wide caps: short here means short in every region at once.
+GLOBAL_METRICS = frozenset({GLOBAL_CPUS_METRIC, GLOBAL_GPUS_METRIC})
 #: `binding_metric`'s answer when a transient read left the sweep unconfirmed
 #: (fobcR, fodP9): callers wait on it rather than refuse.
 UNKNOWN_METRIC = "UNKNOWN"
@@ -217,14 +233,27 @@ DEFAULT_US_PLACEMENTS: tuple[PlacementCandidate, ...] = tuple(
 )
 
 
+def _gpu_of(shape: str) -> ShapeGpu | None:
+    """`gpu_of`, with a malformed GPU shape as the config fault it is."""
+    try:
+        return gpu_of(shape)
+    except GpuUnavailable as exc:
+        raise PlacementConfigError(str(exc)) from None
+
+
 def machine_family(machine_type: str) -> str:
-    return machine_type.split("-", 1)[0]
+    """`n2-standard-4` -> `n2`; a GPU shape's family is its machine's."""
+    return machine_of(machine_type).split("-", 1)[0]
 
 
-def quota_metric_for(machine_type: str, provisioning_model: str = "STANDARD") -> str:
-    if provisioning_model.upper() == "SPOT":
-        return PREEMPTIBLE_METRIC
+def quota_metric_for(
+    machine_type: str, provisioning_model: str = "STANDARD"
+) -> str | None:
+    """The regional CPU row `machine_type` draws on; None for a GPU-only family."""
     family = machine_family(machine_type)
+    spot = provisioning_model.upper() == "SPOT"
+    if spot and QUOTA_METRIC_BY_FAMILY.get(family, "") is not None:
+        return PREEMPTIBLE_METRIC
     try:
         return QUOTA_METRIC_BY_FAMILY[family]
     except KeyError:
@@ -235,6 +264,7 @@ def quota_metric_for(machine_type: str, provisioning_model: str = "STANDARD") ->
 
 def machine_vcpus(machine_type: str) -> int:
     """`e2-standard-4` -> 4; a custom shape counts the segment right after `custom`."""
+    machine_type = machine_of(machine_type)
     if machine_type in SHARED_CORE_VCPUS:
         return SHARED_CORE_VCPUS[machine_type]
     parts = machine_type.split("-")
@@ -279,12 +309,14 @@ class GoogleCapacityClient:
         self._regions = compute_v1.RegionsClient(credentials=credentials)
         self._machine_types = compute_v1.MachineTypesClient(credentials=credentials)
         self._projects = compute_v1.ProjectsClient(credentials=credentials)
+        self._accelerators = compute_v1.AcceleratorTypesClient(credentials=credentials)
 
     async def close(self) -> None:
         await asyncio.gather(
             asyncio.to_thread(self._regions.transport.close),
             asyncio.to_thread(self._machine_types.transport.close),
             asyncio.to_thread(self._projects.transport.close),
+            asyncio.to_thread(self._accelerators.transport.close),
         )
 
     async def project_quotas(self) -> dict[str, tuple[float, float]]:
@@ -303,15 +335,24 @@ class GoogleCapacityClient:
         return (await self.region_quotas(region)).get(metric)
 
     async def machine_type_offered(self, zone: str, machine_type: str) -> bool:
+        """The zone sells the machine and, for a GPU shape, its accelerator."""
         from google.api_core.exceptions import NotFound
 
+        gpu = _gpu_of(machine_type)
         try:
             await asyncio.to_thread(
                 self._machine_types.get,
                 project=self._project,
                 zone=zone,
-                machine_type=machine_type,
+                machine_type=machine_of(machine_type),
             )
+            if gpu is not None and gpu.offering.attached:
+                await asyncio.to_thread(
+                    self._accelerators.get,
+                    project=self._project,
+                    zone=zone,
+                    accelerator_type=gpu.offering.accelerator,
+                )
         except NotFound:
             return False
         return True
@@ -338,23 +379,64 @@ class _CapacityReadFailed(Exception):
     """A metric-fit read was skipped this pass (transient, not confirmed)."""
 
 
+async def _project_quotas(capacity: CapacityClient) -> dict[str, tuple[float, float]]:
+    """Project-wide rows; transient read → `_CapacityReadFailed`, a denied read
+    is a config fault."""
+    try:
+        return await capacity.project_quotas()
+    except Exception as exc:  # noqa: BLE001 -- provider errors are skippable here
+        _refuse_if_denied("the project", exc)
+        logger.debug("project quota read failed: %s", exc)
+        raise _CapacityReadFailed from exc
+
+
+def _project_fit(
+    project: dict[str, tuple[float, float]], metric: str, per_vm: float
+) -> _MetricFit | None:
+    """One project-wide row as a VM count; None when the project has no such cap."""
+    row = project.get(metric)
+    if row is None:
+        return None
+    limit, usage = row
+    headroom = limit - usage
+    return _MetricFit(metric, headroom, limit, _fit_count(headroom, per_vm))
+
+
 async def _global_metric_fit(
     capacity: CapacityClient, vcpus: float
 ) -> _MetricFit | None:
     """`CPUS_ALL_REGIONS` caps every region at once (180); None means unbounded.
     Transient read → `_CapacityReadFailed`; a denied read is a config fault."""
-    try:
-        project = await capacity.project_quotas()
-    except Exception as exc:  # noqa: BLE001 -- provider errors are skippable here
-        _refuse_if_denied("the project", exc)
-        logger.debug("project quota read failed: %s", exc)
-        raise _CapacityReadFailed from exc
-    row = project.get(GLOBAL_CPUS_METRIC)
-    if row is None:
+    return _project_fit(await _project_quotas(capacity), GLOBAL_CPUS_METRIC, vcpus)
+
+
+async def _global_fits(capacity: CapacityClient, machine_type: str) -> list[_MetricFit]:
+    """Each project-wide cap one VM of `machine_type` draws on: CPUs unless its
+    family needs none, and `GPUS_ALL_REGIONS` when it carries GPUs."""
+    project = await _project_quotas(capacity)
+    gpu = _gpu_of(machine_type)
+    fits = [
+        _project_fit(project, GLOBAL_CPUS_METRIC, machine_vcpus(machine_type))
+        if quota_metric_for(machine_type) is not None
+        else None,
+        _project_fit(project, GLOBAL_GPUS_METRIC, gpu.gpus) if gpu else None,
+    ]
+    return [fit for fit in fits if fit is not None]
+
+
+def _gpu_fit(
+    quotas: dict[str, tuple[float, float]], machine_type: str, provisioning_model: str
+) -> _MetricFit | None:
+    """The regional GPU row one VM of `machine_type` draws on; an absent row means
+    the region sells none (limit 0), never a config fault."""
+    gpu = _gpu_of(machine_type)
+    if gpu is None:
         return None
-    limit, usage = row
-    headroom = limit - usage
-    return _MetricFit(GLOBAL_CPUS_METRIC, headroom, limit, _fit_count(headroom, vcpus))
+    metric = gpu.quota_metric(provisioning_model)
+    if metric not in quotas and provisioning_model.upper() == "SPOT":
+        metric = gpu.offering.quota_metric  # the standard pool bounds Spot too
+    limit, usage = quotas.get(metric, (0.0, 0.0))
+    return _MetricFit(metric, limit - usage, limit, _fit_count(limit - usage, gpu.gpus))
 
 
 def _quota_row(
@@ -511,6 +593,40 @@ async def group_eligible_candidates(
     return out
 
 
+def _regional_fits(
+    quotas: dict[str, tuple[float, float]],
+    region: str,
+    machine_type: str,
+    provisioning_model: str,
+    disk_gb: int,
+) -> list[_MetricFit]:
+    """Every regional row one VM of `machine_type` draws on, as VM counts; a missing
+    CPU, instance or disk row is a `PlacementConfigError`."""
+    fits: list[_MetricFit] = []
+    regional = quota_metric_for(machine_type, provisioning_model)
+    if regional is not None:
+        if regional not in quotas and provisioning_model.upper() == "SPOT":
+            # No preemptible row: the family's own pool bounds Spot too (Macroscope r2).
+            regional = quota_metric_for(machine_type)
+        assert regional is not None
+        cpu_limit, cpu_usage = _quota_row(quotas, region, regional)
+        fits.append(
+            _MetricFit(
+                regional,
+                cpu_limit - cpu_usage,
+                cpu_limit,
+                _fit_count(cpu_limit - cpu_usage, machine_vcpus(machine_type)),
+            )
+        )
+    for metric, per_vm in ((INSTANCES_METRIC, 1), (BOOT_DISK_METRIC, disk_gb)):
+        limit, usage = _quota_row(quotas, region, metric)
+        fits.append(
+            _MetricFit(metric, limit - usage, limit, _fit_count(limit - usage, per_vm))
+        )
+    gpu = _gpu_fit(quotas, machine_type, provisioning_model)
+    return fits if gpu is None else [*fits, gpu]
+
+
 async def eligible_candidates(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
@@ -522,23 +638,26 @@ async def eligible_candidates(
 ) -> list[EligibleCandidate]:
     """Ranked by capacity (183), filtered to zones offering `machine_type` with room
     for one VM or more (180: partial fits are eligible)."""
-    metric = quota_metric_for(machine_type, provisioning_model)
-    vcpus = machine_vcpus(machine_type)
+    # An unmapped family or malformed shape is refused before any read (KTD10).
+    quota_metric_for(machine_type, provisioning_model)
+    machine_vcpus(machine_type)
+    _gpu_of(machine_type)
     try:
-        global_fit = await _global_metric_fit(capacity, vcpus)
+        global_fits = await _global_fits(capacity, machine_type)
     except _CapacityReadFailed:
         logger.debug("global quota read failed; deferring eligibility (frlM_)")
         return []  # unknown project cap: poll again rather than launch unbound
-    if global_fit is not None and global_fit.fit <= 0:
+    for global_fit in global_fits:
+        if global_fit.fit > 0:
+            continue
         logger.warning(
-            "%s has %.0f vCPUs of headroom (limit %.0f); %s needed for even one "
-            "%s: raise %s before this group can place any",
-            GLOBAL_CPUS_METRIC,
+            "%s has %.0f of headroom (limit %.0f); one %s needs more: raise %s "
+            "before this group can place any",
+            global_fit.metric,
             global_fit.headroom,
             global_fit.limit,
-            vcpus,
             machine_type,
-            GLOBAL_CPUS_METRIC,
+            global_fit.metric,
         )
         return []
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
@@ -552,42 +671,17 @@ async def eligible_candidates(
     ) -> EligibleCandidate | None:
         async with reads:
             quotas = await capacity.region_quotas(candidate.region)
-        regional = metric
-        if regional not in quotas and provisioning_model.upper() == "SPOT":
-            # No preemptible row: the family's own pool bounds Spot too (Macroscope r2).
-            regional = quota_metric_for(machine_type)
-        cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
-        instances_limit, instances_usage = _quota_row(
-            quotas, candidate.region, INSTANCES_METRIC
+        fits = _regional_fits(
+            quotas,
+            candidate.region,
+            machine_type,
+            provisioning_model,
+            boot_disk_gb or settings.boot_disk_gb,
         )
-        disk_limit, disk_usage = _quota_row(quotas, candidate.region, BOOT_DISK_METRIC)
-        fits = [
-            _MetricFit(
-                regional,
-                cpu_limit - cpu_usage,
-                cpu_limit,
-                _fit_count(cpu_limit - cpu_usage, vcpus),
-            ),
-            _MetricFit(
-                INSTANCES_METRIC,
-                instances_limit - instances_usage,
-                instances_limit,
-                _fit_count(instances_limit - instances_usage, 1),
-            ),
-            _MetricFit(
-                BOOT_DISK_METRIC,
-                disk_limit - disk_usage,
-                disk_limit,
-                _fit_count(
-                    disk_limit - disk_usage, boot_disk_gb or settings.boot_disk_gb
-                ),
-            ),
-        ]
-        if global_fit is not None:
-            fits.append(global_fit)
-        # A tie prefers the global metric (fobSy): it binds every other region
+        fits.extend(global_fits)
+        # A tie prefers a global metric (fobSy): it binds every other region
         # too, so it is the one worth raising, not whichever row sorts first.
-        binding = min(fits, key=lambda f: (f.fit, f.metric != GLOBAL_CPUS_METRIC))
+        binding = min(fits, key=lambda f: (f.fit, f.metric not in GLOBAL_METRICS))
         available = min(binding.fit, vm_count)
         if available <= 0:
             return None
@@ -742,17 +836,16 @@ async def binding_metric(
 
     for candidate in settings.placements:
         for machine_type in try_list(candidate, requested_machine_type):
-            vcpus = machine_vcpus(machine_type)
-            metric = quota_metric_for(machine_type, provisioning_model)
             try:
-                global_fit = await _global_metric_fit(capacity, vcpus)
+                global_fits = await _global_fits(capacity, machine_type)
             except _CapacityReadFailed:
                 inconclusive = True
                 continue
-            if global_fit is not None and global_fit.fit <= 0:
+            short = next((f for f in global_fits if f.fit <= 0), None)
+            if short is not None:
                 if blocking is None:
-                    blocking, blocking_row = GLOBAL_CPUS_METRIC, global_fit
-                elif blocking != GLOBAL_CPUS_METRIC:
+                    blocking, blocking_row = short.metric, short
+                elif blocking != short.metric:
                     blocking = ""
                 continue
             try:
@@ -763,42 +856,17 @@ async def binding_metric(
                 )
                 inconclusive = True
                 continue
-            regional = metric
-            if regional not in quotas and provisioning_model.upper() == "SPOT":
-                regional = quota_metric_for(machine_type)
             try:
-                cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
-                inst_limit, inst_usage = _quota_row(
-                    quotas, candidate.region, INSTANCES_METRIC
-                )
-                disk_limit, disk_usage = _quota_row(
-                    quotas, candidate.region, BOOT_DISK_METRIC
+                fits = _regional_fits(
+                    quotas,
+                    candidate.region,
+                    machine_type,
+                    provisioning_model,
+                    boot_disk_gb or settings.boot_disk_gb,
                 )
             except PlacementConfigError:
                 inconclusive = True
                 continue
-            fits = [
-                _MetricFit(
-                    regional,
-                    cpu_limit - cpu_usage,
-                    cpu_limit,
-                    _fit_count(cpu_limit - cpu_usage, vcpus),
-                ),
-                _MetricFit(
-                    INSTANCES_METRIC,
-                    inst_limit - inst_usage,
-                    inst_limit,
-                    _fit_count(inst_limit - inst_usage, 1),
-                ),
-                _MetricFit(
-                    BOOT_DISK_METRIC,
-                    disk_limit - disk_usage,
-                    disk_limit,
-                    _fit_count(
-                        disk_limit - disk_usage, boot_disk_gb or settings.boot_disk_gb
-                    ),
-                ),
-            ]
             binding = min(fits, key=lambda f: f.fit)
             if binding.fit <= 0:
                 if blocking is None:
@@ -834,3 +902,41 @@ async def binding_metric(
     if not blocking:
         return BindingMetric(None)
     return BindingMetric(blocking, blocking_row.headroom, blocking_row.limit)
+
+
+def phase_shapes(
+    settings: GcpBatchSettings,
+    environment_kwargs: Mapping[str, Any],
+    phase: str = "agent",
+) -> list[str]:
+    """The GPU shapes `phase` may place on, a requested one of them first; empty
+    for a CPU phase. GPUs no registered shape can hold: `PlacementConfigError`."""
+    raw = environment_kwargs.get("machine_type")
+    requested = str(raw) if raw else None
+    try:
+        request = gpu_requests(environment_kwargs).get(phase)
+        if request is None:
+            return []
+        vcpus = machine_vcpus(requested or settings.machine_type)
+        shapes = gpu_shapes(request, vcpus=vcpus)
+    except (GpuUnavailable, ValueError) as exc:
+        raise PlacementConfigError(f"{phase} phase GPUs: {exc}") from None
+    if requested in shapes:
+        shapes = [requested, *(s for s in shapes if s != requested)]
+    return shapes
+
+
+def phase_placement(
+    settings: GcpBatchSettings,
+    environment_kwargs: Mapping[str, Any],
+    phase: str = "agent",
+) -> tuple[GcpBatchSettings, str | None]:
+    """The settings and requested type `phase` places with; a GPU phase tries only
+    its GPU shapes, so it can never land on a CPU type (fail closed)."""
+    shapes = phase_shapes(settings, environment_kwargs, phase)
+    if shapes:
+        return settings.for_shapes(shapes), None
+    raw = environment_kwargs.get("machine_type")
+    requested = str(raw) if raw else None
+    # A GPU group's decided shape never sizes a CPU phase.
+    return settings, None if requested and _gpu_of(requested) else requested

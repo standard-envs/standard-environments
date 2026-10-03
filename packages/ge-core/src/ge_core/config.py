@@ -243,8 +243,9 @@ class TemporalSettings(BaseModel):
     def for_deployment(self, deployment: str) -> TemporalSettings:
         """Job-execution names for one deployment, so stacks on one namespace never
         take each other's workflows, passes or sweeps (`Settings.job_temporal`)."""
-        return self.model_copy(
-            update={
+        return type(self).model_validate(
+            {
+                **self.model_dump(),
                 "run_task_queue": f"{self.run_task_queue}.{deployment}",
                 "control_task_queue": f"{self.control_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
@@ -260,6 +261,7 @@ class TemporalSettings(BaseModel):
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"
     dataset_task_queue: str = "ge-dataset-publish"
+    runner_image_task_queue: str = Field(default="ge-runner-images", min_length=1)
     # Off by default: auto image publish runs a dataset's build.sh on the build
     # host, so an operator opts in only once builds are isolated (ticket 175).
     dataset_auto_publish_images: bool = False
@@ -272,8 +274,22 @@ class TemporalSettings(BaseModel):
 
     @model_validator(mode="after")
     def _client_identity_is_whole(self) -> TemporalSettings:
+        """Require the certificate and key to be configured together."""
         if (self.tls_cert_file is None) != (self.tls_key_file is None):
             raise ValueError("tls_cert_file and tls_key_file are set together")
+        return self
+
+    @model_validator(mode="after")
+    def _runner_queue_is_separate(self) -> TemporalSettings:
+        """Trusted signing must not share any ordinary activity queue."""
+        for name in (
+            "dataset_task_queue",
+            "run_task_queue",
+            "control_task_queue",
+            "local_task_queue",
+        ):
+            if self.runner_image_task_queue == getattr(self, name):
+                raise ValueError(f"runner_image_task_queue must differ from {name}")
         return self
 
 
@@ -470,6 +486,9 @@ class GcpBatchSettings(BaseModel):
     #: Batch jobs are kept this long after terminal state for evidence, then
     #: the reconciler deletes them.
     job_retention_seconds: int = 7 * 24 * 3600
+    #: U9: set once every pre-U9 tree in `bucket` is copied to the shared CAS, so
+    #: legacy jobs read their trees there; the sweep still visits `bucket` (no deletes).
+    legacy_trees_migrated: bool = False
 
     _REQUIRED = (
         "project",
@@ -485,6 +504,19 @@ class GcpBatchSettings(BaseModel):
         if self.fallback_machine_type and self.fallback_machine_type != first:
             out.append(self.fallback_machine_type)
         return out
+
+    def for_shapes(self, shapes: list[str]) -> GcpBatchSettings:
+        """These candidates trying only `shapes`, in order, with no fallback type."""
+        return self.model_copy(
+            update={
+                "machine_type": shapes[0],
+                "fallback_machine_type": None,
+                "placements": [
+                    c.model_copy(update={"machine_types": list(shapes)})
+                    for c in self.placements
+                ],
+            }
+        )
 
     def boot_image_for(self, dataset: str | None) -> str:
         if dataset and dataset in self.dataset_boot_images:
@@ -773,6 +805,15 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+class RunnerPublicationSettings(BaseModel):
+    """Runtime verification trust and the build worker's separate signing key."""
+
+    public_key_file: Path | None = None
+    signing_key_file: Path | None = None
+    docker_host: str | None = Field(default=None, min_length=1)
+    build_work_dir: Path | None = None
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -797,6 +838,9 @@ class Settings(BaseSettings):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     identity: IdentitySettings = Field(default_factory=IdentitySettings)
     runner: RunnerSettings = Field(default_factory=RunnerSettings)
+    runner_publication: RunnerPublicationSettings = Field(
+        default_factory=RunnerPublicationSettings
+    )
     queue: QueueSettings = Field(default_factory=QueueSettings)
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
@@ -912,6 +956,11 @@ class Settings(BaseSettings):
     @property
     def runner_work_dir(self) -> Path:
         return self.runner.work_dir or self.data_dir / "runs"
+
+    @property
+    def runner_build_work_dir(self) -> Path:
+        """Build snapshots follow data_dir unless explicitly overridden."""
+        return self.runner_publication.build_work_dir or self.data_dir / "runner-builds"
 
     @property
     def cli_home_root(self) -> Path:

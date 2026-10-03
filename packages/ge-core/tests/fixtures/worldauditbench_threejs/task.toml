@@ -1,0 +1,59 @@
+schema_version = "1.4"
+
+[[artifacts]]
+source = "/out/episode"
+destination = "world-episode"
+service = "world"
+
+[task]
+name = "ucsb-nlp-chang/js-wl03"
+version = "0.1.0"
+description = "WorldAuditBench Three.js audit JS_WL03 (Static physics, subcategory G3): explore a 3D scene through the world_audit MCP tools and report the anomaly with visual evidence."
+authors = [{name = "Ziyan Jiang et al. (UCSB NLP)"}]
+keywords = ["3d-world-auditing", "multimodal", "mcp", "threejs", "llm-judge"]
+
+[metadata]
+source = "UCSB-NLP-Chang/WorldAuditBench (GitHub 48191d2; HF ziyjiang/WorldAuditBench)"
+task_id = "JS_WL03"
+engine = "three.js"
+environment = "wilderness"
+category = "Static physics"
+subcategory = "G3"
+
+[agent]
+timeout_sec = 3600.0
+
+[verifier]
+timeout_sec = 900.0
+environment_mode = "separate"
+
+[verifier.env]
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"
+REWARDKIT_MODEL = "${REWARDKIT_MODEL:-}"
+CODEX_AUTH_JSON_B64 = "${CODEX_AUTH_JSON_B64:-}"
+
+[verifier.environment]
+build_timeout_sec = 900.0
+network_mode = "public"
+cpus = 2
+memory_mb = 2048
+storage_mb = 4096
+gpus = 0
+
+[environment]
+build_timeout_sec = 1800.0
+docker_image = "worldauditbench-threejs-main:0.1.0"
+network_mode = "allowlist"
+allowed_hosts = ["*.anthropic.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "antigravity.google", "*.googleapis.com", "accounts.google.com", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "*.googleusercontent.com"]
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
+gpus = 1
+gpu_types = ["T4", "L4"]
+
+[[environment.mcp_servers]]
+name = "world_audit"
+transport = "streamable-http"
+url = "http://localhost:8765/mcp"
+
+[solution.env]

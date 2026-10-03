@@ -22,7 +22,7 @@ logs/
 .brooks-lint-history.json
 .env.bak-*
 .review/
-
+.superpowers/
 # OKF graph exports: generate with `uv run ge-okf graph`, never commit
 /okf/graph.json
 /okf/graph.jsonl

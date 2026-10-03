@@ -46,6 +46,7 @@ from ge_core.gcp_batch.client import (
     SecretClient,
 )
 from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
+from ge_core.gcp_batch.gpus import gpu_of
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
@@ -54,6 +55,7 @@ from ge_core.gcp_batch.handle import (
     TerminalFailure,
     batch_job_id,
     secret_id_for,
+    tree_location,
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
@@ -86,11 +88,12 @@ from ge_core.gcp_batch.placement import (
     is_zero_wave,
     machine_vcpus,
     offered_anywhere,
+    phase_shapes,
     quota_metric_for,
     try_list,
 )
 from ge_core.gcp_batch.registry import ImageNotFound, ImageResolveError, ImageResolver
-from ge_core.harbor.batch_evidence import load_phase_tree
+from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -110,6 +113,7 @@ from ge_core.runner_contract import (
     image_contract_digest,
     worker_runner_contract_digest,
 )
+from ge_core.runner_images import expected_entrypoint
 from ge_core.task_tree import ManifestPath
 
 logger = logging.getLogger(__name__)
@@ -121,8 +125,6 @@ PROVIDER = RunnerEnvironment.GCPBATCH.value
 #: 233c: a module attribute, not `time.monotonic` inline, so tests can
 #: monkeypatch the readiness-cache clock without touching real time.
 _monotonic = time.monotonic
-#: The module the gcpbatch target's ENTRYPOINT starts (images/batch-runner/Dockerfile).
-GCP_RUNNER_MODULE = "ge_core.gcp_batch.runner"
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
@@ -185,6 +187,8 @@ class GcpBatchClients:
     secrets: SecretClient
     named: NamedObjectStore
     batch_cas: ObjectStorage
+    #: U9: the shared CAS bucket (`task_cas`), where new jobs' trees and wheels go.
+    tree_cas: ObjectStorage | None = None
     reservations: ReservationClient | None = None
     capacity: CapacityClient | None = None
     #: Resolves the runner image tag to its digest at launch (no pin in .env).
@@ -229,6 +233,20 @@ def preflight_reasons(
         )
     reasons.extend(_machine_type_reasons(settings, environment_kwargs))
     reasons.extend(_boot_disk_reasons(settings, environment_kwargs))
+    reasons.extend(gpu_reasons(settings, environment_kwargs))
+    return reasons
+
+
+def gpu_reasons(
+    settings: GcpBatchSettings, environment_kwargs: dict[str, Any]
+) -> list[str]:
+    """Declared GPUs no registered GCP shape can hold are refused at submit."""
+    reasons: list[str] = []
+    for phase in BatchPhase:
+        try:
+            phase_shapes(settings, environment_kwargs, phase.value)
+        except PlacementConfigError as exc:
+            reasons.append(str(exc))
     return reasons
 
 
@@ -491,11 +509,12 @@ class GcpBatchRunner:
             logger.warning("runner image entrypoint not read: %s", exc)
             return None
         modules = [part for part in entrypoint or () if part.startswith("ge_core.")]
-        if not modules or GCP_RUNNER_MODULE in modules:
+        expected_module = expected_entrypoint("gcpbatch")[-1]
+        if not modules or expected_module in modules:
             return None
         return (
             f"runner_image_wrong_provider: {digest} starts {modules[-1]}, not "
-            f"{GCP_RUNNER_MODULE}; point GE_GCPBATCH__RUNNER_IMAGE at a gcpbatch build"
+            f"{expected_module}; point GE_GCPBATCH__RUNNER_IMAGE at a gcpbatch build"
         )
 
     async def _contract_mismatch(
@@ -542,11 +561,16 @@ class GcpBatchRunner:
         return reason
 
     async def _code_env(self) -> dict[str, str]:
-        """Ship this worker's wheels to the batch CAS the VM already reads."""
-        store = f"gs://{self._settings.bucket}"
-        return await self._provider_action(
-            "cas.code", lambda clients: self._code.env(clients.batch_cas, store)
-        )
+        """Ship this worker's wheels to the shared CAS the VM already reads (U9)."""
+        assert self._task_cas is not None
+        store = f"gs://{self._task_cas.bucket}"
+
+        def ship(clients: GcpBatchClients) -> Awaitable[dict[str, str]]:
+            """Upload the wheels the CAS lacks and name them for the VM."""
+            assert clients.tree_cas is not None, "no client for the shared CAS"
+            return self._code.env(clients.tree_cas, store)
+
+        return await self._provider_action("cas.code", ship)
 
     async def _platform_images(self) -> dict[str, str]:
         """Images every VM stages regardless of task: Harbor's egress sidecar under
@@ -728,6 +752,37 @@ class GcpBatchRunner:
         await self._provider_action(
             "objects.write", lambda clients: clients.named.write(name, data)
         )
+
+    async def _tree_store(
+        self, clients: GcpBatchClients, typed: GcpBatchHandle, digest: str
+    ) -> ObjectStorage:
+        """The handle's tree store, or the batch bucket for a digest it lacks: a
+        regrade's source may be a pre-U9 tree that never left the batch bucket."""
+        location = tree_location(
+            typed.bucket,
+            typed.project,
+            typed.trees,
+            cas=self._task_cas,
+            migrated=self._settings.legacy_trees_migrated,
+        )
+        if location.bucket == typed.bucket:
+            return clients.batch_cas
+        if clients.tree_cas is None:
+            raise RuntimeError(
+                f"job {typed.job_id} keeps its trees in the shared CAS "
+                f"({location.bucket}) and this worker has no client for it"
+            )
+        if location != self._task_cas:
+            # The handle's record wins; this worker's CAS client reads only its bucket.
+            raise RuntimeError(
+                f"job {typed.job_id} keeps its trees in {location.bucket}, not this "
+                f"worker's CAS ({self._task_cas.bucket if self._task_cas else None})"
+            )
+        # The batch bucket first: a legacy tree there is whole, while a mid-copy CAS
+        # can hold its root before its leaves; U9 trees are never in the batch bucket.
+        if await clients.batch_cas.exists(digest):
+            return clients.batch_cas
+        return clients.tree_cas
 
     async def _ensure_secret(
         self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
@@ -1048,10 +1103,12 @@ class GcpBatchRunner:
         clients: GcpBatchClients,
         machine_types: Iterable[str],
         *,
+        settings: GcpBatchSettings,
         provisioning_model: str = "STANDARD",
         boot_disk_gb: int | None = None,
     ) -> dict[str, dict[int, EligibleCandidate]]:
-        s = self._settings
+        """Each type's eligible candidates under `settings`, keyed by index."""
+        s = settings
         out: dict[str, dict[int, EligibleCandidate]] = {}
         for machine_type in dict.fromkeys(machine_types):
             if clients.capacity is None:
@@ -1081,11 +1138,12 @@ class GcpBatchRunner:
     ) -> list[_Position]:
         """Every place the live phase may try, in declared order (R2, KTD10); the
         group's capacity ranking (183) arrives via `target`/`follow`."""
-        s = self._settings
+        s = self._placement_settings(typed)
         requested = self._machine_type_of(typed)
         eligible = await self._eligible(
             clients,
             [requested, *(m for c in s.placements for m in c.machine_types)],
+            settings=s,
             provisioning_model=self._provisioning_of(typed),
             boot_disk_gb=self._boot_disk_of(typed),
         )
@@ -1175,7 +1233,7 @@ class GcpBatchRunner:
     ) -> RunHandle:
         """Reserving -> Creating for the live phase; every insert is budget-checked."""
         clients = await self._c()
-        s = self._settings
+        s = self._placement_settings(typed)
         record = typed.live()
         attempt = _next_attempt(record)
         phase = typed.phase.value
@@ -1512,6 +1570,9 @@ class GcpBatchRunner:
                 typed, attempt, "capacity reads failed everywhere this pass"
             )
         hint = f" ({metric})" if metric else ""
+        gpus = _gpu_types(typed.gpu_shapes.get(typed.phase.value, []))
+        if gpus:
+            hint += f" for {gpus} GPUs in the allowed zones"
         logger.warning(
             "no eligible capacity for %s %s%s; refusing promptly",
             typed.job_id,
@@ -1665,13 +1726,26 @@ class GcpBatchRunner:
                 str(exc),
                 failure=(typed.phase.value, reason, False),
             )
+        machine_type = hold.machine_type if hold else position.machine_type
+        shapes = typed.gpu_shapes.get(typed.phase.value)
+        if shapes and machine_type not in shapes:
+            # Fail closed: a GPU phase never runs on a shape without its GPUs.
+            if hold is not None:
+                await self._release_reservation(hold.name, zone=hold.zone)
+            return await self._terminal(
+                typed,
+                RunStatus.FAILED,
+                f"gcpbatch refused {machine_type!r} for the {typed.phase.value} "
+                f"phase: it needs {_gpu_types(shapes)} GPUs",
+                failure=(typed.phase.value, "gpu_shape_mismatch", False),
+            )
         request = self._job_request(
             typed.job_id,
             typed.phase,
             runner_image=runner_image,
             code_env=code_env,
             secret_version=await self._secret_version(typed),
-            machine_type=hold.machine_type if hold else position.machine_type,
+            machine_type=machine_type,
             boot_image=self._boot_image_of(typed),
             provisioning_model=self._provisioning_of(typed),
             boot_disk_gb=self._boot_disk_of(typed),
@@ -1927,6 +2001,7 @@ class GcpBatchRunner:
                 harbor_job_config=config,
                 task_archive_digests=digests,
                 task_cas=self._task_cas,
+                tree_cas=self._task_cas,
                 extra_env=dict(spec.extra_env),
                 images=dict(images),
                 # The regrade runs Harbor's NopAgent; the admitted route is the
@@ -1954,8 +2029,7 @@ class GcpBatchRunner:
             accessor=s.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
-        machine_type = str(kwargs.get("machine_type") or s.machine_type)
-        machine_type_requested = bool(kwargs.get("machine_type"))
+        machine_type, machine_type_requested, gpu_shapes = self._shapes(kwargs)
         dataset = kwargs.get("dataset")
         boot_image = s.boot_image_for(str(dataset) if dataset else None)
         provisioning_model = str(
@@ -1973,10 +2047,12 @@ class GcpBatchRunner:
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
+            trees=self._task_cas,
+            gpu_shapes=gpu_shapes,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=PhaseRecord(
-                machine_type=machine_type,
+                machine_type=gpu_shapes.get("agent", [machine_type])[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2036,6 +2112,7 @@ class GcpBatchRunner:
             harbor_job_config=config,
             task_archive_digests=digests,
             task_cas=self._task_cas,
+            tree_cas=self._task_cas,
             source_output_digest=regrade.source_output_digest,
             source_job_id=regrade.source_job_id,
             extra_env=dict(spec.extra_env),
@@ -2062,8 +2139,7 @@ class GcpBatchRunner:
             accessor=s.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
-        machine_type = str(kwargs.get("machine_type") or s.machine_type)
-        machine_type_requested = bool(kwargs.get("machine_type"))
+        machine_type, machine_type_requested, gpu_shapes = self._shapes(kwargs)
         dataset = kwargs.get("dataset")
         boot_image = s.boot_image_for(str(dataset) if dataset else None)
         provisioning_model = str(
@@ -2080,6 +2156,8 @@ class GcpBatchRunner:
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
+            trees=self._task_cas,
+            gpu_shapes=gpu_shapes,
             phase=BatchPhase.GRADER,
             secret_id=secret_id,
             # A synthetic completed agent record: this job never runs one,
@@ -2089,7 +2167,8 @@ class GcpBatchRunner:
             # original archiving job, not this regrade-only job's id.
             regrade_source_job_id=regrade.source_job_id,
             grader=PhaseRecord(
-                machine_type=machine_type, candidate_index=candidate_index
+                machine_type=gpu_shapes.get("grader", [machine_type])[0],
+                candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
         )
@@ -2127,7 +2206,7 @@ class GcpBatchRunner:
         )
         assert typed.secret_id is not None
         grader = PhaseRecord(
-            machine_type=self._machine_type_of(typed),
+            machine_type=self._machine_type_of(typed, BatchPhase.GRADER),
             region=typed.agent.region,
             zone=typed.agent.zone,
             candidate_index=typed.agent.candidate_index,
@@ -2147,7 +2226,33 @@ class GcpBatchRunner:
         # created at submit.
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
 
-    def _machine_type_of(self, typed: GcpBatchHandle) -> str:
+    def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
+        """A new handle's CPU type, whether the job named it, and each GPU phase's
+        shapes; a GPU group's decided shape is never a CPU phase's type."""
+        raw = kwargs.get("machine_type")
+        requested = str(raw) if raw and gpu_of(str(raw)) is None else None
+        try:
+            shapes = {
+                phase.value: found
+                for phase in BatchPhase
+                if (found := phase_shapes(self._settings, kwargs, phase.value))
+            }
+        except PlacementConfigError as exc:
+            raise GcpBatchRefused(str(exc)) from None
+        return requested or self._settings.machine_type, bool(requested), shapes
+
+    def _placement_settings(self, typed: GcpBatchHandle) -> GcpBatchSettings:
+        """The live phase's candidates: a GPU phase tries its GPU shapes only."""
+        shapes = typed.gpu_shapes.get(typed.phase.value)
+        return self._settings.for_shapes(shapes) if shapes else self._settings
+
+    def _machine_type_of(
+        self, typed: GcpBatchHandle, phase: BatchPhase | None = None
+    ) -> str:
+        """The shape `phase` (default: the live one) asks for first."""
+        shapes = typed.gpu_shapes.get((phase or typed.phase).value)
+        if shapes:
+            return shapes[0]
         return typed.machine_type or self._settings.machine_type
 
     def _boot_image_of(self, typed: GcpBatchHandle) -> str:
@@ -2312,7 +2417,7 @@ class GcpBatchRunner:
         # frXXq: partial recovery (room for some VMs, not the paced group) holds.
         group_size = settled.quota_paced.get("group_size")
         return await global_pacing_holds(
-            self._settings,
+            self._placement_settings(typed),
             clients.capacity,
             self._machine_type_of(typed) if typed.machine_type_requested else None,
             int(group_size) if isinstance(group_size, int) else 1,
@@ -2478,7 +2583,7 @@ class GcpBatchRunner:
         started = typed.placement_started_at
         payload = {
             "job_id": str(typed.job_id),
-            "machine_type": typed.machine_type or self._settings.machine_type,
+            "machine_type": self._machine_type_of(typed),
             "boot_image": self._boot_image_of(typed),
             "provisioning_model": self._provisioning_of(typed),
             "placement_attempts": typed.live().attempt,
@@ -2734,18 +2839,21 @@ class GcpBatchRunner:
         typed = await self._rehydrate(handle)
         records = ((BatchPhase.AGENT, typed.agent), (BatchPhase.GRADER, typed.grader))
         handle_json = typed.model_dump_json(indent=2)
-        tree = await self._provider_read(
-            "cas.read",
-            lambda clients: load_phase_tree(
-                typed.job_id,
+
+        async def read(clients: GcpBatchClients) -> PhaseTree:
+            """Each phase's manifest from the store its handle records (U9)."""
+            phases = [
                 (
-                    (phase, clients.batch_cas, record.output_digest)
-                    for phase, record in records
-                    if record is not None and record.output_digest is not None
-                ),
-                handle_json,
-            ),
-        )
+                    phase,
+                    await self._tree_store(clients, typed, record.output_digest),
+                    record.output_digest,
+                )
+                for phase, record in records
+                if record is not None and record.output_digest is not None
+            ]
+            return await load_phase_tree(typed.job_id, phases, handle_json)
+
+        tree = await self._provider_read("cas.read", read)
         job_dir = tree.root / str(typed.job_id)
         return job_dir / BatchPhase.GRADER.value / LOCAL_JOBS_SUBDIR / str(typed.job_id)
 
@@ -2906,6 +3014,12 @@ def _from_settled(
         if p.candidate_index == settled.candidate_index
         and settled.machine_type in (None, p.machine_type)
     ]
+
+
+def _gpu_types(shapes: list[str]) -> str:
+    """`T4/L4` for a GPU phase's shapes; empty for a CPU phase."""
+    found = (gpu_of(shape) for shape in shapes)
+    return "/".join(dict.fromkeys(g.gpu_type for g in found if g is not None))
 
 
 def _reservation_name(job_id: UUID, phase: BatchPhase, attempt: int) -> str:
