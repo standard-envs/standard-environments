@@ -1,8 +1,0 @@
-{
-    "job_name": "sep-oracle-2",
-    "tasks": [
-        {
-            "path": "a2-sep"
-        }
-    ]
-}

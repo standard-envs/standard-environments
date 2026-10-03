@@ -144,10 +144,11 @@ def _is_okf_note(path: str) -> bool:
 
 
 def _is_metadata(path: str) -> bool:
+    """Whether a changed path has no test surface; docs/ is retired, so never."""
+    if path.startswith("docs/"):
+        return False
     return not _is_okf_note(path) and (
-        path in {".gitignore", ".gitattributes"}
-        or path.endswith(".md")
-        or path.startswith("docs/")
+        path in {".gitignore", ".gitattributes"} or path.endswith(".md")
     )
 
 
@@ -268,7 +269,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
         elif path.startswith("web/"):
             web = True
         elif path == "Makefile" or path.startswith(
-            (".githooks/", ".github/", "scripts/", "okf/", "images/")
+            (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
             python_roots.append("cli/tests")
             if path.startswith("okf/"):

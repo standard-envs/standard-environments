@@ -6,9 +6,10 @@ status: draft
 timestamp: "2026-10-03T09:31:01Z"
 tags: [workos, identity, sessions, security]
 verified:
-  by: "claude/gcp-batch-into-cas"
-  at: "2026-10-03T09:31:01Z"
-  method: "U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): Read the .env step and its variable table against .env.local.example and services/api/src/ge_api/settings.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no auth step moves."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Docs folded into okf (2026-10-03): attestation only: the statement the pointer followed was not re-read against code. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): Read the .env step and its variable table against .env.local.example and services/api/src/ge_api/settings.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no auth step moves."
+  details: "Docs folded into okf (2026-10-03): removed the pointer to docs/testing/frontend-audit.md, deleted with the docs/ tree."
   status: pass
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
@@ -138,7 +139,7 @@ when changing auth mode. Never prefix administrative keys or the cookie password
 `NEXT_PUBLIC_`. Do not paste real credentials into a test fixture or commit an env file.
 Playwright was retired on 2026-09-10. Route, return-path, redaction, and proxy
 header protections run in Vitest; real-provider login and browser navigation are
-manual acceptance checks. See `docs/testing/frontend-audit.md` for the coverage map.
+manual acceptance checks.
 
 ## User and request flow
 
