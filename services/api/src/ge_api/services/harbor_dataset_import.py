@@ -35,6 +35,7 @@ from pydantic import (
 
 from ge_api.services.bundles import (
     BundleError,
+    TaskComposeRefused,
     harbor_content_digest_from_entries,
     parse_bundle,
 )
@@ -424,10 +425,21 @@ class RejectingDatasetPublisher:
 
 
 class _Refusal(Exception):
-    def __init__(self, code: str, *, status: str = "refused", kind: str = "manifest"):
+    """An import refusal; `reason`, when set, is what the operator needs to fix."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        status: str = "refused",
+        kind: str = "manifest",
+        reason: str | None = None,
+    ):
+        """`code` and `kind` are the diagnostic's; `status` the report's."""
         self.code = code
         self.status = status
         self.kind = kind
+        self.reason = reason
         super().__init__(code)
 
 
@@ -1013,11 +1025,12 @@ class HarborDatasetImporter:
                 )
         except _Refusal as exc:
             status: Any = exc.status
+            detail = f"dataset import refused: {exc.code}"
             diagnostic = ImportDiagnostic(
                 exc.code,
                 exc.kind,
                 exc.kind,
-                f"dataset import refused: {exc.code}",
+                f"{detail}: {exc.reason}" if exc.reason else detail,
             )
             return ImportReport(
                 status,
@@ -1317,6 +1330,9 @@ def _validate_task_snapshot(
 ) -> None:
     try:
         metadata = parse_bundle(snapshot.path)
+    except TaskComposeRefused as exc:
+        reason = f"{task.harbor_name}: {exc}"
+        raise _Refusal("task_compose_refused", kind="task", reason=reason) from exc
     except BundleError as exc:
         raise _Refusal("task_digest_mismatch", kind="task") from exc
     # snapshot.entries already named every file's digest during the copy;

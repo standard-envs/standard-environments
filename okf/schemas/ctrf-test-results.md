@@ -1,23 +1,24 @@
 ---
 type: schema
-title: "Schema: CTRF and RewardKit Evaluation Results Specification"
-description: "Data contracts and JSON schemas for CTRF test result reports, reward.json summary output, and reward-details.json multi-criterion breakdowns."
-resource: "packages/ge-core/src/ge_core/models/grading.py"
+title: "Schema: RewardKit Verifier Output Files (no CTRF report)"
+description: "The reward.json, reward-details.json and reward-errors.json files ge-rewardkit writes; no CTRF report is produced."
+resource: "packages/ge-criteria/src/ge_criteria/verifier.py"
 tags:
   - schema
-  - ctrf
   - rewardkit
   - evaluation-results
-  - test-reports
-timestamp: "2026-08-29T12:00:00Z"
+  - verifier-output
+timestamp: "2026-10-03T03:46:52Z"
 status: stable
 sources:
-  - ".notes/Research/ticket-143-metadata-capture-design.md"
-  - "docs/beast-wheel-validation.md"
+  - "packages/ge-criteria/src/ge_criteria/verifier.py"
+  - "images/verifier/README.md"
+  - "services/api/tests/test_reward_details.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected. Review fix (2026-10-03): the reward-details scored example no longer carries a criterion error, an errored example is added, and attempts is listed. Review fix (2026-10-03, round 3): a reward-details value is one detail object or a list when rewards share a dimension name; a list example is added. Review fix (2026-10-03, round 4): the no-CTRF claim is scoped to ge-rewardkit, and the two spike ctrf.json artifacts are named."
+  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Review fix (2026-10-03): read both examples against _score_error, run_reward_resilient and _detail in ge_criteria/verifier.py and rewardkit Reward.to_detail_dict and Score.to_dict. Review fix (2026-10-03, round 3): read it against _output_state and _group_scores in ge_criteria/verifier.py and _detail_items in ge_core/harbor/reward_details.py. Review fix (2026-10-03, round 4): listed docs/spike/jobs/*/*/verifier/ctrf.json and read the writer in ge_criteria/verifier.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -29,66 +30,86 @@ supersedes:
   - ".notes/Research/ticket-143-metadata-capture-design.md"
 ---
 
-# Schema: CTRF and RewardKit Evaluation Results Specification
+# Schema: RewardKit Verifier Output Files (no CTRF report)
 
 ## Results Model Overview
 
-Evaluation scoring in `general-environments` standardizes on two complementary structured JSON outputs emitted by the RewardKit verifier engine:
+The `ge-rewardkit` verifier (`packages/ge-criteria/src/ge_criteria/verifier.py`) produces no CTRF (Common Test Report Format) report; the file name is kept because other notes link to it. The only `ctrf.json` files in the repository are two pytest spike artifacts under `docs/spike/jobs/`. The verifier writes three JSON files next to its `--output` path, by default `/logs/verifier/`:
 
-1. **`reward.json`**: Top-level summary score consumed by workers and database ingest.
-2. **`reward-details.json` / CTRF**: Granular criterion-level test results following the Common Test Report Format (CTRF).
+1. **`reward.json`**: the numeric scores, read by Harbor.
+2. **`reward-details.json`**: the per-dimension breakdown that dataset ingest reads.
+3. **`reward-errors.json`**: the dimensions that errored.
 
-## `reward.json` Schema
+## `reward.json`
+
+A flat object from reward name to a float. Harbor requires every value to be numeric, so a dimension whose judge failed is omitted rather than written as a score.
 
 ```json
-{
-  "overall_reward": 1.0,
-  "status": "PASSED",
-  "duration_ms": 4120,
-  "error": null,
-  "evidence_authority": "batch_attested"
-}
+{ "mean_score": 0.5, "reward": 0.5 }
 ```
 
-## `reward-details.json` Schema
+## `reward-details.json`
+
+An object keyed by reward name. A value is one detail object, or a list of them when several discovered rewards share a dimension name (`_output_state`); ingest accepts both (`_detail_items` in `packages/ge-core/src/ge_core/harbor/reward_details.py`). Each detail object has `status` (`scored` or `errored`), `criteria`, `kind` (`programmatic`, `llm` or `agent`) and `attempts`; a scored one has `score`, an errored one has `error`. A scored judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
 
 ```json
 {
-  "version": "1.0",
-  "judge_mode": "llm_rubric",
-  "judge_model": "openai/gpt-4o",
-  "overall_reward": 1.0,
-  "criteria": [
-    {
-      "id": "crit-01",
-      "name": "SQLite Query Accuracy",
-      "weight": 0.40,
-      "score": 1.0,
-      "passed": true,
-      "reasoning": "The query accurately joined customers and orders tables and returned expected totals."
-    },
-    {
-      "id": "crit-02",
-      "name": "Report Markdown Formatting",
-      "weight": 0.60,
-      "score": 1.0,
-      "passed": true,
-      "reasoning": "Markdown summary table matches requested headers and formatting constraints."
-    }
-  ],
-  "raw_judge_output": "...",
-  "ctrf": {
-    "reportVersion": "1.0.0",
-    "summary": {
-      "tests": 2,
-      "passed": 2,
-      "failed": 0,
-      "pending": 0,
-      "skipped": 0,
-      "other": 0,
-      "start": 1724932800000,
-      "stop": 1724932804120
-    }
+  "mean_score": {
+    "status": "scored",
+    "score": 0.5,
+    "criteria": [
+      { "id": "ver_alpha", "name": "states_alpha", "value": 1, "raw": "yes",
+        "weight": 1, "description": "States alpha", "reasoning": "kept" },
+      { "id": "ver_gamma", "name": "states_gamma", "value": 0, "raw": "no",
+        "weight": 1, "description": "States gamma", "reasoning": "missing" }
+    ],
+    "kind": "agent",
+    "judge": { "agent": "codex", "model": "gpt-5.4-mini" },
+    "judge_output": "...",
+    "attempts": 1
   }
 }
 ```
+
+A criterion that carries an `error` fails its whole dimension (`_score_error`): the dimension is written as `errored`, never as `scored`, and is left out of `reward.json`.
+
+```json
+{
+  "mean_score": {
+    "status": "errored",
+    "kind": "agent",
+    "error": "1 criterion error(s); first: LLM judge timed out after 900 seconds",
+    "criteria": [
+      { "id": "ver_alpha", "name": "states_alpha", "value": 1, "raw": "yes",
+        "weight": 1, "description": "States alpha", "reasoning": "kept" },
+      { "id": "ver_gamma", "name": "states_gamma", "value": 0, "raw": null,
+        "weight": 1, "description": "States gamma",
+        "error": "LLM judge timed out after 900 seconds" }
+    ],
+    "attempts": 3
+  }
+}
+```
+
+Two rewards named `correctness` produce a list under that key, while `reward.json` holds one collapsed number for it:
+
+```json
+{
+  "correctness": [
+    { "score": 1.0, "kind": "programmatic", "status": "scored", "attempts": 1,
+      "criteria": [{ "name": "file_exists", "value": 1, "raw": true, "weight": 1 }] },
+    { "score": 0.0, "kind": "programmatic", "status": "scored", "attempts": 1,
+      "criteria": [{ "name": "row_count", "value": 0, "raw": false, "weight": 1 }] }
+  ]
+}
+```
+
+A criterion entry may also carry `negate` or `optional`. A grouped reward has `kind: "group"` with `aggregation` and `components`.
+
+## `reward-errors.json`
+
+An object keyed by dimension name, with `status` (`errored`), `kind` (the judge kind, `aggregate`, `pending` or `verifier`), `error` and `attempts`. It is `{}` when every dimension scored. A reward that depends on an errored dimension is recorded as `aggregate` with zero attempts.
+
+## Ingest
+
+The API reads `reward-details.json` per criterion, keeping each exact `id` and its outcome. `services/api/tests/test_reward_details.py` holds the accepted shape. All three files are scrubbed of credential values before they are written.

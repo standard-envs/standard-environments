@@ -323,6 +323,7 @@ def _hook_make_calls_for_change(
     remote_ref: str = "refs/heads/topic",
     fix_after_review: bool = False,
     base_file_text: dict[str, str] | None = None,
+    empty_input: bool = False,
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -464,7 +465,7 @@ def _hook_make_calls_for_change(
         | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"}
         | (environment or {})
     )
-    hook_input = update * (2 if repeat_update else 1)
+    hook_input = "" if empty_input else update * (2 if repeat_update else 1)
     if overlap_during:
         owner = subprocess.Popen(
             [str(hook), "origin", "unused"],
@@ -1027,6 +1028,18 @@ def test_pre_push_missing_pr_base_requires_an_explicit_full_gate(tmp_path: Path)
     assert calls == []
     assert "cannot establish the PR base" in output
     assert "GE_PRE_PUSH_FULL=1" in output
+
+
+def test_pre_push_with_no_ref_to_update_passes_without_blaming_the_base(
+    tmp_path: Path,
+):
+    """Git hands the hook no lines when nothing new is pushed or it rejected the ref
+    (a stale --force-with-lease); that is not a missing PR base, and git reports it."""
+    calls, output = _hook_make_calls_for_change(
+        tmp_path, "cli/tests/test_changed.py", empty_input=True
+    )
+    assert calls == []
+    assert "cannot establish the PR base" not in output
 
 
 def test_pre_push_explicit_full_gate_handles_missing_base(tmp_path: Path):

@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T03:32:34Z"
+timestamp: "2026-10-03T04:11:08Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,10 +17,10 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
-  by: "claude/harbor-home"
-  at: "2026-10-03T03:22:25Z"
-  details: "Harbor HOME (2026-10-03): the local runner sets HOME to the job's .home directory; the hosted worker has none and Harbor crashed on import (EC2 canary fdcbc305)."
-  method: "Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T09:22:45Z"
+  details: "OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
+  method: "OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -70,7 +70,7 @@ marks another job ready during the pass leaves it for the next pass, so it canno
 claim without the lane and group reservations computed for it.
 The ID filters bind arrays so a large waiting queue does not exhaust SQL parameters.
 
-The runner selects local Docker or GCP Batch through configured adapters; the AWS
+The runner selects the docker, gke, gcpbatch or ec2 lane through configured adapters; the AWS
 Batch lane and its acquisition journal were retired on 2026-10-02
 ([tombstone](../architectures/aws-batch.md)). Harbor owns task execution and grading; the worker owns durable coordination. Run-group
 retries retain the original physical execution and link its replacement.
@@ -78,10 +78,11 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors) plus, only when the worker's uid has no passwd entry
-(the hosted container runs uid 65532 with `HOME=/`, which Harbor never inherits), `HOME` set to the job's own `.home` directory, since
-Harbor expands `~/.cache/harbor` on import. A laptop keeps its real home, where
-Docker finds its compose plugin. The GCP Batch VM runner
+settings, the reviewed selectors) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
+`/home/ge` in the hosted control-plane image (uid 65532), the user's own home on a
+laptop. Its `~/.cache/harbor` is a download cache shared across jobs, as on any host;
+a uid with no passwd entry would crash Harbor's import, so for one the runner sets
+`HOME` to the job's own `.home` directory. The GCP Batch VM runner
 materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
@@ -153,11 +154,10 @@ the `harbor.log.tail` that `GET /jobs/{id}/logs` streams while a batch job runs.
 The tail is scrubbed on the VM before it is pushed. The worker's relay pull, its
 rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
-terminal ack, `_discard_run_output` asks the runner to `discard_output`: a batch
-job's extracted phase trees were scratch for ingest (a slice without a trial's
-large outputs, attested against the shipped manifest; see the GCP lane note),
-the bucket is the record, and only `handle.json` stays
-(`test_a_finished_batch_job_discards_its_local_trees`). A local lane's
+terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
+shipped manifests through the bucket and extracts nothing, so a remote lane keeps
+nothing on the worker host and the bucket is the record
+(`test_a_batch_jobs_ingest_writes_nothing_to_disk`). A local lane's
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
 tree so the same readers serve it), to `default_storage` with
@@ -192,13 +192,13 @@ or failing upload records nothing and does not fail the job
 (`test_a_docker_upload_keeps_its_folder_until_exists_confirms_it`,
 `test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succeeds`). Both
 cancellation acks ship too (`test_a_cancelled_docker_job_ships_its_run_folder`).
-`LOCAL_SHIP_LANES` is `WORKER_LOCAL_ENVIRONMENTS` (docker and gke, both
-`LocalHarborRunner`), now defined once in `run_outputs.py`. For those lanes
+`LOCAL_SHIP_LANES` is `WORKER_LOCAL_ENVIRONMENTS` (the lanes with host queue scope
+in `ge_core/lanes.py`: docker, gke and ec2, each a `LocalHarborRunner`), now defined once in `run_outputs.py`. For those lanes
 `lane_output_storage_for` lends the application's own storage without its `close`
 (`_Lent`), never the batch handle `phase_storage` parses and never a fresh
 `GcsStorage`, whose constructor validates the bucket, so `job_output_reference` and the
 run-folder routes read the shipped tree on a host that does not hold the folder.
-`ge-api docker-output-backfill` uploads finished local-lane jobs that have a run
+`ge-ingest docker-output-backfill` uploads finished local-lane jobs that have a run
 folder here and no recorded digest, and never deletes. It commits one job at a time
 and rolls back a job whose row cannot be committed, then goes on. `--limit` counts
 uploads and failures, not rows: a shipped job is not a candidate and a row this host
@@ -398,7 +398,9 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 
 ## Cutover and rollback
 
-Cutover is one stop-and-adopt with no period where both engines run.
+This section is the record of the 2026-09-25 rehearsal against revision
+`0a0bcd627c72`. Later migrations chain on top of that revision, so never run
+the `alembic downgrade` below on a current stack. Cutover is one stop-and-adopt with no period where both engines run.
 1. SIGTERM the old worker (Harbor children and Batch VMs keep running).
 2. Apply migration `0a0bcd627c72`.
 3. Start the new worker with `GE_TEMPORAL__ENDPOINT=ge-temporal:7233`,
@@ -510,10 +512,12 @@ For long GCP phases, every source recipe/import refreshes the private client tok
 for the exact registry authorized by the GCP runner, intersected with approved
 platform dependency hosts. The fixed metadata request bypasses environment proxies
 and rejects redirects; task kwargs cannot grant this capability, and cleanup does
-not depend on metadata. A phase outside GCP refreshes repository pull tokens through a private
-expiring file owned by the trusted phase process (`source_token_channel.py`); only the retired
-AWS Batch lane used it. The EC2 lane mints a fresh reader-only token per VM instead
-(`GeEc2Environment._before_compose`), so no lane starts the channel today.
+not depend on metadata. A phase can also refresh repository pull tokens through a private
+expiring file owned by the trusted phase process (`source_token_channel.py`). The retired
+AWS Batch lane used it. `run_phase` in `gcp_batch/runner.py` opens it only when given a
+`source_build_token_source`, and the shipped phase entry point passes none, so no deployed
+lane opens the channel today. The EC2 lane mints a fresh reader-only token per VM instead
+(`GeEc2Environment._before_compose`).
 Only approved dependencies at the bootstrap registry origin enable this channel.
 Every recipe/import validates its host and expiry before copying the token into
 the private Docker config. Renewal failure cancels Harbor and fails the phase;
