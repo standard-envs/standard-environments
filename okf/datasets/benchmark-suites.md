@@ -19,9 +19,9 @@ sources:
   - ".notes/planning/dataset_inventory.jsonl"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:00Z"
-  details: "OKF sweep (2026-10-02): replaced the invented suite list and completeness guarantees with inventory-derived counts and the manifest task checks."
-  method: "OKF sweep (2026-10-02): counted .notes/planning/dataset_inventory.jsonl rows per dataset and read HarborDatasetManifestV1 and the task checks in services/api/src/ge_api/services/harbor_dataset_import.py. Earlier: automated-schema-check"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): replaced the invented suite list and completeness guarantees with inventory-derived counts and the manifest task checks. Review fix (2026-10-03): the overview calls the rows inventoried tasks and gives the count per conversion_status."
+  method: "OKF sweep (2026-10-02): counted .notes/planning/dataset_inventory.jsonl rows per dataset and read HarborDatasetManifestV1 and the task checks in services/api/src/ge_api/services/harbor_dataset_import.py. Review fix (2026-10-03): counted conversion_status over the dataset inventory file (16,597 converted_unvalidated, 2,790 partially_blocked, 1,351 conversion_in_progress, 810 validated). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -38,7 +38,7 @@ supersedes:
 
 ## Corpus Overview
 
-`.notes/planning/dataset_inventory.jsonl` holds one JSON row per converted task: 21,548 rows across 36 datasets. Each row names its `dataset`, `task_id`, `conversion_status`, `catalog_readiness`, `validation_status` and `verifier_type`, plus `criteria_count`, `dimensions`, `apps`, `environment_image` and `has_solution`. Counts below are rows per dataset in that file. The inventory carries no total-task or subset field.
+`.notes/planning/dataset_inventory.jsonl` holds one JSON row per inventoried task: 21,548 rows across 36 datasets. By `conversion_status`, 16,597 are `converted_unvalidated`, 2,790 `partially_blocked`, 1,351 `conversion_in_progress` and 810 `validated`. Each row names its `dataset`, `task_id`, `conversion_status`, `catalog_readiness`, `validation_status` and `verifier_type`, plus `criteria_count`, `dimensions`, `apps`, `environment_image` and `has_solution`. Counts below are rows per dataset in that file. The inventory carries no total-task or subset field.
 
 ## Datasets in the Inventory
 

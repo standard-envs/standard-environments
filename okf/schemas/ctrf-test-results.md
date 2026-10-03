@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_reward_details.py"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:14Z"
-  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected."
-  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Earlier: automated-schema-check"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected. Review fix (2026-10-03): the reward-details scored example no longer carries a criterion error, an errored example is added, and attempts is listed."
+  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Review fix (2026-10-03): read both examples against _score_error, run_reward_resilient and _detail in ge_criteria/verifier.py and rewardkit Reward.to_detail_dict and Score.to_dict. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -50,7 +50,7 @@ A flat object from reward name to a float. Harbor requires every value to be num
 
 ## `reward-details.json`
 
-An object keyed by reward name. Each value has `status` (`scored` or `errored`), `criteria` and `kind` (`programmatic`, `llm` or `agent`); a scored one has `score`, an errored one has `error`. A judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
+An object keyed by reward name. Each value has `status` (`scored` or `errored`), `criteria`, `kind` (`programmatic`, `llm` or `agent`) and `attempts`; a scored one has `score`, an errored one has `error`. A scored judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
 
 ```json
 {
@@ -59,12 +59,34 @@ An object keyed by reward name. Each value has `status` (`scored` or `errored`),
     "score": 0.5,
     "criteria": [
       { "id": "ver_alpha", "name": "states_alpha", "value": 1, "raw": "yes",
-        "weight": 2, "description": "States alpha", "reasoning": "kept" },
-      { "id": "ver_timeout", "name": "states_gamma", "value": 0, "weight": 1,
-        "error": "LLM judge timed out after 900 seconds" }
+        "weight": 1, "description": "States alpha", "reasoning": "kept" },
+      { "id": "ver_gamma", "name": "states_gamma", "value": 0, "raw": "no",
+        "weight": 1, "description": "States gamma", "reasoning": "missing" }
     ],
     "kind": "agent",
-    "judge": { "agent": "codex", "model": "gpt-5.4-mini" }
+    "judge": { "agent": "codex", "model": "gpt-5.4-mini" },
+    "judge_output": "...",
+    "attempts": 1
+  }
+}
+```
+
+A criterion that carries an `error` fails its whole dimension (`_score_error`): the dimension is written as `errored`, never as `scored`, and is left out of `reward.json`.
+
+```json
+{
+  "mean_score": {
+    "status": "errored",
+    "kind": "agent",
+    "error": "1 criterion error(s); first: LLM judge timed out after 900 seconds",
+    "criteria": [
+      { "id": "ver_alpha", "name": "states_alpha", "value": 1, "raw": "yes",
+        "weight": 1, "description": "States alpha", "reasoning": "kept" },
+      { "id": "ver_gamma", "name": "states_gamma", "value": 0, "raw": null,
+        "weight": 1, "description": "States gamma",
+        "error": "LLM judge timed out after 900 seconds" }
+    ],
+    "attempts": 3
   }
 }
 ```

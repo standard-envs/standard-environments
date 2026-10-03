@@ -17,9 +17,9 @@ sources:
   - "cli/example/demo-mcp/task.toml"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:14Z"
-  details: "OKF sweep (2026-10-02): rewrote the schema, field notes and verifier-mode sections to the toml the scaffold writes; the continue_until_budget section is unchanged."
-  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): rewrote the schema, field notes and verifier-mode sections to the toml the scaffold writes; the continue_until_budget section is unchanged. Review fix (2026-10-03): Verifier Modes item 2 says environment_mode under the existing [verifier] table is valid and only a second [verifier] header is a duplicate table."
+  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Review fix (2026-10-03): read it against Harbor VerifierConfig (environment_mode, _validate_mode_env_consistency), scaffold.py and the APEX task template task.toml. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -93,7 +93,7 @@ review_state = "draft"
 ## Verifier Modes
 
 1. A separate verifier is selected by declaring `[verifier.environment]`; Harbor infers the mode from that table.
-2. Do not also set `environment_mode` under `[verifier]`; the scaffold's template already emits that table and a second one is a duplicate-table error.
+2. The scaffold does not write `environment_mode`, because `[verifier.environment]` without it already implies `separate`. Setting `environment_mode = "separate"` as a key in the existing `[verifier]` table is also valid (the APEX task template does), while `shared` together with `[verifier.environment]` is refused. Only a second `[verifier]` header is a TOML duplicate-table error.
 3. The separate verifier image comes from `tests/Dockerfile`. A `docker_image` key under `[verifier.environment]` makes Harbor skip uploading `tests/`.
 4. `ge task init --shared-verifier` omits `[verifier.environment]` and `tests/Dockerfile`, so grading runs in the agent's container.
 5. `--no-network` sets `network_mode = "no-network"` on the verifier environment, or on `[environment]` in shared mode.

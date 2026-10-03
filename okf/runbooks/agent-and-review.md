@@ -18,12 +18,12 @@ sources:
   - resource: "images/verifier/README.md"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-08-30T12:31:48-04:00"
+  at: "2026-10-03T04:05:48Z"
 verified:
   by: "claude/okf-sweep"
   at: "2026-10-03T03:43:41Z"
-  details: "OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate."
-  method: "OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Earlier: automated-schema-check"
+  details: "OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate. Review fix (2026-10-03): the judge time line says 180 s is the default per-attempt timeout, overridden by --judge-attempt-timeout or the rubric's judge.timeout and capped by the 570 s deadline."
+  method: "OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -71,7 +71,7 @@ ge run --task <task-dir> --agent claude-code           # harbor run, then reads 
 
 - **Failure boundary is the dimension**: a judge failure never erases other dimensions. `reward.json` holds only numeric scores.
 - **Judge failures** go to `reward-errors.json` beside it, keyed by dimension, each with `status`, `kind`, `error` and `attempts`. `reward-details.json` holds the per-criterion detail.
-- **Retries and time**: up to 3 judge attempts, 180 s per attempt, and a 570 s overall deadline under Harbor's 600 s limit.
+- **Retries and time**: up to 3 judge attempts inside a 570 s overall deadline, under Harbor's 600 s limit. An attempt gets `--judge-attempt-timeout` when given, else the rubric's `judge.timeout`, else 180 s, capped at the time left (`_attempt_timeout`). A rubric that declares 600 s, as the APEX template does, can spend the whole deadline on its first attempt and leave no retry.
 - **Empty declared evidence** is a real 0.0 and does not call a reference-aware judge.
 - **Void runs**: `ge run` exits 1 when `reward-errors.json` is non-empty, or when `reward.json` is missing or unreadable.
 - **Scrubbing**: error and detail sidecars are scrubbed of credential values before they are written. See `images/verifier/README.md`.

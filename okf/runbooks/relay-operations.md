@@ -20,9 +20,9 @@ sources:
   - "services/api/src/ge_api/services/relay_plugin.py"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:44Z"
-  details: "OKF sweep (2026-10-02): The frps plugin addr passage now says the shipped frps.toml has port 8000 while the main VM API listens on 8001; the smoke-gateway alias form is sh-<endpoint8hex>-<slug>[-<quant>]."
-  method: "OKF sweep (2026-10-02): read the frps.toml edit passage and the smoke-gateway example against infra/relay/frps.toml, infra/relay/README.md, infra/main-vm/compose.yaml and ge_core/models/self_hosted.py gateway_alias. Earlier: automated-schema-check; frps 0.71.0 and the plugin route exercised locally on 2026-09-02"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): The frps plugin addr passage now says the shipped frps.toml has port 8000 while the main VM API listens on 8001; the smoke-gateway alias form is sh-<endpoint8hex>-<slug>[-<quant>]. Review fix (2026-10-03): the smoke-gateway alias template carries the optional 8-hex collision suffix."
+  method: "OKF sweep (2026-10-02): read the frps.toml edit passage and the smoke-gateway example against infra/relay/frps.toml, infra/relay/README.md, infra/main-vm/compose.yaml and ge_core/models/self_hosted.py gateway_alias. Review fix (2026-10-03): read it against gateway_alias and _digest in ge_core/models/self_hosted.py. Earlier: automated-schema-check; frps 0.71.0 and the plugin route exercised locally on 2026-09-02"
   status: pass
 stale_after: "2027-09-02"
 related:
@@ -205,8 +205,8 @@ run directory after cleanup, so `--record-dir` is the durable record.
 ge registry smoke-gateway \
   --task /path/to/harbor-datasets/<benchmark>/tasks/<id> \
   --harness goose \
-  --model sh-<endpoint8hex>-<slug>[-<quant>] \
-  --judge sh-<endpoint8hex>-<slug>[-<quant>] \
+  --model sh-<endpoint8hex>-<slug>[-<quant>][-<8hex>] \
+  --judge sh-<endpoint8hex>-<slug>[-<quant>][-<8hex>] \
   --record-dir /path/to/jobs/<benchmark> \
   --record-tag real-goose-lmstudio-qwen-relay
 ```

@@ -14,9 +14,9 @@ tags:
 timestamp: "2026-09-28T22:00:00Z"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:33Z"
-  details: "OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live."
-  method: "OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live. Review fix (2026-10-03): the port table names mise run dev, mise run web and mise run worker as three tasks."
+  method: "OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Review fix (2026-10-03): read it against the dev, web and worker tasks in mise.toml. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
   status: pass
 ---
 
@@ -60,7 +60,7 @@ WorkOS login and production run authorization remain separate release gates.
 
 | Stack | API | Web | Worker |
 | --- | --- | --- | --- |
-| main checkout (`mise run dev/web/worker`) | 8001 | 3000 | one |
+| main checkout (`mise run dev`, `mise run web`, `mise run worker`) | 8001 | 3000 | one |
 | ticket-152 worktree | 8010 | 3010 | one |
 | ticket-164 worktree | 8020 | 3020 | one |
 
