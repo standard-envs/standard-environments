@@ -574,6 +574,8 @@ _READ_ONLY_COMMAND = re.compile(
 )
 _OTHER_MUTATORS = re.compile(
     r"\b(?:sed|perl|awk|mv|rm|tee|truncate|install|ln|dd|shred)\b"
+    r"|\.write\(|\.write_(?:text|bytes)\(|json\.dump\(|\bshutil\b"
+    r"|open\([^)]*,\s*[\"'](?:[wax]|r\+)|mode\s*=\s*[\"'][wax+]"
 )
 _EDIT_TOOLS = {
     "Edit": "file_path",

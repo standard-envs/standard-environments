@@ -688,6 +688,14 @@ _LATER_COMMANDS = {
     "perl": "perl -pi -e 's/a/b/' /app/analysis.json # {body}",
     "clobber": "echo x >| /app/analysis.json # {body}",
     "compound": "cd /app && echo x > analysis.json # {body}",
+    "python_variable_path": (
+        "python3 - <<'PY'\np = '/app/analysis.json'\nopen(p, 'w').write('x')\n"
+        "PY # {body}"
+    ),
+    "python_shutil": (
+        "python3 -c \"import shutil; shutil.copy('/tmp/x', '/app/analysis.json')\""
+        " # {body}"
+    ),
 }
 
 
