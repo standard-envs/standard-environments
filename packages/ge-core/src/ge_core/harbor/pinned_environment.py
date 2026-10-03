@@ -4,44 +4,51 @@ pinned to its digest so a tag moved in the shared daemon is never read."""
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
-from harbor.environments.definition import should_use_prebuilt_docker_image
+from harbor.environments.base import ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 
 
+def effective_services(output: str) -> dict[str, Any]:
+    """The services in `docker compose config --format json` output. Harbor returns
+    stderr with stdout, so Compose's warnings come before the model."""
+    for start in re.finditer(r"^\{", output, re.MULTILINE):
+        try:
+            model, _ = json.JSONDecoder().raw_decode(output, start.start())
+        except ValueError:
+            continue
+        if isinstance(model, dict) and isinstance(model.get("services"), dict):
+            return model["services"]
+    raise RuntimeError(
+        "docker compose config printed no service model; "
+        "the job's frozen images cannot be pinned"
+    )
+
+
 def pin_overlay(
-    pins: Mapping[str, str],
-    compose_documents: Sequence[Mapping[str, Any]],
-    *,
-    main_builds: bool,
+    aliases: Mapping[str, str], services: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """A Compose overlay naming each alias's digest: a build context for every
-    service that builds, and the image itself for a service that names an alias."""
-    aliases = {alias: ref for alias, ref in pins.items() if alias != ref}
+    """A Compose overlay over Compose's own resolved *services*: each alias as a
+    named build context wherever a service builds, and as the image elsewhere."""
     contexts = {
         alias: f"docker-image://{ref}" for alias, ref in sorted(aliases.items())
     }
-    services: dict[str, dict[str, Any]] = {}
-    if aliases and main_builds:
-        services["main"] = {"build": {"additional_contexts": contexts}}
-    for document in compose_documents:
-        declared = document.get("services")
-        for name, body in declared.items() if isinstance(declared, dict) else ():
-            if not isinstance(body, dict):
-                continue
-            if aliases and body.get("build"):
-                services.setdefault(str(name), {})["build"] = {
-                    "additional_contexts": contexts
-                }
-            image = body.get("image")
-            if isinstance(image, str) and image in aliases:
-                services.setdefault(str(name), {})["image"] = aliases[image]
-    return {"services": services} if services else {}
+    pinned: dict[str, dict[str, Any]] = {}
+    for name, service in services.items():
+        if not isinstance(service, dict) or not aliases:
+            continue
+        image = service.get("image")
+        if service.get("build") is not None:
+            # With `build`, `image` is the tag Compose writes; a digest is refused.
+            pinned[name] = {"build": {"additional_contexts": contexts}}
+        elif isinstance(image, str) and image in aliases:
+            pinned[name] = {"image": aliases[image]}
+    return {"services": pinned} if pinned else {}
 
 
 class PinnedDockerEnvironment(DockerEnvironment):
@@ -49,13 +56,15 @@ class PinnedDockerEnvironment(DockerEnvironment):
 
     task_env_config: EnvironmentConfig
     _pin_overlay: Path | None = None
+    _pin_pending = False
 
     def __init__(
         self, *args: Any, frozen_images: dict[str, str] | None = None, **kwargs: Any
     ) -> None:
         """`frozen_images` is the job's `alias -> repository@digest` map."""
         super().__init__(*args, **kwargs)
-        self._pins = dict(frozen_images or {})
+        frozen = frozen_images or {}
+        self._aliases = {alias: ref for alias, ref in frozen.items() if alias != ref}
 
     @property
     def _docker_compose_paths(self) -> list[Path]:
@@ -63,43 +72,36 @@ class PinnedDockerEnvironment(DockerEnvironment):
         paths = super()._docker_compose_paths
         return [*paths, self._pin_overlay] if self._pin_overlay else paths
 
-    def _task_compose_documents(self) -> list[Mapping[str, Any]]:
-        """The task's own compose files, parsed; an unreadable one pins nothing."""
-        documents: list[Mapping[str, Any]] = []
-        candidates = [
-            self._environment_docker_compose_path,
-            *self.extra_docker_compose_paths,
-        ]
-        for path in candidates:
-            try:
-                document = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-            except (OSError, yaml.YAMLError):
-                continue
-            if isinstance(document, dict):
-                documents.append(document)
-        return documents
+    async def _run_docker_compose_command(
+        self, command: list[str], *args: Any, **kwargs: Any
+    ) -> ExecResult:
+        """Write the pin overlay before a start's first compose command. Harbor
+        ignores a failed `down`, so the pin stays pending until it is written."""
+        if self._pin_pending:
+            resolved = await super()._run_docker_compose_command(
+                ["config", "--format", "json"], timeout_sec=120
+            )
+            overlay = pin_overlay(
+                self._aliases, effective_services(resolved.stdout or "")
+            )
+            if overlay:
+                role = self.environment_dir.name
+                path = self.trial_paths.trial_dir / f"pinned-images-{role}.json"
+                path.write_text(json.dumps(overlay, indent=1, sort_keys=True))
+                self._pin_overlay = path
+            self._pin_pending = False
+        return await super()._run_docker_compose_command(command, *args, **kwargs)
 
     async def start(self, force_build: bool) -> None:
-        """Pin the prebuilt image and write the overlay, then start as Harbor does."""
+        """Pin the prebuilt image, then start as Harbor does; the overlay follows
+        from the model Compose resolves once Harbor has written its own files."""
         image = self.task_env_config.docker_image
-        if image in self._pins and self._pins[image] != image:
-            pinned = self._pins[image]
+        if image in self._aliases:
+            pinned = self._aliases[image]
             self.task_env_config = self.task_env_config.model_copy(
                 update={"docker_image": pinned}
             )
             self._env_vars.prebuilt_image_name = pinned
-        overlay = pin_overlay(
-            self._pins,
-            self._task_compose_documents(),
-            main_builds=not should_use_prebuilt_docker_image(
-                self.environment_dir,
-                docker_image=self.task_env_config.docker_image,
-                force_build=force_build,
-            ),
-        )
-        if overlay:
-            role = self.environment_dir.name
-            path = self.trial_paths.trial_dir / f"pinned-images-{role}.json"
-            path.write_text(json.dumps(overlay, indent=1, sort_keys=True))
-            self._pin_overlay = path
+        self._pin_overlay = None
+        self._pin_pending = bool(self._aliases)
         await super().start(force_build)

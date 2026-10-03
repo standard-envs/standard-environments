@@ -3,74 +3,137 @@ service never reads a tag another job may have moved in the shared daemon."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock
+from typing import Any
 
 import pytest
+from harbor.environments.base import ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
 
-from ge_core.harbor.pinned_environment import PinnedDockerEnvironment, pin_overlay
+from ge_core.harbor.pinned_environment import (
+    PinnedDockerEnvironment,
+    effective_services,
+    pin_overlay,
+)
 
 BUN = "docker.io/oven/bun@sha256:" + "fd" * 32
 ENV = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/x-env@sha256:" + "4c" * 32
-PINS = {"oven/bun:1.2.15-debian": BUN, "x-env:1": ENV, BUN: BUN}
+PINS = {"oven/bun:1.2.15-debian": BUN, "x-env:1": ENV}
+CONTEXTS = {
+    "oven/bun:1.2.15-debian": f"docker-image://{BUN}",
+    "x-env:1": f"docker-image://{ENV}",
+}
+BUILD = {"context": "/task/environment", "dockerfile": "Dockerfile"}
 
 
-def test_a_built_main_service_gets_every_alias_as_a_named_context() -> None:
-    """`FROM alias` resolves to the frozen digest; a digest as itself is no alias."""
-    assert pin_overlay(PINS, [], main_builds=True) == {
+def test_every_building_service_gets_each_alias_as_a_named_context() -> None:
+    """`FROM alias` resolves to the frozen digest in any service Compose builds."""
+    services = {"main": {"build": BUILD}, "world": {"build": BUILD}}
+    assert pin_overlay(PINS, services) == {
         "services": {
-            "main": {
-                "build": {
-                    "additional_contexts": {
-                        "oven/bun:1.2.15-debian": f"docker-image://{BUN}",
-                        "x-env:1": f"docker-image://{ENV}",
-                    }
-                }
-            }
+            "main": {"build": {"additional_contexts": CONTEXTS}},
+            "world": {"build": {"additional_contexts": CONTEXTS}},
         }
     }
 
 
-def test_a_prebuilt_main_service_gets_no_build_section() -> None:
-    """Compose would treat an added `build` as a build request for a pulled image."""
-    assert pin_overlay(PINS, [], main_builds=False) == {}
+def test_an_empty_build_mapping_is_still_a_build() -> None:
+    """Review (Codex, PR 666): `build: {}` builds from `.`, so it is pinned too."""
+    overlay = pin_overlay(PINS, {"world": {"build": {}}})
+    assert overlay["services"]["world"]["build"] == {"additional_contexts": CONTEXTS}
 
 
-def test_task_compose_services_are_pinned_by_what_they_declare() -> None:
-    """A building service gets the contexts; one naming an alias gets its digest."""
-    compose = {
-        "services": {
-            "world": {"build": {"context": "./world"}},
-            "db": {"image": "x-env:1"},
-            "cache": {"image": "redis:7"},
-        }
+def test_a_service_that_only_names_an_alias_starts_from_its_digest() -> None:
+    """An image that is not a frozen alias is left as the task wrote it."""
+    services = {"db": {"image": "x-env:1"}, "cache": {"image": "redis:7"}}
+    assert pin_overlay(PINS, services) == {"services": {"db": {"image": ENV}}}
+
+
+def test_a_building_service_keeps_its_output_tag() -> None:
+    """Review (Codex, PR 666): with `build`, `image` is the tag Compose writes, and
+    Compose refuses a digest there; only the build's contexts are pinned."""
+    services = {"out": {"image": "x-env:1", "build": BUILD}}
+    assert pin_overlay(PINS, services) == {
+        "services": {"out": {"build": {"additional_contexts": CONTEXTS}}}
     }
-    overlay = pin_overlay(PINS, [compose], main_builds=False)
-    contexts = overlay["services"]["world"]["build"]["additional_contexts"]
-    assert contexts["oven/bun:1.2.15-debian"] == f"docker-image://{BUN}"
-    assert overlay["services"]["db"] == {"image": ENV}
-    assert "cache" not in overlay["services"]
 
 
 def test_a_malformed_service_image_is_left_for_compose_to_report() -> None:
     """Review (Sonnet): a list-valued `image` is unhashable; it pins nothing here."""
-    compose = {"services": {"db": {"image": ["x-env:1"]}, "ok": {"image": "x-env:1"}}}
-    overlay = pin_overlay(PINS, [compose], main_builds=False)
-    assert overlay == {"services": {"ok": {"image": ENV}}}
+    services = {"db": {"image": ["x-env:1"]}, "ok": {"image": "x-env:1"}}
+    assert pin_overlay(PINS, services) == {"services": {"ok": {"image": ENV}}}
 
 
-def test_a_job_with_no_aliases_adds_nothing() -> None:
-    """Only a digest named as itself was frozen, so there is nothing to pin."""
-    assert pin_overlay({BUN: BUN}, [], main_builds=True) == {}
+def test_a_model_that_uses_no_alias_adds_nothing() -> None:
+    """No build and no alias image: the overlay is empty and no file is written."""
+    assert pin_overlay(PINS, {"main": {"image": ENV}}) == {}
+    assert pin_overlay({}, {"main": {"build": BUILD}}) == {}
 
 
-def _environment(tmp_path: Path, config: EnvironmentConfig) -> PinnedDockerEnvironment:
-    """A pinned environment over an `environment/` directory with a Dockerfile."""
+def test_the_model_is_read_past_composes_warnings() -> None:
+    """Harbor returns stderr with stdout, so warnings precede the JSON model."""
+    output = (
+        'time="2026-10-03T11:28:38-04:00" level=warning msg="{obsolete}"\n'
+        + json.dumps({"name": "p", "services": {"main": {"image": "a"}}}, indent=2)
+        + "\n"
+    )
+    assert effective_services(output) == {"main": {"image": "a"}}
+
+
+def test_output_without_a_model_is_an_error() -> None:
+    """No model means no pins can be chosen, so the start must not go on."""
+    with pytest.raises(RuntimeError, match="cannot be pinned"):
+        effective_services('level=warning msg="nothing here"\n')
+
+
+class _Compose:
+    """Stands in for Harbor's compose runner: records each command with the
+    compose files it would pass, and answers `config` with *services*."""
+
+    def __init__(self, services: dict[str, Any] | None) -> None:
+        self.services = services
+        self.calls: list[tuple[str, list[Path]]] = []
+
+    async def __call__(
+        self, env: DockerEnvironment, command: list[str], **_: Any
+    ) -> ExecResult:
+        self.calls.append((command[0], list(env._docker_compose_paths)))
+        if command[0] != "config":
+            return ExecResult(stdout="", stderr=None, return_code=0)
+        if self.services is None:
+            raise RuntimeError("Docker compose command failed")
+        model = json.dumps({"services": self.services}, indent=2)
+        return ExecResult(stdout=model, stderr=None, return_code=0)
+
+
+async def _harbor_start(self: DockerEnvironment, force_build: bool) -> None:
+    """Harbor's order: build, a `down` whose failure it ignores, then `up`."""
+    await self._run_docker_compose_command(["build"])
+    with contextlib.suppress(RuntimeError):
+        await self._run_docker_compose_command(["down", "--remove-orphans"])
+    await self._run_docker_compose_command(["up", "--detach", "--wait"])
+
+
+def _environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    compose: _Compose,
+    *,
+    config: EnvironmentConfig | None = None,
+    frozen: dict[str, str] | None = None,
+) -> PinnedDockerEnvironment:
+    """A pinned environment whose Harbor start and compose runner are stand-ins."""
+    monkeypatch.setattr(DockerEnvironment, "start", _harbor_start)
+
+    async def run(self: DockerEnvironment, command: list[str], **kw: Any) -> ExecResult:
+        return await compose(self, command, **kw)
+
+    monkeypatch.setattr(DockerEnvironment, "_run_docker_compose_command", run)
     directory = tmp_path / "task" / "environment"
     directory.mkdir(parents=True)
     (directory / "Dockerfile").write_text("FROM oven/bun:1.2.15-debian\n")
@@ -81,31 +144,36 @@ def _environment(tmp_path: Path, config: EnvironmentConfig) -> PinnedDockerEnvir
         environment_name="pinned",
         session_id="pinned",
         trial_paths=trial,
-        task_env_config=config,
-        frozen_images=PINS,
+        task_env_config=config or EnvironmentConfig(),
+        frozen_images=frozen,
     )
 
 
-async def test_start_hands_harbor_the_overlay_last(tmp_path, monkeypatch) -> None:
-    """The overlay is the last compose file, so the task's files cannot undo a pin."""
-    start = AsyncMock()
-    monkeypatch.setattr(DockerEnvironment, "start", start)
-    env = _environment(tmp_path, EnvironmentConfig())
+async def test_start_pins_from_composes_own_model(tmp_path, monkeypatch) -> None:
+    """Compose resolves the files once without the overlay; every command after
+    carries the overlay last, so no task file can undo a pin."""
+    compose = _Compose({"main": {"build": BUILD}, "db": {"image": "x-env:1"}})
+    env = _environment(tmp_path, monkeypatch, compose, frozen=PINS)
 
     await env.start(False)
 
-    start.assert_awaited_once_with(False)
-    overlay = env._docker_compose_paths[-1]
-    written = json.loads(overlay.read_text())
-    contexts = written["services"]["main"]["build"]["additional_contexts"]
-    assert contexts["oven/bun:1.2.15-debian"] == f"docker-image://{BUN}"
+    assert [name for name, _ in compose.calls] == ["config", "build", "down", "up"]
+    overlay = env.trial_paths.trial_dir / "pinned-images-environment.json"
+    assert overlay not in compose.calls[0][1]
+    assert all(paths[-1] == overlay for _, paths in compose.calls[1:])
+    assert json.loads(overlay.read_text()) == {
+        "services": {
+            "main": {"build": {"additional_contexts": CONTEXTS}},
+            "db": {"image": ENV},
+        }
+    }
 
 
 async def test_a_prebuilt_alias_runs_from_its_digest(tmp_path, monkeypatch) -> None:
     """`docker_image = alias` starts the frozen digest, whatever the tag names now."""
-    start = AsyncMock()
-    monkeypatch.setattr(DockerEnvironment, "start", start)
-    env = _environment(tmp_path, EnvironmentConfig(docker_image="x-env:1"))
+    compose = _Compose({"main": {"image": ENV}})
+    config = EnvironmentConfig(docker_image="x-env:1")
+    env = _environment(tmp_path, monkeypatch, compose, config=config, frozen=PINS)
 
     await env.start(False)
 
@@ -113,28 +181,38 @@ async def test_a_prebuilt_alias_runs_from_its_digest(tmp_path, monkeypatch) -> N
     assert env._env_vars.prebuilt_image_name == ENV
 
 
-async def test_without_frozen_images_harbor_starts_unchanged(
-    tmp_path, monkeypatch
+async def test_an_unresolved_model_stops_the_start(tmp_path, monkeypatch) -> None:
+    """Harbor ignores a failed `down`; the pin is retried on `up`, so a start whose
+    model cannot be read never brings a container up unpinned."""
+
+    async def prebuilt_start(self: DockerEnvironment, force_build: bool) -> None:
+        with contextlib.suppress(RuntimeError):
+            await self._run_docker_compose_command(["down", "--remove-orphans"])
+        await self._run_docker_compose_command(["up", "--detach", "--wait"])
+
+    compose = _Compose(None)
+    env = _environment(tmp_path, monkeypatch, compose, frozen=PINS)
+    monkeypatch.setattr(DockerEnvironment, "start", prebuilt_start)
+
+    with pytest.raises(RuntimeError):
+        await env.start(False)
+
+    assert {name for name, _ in compose.calls} == {"config"}
+
+
+@pytest.mark.parametrize("frozen", [None, {BUN: BUN}])
+async def test_with_no_alias_harbor_starts_unchanged(
+    tmp_path, monkeypatch, frozen
 ) -> None:
-    """No overlay file is written or passed when the job froze nothing."""
-    start = AsyncMock()
-    monkeypatch.setattr(DockerEnvironment, "start", start)
-    directory = tmp_path / "task" / "environment"
-    directory.mkdir(parents=True)
-    (directory / "Dockerfile").write_text("FROM scratch\n")
-    trial = TrialPaths(tmp_path / "trial")
-    trial.trial_dir.mkdir(parents=True)
-    env = PinnedDockerEnvironment(
-        environment_dir=directory,
-        environment_name="plain",
-        session_id="plain",
-        trial_paths=trial,
-        task_env_config=EnvironmentConfig(),
-    )
+    """Nothing frozen, or only a digest named as itself: no model is read and no
+    overlay is passed."""
+    compose = _Compose({"main": {"build": BUILD}})
+    env = _environment(tmp_path, monkeypatch, compose, frozen=frozen)
     before = env._docker_compose_paths
 
     await env.start(False)
 
+    assert [name for name, _ in compose.calls] == ["build", "down", "up"]
     assert env._docker_compose_paths == before
 
 
@@ -145,6 +223,51 @@ def _docker(*argv: str, cwd: Path | None = None) -> str:
     )
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()
+
+
+def _resolved(directory: Path, *files: str) -> dict[str, Any]:
+    """Compose's effective services for *files*, read the way Harbor returns it."""
+    flags = [flag for name in files for flag in ("-f", name)]
+    done = subprocess.run(
+        ["docker", "compose", *flags, "config", "--format", "json"],
+        cwd=directory,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=True,
+    )
+    return effective_services(done.stdout)
+
+
+@pytest.mark.docker
+def test_pins_follow_what_compose_resolves(tmp_path, monkeypatch) -> None:
+    """Review (Codex, PR 666): `!reset`, a later file's image, `build: {}` and an
+    interpolated image are Compose's to resolve; the pins follow its answer."""
+    (tmp_path / "Dockerfile").write_text("FROM x-env:1\n")
+    (tmp_path / "a.yaml").write_text(
+        'version: "3"\n'
+        "services:\n"
+        "  empty:\n    build: {}\n"
+        "  replaced:\n    image: x-env:1\n"
+        "  unbuilt:\n    image: x-env:1\n    build: .\n"
+        "  interpolated:\n    image: ${GE_PIN_TEST_IMAGE}\n"
+    )
+    (tmp_path / "b.yaml").write_text(
+        "services:\n"
+        "  replaced:\n    image: redis:7\n"
+        "  unbuilt:\n    build: !reset null\n"
+    )
+    monkeypatch.setenv("GE_PIN_TEST_IMAGE", "x-env:1")
+
+    overlay = pin_overlay(PINS, _resolved(tmp_path, "a.yaml", "b.yaml"))
+
+    assert overlay == {
+        "services": {
+            "empty": {"build": {"additional_contexts": CONTEXTS}},
+            "unbuilt": {"image": ENV},
+            "interpolated": {"image": ENV},
+        }
+    }
 
 
 @pytest.mark.docker
@@ -159,16 +282,9 @@ def test_a_real_build_uses_the_pinned_digest_after_the_alias_moves(tmp_path) -> 
     )
     frozen = "docker.io/library/" + next(d for d in digests if d.startswith("alpine@"))
     (tmp_path / "Dockerfile").write_text(f"FROM {alias}\nRUN true\n")
-    (tmp_path / "base.json").write_text(
-        json.dumps(
-            {
-                "services": {
-                    "main": {"image": "ge-pin-race:1", "build": {"context": "."}}
-                }
-            }
-        )
-    )
-    overlay = pin_overlay({alias: frozen}, [], main_builds=True)
+    service = {"image": "ge-pin-race:1", "build": {"context": "."}}
+    (tmp_path / "base.json").write_text(json.dumps({"services": {"main": service}}))
+    overlay = pin_overlay({alias: frozen}, _resolved(tmp_path, "base.json"))
     (tmp_path / "overlay.json").write_text(json.dumps(overlay))
     probe = ["run", "--rm", "ge-pin-race:1", "sh", "-c", "test -f /etc/alpine-release"]
     try:
@@ -177,16 +293,8 @@ def test_a_real_build_uses_the_pinned_digest_after_the_alias_moves(tmp_path) -> 
         moved = subprocess.run(["docker", *probe], capture_output=True, check=False)
         assert moved.returncode != 0, "the plain build should have taken the moved tag"
 
-        _docker(
-            "compose",
-            "-f",
-            "base.json",
-            "-f",
-            "overlay.json",
-            "build",
-            "--no-cache",
-            cwd=tmp_path,
-        )
+        files = ["-f", "base.json", "-f", "overlay.json"]
+        _docker("compose", *files, "build", "--no-cache", cwd=tmp_path)
         _docker(*probe)
     finally:
         subprocess.run(

@@ -622,11 +622,15 @@ class LocalHarborRunner:
                 ),
             }
         elif environment["type"] == "docker" and (
-            frozen := frozen_images(spec.environment_kwargs)
+            aliases := {
+                alias: ref
+                for alias, ref in frozen_images(spec.environment_kwargs).items()
+                if alias != ref
+            }
         ):
             # The daemon is shared: builds and services read the digest, never the tag.
             environment["import_path"] = _PINNED_ENVIRONMENT
-            environment["kwargs"] = {"frozen_images": frozen}
+            environment["kwargs"] = {"frozen_images": aliases}
         config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)

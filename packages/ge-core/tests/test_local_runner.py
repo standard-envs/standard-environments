@@ -2941,6 +2941,26 @@ def test_a_docker_job_with_frozen_images_runs_the_pinned_environment(
     assert environment["kwargs"] == {"frozen_images": frozen}
 
 
+def test_a_docker_job_whose_images_are_all_digests_keeps_harbors_environment(
+    tmp_path: Path,
+) -> None:
+    """Review (Codex, PR 666): a digest frozen under its own name is no alias, so
+    there is nothing to pin and Harbor need not import the pinned environment."""
+    pinned = "docker.io/oven/bun@sha256:" + "fd" * 32
+    alias = {"oven/bun:1": "docker.io/oven/bun@sha256:" + "ab" * 32}
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+
+    plain = runner._render_config(
+        _spec(environment_kwargs={"images": {pinned: pinned}})
+    )
+    mixed = runner._render_config(
+        _spec(environment_kwargs={"images": {pinned: pinned} | alias})
+    )
+
+    assert plain["environment"]["import_path"] is None
+    assert mixed["environment"]["kwargs"] == {"frozen_images": alias}
+
+
 def test_a_docker_job_that_froze_nothing_keeps_harbors_environment(
     tmp_path: Path,
 ) -> None:
