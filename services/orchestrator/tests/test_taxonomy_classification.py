@@ -15,6 +15,7 @@ from temporalio.exceptions import ApplicationError
 
 import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
+from ge_api.settings import ApiSettings
 from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
     InFlightLimiter,
@@ -1980,6 +1981,54 @@ async def test_subscription_transport_makes_no_paid_fallback_call(
     assert {task.resolved_model for task in report.tasks} == {
         "agy/gemini-3.8-flash:low"
     }
+
+
+@pytest.mark.asyncio
+async def test_without_a_fallback_jev_commits_its_own_best_guess(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    report = await build_report(
+        tmp_path, _manifest(), FakeClassifier(_weak_response(0.60)), None
+    )
+
+    assert {task.fallback_reason for task in report.tasks} == {
+        "low_confidence_best_guess"
+    }
+    assert {task.resolved_model for task in report.tasks} == {JEV_MODEL}
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ClassificationError.TRANSPORT, "taxonomy_provider_unavailable"),
+        (ClassificationError.SCHEMA, "taxonomy_primary_unusable"),
+    ],
+)
+async def test_without_a_fallback_an_outright_jev_failure_is_retried(
+    tmp_path: Path, error: ClassificationError, code: str
+) -> None:
+    _write_bundles(tmp_path)
+
+    with pytest.raises(TaxonomyClassificationRetryable) as caught:
+        await build_report(
+            tmp_path, _manifest(), FakeClassifier(ClassifierResponse(error=error)), None
+        )
+
+    assert caught.value.code == code
+
+
+def test_the_none_transport_builds_no_fallback_route() -> None:
+    activities = DatasetActivities(SimpleNamespace(taxonomy_fallback_transport="none"))
+
+    assert activities._taxonomy_fallback_route(None, "key", None) is None  # type: ignore[arg-type]
+
+
+def test_jev_decides_is_the_default_taxonomy_transport() -> None:
+    assert ApiSettings.model_fields["taxonomy_fallback_transport"].default == "none"
 
 
 @pytest.mark.asyncio

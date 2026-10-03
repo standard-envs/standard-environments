@@ -2153,6 +2153,74 @@ async def test_controlled_backfill_uses_fallback_after_zero_cost_route_rejection
     assert primary.calls == fallback.calls == 1
 
 
+async def test_without_a_fallback_jev_commits_its_own_low_confidence_answer(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/jev-decides-{uuid4().hex}",
+    )
+    confident = _controlled_response()
+    weak = replace(
+        confident,
+        decisions=(
+            AxisDecision(
+                TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("business_operations", 0.55),
+            ),
+            *confident.decisions[1:],
+        ),
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(weak),
+        fallback=None,
+        apply=True,
+        limit=1,
+    )
+
+    assert (report.classified, report.unresolved) == (1, 0)
+    assert report.tasks[0].fallback_reason == "low_confidence_best_guess"
+    assert report.tasks[0].resolved_model == "typesafe/jev-1.13"
+
+
+async def test_without_a_fallback_an_outright_jev_failure_stays_unresolved(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/jev-unusable-{uuid4().hex}",
+    )
+    primary = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.SCHEMA,
+            usage=ClassifierUsage(cost_usd=Decimal(0), model="typesafe/jev-1.13"),
+        )
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=None,
+        apply=True,
+        limit=1,
+    )
+
+    assert (report.classified, report.unresolved) == (0, 1)
+    assert report.tasks[0].fallback_reason == "schema_error"
+
+
 @pytest.mark.parametrize("limited_route", ["primary", "fallback"])
 async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
     session, users, bundle_storage, tmp_path, limited_route
