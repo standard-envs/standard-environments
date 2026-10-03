@@ -154,6 +154,19 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
 
 
+def test_no_file_is_tracked_under_docs() -> None:
+    """okf/ is the only documentation; plans and working notes go to .notes."""
+    repo = Path(__file__).parents[2]
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", "docs"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert tracked == [], "move these into okf/ as notes, or out of the repo"
+
+
 def test_ci_okf_base_step_fails_when_the_merge_base_is_unavailable(tmp_path: Path):
     workflow = yaml.safe_load(
         (Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml").read_text()
