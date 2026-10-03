@@ -25,6 +25,7 @@ from ge_core.harbor.pin import HarborPin
 from ge_core.runner_build_admission import verify_build_admission
 from ge_core.runner_contract import (
     MANAGED_UV_PROJECT_ENVIRONMENT,
+    MANAGED_UV_PYTHON_ARGUMENTS,
     repo_root,
     validate_recipe_configuration,
 )
@@ -211,6 +212,7 @@ def build_config(
     # Frozen sync fetches hash-locked artifact URLs without index resolution.
     # The backend wheelhouse does not need the runtime closure: managed build
     # 62af936c-c001-4e59-9dfc-14ce46aa031b installed 117 packages with this command.
+    managed_uv = ["/usr/local/bin/uv", "run", *MANAGED_UV_PYTHON_ARGUMENTS]
     setup = (
         "set -eu; umask 077; cd /workspace; "
         "mkdir -m 700 build-home tmp uv-cache docker-config; " + auth + "; "
@@ -223,7 +225,9 @@ def build_config(
         + shlex.quote(request.source_commit)
         + '; test "$(git rev-parse HEAD)" = '
         + shlex.quote(request.source_commit)
-        + "; /usr/local/bin/uv run --frozen --package ge-core --no-dev "
+        + "; "
+        + shlex.join(managed_uv)
+        + " --frozen --package ge-core --no-dev "
         "--no-index --find-links /opt/ge/build-backend-wheels python -c "
         + shlex.quote(probe)
         + " > /workspace/probe-contract"
@@ -239,8 +243,7 @@ def build_config(
     )
     build = "set -eu; cd /workspace/source; exec " + shlex.join(
         [
-            "/usr/local/bin/uv",
-            "run",
+            *managed_uv,
             "--frozen",
             "--package",
             "ge-core",
