@@ -16,6 +16,7 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/plugins/skill2env/test_generator_policy.py"
   - "packages/ge-core/src/ge_core/plugins/__init__.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/__init__.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/LICENSE"
@@ -43,3 +44,5 @@ covers:
 ---
 
 Vendored Skill2Env preserves NVIDIA Research attribution, Apache-2.0 licensing and retained third-party notices. The package contains the upstream generator Dockerfile and bounded GE request contracts; it includes no skill corpus or collection license archive.
+
+The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision in `_upstream/UPSTREAM.md`; it includes no SkillHub corpus. GE changes bound bundle line reads, pin registry digests, align creator prompts with Harbor contracts, and enforce native-login isolation in the generator. Vendored source stays outside GE lint and type scopes. Shared CLI state lives beside the job-owned credential and has no blanket shell approval rules.

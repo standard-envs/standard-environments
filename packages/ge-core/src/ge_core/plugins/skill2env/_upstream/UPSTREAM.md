@@ -8,7 +8,8 @@ Apache-2.0 source snapshot; GE adapters live outside this directory.
 SkillHub material retains its original licenses.
 
 GE modification: generator.py accepts trusted Docker isolation arguments, denies
-command access to native login state, and probes enforcement before credential use.
+command access to native login state, removes blanket shell approval rules, and
+probes bash enforcement before credential use; private CLI state is job-owned.
 GE modification: bundle.py counts text lines in bounded chunks during intake.
 GE modification: prompts.py aligns file intake, probe replay, dependency provisioning,
 and verifier failure handling with GE's task contracts.

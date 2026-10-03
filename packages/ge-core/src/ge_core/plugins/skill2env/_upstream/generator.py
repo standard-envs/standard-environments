@@ -261,7 +261,9 @@ class ContainerizedCodexRunner:
 
     def _check_command_sandbox(self) -> None:
         """Verify denied reads with fake login bytes before mounting native credentials."""
-        with tempfile.TemporaryDirectory(prefix="skill2env-sandbox-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix="skill2env-sandbox-", dir=self._ensure_shared_codex_home()
+        ) as temporary:
             root = Path(temporary)
             workspace, home = root / "workspace", root / "home"
             workspace.mkdir()
@@ -276,7 +278,7 @@ class ContainerizedCodexRunner:
                     "--workdir", "/workspace", "--env", "HOME=/workspace",
                     "--env", f"CODEX_HOME={CONTAINER_CODEX_HOME}",
                     "--entrypoint", "codex", self.image, "sandbox",
-                    *_command_permission_args(), "--", "/bin/sh", "-c",
+                    *_command_permission_args(), "--", "/bin/bash", "-lc",
                     "touch /workspace/allowed || exit 4; "
                     "test ! -r /skill2env-codex-home/auth.json || exit 3",
                 ],
@@ -289,23 +291,20 @@ class ContainerizedCodexRunner:
                 )
 
     def _ensure_shared_codex_home(self) -> Path:
-        """One host-owned CODEX_HOME shared by every container.
-
-        It holds static approval rules and Codex's ephemeral state; auth.json is
-        bind-mounted separately.
-        """
+        """Keep private CLI state beside the job-owned native credential file."""
         with self._shared_home_lock:
             if self._shared_codex_home is None:
-                shared_home = Path(tempfile.mkdtemp(prefix="skill2env-codex-home-"))
-                rules_dir = shared_home / "rules"
-                rules_dir.mkdir(parents=True, exist_ok=True)
-                (rules_dir / "skill2env.rules").write_text(
-                    'prefix_rule(pattern=["/bin/bash", "-lc"], decision="allow")\n'
-                    'prefix_rule(pattern=["/bin/bash", "-c"], decision="allow")\n',
-                    encoding="utf-8",
-                )
-                self._shared_codex_home = shared_home
+                self._shared_codex_home = Path(tempfile.mkdtemp(
+                    prefix="skill2env-codex-home-", dir=self.auth_json.parent
+                ))
             return self._shared_codex_home
+
+    def close(self) -> None:
+        """Remove private CLI state after all generation processes have stopped."""
+        with self._shared_home_lock:
+            if self._shared_codex_home is not None:
+                shutil.rmtree(self._shared_codex_home)
+                self._shared_codex_home = None
 
     def analyze(
         self,
