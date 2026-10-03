@@ -1,5 +1,6 @@
 {
   "managed_tag": {"key": "ge:managed", "value": "ec2"},
+  "ami_owner": "099720109477",
   "instance_types": [
     {"name": "m7i-flex.large", "vcpus": 2, "memory_mib": 8192},
     {"name": "m7i-flex.xlarge", "vcpus": 4, "memory_mib": 16384},

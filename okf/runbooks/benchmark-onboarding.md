@@ -10,14 +10,14 @@ tags:
   - docker
   - terraform
   - verification
-timestamp: "2026-10-01T23:59:42Z"
+timestamp: "2026-10-02T05:50:33Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
 verified:
-  by: "controller"
-  at: "2026-10-01T23:59:42Z"
-  method: "Batch NAT ports (2026-10-01): step 5 now says each region's Cloud NAT allocates ports dynamically (64 doubling to 4,096) and that a plan turning it off is wrong; re-read against infra/gcpbatch/README.md and main.tf. Earlier: ticket 453 (2026-09-20): the README no longer lists retention as a tfvars setting and says the batch bucket has no delete rule; step 5 now warns against a plan that adds one; re-read against infra/gcpbatch/README.md and main.tf. Earlier: 420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-02T05:50:34Z"
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Batch NAT ports (2026-10-01): step 5 now says each region's Cloud NAT allocates ports dynamically (64 doubling to 4,096) and that a plan turning it off is wrong; re-read against infra/gcpbatch/README.md and main.tf. Earlier: ticket 453 (2026-09-20): the README no longer lists retention as a tfvars setting and says the batch bucket has no delete rule; step 5 now warns against a plan that adds one; re-read against infra/gcpbatch/README.md and main.tf. Earlier: 420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
   status: pass
 stale_after: "2027-08-29"
 related:

@@ -264,9 +264,8 @@ _SECRET_OWNER_RETIRED = {
 }
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 #: Refs only settings hold, which no column names; the orphan sweep keeps them.
-_SETTINGS_SECRET_REFS: tuple[Callable[[Settings], str | None], ...] = (
-    lambda settings: settings.gcpbatch.worker_credential_ref,
-)
+#: Empty since the Batch worker key was retired (OQ4): its vault copy is now an orphan.
+_SETTINGS_SECRET_REFS: tuple[Callable[[Settings], str | None], ...] = ()
 
 
 def settings_secret_refs(settings: Settings) -> frozenset[str]:

@@ -210,36 +210,34 @@ async def test_running_handle_exposes_retained_phase_before_metadata_rows(
 
 
 @pytest.mark.anyio
-async def test_gcp_log_client_uses_vault_worker_credential(monkeypatch):
+async def test_gcp_log_client_uses_the_impersonated_worker(monkeypatch):
+    """OQ4: the log reader acts as ge-batch-worker by impersonation; no key is read."""
     import json
     from unittest.mock import Mock
 
     from ge_api.services.job_logs import phase_storage
 
-    info = {"client_email": "worker@example.test"}
-    secrets = SimpleNamespace(get=AsyncMock(return_value=json.dumps(info)))
     credentials = Mock()
-    loader = Mock(return_value=credentials)
-    monkeypatch.setattr(
-        "google.oauth2.service_account.Credentials.from_service_account_info", loader
-    )
+    impersonate = Mock(return_value=credentials)
+    monkeypatch.setattr("ge_core.gcp_batch.credentials.worker_credentials", impersonate)
     client = Mock()
     constructor = Mock(return_value=client)
     monkeypatch.setattr("google.cloud.storage.Client", constructor)
     settings = SimpleNamespace(
         gcpbatch=SimpleNamespace(
-            project="project", bucket="logs", worker_credential_ref="worker-secret"
+            project="project",
+            bucket="logs",
+            worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
         )
     )
     job = SimpleNamespace(
         environment="gcpbatch",
         external_ref=json.dumps({"project": "project", "bucket": "logs"}),
     )
-    storage = await phase_storage(settings, secrets, job, "agent")
+    storage = await phase_storage(settings, job, "agent")
     await storage.close()
-    secrets.get.assert_awaited_once_with("worker-secret")
-    loader.assert_called_once_with(
-        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
+    impersonate.assert_called_once_with(
+        "ge-batch-worker@project.iam.gserviceaccount.com"
     )
     constructor.assert_called_once_with(project="project", credentials=credentials)
 
@@ -714,13 +712,11 @@ async def test_lane_output_storage_opens_the_default_bucket_for_a_docker_job(
     """457: the docker lane needs no batch handle -- `lane_output_storage_for`
     opens this deployment's own bucket directly, unlike gcpbatch's `external_ref`."""
     from ge_api.services.job_logs import lane_output_storage_for
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
     from ge_core.config import Settings, StorageSettings
 
     settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
-    secrets = LocalFileSecretStore(tmp_path / "secrets")
     job = SimpleNamespace(environment="docker", external_ref=None)
-    open_phase = lane_output_storage_for(settings, secrets)
+    open_phase = lane_output_storage_for(settings)
 
     storage = await open_phase(job, "grader")
 
@@ -862,7 +858,6 @@ async def test_a_local_lane_read_borrows_the_applications_storage(tmp_path) -> N
     """PR 451 Codex P1: every read built a `GcsStorage`, whose constructor validates
     the bucket with blocking retries; the resolver then closed it."""
     from ge_api.services.job_logs import lane_output_storage_for
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
     from ge_core.config import Settings, StorageSettings
 
     class Owned(LocalFileStorage):
@@ -874,9 +869,7 @@ async def test_a_local_lane_read_borrows_the_applications_storage(tmp_path) -> N
     owned = Owned(tmp_path / "blobs")
     stored = await owned.put_bytes(b"shipped")
     settings = Settings(storage=StorageSettings(root=tmp_path / "elsewhere"))
-    open_phase = lane_output_storage_for(
-        settings, LocalFileSecretStore(tmp_path / "secrets"), default_storage=owned
-    )
+    open_phase = lane_output_storage_for(settings, default_storage=owned)
 
     lent = await open_phase(SimpleNamespace(environment="docker"), "grader")
 

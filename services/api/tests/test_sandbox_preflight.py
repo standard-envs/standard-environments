@@ -428,7 +428,7 @@ async def test_gcpbatch_gateway_run_is_refused_when_only_docker_can_dial_the_gat
             gateway="litellm",
         )
     message = str(refused.value)
-    assert "host.docker.internal is not reachable from GCP Batch VMs" in message
+    assert "host.docker.internal is not reachable from gcpbatch VMs" in message
     assert "GE_METER__LITELLM_RUNTIME_BASE_URLS" in message
 
 

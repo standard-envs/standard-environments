@@ -658,7 +658,7 @@ async def test_preflight_names_missing_kwargs_and_credentials() -> None:
     reasons = preflight_reasons(
         GcpBatchSettings(), task_cas=None, environment_kwargs={}
     )
-    assert "GE_GCPBATCH__WORKER_CREDENTIAL_REF is unset" in reasons
+    assert "GE_GCPBATCH__WORKER_SERVICE_ACCOUNT is unset" in reasons
     assert "GE_GCPBATCH__PROJECT is unset" in reasons
     assert "sandbox kwargs lack project_id" in reasons
     assert "sandbox kwargs lack region" in reasons
@@ -1225,22 +1225,26 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
         async def close(self) -> None:
             closed.append(self.name)
 
-    class Secrets:
-        async def get(self, ref: str) -> str:
-            return json.dumps({"client_email": "worker@proj.iam.gserviceaccount.com"})
+    worker = object()
+    impersonated: list[str] = []
+    secret_kwargs: list[dict] = []
 
-    monkeypatch.setattr(
-        factory_module.service_account.Credentials,
-        "from_service_account_info",
-        lambda *_args, **_kwargs: object(),
-    )
+    def impersonate(account: str) -> object:
+        """Record which account the factory impersonates; return its credentials."""
+        impersonated.append(account)
+        return worker
+
+    def secret_client(**kwargs: object) -> Closable:
+        """Record what the Secret Manager client was built with."""
+        secret_kwargs.append(kwargs)
+        return Closable("secrets")
+
+    monkeypatch.setattr("ge_core.gcp_batch.credentials.worker_credentials", impersonate)
     monkeypatch.setattr(factory_module.storage, "Client", lambda **_kwargs: object())
     monkeypatch.setattr(
         client_module, "GoogleBatchClient", lambda **_kwargs: Closable("batch")
     )
-    monkeypatch.setattr(
-        client_module, "GoogleSecretClient", lambda **_kwargs: Closable("secrets")
-    )
+    monkeypatch.setattr(client_module, "GoogleSecretClient", secret_client)
     monkeypatch.setattr(
         client_module,
         "GoogleReservationClient",
@@ -1269,7 +1273,7 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
         ),
         gcpbatch=batch_settings(reserve_first=True, zones=["us-east1-b"]),
     )
-    runner = build_gcp_batch_runner(settings, Secrets())  # type: ignore[arg-type]
+    runner = build_gcp_batch_runner(settings)
     assert runner is not None
 
     await runner.ensure_ready()
@@ -1282,6 +1286,11 @@ async def test_factory_bundle_close_invokes_all_six_gcp_clients(
         "named",
         "reservations",
         "secrets",
+    ]
+    account = settings.gcpbatch.worker_service_account
+    assert impersonated == [account]
+    assert secret_kwargs == [
+        {"project": PROJECT, "credentials": worker, "worker_email": account}
     ]
 
 

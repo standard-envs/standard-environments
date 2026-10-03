@@ -18,8 +18,6 @@ from typing import Any, Protocol, runtime_checkable
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
 
-from ge_core.gcp_batch.credentials import service_account_credentials
-
 #: The runner's working root, identical on the VM host and in its container.
 WORK_DIR = "/work"
 #: 454: the VM's identity token is the runner's alone. Bridged (agent) containers
@@ -220,14 +218,12 @@ def _view(job: Any) -> BatchJobView:
 
 
 class GoogleBatchClient:
-    def __init__(
-        self, *, project: str, region: str, credentials_info: dict[str, Any]
-    ) -> None:
+    def __init__(self, *, project: str, region: str, credentials: Any) -> None:
+        """Batch jobs in `project`, submitted as the worker (`worker_credentials`)."""
         # `region` is only the default for callers that name none (KTD2).
         self._project = project
         self._default_region = region
-        creds = service_account_credentials(credentials_info)
-        self._client = batch_v1.BatchServiceClient(credentials=creds)
+        self._client = batch_v1.BatchServiceClient(credentials=credentials)
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.transport.close)
@@ -385,11 +381,11 @@ class GoogleBatchClient:
 
 
 class GoogleSecretClient:
-    def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
+    def __init__(self, *, project: str, credentials: Any, worker_email: str) -> None:
+        """Per-job secrets in `project`, owned by the worker account `worker_email`."""
         self._project = project
-        self._worker_email = str(credentials_info["client_email"])
-        creds = service_account_credentials(credentials_info)
-        self._client = secretmanager.SecretManagerServiceClient(credentials=creds)
+        self._worker_email = worker_email
+        self._client = secretmanager.SecretManagerServiceClient(credentials=credentials)
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.transport.close)
@@ -479,13 +475,13 @@ _NO_CAPACITY_MARKS = (
 
 
 class GoogleReservationClient:
-    def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
+    def __init__(self, *, project: str, credentials: Any) -> None:
+        """Compute reservations in `project`, made as the worker."""
         from google.cloud import compute_v1
 
-        creds = service_account_credentials(credentials_info)
         self._project = project
         self._compute = compute_v1
-        self._client = compute_v1.ReservationsClient(credentials=creds)
+        self._client = compute_v1.ReservationsClient(credentials=credentials)
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.transport.close)

@@ -131,9 +131,7 @@ def get_lane_output_storage(request: Request) -> LaneOutputStorage:
     if cached is not None:
         return cast(LaneOutputStorage, cached)
     services = get_services(request)
-    lane_output_storage = lane_output_storage_for(
-        services.settings, services.secrets, services.storage
-    )
+    lane_output_storage = lane_output_storage_for(services.settings, services.storage)
     request.app.state.lane_output_storage = lane_output_storage
     return lane_output_storage
 
@@ -144,7 +142,7 @@ def get_live_relay_store(request: Request) -> LiveRelayStore:
     if cached is not None:
         return cast(LiveRelayStore, cached)
     services = get_services(request)
-    live_relay_store = live_relay_store_for(services.settings, services.secrets)
+    live_relay_store = live_relay_store_for(services.settings)
     request.app.state.live_relay_store = live_relay_store
     return live_relay_store
 
