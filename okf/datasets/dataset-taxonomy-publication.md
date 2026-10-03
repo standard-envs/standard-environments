@@ -37,9 +37,9 @@ sources:
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:33Z"
-  details: "OKF sweep (2026-10-02): the publication diagram now ends in the dataset_publish activity instead of a datasets/import route and an unsigned manifest; the lifecycle states section is replaced by the import_attempts outcomes; the taxonomy cache path names the 32-character digest prefixes."
-  method: "OKF sweep (2026-10-02): read the taxonomy-cache path, publication diagram and lifecycle section against services/orchestrator/src/ge_orchestrator/taxonomy_classification.py, services/orchestrator/src/ge_orchestrator/dataset_activities.py (dataset_publish import) and services/api/src/ge_api/db/tables/canonical_datasets.py (import_attempts); no dataset status column exists. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; taxonomy's beast CLIs keep their pinned rows."
+  at: "2026-10-03T05:09:13Z"
+  details: "OKF sweep (2026-10-02): the publication diagram now ends in the dataset_publish activity instead of a datasets/import route and an unsigned manifest; the lifecycle states section is replaced by the import_attempts outcomes; the taxonomy cache path names the 32-character digest prefixes. Review fix (2026-10-03, round 5): Publication Outcomes says only accepted and duplicate attempts carry dataset_id, while a refused or unsupported attempt keeps the parsed dataset identity."
+  method: "OKF sweep (2026-10-02): read the taxonomy-cache path, publication diagram and lifecycle section against services/orchestrator/src/ge_orchestrator/taxonomy_classification.py, services/orchestrator/src/ge_orchestrator/dataset_activities.py (dataset_publish import) and services/api/src/ge_api/db/tables/canonical_datasets.py (import_attempts); no dataset status column exists. Review fix (2026-10-03, round 5): read it against _record_attempt and record_terminal in ge_api/services/harbor_dataset_publish.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; taxonomy's beast CLIs keep their pinned rows."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -488,7 +488,7 @@ The publication pipeline transforms raw local benchmark directories into publish
 
 ## Publication Outcomes
 
-A dataset row carries no lifecycle status column, so `draft`, `published`, `deprecated` and `archived` are not stored states. An import records one `import_attempts` row per attempt with status `accepted`, `duplicate`, `refused` or `unsupported`; only `accepted` and `duplicate` name a dataset.
+A dataset row carries no lifecycle status column, so `draft`, `published`, `deprecated` and `archived` are not stored states. An import records one `import_attempts` row per attempt with status `accepted`, `duplicate`, `refused` or `unsupported`; only `accepted` and `duplicate` rows carry a `dataset_id`. A `refused` or `unsupported` row still keeps the dataset name, version and source revision the manifest declared when it parsed that far (`_record_attempt`), and nulls otherwise.
 
 ## Shared API readiness contract (2026-09-10)
 
