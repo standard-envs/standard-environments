@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -12,24 +12,24 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Job, Trial, TrialCriterionResult
-from ge_api.services.attempt_outcome_backfill import retained_evidence_validator
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialCriterionResult
+from ge_api.services.attempt_outcome_backfill import (
+    ATTESTED_AUTHORITIES,
+    retained_evidence_validator,
+)
+from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.results import (
     _collect_reward_details,
     _ingest_criterion_results,
     storable_criterion_rows,
 )
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_api.services.trial_artifacts import Resolve, ResolvedTrialArtifacts
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import load_manifest_tree
 
 logger = logging.getLogger(__name__)
-
-_ATTESTED = ("host_attested", "batch_attested")
-
-Resolve = Callable[[UUID], Awaitable[ResolvedTrialArtifacts | None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +99,9 @@ async def _backfill_one(
 ) -> bool:
     """Store one trial's criteria; False when it holds nothing storable."""
     job = await session.get(Job, trial.job_id)
+    submission = await session.get(JobSubmission, trial.job_id)
+    if submission is not None and protected_projection(submission.harbor_job_config):
+        return False  # its stored tree is the private original: never public criteria
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
         return False
@@ -150,7 +153,7 @@ async def backfill_verifier_details(
     query = (
         sa.select(Trial.trial_id)
         .where(
-            authority.in_(_ATTESTED),
+            authority.in_(sorted(ATTESTED_AUTHORITIES)),
             sa.func.coalesce(Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext, "")
             != "failed",
             ~sa.exists().where(TrialCriterionResult.trial_id == Trial.trial_id),

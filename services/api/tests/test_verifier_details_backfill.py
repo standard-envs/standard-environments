@@ -269,21 +269,55 @@ async def test_a_bucket_slice_is_trusted_by_its_digest_not_by_the_worker_layout(
     assert len(await _criteria(session, trial)) == 1
 
 
-async def test_a_host_attested_stored_tree_is_not_re_attested_here(
+async def test_a_host_attested_stored_tree_is_trusted_by_its_digest(
     session, users, tmp_path, attested
 ) -> None:
-    """A host attestation re-runs only on the tree its host wrote; a shipped copy
-    cannot be re-attested here, so it is skipped, never trusted."""
+    """A finished host-attested run whose stored files match the digest ingest
+    recorded is the run that was attested, so its criteria are backfilled."""
     trial = await _stored_trial(session, authority="host_attested")
+    attested["ok"] = False
 
     report = await backfill_verifier_details(
         session,
         _resolver(tmp_path, trial, stored=True),
-        task_bundle_root=None,
+        task_bundle_root=tmp_path / "bundles",
+        job_id=trial.job_id,
+    )
+
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    assert len(await _criteria(session, trial)) == 1
+
+
+async def test_a_protected_projection_never_backfills_from_its_private_original(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (#654): a numeric-grading-v1 import resolves to its private original,
+    so its judge reasoning must never reach the public criterion rows."""
+    from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+
+    trial = await _stored_trial(session, authority="host_attested")
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.harbor_job_config = {
+        PROJECTION_KEY: {
+            "policy": "numeric-grading-v1",
+            "role": "real_agent",
+            "private_snapshot_digest": "sha256:" + "a" * 64,
+            "private_storage_scope": "local:private",
+            "public_snapshot_digest": "sha256:" + "b" * 64,
+        }
+    }
+    await session.flush()
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, stored=True),
+        task_bundle_root=tmp_path / "bundles",
         job_id=trial.job_id,
     )
 
     assert report.skipped_trial_ids == [trial.trial_id]
+    assert await _criteria(session, trial) == []
 
 
 def _resolve_each(

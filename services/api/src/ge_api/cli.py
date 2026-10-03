@@ -225,6 +225,7 @@ from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
 )
 from ge_api.services.trial_artifacts import (
+    Resolve,
     ResolvedTrialArtifacts,
     resolve_trial_artifacts,
 )
@@ -238,7 +239,6 @@ from ge_core.adapters.factory import (
     build_model_gateway,
     build_object_storage,
     build_secret_store,
-    build_services,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -3596,33 +3596,40 @@ async def _run_restore_layered(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
-async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
-    """451: read retained trees exactly as the trial page does, as an admin."""
-    if args.limit is not None and args.limit <= 0:
-        print("error: --limit must be positive", file=sys.stderr)
-        return 2
-    services = build_services()
-    api_settings = get_api_settings()
-    storage = build_object_storage(services.settings)
-    original = build_private_evidence_storage(services.settings, api_settings, storage)
-    lane_outputs = lane_output_storage_for(services.settings, storage)
-    async with session_scope() as session:
+def _admin_trial_resolver(user_id: str) -> Resolve:
+    """Read trials' artifacts as an admin with every store the API serves them from,
+    each in its own session: resolving closes it before object I/O."""
+    settings = get_settings()
+    storage = build_object_storage(settings)
+    original = build_private_evidence_storage(settings, get_api_settings(), storage)
+    lane_outputs = lane_output_storage_for(settings, storage)
 
-        async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
-            """The trial's artifacts, as an admin backfill sees them."""
+    async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """The trial's artifacts, as an admin backfill sees them."""
+        async with session_scope() as session:
             return await resolve_trial_artifacts(
                 session,
-                Principal(user_id="verifier-details-backfill", role=Role.ADMIN),
+                Principal(user_id=user_id, role=Role.ADMIN),
                 trial_id,
                 storage=storage,
                 original_storage=original,
                 lane_output_storage=lane_outputs,
             )
 
+    return resolve
+
+
+async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
+    """451: read retained trees exactly as the trial page does, as an admin."""
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    resolve = _admin_trial_resolver("verifier-details-backfill")
+    async with session_scope() as session:
         report = await backfill_verifier_details(
             session,
             resolve,
-            task_bundle_root=services.settings.bundle_root,
+            task_bundle_root=get_settings().bundle_root,
             job_id=args.job_id,
             limit=args.limit,
             after=args.after,
@@ -3795,9 +3802,16 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
+    # Only score reasons read stored trees; the agent-failure pass is database-only.
+    resolve = (
+        _admin_trial_resolver("attempt-outcome-backfill")
+        if args.include_score_reasons
+        else None
+    )
     async with session_scope() as session:
         report = await backfill_attempt_outcomes(
             session,
+            resolve=resolve,
             limit=args.limit,
             job_id=args.job_id,
             dry_run=args.dry_run,
@@ -3808,8 +3822,7 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
-        f"no_answer={report.score_reasons_backfilled} "
-        f"unattestable={len(report.unattestable_trial_ids)}"
+        f"no_answer={report.score_reasons_backfilled}"
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")

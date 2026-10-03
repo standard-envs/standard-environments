@@ -262,6 +262,10 @@ class ResolvedTrialArtifacts:
             await self.reference.close()
 
 
+#: Resolves one trial's artifacts for a backfill: an admin read with the stores wired.
+Resolve = Callable[[UUID], Awaitable[ResolvedTrialArtifacts | None]]
+
+
 class _LocalFile:
     """A descriptor-safe open file of this host's tree (see `_open_local`)."""
 
