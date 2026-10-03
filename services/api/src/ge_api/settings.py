@@ -138,10 +138,10 @@ class ApiSettings(BaseSettings):
     taxonomy_primary_confidence_bar: float = Field(
         default=TAXONOMY_CONFIDENCE_BAR, ge=TAXONOMY_CONFIDENCE_BAR, le=1, exclude=True
     )
-    #: Hidden. `none` (default) commits Jev's own low-confidence answer as its best
-    #: guess; `subscription` asks the worker's CLIs; `openrouter` makes a paid call.
-    taxonomy_fallback_transport: Literal["none", "openrouter", "subscription"] = Field(
-        default="none", exclude=True
+    #: Hidden. `subscription` runs the low-confidence fallback on the AGY then Codex
+    #: CLIs logged in on the worker host, so Jev is the only paid taxonomy call.
+    taxonomy_fallback_transport: Literal["openrouter", "subscription"] = Field(
+        default="openrouter", exclude=True
     )
     #: Subscription CLI failover order: comma-separated `<cli>/<model>[:<effort>]`.
     taxonomy_subscription_fallback_routes: str = Field(

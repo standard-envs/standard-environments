@@ -189,23 +189,10 @@ def _permanent_code(response: ClassifierResponse) -> str:
     return "taxonomy_provider_rejected"
 
 
-def _jev_best_guess(response: ClassifierResponse) -> _Outcome:
-    """Commit Jev's own low-confidence answer; an outright failure waits for a retry."""
-    guess = best_guess_classification((response,))
-    if guess is None:
-        # Jev already retried with backoff; the next activity attempt asks again.
-        raise TaxonomyClassificationRetryable(
-            "taxonomy_provider_unavailable"
-            if response.error is ClassificationError.TRANSPORT
-            else "taxonomy_primary_unusable"
-        )
-    return guess[1], FallbackReason.LOW_CONFIDENCE_BEST_GUESS, JEV_MODEL
-
-
 async def classify_evidence(
     evidence: TaxonomyEvidence,
     primary: TaxonomyClassifier,
-    fallback: TaxonomyClassifier | None,
+    fallback: TaxonomyClassifier,
     confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> _Outcome:
     primary_response = await primary.classify(evidence)
@@ -220,8 +207,6 @@ async def classify_evidence(
     first = resolve_classification(primary_response, primary_threshold=confidence_bar)
     if not first.requires_fallback:
         return first.assignments, None, JEV_MODEL
-    if fallback is None:
-        return _jev_best_guess(primary_response)
     fallback_response = await fallback.classify(evidence)
     if fallback_response.error is ClassificationError.RATE_LIMIT:
         raise TaxonomyClassificationRetryable(
@@ -256,7 +241,7 @@ async def classify_evidence(
 async def _classify_batch(
     rows: Sequence[tuple[str, TaxonomyEvidence]],
     primary: TaxonomyClassifier,
-    fallback: TaxonomyClassifier | None,
+    fallback: TaxonomyClassifier,
     on_done: Callable[[str, _Outcome], Awaitable[None]] | None = None,
     confidence_bar: float = TAXONOMY_CONFIDENCE_BAR,
 ) -> dict[str, _Outcome]:
@@ -380,7 +365,7 @@ async def build_report(
     envelope_root: Path,
     manifest: Mapping[str, object],
     primary: TaxonomyClassifier,
-    fallback: TaxonomyClassifier | None,
+    fallback: TaxonomyClassifier,
     *,
     resume: TaxonomyReport | None = None,
     checkpoint: Callable[[int, TaxonomyReport], Awaitable[None]] | None = None,

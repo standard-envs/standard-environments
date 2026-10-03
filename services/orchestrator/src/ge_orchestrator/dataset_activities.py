@@ -454,11 +454,9 @@ class DatasetActivities:
 
     def _taxonomy_fallback_route(
         self, client: httpx.AsyncClient, secret: str, limiter: InFlightLimiter
-    ) -> TaxonomyClassifier | None:
-        # `none` keeps Jev's own answer; subscription builds no OpenRouter fallback.
+    ) -> TaxonomyClassifier:
+        # Subscription mode builds no OpenRouter fallback, so only Jev can spend.
         settings = self._settings
-        if settings.taxonomy_fallback_transport == "none":
-            return None
         if settings.taxonomy_fallback_transport == "openrouter":
             return OpenRouterStructuredTaxonomyClassifier(
                 client,

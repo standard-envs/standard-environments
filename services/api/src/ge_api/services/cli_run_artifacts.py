@@ -524,6 +524,8 @@ def _viewed_analysis_content(
             if not line.startswith(prefix):
                 return None
             body.append(line[len(prefix) :])
+        if any(re.match(r"\d+: ", extra) for extra in lines[total:]):
+            return None  # numbered output past line N: not the file it claims to be
         content = "\n".join(body)
         # The reported size must match: a long line cut short is not the whole file.
         return content if len(content.encode()) == int(header["size"]) else None
@@ -593,6 +595,9 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
                 continue
             # A later proven write or whole read-back replaces the file, so earlier
             # reports stand no longer, even when this one is not a valid report.
+            # An unrecognized later command (printf, sed -i) is not tracked on
+            # purpose: the retained aggregate is the file's final content, so a
+            # changed file cannot still match the earlier core.
             cores = set()
             try:
                 decoded = json.loads(content)

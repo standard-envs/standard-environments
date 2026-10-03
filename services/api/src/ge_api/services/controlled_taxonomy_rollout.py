@@ -1049,11 +1049,9 @@ def taxonomy_mode(args: argparse.Namespace) -> str:
 
 def taxonomy_fallback(
     settings: ApiSettings, client: httpx.AsyncClient, secret: str
-) -> TaxonomyClassifier | None:
-    """Construct the configured fallback; `none` means Jev's own best guess stands."""
+) -> TaxonomyClassifier:
+    """Construct the configured fallback without a paid route in subscription mode."""
     # Backfill reuse is by digest across routes on purpose: a paid row stays valid.
-    if settings.taxonomy_fallback_transport == "none":
-        return None
     if settings.taxonomy_fallback_transport == "subscription":
         return SubscriptionTaxonomyClassifier(
             routes=parse_subscription_routes(
@@ -1063,10 +1061,3 @@ def taxonomy_fallback(
             timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
         )
     return OpenRouterStructuredTaxonomyClassifier(client, api_key=secret)
-
-
-def taxonomy_fallback_route(settings: ApiSettings) -> str:
-    """Name the unpaid fallback, or its absence, in ledger and stage identities."""
-    if settings.taxonomy_fallback_transport == "none":
-        return "none"
-    return settings.taxonomy_subscription_fallback_routes

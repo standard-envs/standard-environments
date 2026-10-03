@@ -34,7 +34,6 @@ from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyAccountingBlocked,
     TaxonomyExit,
     taxonomy_fallback,
-    taxonomy_fallback_route,
     taxonomy_scope,
 )
 from ge_api.services.controlled_taxonomy_status import controlled_taxonomy_status
@@ -64,11 +63,9 @@ async def run_application_taxonomy_rollout(
     storage: ObjectStorage,
 ) -> int:
     """Freeze a stage's scope and commit bounded batches under the taxonomy lease."""
-    if settings.taxonomy_fallback_transport not in {"none", "subscription"} or (
-        args.task_id
-    ):
+    if settings.taxonomy_fallback_transport != "subscription" or args.task_id:
         raise ControlledBackfillInvalidSelection(
-            "application mode requires no paid fallback and a backlog scope"
+            "application mode requires subscription fallback and a backlog scope"
         )
     if args.budget_ledger is None or args.total_cost_usd is None:
         raise ControlledBackfillInvalidSelection(
@@ -83,7 +80,7 @@ async def run_application_taxonomy_rollout(
         "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
         "primary_model": OPENROUTER_JEV_MODEL,
         "confidence_bar": TAXONOMY_CONFIDENCE_BAR,
-        "fallback_routes": taxonomy_fallback_route(settings),
+        "fallback_routes": settings.taxonomy_subscription_fallback_routes,
         "key_digest": hashlib.sha256(secret.encode()).hexdigest(),
     }
     reconciliation = None
@@ -227,13 +224,11 @@ async def run_application_taxonomy_rollout(
             paid=True,
             max_spend_usd=starting_cost + args.max_cost_usd,
         )
-        unpaid = taxonomy_fallback(settings, client, secret)
-        fallback = (
-            None
-            if unpaid is None
-            else BudgetedTaxonomyClassifier(
-                unpaid, budget, route=taxonomy_fallback_route(settings), paid=False
-            )
+        fallback = BudgetedTaxonomyClassifier(
+            taxonomy_fallback(settings, client, secret),
+            budget,
+            route=settings.taxonomy_subscription_fallback_routes,
+            paid=False,
         )
         while processed < args.max_tasks:
             lease.raise_if_lost()
