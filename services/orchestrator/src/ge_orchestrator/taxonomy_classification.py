@@ -40,6 +40,7 @@ from ge_core.taxonomy_report import (
     TaskTaxonomyResult,
     TaxonomyReport,
     TaxonomyReportInvalid,
+    model_revision_matches,
     taxonomy_report_from_document,
 )
 
@@ -189,7 +190,17 @@ def _permanent_code(response: ClassifierResponse) -> str:
     return "taxonomy_provider_rejected"
 
 
-def _jev_best_guess(response: ClassifierResponse) -> _Outcome:
+def _jev_revision(response: ClassifierResponse) -> str:
+    """Name the Jev revision that answered; another model's answer is asked again."""
+    served = None if response.usage is None else response.usage.model
+    if served is None:
+        return JEV_MODEL
+    if not model_revision_matches(served, JEV_MODEL):
+        raise TaxonomyClassificationRetryable("taxonomy_primary_model_mismatch")
+    return served
+
+
+def _jev_best_guess(response: ClassifierResponse, jev: str) -> _Outcome:
     """Commit Jev's own low-confidence answer; an outright failure waits for a retry."""
     guess = best_guess_classification((response,))
     if guess is None:
@@ -199,7 +210,7 @@ def _jev_best_guess(response: ClassifierResponse) -> _Outcome:
             if response.error is ClassificationError.TRANSPORT
             else "taxonomy_primary_unusable"
         )
-    return guess[1], FallbackReason.LOW_CONFIDENCE_BEST_GUESS, JEV_MODEL
+    return guess[1], FallbackReason.LOW_CONFIDENCE_BEST_GUESS, jev
 
 
 async def classify_evidence(
@@ -217,11 +228,12 @@ async def classify_evidence(
         )
     if primary_response.error is ClassificationError.PERMANENT:
         raise TaxonomyClassificationRefused(_permanent_code(primary_response))
+    jev = _jev_revision(primary_response)
     first = resolve_classification(primary_response, primary_threshold=confidence_bar)
     if not first.requires_fallback:
-        return first.assignments, None, JEV_MODEL
+        return first.assignments, None, jev
     if fallback is None:
-        return _jev_best_guess(primary_response)
+        return _jev_best_guess(primary_response, jev)
     fallback_response = await fallback.classify(evidence)
     if fallback_response.error is ClassificationError.RATE_LIMIT:
         raise TaxonomyClassificationRetryable(
@@ -244,7 +256,7 @@ async def classify_evidence(
         return (
             assignments,
             FallbackReason.LOW_CONFIDENCE_BEST_GUESS,
-            (JEV_MODEL, fallback_response.resolved_model or FALLBACK_MODEL)[index],
+            (jev, fallback_response.resolved_model or FALLBACK_MODEL)[index],
         )
     return (
         second.assignments,

@@ -4,6 +4,7 @@ import asyncio
 import gc
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -27,6 +28,7 @@ from ge_core.task_taxonomy import (
     AxisDecision,
     ClassificationError,
     ClassifierResponse,
+    ClassifierUsage,
     PrimaryChoice,
     SecondaryScore,
     TaxonomyAxis,
@@ -2021,6 +2023,42 @@ async def test_without_a_fallback_an_outright_jev_failure_is_retried(
         )
 
     assert caught.value.code == code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", [0.98, 0.60])
+async def test_a_jev_answer_keeps_the_revision_that_served_it(
+    tmp_path: Path, domain: float
+) -> None:
+    """A confident answer and a best guess both name the served Jev revision."""
+    _write_bundles(tmp_path)
+    served = f"{JEV_MODEL}-20260917"
+    response = replace(_weak_response(domain), usage=ClassifierUsage(model=served))
+
+    report = await build_report(tmp_path, _manifest(), FakeClassifier(response), None)
+
+    assert {task.resolved_model for task in report.tasks} == {served}
+    assert taxonomy_report_from_document(report.document) == report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", [0.98, 0.60])
+@pytest.mark.parametrize("with_fallback", [False, True])
+async def test_an_answer_another_model_served_is_never_attributed_to_jev(
+    tmp_path: Path, domain: float, with_fallback: bool
+) -> None:
+    """A substituted model's answer is asked again, whatever its confidence."""
+    _write_bundles(tmp_path)
+    response = replace(
+        _weak_response(domain), usage=ClassifierUsage(model="openai/gpt-5.4-mini")
+    )
+    fallback = FakeClassifier(_accepted_response()) if with_fallback else None
+
+    with pytest.raises(TaxonomyClassificationRetryable) as caught:
+        await build_report(tmp_path, _manifest(), FakeClassifier(response), fallback)
+
+    assert caught.value.code == "taxonomy_primary_model_mismatch"
+    assert fallback is None or fallback.calls == 0
 
 
 def test_the_none_transport_builds_no_fallback_route() -> None:

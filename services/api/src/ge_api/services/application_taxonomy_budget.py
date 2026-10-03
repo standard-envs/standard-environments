@@ -106,6 +106,7 @@ class ApplicationTaxonomyBudget:
         self.reconciliation_receipts: dict[str, tuple[Decimal, str]] = {}
         self.completed: set[str] = set()
         self.classifier_version = identity.get("classifier_version")
+        self.has_fallback = identity.get("fallback_routes") != "none"
         if self.classifier_version is not None and (
             not isinstance(self.classifier_version, str) or not self.classifier_version
         ):
@@ -320,8 +321,12 @@ class ApplicationTaxonomyBudget:
             != self.classifier_version
         ):
             return
+        # A schema failure is replayed only for a fallback to answer; alone, Jev is
+        # asked again on the next retry.
         if response.error is None or (
-            response.error is ClassificationError.SCHEMA and request["paid"]
+            response.error is ClassificationError.SCHEMA
+            and request["paid"]
+            and self.has_fallback
         ):
             self.cached[(request["route"], request["digest"])] = request
 
