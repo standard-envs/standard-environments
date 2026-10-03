@@ -26,3 +26,5 @@ covers:
 ---
 
 The worker dispatches registered prepare, checkpoint, completion and credential reconciliation handlers by job kind. Ordinary Harbor jobs retain their existing execution path. Missing creation handlers fail closed, and a second registered creation kind is covered without another worker feature branch.
+
+A terminal status poll reconciles rotation again before checkpointing, because the poll can produce the final private rotation channel. Crossed job identities and unknown progress phases refuse to change durable generation state.

@@ -451,3 +451,26 @@ async def test_registered_creation_kind_checkpoints_without_worker_feature_branc
     checkpoint.assert_awaited_once()
     assert checkpoint.await_args.args[1:] == (job, current)
     reconcile.assert_awaited_once()
+
+
+async def test_terminal_status_publishes_rotation_created_during_poll(
+    session, users, monkeypatch
+):
+    """A status-produced terminal receipt publishes its newly captured login."""
+    job, _ = await conversion(session)
+    runner = ConversionRunner(job.job_id)
+
+    async def terminal(handle):
+        """Capture rotation while recovering a stopped local creator."""
+        runner.rotation = ("launch-login", "rotated-login")
+        return runner.handle(RunStatus.FAILED)
+
+    runner.status = terminal
+    publication = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        "ge_api.services.skill2env.reconcile_generation_credential", publication
+    )
+    current = await service_for(session, runner)._runner_status(job, runner.handle())
+    assert current.status is RunStatus.FAILED
+    publication.assert_awaited_once()
+    assert runner.released == [job.job_id]

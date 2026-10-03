@@ -1124,6 +1124,12 @@ class JobService:
         runner = self._runner_for(job)
         await self._reconcile_runner_credential(job, runner)
         current = await self._with_observer(job, runner, runner.status, handle)
+        if current.status in (
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        ):
+            await self._reconcile_runner_credential(job, runner)
         lifecycle = lifecycle_for(job.kind)
         if lifecycle is not None:
             async with self._sessionmaker() as progress_session:
