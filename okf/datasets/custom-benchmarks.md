@@ -114,9 +114,8 @@ the cached taxonomy controls, with the error and a Retry above them.
 ## Membership
 
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
-pair by foreign key, in `ordinal` order. The service admits a task only when its
-contributor is the benchmark's owner and `forked_from_digest` is set, so forking
-is the only way in. `PUT /custom-benchmarks/{id}/tasks` takes the full list in
+pair by foreign key, in `ordinal` order. Fork admission requires the benchmark owner and `forked_from_digest`. A separate
+owned-version append accepts exact task IDs and digests without requiring a fork. `PUT /custom-benchmarks/{id}/tasks` takes the full list in
 its new order with `expected_task_ids`, the members the client read; a member
 left out is removed, an id that is not a member is refused, so reordering never
 adds, and a member set that changed since the read is refused with 409 so a stale
@@ -255,4 +254,4 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 
 ## Owned generated tasks
 
-`POST /custom-benchmarks/{benchmark_id}/tasks` appends exact owned private task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env](../architectures/skill2env.md).
+`POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env](../architectures/skill2env.md).
