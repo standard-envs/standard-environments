@@ -30,6 +30,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
+from process_support import pid_dead
 
 import ge_core.adapters.local_runner as local_runner_module
 from ge_core.adapters.local_runner import (
@@ -767,7 +768,7 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
         child_pid = int(child_pid_path.read_text())
 
         assert cleanup_ack.read_text() == "clean"
-        assert not _pid_alive_for_test(child_pid)
+        assert await pid_dead(child_pid)
         assert not (runner.job_dir(spec.job_id) / "secrets").exists()
 
         retried = await _await_terminal(runner, await runner.submit(spec))
@@ -1652,7 +1653,7 @@ time.sleep(30)
         cancelled = await runner.cancel(handle)
         exit_code_path = runner.job_dir(spec.job_id) / "exit_code"
 
-        assert not _pid_alive_for_test(child_pid)
+        assert await pid_dead(child_pid)
         assert await runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
         assert exit_code_path.read_text() == str(128 + signal.SIGTERM)
         assert cancelled.status is RunStatus.CANCELLED

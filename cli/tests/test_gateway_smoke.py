@@ -45,6 +45,21 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
         revoke_alias.assert_not_awaited()
 
 
+@pytest.fixture(scope="module")
+def registry_snapshot() -> dict:
+    """The real registry, discovered once: a cold discovery imports every agent
+    (litellm alone is ~2.4 s), which is not what a 2 s hang guard bounds."""
+    return _gateway_smoke.discover_harness_registry()
+
+
+@pytest.fixture
+def warm_registry(monkeypatch: pytest.MonkeyPatch, registry_snapshot: dict) -> None:
+    """Keep registry discovery out of a test's timed window."""
+    monkeypatch.setattr(
+        _gateway_smoke, "discover_harness_registry", lambda: registry_snapshot
+    )
+
+
 def _trial_result() -> dict:
     return {
         "id": "72f348f9-0c98-4ee0-85df-70d84b31b6ab",
@@ -427,7 +442,10 @@ async def test_submit_cancellation_waits_for_handle_then_terminates(
 
 @pytest.mark.asyncio
 async def test_submit_timeout_stops_waiting_after_grace_and_revokes_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scoped_gateway_key,
+    warm_registry: None,
 ) -> None:
     task = tmp_path / "task"
     task.mkdir()
@@ -476,7 +494,10 @@ async def test_submit_timeout_stops_waiting_after_grace_and_revokes_key(
 
 @pytest.mark.asyncio
 async def test_submit_timeout_bounds_a_stalled_rollback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scoped_gateway_key,
+    warm_registry: None,
 ) -> None:
     task = tmp_path / "task"
     task.mkdir()
