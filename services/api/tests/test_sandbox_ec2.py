@@ -551,3 +551,23 @@ async def test_an_ec2_task_whose_dockerfile_harbor_builds_from_a_recorded_base_r
     assert kwargs["images"] == {
         "apex-agents-v1.1-grader:0.1.0": f"{REPOSITORY}@{DIGEST}"
     }
+
+
+async def test_an_ec2_task_with_a_compose_build_service_is_still_refused(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A Compose `build:` context's base is never scanned or frozen, so EC2 keeps
+    refusing it while admitting role Dockerfiles, whose bases are frozen."""
+    task = await _bundle(session, monkeypatch, tmp_path, "")
+    (tmp_path / "bundle" / "environment" / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    image: x-env:1\n  sidecar:\n    build: ./sidecar\n"
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="compose service sidecar"):
+        await resolve_sandbox(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=session,
+        )
