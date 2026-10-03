@@ -202,6 +202,7 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             self_reports_version=True,
             setup_hosts=(
                 "deb.debian.org",
+                "debian.map.fastlydns.net",
                 "security.debian.org",
                 "raw.githubusercontent.com",
                 "github.com",
