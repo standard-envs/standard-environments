@@ -339,30 +339,32 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             native_auth_rotation(original_auth, auth) if phase == "generation" else None
         )
         try:
-            if auth.parent.exists():
-                shutil.rmtree(auth.parent)
-        finally:
             try:
-                if network:
-                    await network.close(docker_command)
+                if auth.parent.exists():
+                    shutil.rmtree(auth.parent)
             finally:
                 try:
-                    await storage.close()
+                    if network:
+                        await network.close(docker_command)
                 finally:
-                    await named.close()
-        if rotation is not None:
-            from google.cloud import secretmanager
+                    try:
+                        await storage.close()
+                    finally:
+                        await named.close()
+        finally:
+            if rotation is not None:
+                from google.cloud import secretmanager
 
-            secret_client = secretmanager.SecretManagerServiceClient()
-            try:
-                original_version = os.environ["GE_SKILL2ENV_AUTH_VERSION"]
-                await asyncio.to_thread(
-                    secret_client.add_secret_version,
-                    parent=original_version.rsplit("/versions/", 1)[0],
-                    payload=secretmanager.SecretPayload(data=rotation),
-                )
-            finally:
-                secret_client.transport.close()
+                secret_client = secretmanager.SecretManagerServiceClient()
+                try:
+                    original_version = os.environ["GE_SKILL2ENV_AUTH_VERSION"]
+                    await asyncio.to_thread(
+                        secret_client.add_secret_version,
+                        parent=original_version.rsplit("/versions/", 1)[0],
+                        payload=secretmanager.SecretPayload(data=rotation),
+                    )
+                finally:
+                    secret_client.transport.close()
     # A receipt is written only after resource cleanup completed successfully.
     named = GcsNamedObjectStore(bucket, project=project)
     try:

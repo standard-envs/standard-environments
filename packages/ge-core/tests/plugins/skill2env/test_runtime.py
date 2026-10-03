@@ -569,6 +569,8 @@ async def _generation_rotation_probe(
             await runtime.run_phase(run_id, phase)
         assert object_name(run_id, phase, "done.json") not in written
         assert object_name(run_id, phase, "result.json") not in written
+        if failure in {"creator", "network"}:
+            assert published == [rotated.encode()]
     else:
         await runtime.run_phase(request.job_id, phase)
         assert published == ([] if expected is None else [expected.encode()])
