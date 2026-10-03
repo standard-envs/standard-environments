@@ -166,6 +166,32 @@ def test_gpu_host_setup_pins_the_toolkit_and_hides_from_batch_substitution() -> 
     assert GPU_HOST_SETUP.rstrip().endswith("nvidia-container-cli info")
 
 
+def test_the_toolkit_key_is_pinned_before_apt_trusts_it(tmp_path: Path) -> None:
+    """Codex security review (PR 641): a swapped signing key must fail the task,
+    so packages are only ever verified against the key GE pinned."""
+    import hashlib
+    import subprocess
+
+    from ge_core.gcp_batch.client import (
+        _TOOLKIT_KEY,
+        NVIDIA_TOOLKIT_KEY_SHA256,
+        TOOLKIT_KEY_CHECK,
+    )
+
+    real = FIXTURES.parent / "nvidia" / "libnvidia-container.gpgkey"
+    assert hashlib.sha256(real.read_bytes()).hexdigest() == NVIDIA_TOOLKIT_KEY_SHA256
+    # The check sits between the download and the keyring apt reads.
+    download = GPU_HOST_SETUP.index("libnvidia-container/gpgkey")
+    check = GPU_HOST_SETUP.index(TOOLKIT_KEY_CHECK)
+    assert download < check < GPU_HOST_SETUP.index("gpg --dearmor")
+    key = tmp_path / "key"
+    script = "set -e; " + TOOLKIT_KEY_CHECK.replace(_TOOLKIT_KEY, str(key))
+    key.write_bytes(real.read_bytes())
+    assert subprocess.run(["sh", "-c", script], capture_output=True).returncode == 0
+    key.write_bytes(real.read_bytes() + b"\n-----BEGIN PGP PUBLIC KEY BLOCK-----\n")
+    assert subprocess.run(["sh", "-c", script], capture_output=True).returncode != 0
+
+
 # --- reservations ---------------------------------------------------------------
 
 

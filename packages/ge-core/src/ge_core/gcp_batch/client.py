@@ -47,6 +47,16 @@ _TOOLKIT_PACKAGES = " ".join(
     )
 )
 _TOOLKIT_KEYRING = "/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg"
+_TOOLKIT_KEY = "/root/nvidia-container-toolkit.gpgkey"
+#: SHA-256 of NVIDIA's apt signing key file (fingerprint C95B321B...DDCAE044F796ECB0),
+#: read 2026-10-03: the trust root is pinned here, not taken from the download.
+NVIDIA_TOOLKIT_KEY_SHA256 = (
+    "c880576d6cf75a48e5027a871bac70fd0421ab07d2b55f30877b21f1c87959c9"
+)
+#: Fails the task unless the downloaded key is byte-for-byte the pinned one.
+TOOLKIT_KEY_CHECK = (
+    f"echo '{NVIDIA_TOOLKIT_KEY_SHA256}  {_TOOLKIT_KEY}' | sha256sum -c -"
+)
 #: Batch installs the driver; Harbor's Docker environment finds the GPU through
 #: dockerd's `nvidia` runtime, registered here before any task container starts.
 #: No `$`: Batch expands it before the shell runs.
@@ -54,7 +64,8 @@ GPU_HOST_SETUP = (
     "set -e; nvidia-smi -L; "
     "if ! command -v nvidia-ctk >/dev/null 2>&1; then "
     "curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey "
-    f"| gpg --dearmor --yes -o {_TOOLKIT_KEYRING}; "
+    f"-o {_TOOLKIT_KEY}; {TOOLKIT_KEY_CHECK}; "
+    f"gpg --dearmor --yes -o {_TOOLKIT_KEYRING} {_TOOLKIT_KEY}; "
     f"echo 'deb [arch=amd64 signed-by={_TOOLKIT_KEYRING}] "
     "https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /' "
     "> /etc/apt/sources.list.d/nvidia-container-toolkit.list; "
