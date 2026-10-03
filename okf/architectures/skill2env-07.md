@@ -28,3 +28,5 @@ covers:
 Owner-scoped routes expose bounded intake, conversion, cancellation, revalidation, task history and sharing intent. Sharing records one exact version and explicit selected trials; it grants no publication authority. Selected terminal-run deletion uses an owner-bound preview and confirmation.
 
 The local upload route streams at most 32 MiB into a private intake spool beneath the configured bundle root. The host-boundary registry reports that control-plane disk write separately from owner-confirmed execution-folder cleanup. No whole-object read is admitted by either entry.
+
+Deletion previews persist across API replicas and restart; atomic owner-scoped consumption accepts one confirmation. Task-history API tests retain earlier-version attribution, omit purged runs and refuse foreign owners and ordinary tasks.

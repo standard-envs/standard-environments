@@ -622,6 +622,11 @@ async def test_confirmed_owner_deletion_removes_selected_results_preserves_other
     )
     await session.flush()
     preview = await preview_owned_deletion(session, "dev-contributor", [jobs[0].job_id])
+    import importlib
+
+    importlib.reload(deletion)
+    monkeypatch.setattr(deletion, "_purge_bucket", no_files)
+    monkeypatch.setattr(deletion, "_purge_local", no_files)
     outcome = await delete_owned_runs(
         session,
         "dev-contributor",
@@ -695,3 +700,81 @@ async def test_generation_polling_uses_constant_queries_for_fifty_rows(
     assert response.status_code == 200, response.text
     assert response.json()["total"] == 50 and len(response.json()["items"]) == 50
     assert count <= 5, f"conversion polling executed {count} SELECTs for 50 rows"
+
+
+async def test_history_preserves_exact_versions_and_excludes_purged_runs(
+    client, session, users
+):
+    """History retains exact versions and refuses foreign or ordinary tasks."""
+    from datetime import UTC, datetime
+
+    from ge_api.testing import as_user
+
+    first = await generated_task(session, users)
+    second = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest="sha256:" + "c" * 64,
+        title="Edited generated task",
+        contributor_id=first.contributor_id,
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+    )
+    ordinary = Task(
+        org="ordinary",
+        name="task",
+        digest="sha256:" + "d" * 64,
+        title="Ordinary task",
+        contributor_id=first.contributor_id,
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+    )
+    session.add_all([second, ordinary])
+    await session.flush()
+    first.superseded_by_task_id = second.task_id
+    jobs = [
+        JobSubmission(
+            submitted_by=first.contributor_id,
+            task_id=task.task_id,
+            kind="harbor_run",
+            harbor_job_config={},
+            status=RunStatus.SUCCEEDED,
+            purged_at=datetime.now(UTC) if purged else None,
+        )
+        for task, purged in [(first, False), (second, False), (first, True)]
+    ]
+    session.add_all(jobs)
+    await session.flush()
+    response = await client.get(
+        f"/skill2env/tasks/{first.task_id}/history",
+        headers=as_user(first.contributor_id),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["versions"] == [
+        {
+            "task_id": str(second.task_id),
+            "digest": second.digest,
+            "version": 2,
+            "current": True,
+        },
+        {
+            "task_id": str(first.task_id),
+            "digest": first.digest,
+            "version": 1,
+            "current": False,
+        },
+    ]
+    runs = {row["job_id"]: row for row in payload["runs"]}
+    assert set(runs) == {str(job.job_id) for job in jobs[:2]}
+    assert runs[str(jobs[0].job_id)]["earlier_task_version"] is True
+    assert runs[str(jobs[1].job_id)]["earlier_task_version"] is False
+    for task_id, user in [
+        (first.task_id, "dev-reviewer"),
+        (ordinary.task_id, first.contributor_id),
+    ]:
+        refused = await client.get(
+            f"/skill2env/tasks/{task_id}/history", headers=as_user(user)
+        )
+        assert refused.status_code == 404

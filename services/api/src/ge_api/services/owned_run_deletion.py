@@ -3,8 +3,7 @@ CAS protection."""
 
 from __future__ import annotations
 
-import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -22,17 +21,20 @@ from ge_api.db.tables import (
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import (
+    PreviewExpired,
     PurgeJobOutcome,
+    RunPurgeFilterValues,
     _BucketStepFailed,
+    _consume_preview,
     _feeds_an_active_regrade_clause,
     _LocalStepFailed,
     _purge_bucket,
     _purge_local,
     _record_outcome,
+    _store_preview,
 )
 from ge_core.ports.runner import RunStatus
 
-_PREVIEWS: dict[str, tuple[str, tuple[UUID, ...], datetime]] = {}
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
@@ -74,23 +76,22 @@ async def preview_owned_deletion(
     session: AsyncSession, owner_id: str, ids: list[UUID]
 ) -> dict:
     """Freeze and preview exactly the selected eligible runs for ten minutes."""
-    now = datetime.now(UTC)
-    for key in [key for key, entry in _PREVIEWS.items() if entry[2] <= now]:
-        del _PREVIEWS[key]
-    own_previews = [key for key, entry in _PREVIEWS.items() if entry[0] == owner_id]
-    if len(own_previews) >= 5:
-        del _PREVIEWS[min(own_previews, key=lambda key: _PREVIEWS[key][2])]
-    if len(_PREVIEWS) >= 256:
-        raise ValueError("too many outstanding deletion previews")
     ids = list(dict.fromkeys(ids))
     jobs = await _eligible(session, owner_id, ids)
     if {job.job_id for job in jobs} != set(ids):
         raise ValueError(
             "select only your terminal runs without active regrades or sharing requests"
         )
-    token = secrets.token_urlsafe(32)
-    expires = now + timedelta(minutes=10)
-    _PREVIEWS[token] = (owner_id, tuple(ids), expires)
+    token, expires = await _store_preview(
+        session,
+        ids,
+        RunPurgeFilterValues(
+            statuses=frozenset(job.status for job in jobs),
+            lanes=tuple(sorted({job.environment for job in jobs})),
+            older_than_days=0,
+        ),
+        owner_id=owner_id,
+    )
     return {"preview_token": token, "job_ids": ids, "expires_at": expires}
 
 
@@ -103,15 +104,15 @@ async def delete_owned_runs(
     data_root: Path,
 ) -> dict:
     """Delete run-specific outputs, preserving task CAS and auditable job tombstones."""
-    entry = _PREVIEWS.get(token)
-    if entry is None or entry[0] != owner_id or entry[2] <= datetime.now(UTC):
-        raise ValueError("deletion preview expired")
-    ids = list(entry[1])
+    try:
+        entry = await _consume_preview(session, token, owner_id=owner_id)
+    except PreviewExpired as exc:
+        raise ValueError("deletion preview expired") from exc
+    ids = list(entry.job_ids)
     jobs = await _eligible(session, owner_id, ids, lock=True)
     fresh_jobs = await _eligible(session, owner_id, ids)
     if {job.job_id for job in fresh_jobs} != set(ids):
         raise ValueError("selected runs changed; preview again")
-    del _PREVIEWS[token]
     purge = RunPurge(
         requested_by=owner_id,
         statuses=sorted({job.status.value for job in jobs}),
