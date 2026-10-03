@@ -66,13 +66,14 @@ async def _run_to_terminal(h: Harness, handle: RunHandle) -> RunHandle:
     return await h.runner.status(handle)
 
 
-async def test_a_new_job_materialises_its_trees_from_the_cas(tmp_path: Path) -> None:
-    """A post-U9 job's trees are written to and extracted from the CAS only."""
+async def test_a_new_jobs_trees_are_read_from_the_cas(tmp_path: Path) -> None:
+    """A post-U9 job's trees are written to and read from the CAS only."""
     h = Harness(tmp_path)
     handle = await _run_to_terminal(h, await h.launch(h.spec()))
 
     typed = _typed(handle)
-    assert handle.status is RunStatus.SUCCEEDED and typed.materialised
+    assert handle.status is RunStatus.SUCCEEDED
+    assert (await h.runner.phase_tree(handle) / "result.json").is_file()
     assert await h.tree_cas.exists(typed.agent.output_digest or "")
     assert not await h.cas.exists(typed.agent.output_digest or "")
 
@@ -80,7 +81,7 @@ async def test_a_new_job_materialises_its_trees_from_the_cas(tmp_path: Path) -> 
 async def _as_legacy(h: Harness, handle: RunHandle) -> RunHandle:
     """What a job submitted before U9 looks like: no recorded trees, no tree_cas."""
     typed = _typed(handle).model_copy(update={"trees": None})
-    h.runner._write_handle(typed)  # noqa: SLF001
+    await h.runner._write_handle(typed)  # noqa: SLF001
     for phase in BatchPhase:
         name = manifest_object(typed.job_id, phase)
         manifest = PhaseManifest.model_validate_json(await h.named.read(name))
@@ -99,7 +100,8 @@ async def test_a_legacy_job_keeps_its_trees_in_the_batch_bucket(tmp_path: Path) 
     handle = await _run_to_terminal(h, handle)
 
     typed = _typed(handle)
-    assert handle.status is RunStatus.SUCCEEDED and typed.materialised
+    assert handle.status is RunStatus.SUCCEEDED
+    assert (await h.runner.phase_tree(handle) / "result.json").is_file()
     assert await h.cas.exists(typed.agent.output_digest or "")
 
 
@@ -114,7 +116,8 @@ async def test_once_migrated_a_legacy_job_reads_its_trees_from_the_cas(
 
     handle = await _run_to_terminal(h, handle)
 
-    assert handle.status is RunStatus.SUCCEEDED and _typed(handle).materialised
+    assert handle.status is RunStatus.SUCCEEDED
+    assert (await h.runner.phase_tree(handle) / "result.json").is_file()
 
 
 async def test_trees_in_the_cas_with_no_cas_client_are_refused_not_misread(
@@ -170,10 +173,11 @@ async def test_a_regrade_of_a_legacy_source_reads_it_from_the_batch_bucket(
     handle = await h.runner.status(handle)
 
     typed = _typed(handle)
-    assert typed.trees == CAS and typed.materialised
+    assert typed.trees == CAS
     assert not await h.tree_cas.exists(legacy.output_digest)
-    agent_tree = h.runner.job_dir(spec.job_id) / BatchPhase.AGENT.value
-    assert (agent_tree / "jobs" / str(source_job_id) / "result.json").is_file()
+    output = await h.runner.phase_tree(handle)
+    agent = output.tree.root / str(spec.job_id) / BatchPhase.AGENT.value / "jobs"
+    assert (agent / str(source_job_id) / "result.json").is_file()
 
 
 def test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched() -> None:
@@ -238,9 +242,10 @@ async def test_a_legacy_source_mid_copy_is_read_from_the_batch_bucket(
     handle = await h.runner.status(handle)
 
     typed = _typed(handle)
-    assert typed.trees == CAS and typed.materialised
-    agent_tree = h.runner.job_dir(spec.job_id) / BatchPhase.AGENT.value
-    assert (agent_tree / "jobs" / str(source_job_id) / "result.json").is_file()
+    assert typed.trees == CAS
+    output = await h.runner.phase_tree(handle)
+    agent = output.tree.root / str(spec.job_id) / BatchPhase.AGENT.value / "jobs"
+    assert (agent / str(source_job_id) / "result.json").is_file()
 
 
 async def test_a_handle_naming_another_cas_is_refused_not_read_from_this_one(

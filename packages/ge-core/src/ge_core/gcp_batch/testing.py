@@ -512,12 +512,12 @@ class Harness:
         )
 
     def _handle_trees(self, job_id: UUID) -> CasLocation | None:
-        """The trees location *job_id*'s local handle records; None for a job this
-        harness never ran, such as a retained pre-U9 regrade source."""
-        path = self.runner._handle_path(job_id)  # noqa: SLF001
-        if not path.is_file():
+        """The trees location *job_id*'s saved handle row records; None for a job
+        this harness never ran, such as a retained pre-U9 regrade source."""
+        row = self.handles.rows.get(job_id)
+        if row is None:
             return None
-        return GcpBatchHandle.model_validate_json(path.read_text()).trees
+        return GcpBatchHandle.model_validate_json(row).trees
 
     async def ship_done(
         self,
