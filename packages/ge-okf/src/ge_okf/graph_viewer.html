@@ -137,16 +137,20 @@ function countBy(list, key) {
   return counts;
 }
 
-// One hue per distinct value, spread by the golden angle over the sorted names.
-function palette(names, saturation, lightness) {
-  const sorted = [...names].sort();
-  return new Map(sorted.map((name, i) => [name, `hsl(${Math.round((i * 137.508) % 360)} ${saturation}% ${lightness}%)`]));
+// Distinct values, most frequent first, ties by name.
+function ranked(counts) {
+  return [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+}
+
+// One hue per distinct value, golden-angle steps in frequency order, so the common ones differ most.
+function palette(counts, saturation, lightness) {
+  return new Map(ranked(counts).map((name, i) => [name, `hsl(${Math.round((i * 137.508) % 360)} ${saturation}% ${lightness}%)`]));
 }
 
 const domainCounts = countBy(nodes, (node) => node.data.domain);
 const relationCounts = countBy(links, (link) => link.data.relation);
-const domainColor = palette(domainCounts.keys(), 65, 45);
-const relationColor = palette(relationCounts.keys(), 50, 50);
+const domainColor = palette(domainCounts, 65, 45);
+const relationColor = palette(relationCounts, 50, 50);
 const hiddenDomains = new Set(view.hidden_domains.filter((name) => domainCounts.has(name)));
 const hiddenRelations = new Set();
 
@@ -514,8 +518,7 @@ function applyFilters() {
 // Draw one checkbox row per distinct value, most frequent first.
 function buildFilter(container, counts, hidden, colours) {
   container.replaceChildren();
-  const names = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
-  for (const name of names) {
+  for (const name of ranked(counts)) {
     const box = el("input");
     box.type = "checkbox";
     box.checked = !hidden.has(name);
