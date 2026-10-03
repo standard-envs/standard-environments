@@ -493,8 +493,8 @@ removed its Docker resources and retained no credential directory. The owner
 read the result and another contributor received 404. Evidence is in
 `delivery-fresh-revalidation-proof.json` in the directory above.
 
-After the owner reconnected the saved login, a fresh browser conversion completed
-with no manual task edits. Job `b7f9c3a3-4d55-43ea-b3a1-517cdd82b3d8` retained private
+After the owner authorized reuse of their existing Codex login, a fresh browser
+conversion completed with no manual task edits. Job `b7f9c3a3-4d55-43ea-b3a1-517cdd82b3d8` retained private
 task `7b8b1e21-16ed-4498-b48a-438a381115b2`, with digest
 `sha256:99d9287075a4e929fb7f72fb7083baaf677d385aa16284ea91116b0c0332dc1a`.
 Oracle scored one and NOP zero in all four dimensions, without exceptions. Creation
