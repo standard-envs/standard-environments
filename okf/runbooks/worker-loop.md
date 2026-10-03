@@ -454,7 +454,7 @@ Compose file: a build resolves `FROM <alias>` to the frozen digest whatever the
 daemon's tag says. If the model cannot be read the start fails; nothing comes up
 unpinned. Harbor must be able to import `ge_core`, which holds for the stack's
 own `harbor` (`uv run` puts `.venv/bin` first on `PATH`). Tests:
-`packages/ge-core/tests/test_pinned_environment.py` (three need Docker).
+`packages/ge-core/tests/test_pinned_environment.py` (two need Docker).
 
 ## Per-task source builds (GE-265)
 
