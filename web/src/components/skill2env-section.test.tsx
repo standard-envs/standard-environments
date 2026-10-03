@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -13,6 +14,7 @@ import type { Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import * as skillApi from "@/data/skill2env-client";
+import { LISTING_POLL_MS } from "@/lib/harness-versions";
 import { Skill2EnvSection } from "./skill2env-section";
 
 const source: skillApi.SkillSource = {
@@ -124,6 +126,29 @@ afterEach(() => {
 });
 
 describe("Skill2Env portfolio conversion", () => {
+  it("waits for a refreshed login's model listing without reloading the form", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValueOnce([
+      { id: "codex", state: "unavailable", reason: "listing", models: [], label: "Codex", credentialProvider: "openai", judgeSelector: "cli_name", credentialRequired: true },
+    ]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderSection();
+      await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
+      await userEvent.click(await screen.findByRole("button", { name: /Game developer/ }));
+      await waitFor(() => expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("button", { name: "Generate Harbor tasks" })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS); });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Generate Harbor tasks" })).toBeEnabled());
+      expect(screen.getByLabelText("Skill to convert")).toHaveValue(source.source_id);
+      expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS); });
+      expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it("uses server defaults and the server upload limit", async () => {
     vi.mocked(skillApi.fetchSkill2EnvConfig).mockResolvedValue({
       enabled: true,

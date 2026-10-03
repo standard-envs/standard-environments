@@ -1,6 +1,7 @@
 "use client";
 
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
+import { LISTING_POLL_MS } from "@/lib/harness-versions";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -158,6 +159,12 @@ function Skill2EnvWorkflow({
     queryKey: ["skill2env", "models", userId, credentialId],
     queryFn: ({ signal }) => fetchJudgeCatalog(signal, credentialId),
     enabled: enabled && !!credential?.usable,
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (source) => source.id === "codex" && source.reason === "listing",
+      )
+        ? LISTING_POLL_MS
+        : false,
   });
   const codexCatalog = models.data?.find((source) => source.id === "codex");
   const defaultModel = config.data?.default_model ?? "";
@@ -633,6 +640,10 @@ function Skill2EnvWorkflow({
                 >
                   Retry models
                 </button>
+              </p>
+            ) : codexCatalog?.reason === "listing" ? (
+              <p role="status" className="text-[12px] text-muted">
+                Loading this login’s available models…
               </p>
             ) : credential?.usable && !models.isPending && !availableModel ? (
               <p className="text-[12px] text-warn">

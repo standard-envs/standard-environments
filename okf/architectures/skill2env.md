@@ -275,6 +275,9 @@ The task tool derives its default model, effort and ZIP limit from the API.
 A pending source preview disables history reuse so its late response cannot
 replace a reused selection. UI regressions exercise configured defaults, an
 oversized upload and preview completion before reuse.
+After a saved login is replaced, the form polls while its model catalog reports
+`listing` and keeps the selected skill. Polling stops when the catalog settles;
+the owner can continue without reloading the page.
 
 Post-review browser revalidation ran the retained exact task locally with one
 attempt and no credential binding. Oracle passed all five dimensions, NOP scored
