@@ -18,6 +18,7 @@ from ge_core.adapters.openrouter_taxonomy import (
 from ge_core.task_taxonomy import (
     TAXONOMY_REGISTRY,
     ClassificationError,
+    ClassifierUsage,
     TaxonomyAxis,
     TaxonomyEvidence,
 )
@@ -101,6 +102,11 @@ def _jev_answers(request_body: dict[str, object]) -> dict[str, object]:
     return answers
 
 
+def _jev_payload(request_body: dict[str, object]) -> dict[str, object]:
+    """A complete Jev answer that names the model that served it."""
+    return {"answers": _jev_answers(request_body), "model": "typesafe/jev-1.13"}
+
+
 @pytest.mark.asyncio
 async def test_jev_request_shape_and_probability_parsing() -> None:
     seen: list[httpx.Request] = []
@@ -108,7 +114,7 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         body = json.loads(request.content)
-        return httpx.Response(200, json={"answers": _jev_answers(body)})
+        return httpx.Response(200, json=_jev_payload(body))
 
     async with _client(respond) as http:
         classifier = OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY)
@@ -152,7 +158,7 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     ] == 0.96
     environment = decisions[TaxonomyAxis.ENVIRONMENT]
     assert environment.primary is None
-    assert result.usage is None
+    assert result.usage == ClassifierUsage(model="typesafe/jev-1.13")
 
 
 async def test_jev_separates_subject_from_task_behavior_and_delivery() -> None:
@@ -163,7 +169,7 @@ async def test_jev_separates_subject_from_task_behavior_and_delivery() -> None:
         """Retain the actual outgoing decision instructions."""
         body = json.loads(request.content)
         seen.append(body)
-        return httpx.Response(200, json={"answers": _jev_answers(body)})
+        return httpx.Response(200, json=_jev_payload(body))
 
     async with _client(respond) as http:
         await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
@@ -214,12 +220,13 @@ async def test_jev_response_preserves_exact_usage_metadata() -> None:
         ("typesafe/jev-1.13-20260917", True),
         ("openai/gpt-5.4-mini", False),
         ("typesafe/jev-1.14", False),
+        (None, False),
     ],
 )
 async def test_jev_refuses_an_answer_another_model_served(
-    served: str, accepted: bool
+    served: str | None, accepted: bool
 ) -> None:
-    """Only the Jev alias or its dated revision may answer; the cost is kept."""
+    """Only a named Jev alias or dated revision may answer; the cost is kept."""
 
     def respond(request: httpx.Request) -> httpx.Response:
         """Answer every question, naming the served model."""
@@ -228,7 +235,7 @@ async def test_jev_refuses_an_answer_another_model_served(
             json={
                 "answers": _jev_answers(json.loads(request.content)),
                 "id": "req-jev-2",
-                "model": served,
+                **({} if served is None else {"model": served}),
                 "usage": {"input_tokens": 9, "output_tokens": 3, "cost": 0.5},
             },
         )
@@ -299,7 +306,8 @@ async def test_structured_fallback_uses_strict_registry_schema() -> None:
         return httpx.Response(
             200,
             json={
-                "choices": [{"message": {"content": json.dumps(_structured_output())}}]
+                "choices": [{"message": {"content": json.dumps(_structured_output())}}],
+                "model": "openai/gpt-5.4-mini",
             },
         )
 
@@ -375,7 +383,7 @@ async def test_structured_response_normalizes_usage_and_requests_it() -> None:
 async def test_invalid_provider_cost_is_a_schema_failure(cost: str) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         request_body = json.loads(request.content)
-        payload = json.dumps({"answers": _jev_answers(request_body)})
+        payload = json.dumps(_jev_payload(request_body))
         content = payload[:-1] + (
             f', "usage": {{"input_tokens": 1, "output_tokens": 2, "cost": {cost}}}}}'
         )
@@ -526,7 +534,7 @@ async def test_evidence_fields_are_sorted_and_bounded() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         seen.append(body)
-        return httpx.Response(200, json={"answers": _jev_answers(body)})
+        return httpx.Response(200, json=_jev_payload(body))
 
     evidence = _evidence(
         title="t" * 10_000,
@@ -634,9 +642,7 @@ def _jev(http: httpx.AsyncClient, sleeps: _Sleeps, **kwargs: Any):
 
 
 def _ok(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(
-        200, json={"answers": _jev_answers(json.loads(request.content))}
-    )
+    return httpx.Response(200, json=_jev_payload(json.loads(request.content)))
 
 
 @pytest.mark.asyncio

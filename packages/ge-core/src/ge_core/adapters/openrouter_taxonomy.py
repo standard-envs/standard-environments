@@ -332,13 +332,10 @@ class _OpenRouterTaxonomyClassifier:
                 input_name=self._input_tokens_name,
                 output_name=self._output_tokens_name,
             )
-            # An answer another model served is refused here, with its cost kept, so
-            # no caller can attribute it to the model that was asked.
-            if (
-                usage is not None
-                and usage.model is not None
-                and not model_revision_matches(usage.model, self._model)
-            ):
+            # An answer is kept only when the provider names the model asked for or its
+            # dated revision; any other, or none, is refused with its cost kept.
+            served = None if usage is None else usage.model
+            if served is None or not model_revision_matches(served, self._model):
                 raise _SchemaFailure
             return ClassifierResponse(
                 decisions=self._parse(payload),
