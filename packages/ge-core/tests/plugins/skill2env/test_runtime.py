@@ -414,6 +414,7 @@ async def _generation_rotation_probe(
             {
                 "egress_sidecar_image": "sidecar",
                 "allowed_hosts": [],
+                "build_allowed_hosts": [],
                 "cpus": 8,
                 "memory_mb": 16384,
                 "max_parallel_workers": 4,
