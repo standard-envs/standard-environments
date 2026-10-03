@@ -593,11 +593,8 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
                 continue
             if not isinstance(content, str):
                 continue
-            # A later proven write or whole read-back replaces the file, so earlier
-            # reports stand no longer, even when this one is not a valid report.
-            # An unrecognized later command (printf, sed -i) is not tracked on
-            # purpose: the retained aggregate is the file's final content, so a
-            # changed file cannot still match the earlier core.
+            # A later proven write or read-back replaces the file; an untracked printf or
+            # sed -i cannot leave the final file matching the earlier core.
             cores = set()
             try:
                 decoded = json.loads(content)
