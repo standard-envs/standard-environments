@@ -25,21 +25,24 @@ def run_id_for(job_id: UUID) -> str:
     return f"test-run-{job_id}"
 
 
-async def bind_all(service: JobService) -> dict[UUID, str]:
+async def bind_all(
+    service: JobService, *, job_ids: Sequence[UUID] | None = None
+) -> dict[UUID, str]:
     """What `dispatch_start_workflows` plus each workflow's `job_bind` achieve:
-    every active row's owning chain, oldest first."""
+    every active row's owning chain (among `job_ids` when given), oldest first."""
+    query = (
+        sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
+        .where(
+            JobSubmission.deployment == service.deployment,
+            JobSubmission.orchestration == "temporal",
+            JobSubmission.status.in_(_ACTIVE),
+        )
+        .order_by(JobSubmission.submitted_at)
+    )
+    if job_ids is not None:
+        query = query.where(JobSubmission.job_id.in_(job_ids))
     async with service.sessionmaker() as session:
-        rows = (
-            await session.execute(
-                sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
-                .where(
-                    JobSubmission.deployment == service.deployment,
-                    JobSubmission.orchestration == "temporal",
-                    JobSubmission.status.in_(_ACTIVE),
-                )
-                .order_by(JobSubmission.submitted_at)
-            )
-        ).all()
+        rows = (await session.execute(query)).all()
     owners: dict[UUID, str] = {}
     for job_id, run_id in rows:
         owner = run_id or run_id_for(job_id)
@@ -133,11 +136,11 @@ async def launch_next(
     job_ids: Sequence[UUID] | None = None,
 ) -> JobSubmission | None:
     """Admit the oldest waiting row this worker serves, among `job_ids` when given
-    (a shared test database may hold other files' rows), and launch it."""
+    (setup then touches only those rows), and launch it."""
     await session.commit()
     if not await service._runner_ready():
         return None
-    owners = await bind_all(service)
+    owners = await bind_all(service, job_ids=job_ids)
     for job_id, run_id in owners.items():
         await service.mark_waiting(job_id, run_id)
     job = await store.claim(
