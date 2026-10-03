@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -1365,3 +1366,185 @@ def test_delivery_eligibility_refuses_anything_it_cannot_recognise() -> None:
     assert not is_delivery_eligible("unknown")
     assert not is_delivery_eligible(None)
     assert not is_delivery_eligible("whatever-a-future-writer-invents")
+
+
+# --------------------------------------------------------------------------
+# SN-U11: a remote lane is ingested from its shipped manifests
+# --------------------------------------------------------------------------
+
+RECOVERY = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
+
+
+def _shipped_batch_job(root: Path, job_id: UUID) -> tuple[Path, str]:
+    """The real recovery trial as a GCP Batch job lays it out (agent phase, the
+    grader's regrade, shim state); returns the grader output and the handle."""
+    import shutil
+
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.harbor.batch_evidence import tree_digest
+
+    source = next(path.parent for path in RECOVERY.glob("*/result.json"))
+    agent_trial_id = uuid4()
+    job_dir = root / str(job_id)
+    for phase, trial_id in (("agent", agent_trial_id), ("grader", uuid4())):
+        output = job_dir / phase / "jobs" / str(job_id)
+        trial = output / source.name
+        shutil.copytree(source, trial)
+        payload = json.loads((trial / "result.json").read_text())
+        payload["id"] = str(trial_id)
+        (trial / "result.json").write_text(json.dumps(payload))
+        lock = json.loads((trial / "lock.json").read_text())
+        if phase == "grader":
+            lock["source_trial"] = {
+                "action": "regrade",
+                "type": "local",
+                "trial_id": str(agent_trial_id),
+                "task": lock["task"],
+            }
+        (trial / "lock.json").write_text(json.dumps(lock))
+        (trial / "artifacts").mkdir(exist_ok=True)
+        (trial / "artifacts" / "manifest.json").write_text('{"entries":[]}')
+        shutil.copy(RECOVERY / "result.json", output / "result.json")
+        state = job_dir / phase / "evidence" / (".harbor-state-" + "a" * 32)
+        state.mkdir(parents=True)
+        (state / "hmac.key").write_bytes(b"k")
+        (state / "child-exit.json").write_text("{}")
+    now = datetime(2026, 10, 1, tzinfo=UTC)
+    records = {
+        phase: PhaseRecord(
+            job_name=f"projects/p/locations/r/jobs/ge-{job_id}-{phase}",
+            state="SUCCEEDED",
+            harbor_status="succeeded",
+            harbor_exit_code=0,
+            output_digest=tree_digest(job_dir / phase),
+            created_at=now,
+            ended_at=now,
+        )
+        for phase in ("agent", "grader")
+    }
+    handle = GcpBatchHandle(
+        job_id=job_id,
+        project="p",
+        region="r",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=records["agent"],
+        grader=records["grader"],
+        secret_deleted=True,
+    ).model_dump_json()
+    (job_dir / "handle.json").write_text(handle)
+    return job_dir / "grader" / "jobs" / str(job_id), handle
+
+
+async def _ingested_rows(session, job_id: UUID) -> list[object]:
+    """Every row ingest wrote for *job_id*, with its own ids masked out."""
+    from ge_api.db.tables import TrialCriterionResult
+
+    trials = list(await session.scalars(sa.select(Trial).where(Trial.job_id == job_id)))
+    masks = {str(job_id): "JOB"}
+    for trial in trials:
+        masks[str(trial.trial_id)] = "TRIAL"
+        source = (trial.harbor_payload.get("_ge_agent_record") or {}).get("id")
+        if source:
+            masks[str(source)] = "AGENT"
+
+    def masked(value: object) -> object:
+        """*value* with every raw secret replaced by its alias."""
+        text = json.dumps(value, sort_keys=True, default=str)
+        for raw, alias in masks.items():
+            text = text.replace(raw, alias)
+        return json.loads(text)
+
+    rows: list[object] = []
+    for trial in trials:
+        columns = {
+            column.key: getattr(trial, column.key)
+            for column in Trial.__table__.columns
+            if column.key not in {"trial_id", "job_id", "created_at"}
+        }
+        rewards = await session.execute(
+            sa.select(
+                TrialReward.dimension,
+                TrialReward.value,
+                TrialReward.status,
+                TrialReward.kind,
+            )
+            .where(TrialReward.trial_id == trial.trial_id)
+            .order_by(TrialReward.dimension)
+        )
+        criteria = await session.execute(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+        rows.append(
+            masked(
+                {
+                    "trial": columns,
+                    "rewards": [list(row) for row in rewards],
+                    "criteria": sorted(
+                        (
+                            {
+                                column.key: getattr(row, column.key)
+                                for column in TrialCriterionResult.__table__.columns
+                                if column.key not in {"trial_id", "created_at"}
+                            }
+                            for row in criteria.scalars()
+                        ),
+                        key=lambda row: json.dumps(row, sort_keys=True, default=str),
+                    ),
+                }
+            )
+        )
+    return rows
+
+
+async def test_a_batch_job_ingests_the_same_rows_from_its_manifests_as_from_disk(
+    session, users, tmp_path
+) -> None:
+    """SN-U11 golden: the same shipped job read from the bucket's manifests (no
+    tree on this host) writes the rows an extracted tree on disk did."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.harbor.batch_evidence import load_phase_tree
+
+    jobs = []
+    for _ in range(2):
+        job = JobSubmission(
+            submitted_by="dev-contributor",
+            status=RunStatus.RUNNING,
+            environment="gcpbatch",
+            harbor_job_config={"jobs": []},
+        )
+        session.add(job)
+        jobs.append(job)
+    await session.flush()
+    document = json.loads((RECOVERY / "result.json").read_text())
+
+    on_disk, _ = _shipped_batch_job(tmp_path / "disk", jobs[0].job_id)
+    await ingest_job_result(session, jobs[0].job_id, document, output_dir=on_disk)
+
+    shipped, handle = _shipped_batch_job(tmp_path / "vm", jobs[1].job_id)
+    bucket = LocalFileStorage(tmp_path / "bucket")
+    phases = [
+        (
+            phase,
+            bucket,
+            (await bucket.put_dir_layered(shipped.parents[2] / phase.value)).digest,
+        )
+        for phase in BatchPhase
+    ]
+    import shutil
+
+    shutil.rmtree(tmp_path / "vm")  # nothing of the job is left on this host
+    tree = await load_phase_tree(jobs[1].job_id, phases, handle)
+    job_dir = tree.root / str(jobs[1].job_id)
+    output = job_dir / "grader" / "jobs" / str(jobs[1].job_id)
+    await ingest_job_result(session, jobs[1].job_id, document, output_dir=output)
+
+    from_disk = await _ingested_rows(session, jobs[0].job_id)
+    from_manifests = await _ingested_rows(session, jobs[1].job_id)
+    assert from_disk and from_disk == from_manifests
+    trial = from_manifests[0]["trial"]  # type: ignore[index]
+    assert trial["harbor_payload"]["_ge_evidence_authority"] == "batch_attested"

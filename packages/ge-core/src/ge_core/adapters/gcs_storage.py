@@ -11,11 +11,12 @@ import tarfile
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
-from typing import IO, Any, TypeVar, cast
+from typing import IO, Any, BinaryIO, TypeVar, cast
 
 import google.auth
 import google.cloud.storage as storage
@@ -27,6 +28,7 @@ from google.api_core.exceptions import (
     InternalServerError,
     NotFound,
     PreconditionFailed,
+    RequestRangeNotSatisfiable,
     ServiceUnavailable,
     TooManyRequests,
 )
@@ -46,6 +48,16 @@ from ge_core.layer_manifest import (
     selected_entries,
 )
 from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    STREAM_CHUNK_BYTES,
+    UPLOAD_CHUNK_BYTES,
+    CorruptObject,
+    HashingReader,
+    VerifyingReader,
+    read_exactly,
+    validate_upload_chunk,
+)
 
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
@@ -211,6 +223,8 @@ def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
 
 
 class GcsStorage:
+    """Content-addressed objects in one GCS bucket, read as verified streams."""
+
     def __init__(
         self,
         bucket: str,
@@ -221,7 +235,9 @@ class GcsStorage:
         signing_service_account: str | None = None,
         max_concurrency: int = 16,
         upload_concurrency: int = 32,
+        upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES,
     ) -> None:
+        """Open the bucket; *upload_chunk_bytes* must be a multiple GCS accepts."""
         if not bucket.strip():
             raise ValueError("GCS bucket must be nonempty")
         if not project.strip():
@@ -230,6 +246,7 @@ class GcsStorage:
             raise ValueError("max_concurrency must be positive")
         if upload_concurrency < 1:
             raise ValueError("upload_concurrency must be positive")
+        self._upload_chunk = validate_upload_chunk(upload_chunk_bytes)
         native_client = client is None
         if native_client:
             credentials, _ = google.auth.default(
@@ -257,18 +274,6 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
-        #: Digests this adapter has confirmed are in the bucket, either by
-        #: writing them or by verifying them from metadata. `_singleflight`
-        #: only collapses puts that overlap in time -- it drops its entry the
-        #: moment a task finishes -- so without this every later occurrence of
-        #: a shared digest pays the network again. On the APEX corpus that is
-        #: the difference between 9,021 probes and 85,186 of them.
-        #:
-        #: Safe because objects here are content-addressed and immutable, and
-        #: `delete` discards a removed digest on its way out (459); the set
-        #: lives and dies with one adapter instance, so it cannot outlive the
-        #: process that verified it.
-        self._present: set[str] = set()
         if native_client:
             self._validate_bucket()
 
@@ -416,38 +421,17 @@ class GcsStorage:
         size: int,
         md5_of_source: Callable[[], Coroutine[Any, Any, str]],
     ) -> bool:
-        """Answer "is this object already stored?" without sending its bytes.
-
-        The order matters and is the whole point. A digest this adapter has
-        already confirmed costs nothing at all. Otherwise one `exists` call
-        decides it: on a fresh corpus every answer is False and the only cost
-        is a few hundred bytes per distinct object, and **no body is ever put
-        on the wire for content the bucket already holds**.
-
-        `md5_of_source` is a coroutine rather than a value because computing it
-        means reading the whole source file, and on a first publication that
-        read would be pure waste -- the object is not there and the hash is
-        never compared. It is awaited only once the bucket says otherwise.
-
-        Why this is not just an optimisation: measured on the real APEX upload,
-        putting first and verifying afterwards sent **33.19 GB to store
-        7.87 GB** and was tracking toward ~158 GB of rejected bodies, because
-        `upload_from_filename` sends a small object as a single request and GCS
-        only evaluates `if_generation_match=0` after receiving it. This corpus
-        is 85,190 files averaging 133 KB.
-        """
-        if digest in self._present:
-            return True
+        """Whether an equal object is stored, asked with one `exists` before any body is
+        sent; *md5_of_source* is awaited only when the bucket already holds the key."""
         try:
             exists = await self._call(blob.exists, timeout=_TIMEOUT, retry=None)
         except NotFound:
             exists = False
         if not exists:
             return False
-        if await self._settle_from_metadata(blob, digest, size, await md5_of_source()):
-            self._present.add(digest)
-            return True
-        return False
+        return await self._settle_from_metadata(
+            blob, digest, size, await md5_of_source()
+        )
 
     async def _settle_from_metadata(
         self, blob: Any, digest: str, size: int, expected_md5: str
@@ -487,10 +471,17 @@ class GcsStorage:
             raise ValueError(f"existing object conflicts with digest {digest}")
         return True
 
+    def _upload_blob(self, key: str) -> Any:
+        """A blob for writing, with the configured resumable chunk size."""
+        blob = self._bucket.blob(key)
+        blob.chunk_size = self._upload_chunk
+        return blob
+
     async def _upload_bytes(
         self, digest: str, data: bytes, content_type: str | None
     ) -> bool:
-        blob = self._bucket.blob(_key_for(digest))
+        """Upload *data* at *digest* unless already there; True if written."""
+        blob = self._upload_blob(_key_for(digest))
 
         async def md5_when_present() -> str:
             return _md5_of(data)
@@ -511,11 +502,6 @@ class GcsStorage:
                 blob, digest, len(data), _md5_of(data)
             )
             if settled:
-                # Remember it here too, not just in `_already_present`: this
-                # object is confirmed present by the same metadata comparison,
-                # and without the note the next occurrence of the digest pays a
-                # redundant probe.
-                self._present.add(digest)
                 return False
             existing = await self._read_bytes(digest)
             if existing != data:
@@ -527,13 +513,13 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != len(data):
             raise ValueError(f"uploaded object size does not match for {digest}")
-        self._present.add(digest)
         return True
 
     async def _upload_file(
         self, digest: str, source: Path, size: int, content_type: str | None
     ) -> bool:
-        blob = self._bucket.blob(_key_for(digest))
+        """Upload *source* at *digest* unless already there; True if written."""
+        blob = self._upload_blob(_key_for(digest))
 
         async def md5_when_present() -> str:
             # Only reached when the bucket already holds this digest, so the
@@ -567,7 +553,6 @@ class GcsStorage:
             if (source_digest, source_size) != (digest, size):
                 raise ValueError(f"staged source changed for {digest}") from exc
             if await self._settle_from_metadata(blob, digest, size, source_md5):
-                self._present.add(digest)
                 return False
             fd, name = tempfile.mkstemp()
             os.close(fd)
@@ -583,7 +568,6 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != size:
             raise ValueError(f"uploaded object size does not match for {digest}")
-        self._present.add(digest)
         return True
 
     async def put_bytes(
@@ -838,6 +822,152 @@ class GcsStorage:
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await self._read_prefix(digest, max_bytes)
 
+    def read_range(self, digest: str, start: int, end: int) -> bytes:
+        """Bytes *start* through *end* of one object, unverified (blocking)."""
+        return self._fetch_range(_key_for(digest), digest, start, end)
+
+    def _fetch_range(self, key: str, digest: str, start: int, end: int) -> bytes:
+        """One ranged read, retried on transient provider errors (blocking)."""
+        blob = self._bucket.blob(key)
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                return cast(
+                    "bytes",
+                    blob.download_as_bytes(
+                        start=start, end=end, timeout=_TIMEOUT, retry=None
+                    ),
+                )
+            except RequestRangeNotSatisfiable:
+                return b""
+            except (NotFound, FileNotFoundError) as exc:
+                raise FileNotFoundError(f"no object for {digest}") from exc
+            except _TRANSIENT:
+                if attempt + 1 == _MAX_ATTEMPTS:
+                    raise
+                time.sleep(0.05 * (2**attempt))
+        raise AssertionError("unreachable retry state")
+
+    def open_reader(
+        self,
+        digest: str,
+        *,
+        expected_size: int,
+        chunk_bytes: int = STREAM_CHUNK_BYTES,
+    ) -> BinaryIO:
+        """A blocking verified stream of one object, fetched a range at a time."""
+        key = _key_for(digest)
+        reader = VerifyingReader(
+            lambda start, end: self._fetch_range(key, digest, start, end),
+            digest=digest,
+            size=expected_size,
+            chunk_bytes=chunk_bytes,
+        )
+        return cast("BinaryIO", reader)
+
+    async def put_stream(
+        self,
+        reader: IO[bytes],
+        *,
+        size: int,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Store *size* bytes of *reader* via a staging object, no local file."""
+        if size < 0:
+            raise ValueError("size must not be negative")
+        if size <= SMALL_OBJECT_BYTES:
+            data = await asyncio.to_thread(read_exactly, reader, size)
+            return await self.put_bytes(data, content_type=content_type)
+        staging = self._upload_blob(f"staging/{uuid.uuid4().hex}")
+        hashing = HashingReader(reader, md5=True)
+        try:
+            async with self._operations:
+                await asyncio.to_thread(
+                    staging.upload_from_file,
+                    hashing,
+                    size=size,
+                    content_type=content_type,
+                    if_generation_match=0,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+            trailing: bytes = await asyncio.to_thread(reader.read, 1)
+            if hashing.size != size or trailing:
+                raise CorruptObject("stream length does not match its declared size")
+            digest = hashing.digest
+            await self._publish_staged(staging, digest, size, hashing.md5_base64)
+        finally:
+            # By generation: in a versioned bucket a plain delete keeps the bytes
+            # as a noncurrent version indefinitely.
+            with suppress(NotFound, FileNotFoundError):
+                await self._call(
+                    staging.delete,
+                    generation=staging.generation,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
+
+    async def sweep_staging(self, *, older_than: timedelta) -> int:
+        """Delete every version of `staging/` objects older than *older_than*
+        that a crashed `put_stream` left; returns how many were deleted."""
+        cutoff = time.time() - older_than.total_seconds()
+
+        def stale() -> list[Any]:
+            """Every version of each staging object older than the cutoff."""
+            blobs = self._client.list_blobs(
+                self._bucket, prefix="staging/", versions=True, timeout=_TIMEOUT
+            )
+            return [
+                blob
+                for blob in blobs
+                if blob.time_created is not None
+                and blob.time_created.timestamp() < cutoff
+            ]
+
+        deleted = 0
+        for blob in await self._call(stale):
+            with suppress(NotFound, FileNotFoundError):
+                await self._call(
+                    blob.delete,
+                    generation=blob.generation,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+                deleted += 1
+        return deleted
+
+    async def _publish_staged(
+        self, staging: Any, digest: str, size: int, md5: str
+    ) -> None:
+        """Copy a staged object to its content address server-side, unless an
+        identical object is already there."""
+        target = self._bucket.blob(_key_for(digest))
+
+        async def staged_md5() -> str:
+            """The MD5 the staged upload already computed."""
+            return md5
+
+        if await self._already_present(target, digest, size, staged_md5):
+            return
+        token: str | None = None
+        try:
+            while True:
+                token, _done, _total = await self._call(
+                    target.rewrite,
+                    staging,
+                    token=token,
+                    if_generation_match=0,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+                if token is None:
+                    return
+        except PreconditionFailed:
+            if not await self._settle_from_metadata(target, digest, size, md5):
+                raise ValueError(
+                    f"existing object for {digest} has no checksum to compare"
+                ) from None
+
     async def extract_dir(self, digest: str, target: Path) -> None:
         async with self._materialisations:
             await self._extract_dir(digest, Path(target))
@@ -884,15 +1014,12 @@ class GcsStorage:
         return await self._reload(blob, digest)
 
     async def delete(self, digest: str) -> bool:
-        """459: also drops *digest* from `_present` -- a re-upload of the same
-        bytes after this must not believe the (now-deleted) object is there."""
+        """Remove one object; True if it existed (459)."""
         blob = self._bucket.blob(_key_for(digest))
         try:
             await self._call(blob.delete, timeout=_TIMEOUT, retry=None)
         except (NotFound, FileNotFoundError):
             return False
-        finally:
-            self._present.discard(digest)
         return True
 
     def _list_page(

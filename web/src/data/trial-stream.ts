@@ -634,7 +634,8 @@ const artifactSchema = z.object({
   ]),
   media_type: z.string().min(1),
   size_bytes: z.number().int().nonnegative(),
-  modified_at: z.string(),
+  // Null for a stored tree's file: a layer manifest records no modification time.
+  modified_at: z.string().nullable().default(null),
   truncated: z.boolean(),
   members: z.array(artifactMemberSchema).optional(),
 });
@@ -646,7 +647,7 @@ export interface TrialTrace {
   readonly kind: z.infer<typeof artifactSchema>["kind"];
   readonly mediaType: string;
   readonly sizeBytes: number;
-  readonly modifiedAt: string;
+  readonly modifiedAt: string | null;
   readonly truncated: boolean;
   readonly members?: readonly TrialOutputMember[];
 }

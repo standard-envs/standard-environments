@@ -94,9 +94,11 @@ def test_verified_wheels_are_installed_without_dependencies(
     assert (tmp_path / WHEEL).read_bytes() == data
 
 
-def test_an_unknown_store_scheme_is_refused() -> None:
+@pytest.mark.parametrize("store", ["file:///tmp/cas", "s3://retired-bucket/prefix"])
+def test_an_unknown_store_scheme_is_refused(store: str) -> None:
+    """Only `gs://` stores exist since the AWS Batch lane's S3 CAS was retired."""
     with pytest.raises(BootstrapError, match="unsupported"):
-        runner_bootstrap._reader("file:///tmp/cas")
+        runner_bootstrap._reader(store)
 
 
 def test_the_bootstrap_fails_before_exec_when_the_worker_sent_no_code(

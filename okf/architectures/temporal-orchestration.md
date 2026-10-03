@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-02T02:52:10Z"
+timestamp: "2026-10-02T06:48:43Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:42:53Z"
-  details: "AWS Batch retired (2026-10-02): admission no longer has per-group AWS acquisition or an intent wait; the shared queue serves gcpbatch."
-  method: "AWS Batch retired (2026-10-02): read against service.py (admit and the launch path: no _await_admission_intent) and lanes.py (gcpbatch the only shared lane); worker suite 902 passed. Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): the frontend still requires mTLS from the API, worker and orchestrator; tls.sh only adds key identifiers to the certificates it mints (temporal-server.md)."
+  by: "claude/aws-ec2-lane"
+  at: "2026-10-02T06:48:43Z"
+  details: "Codex round 2 on #618 (2026-10-02): admit now bounds a VM-holding default lane by max_concurrent_vms as well as max_running_jobs."
+  method: "Codex round 2 (2026-10-02): read the admit paragraph against worker service.admit (local_holds_vm: cap_local capped by cap_vms, each local claim draws cap_vms); test_the_vm_ceiling_binds_a_default_lane_that_holds_vms red then green. Earlier: AWS Batch retired (2026-10-02): read against service.py (admit and the launch path: no _await_admission_intent) and lanes.py (gcpbatch the only shared lane); worker suite 902 passed. Earlier: Attestation only (tls.sh key identifiers, 2026-10-02): the frontend still requires mTLS from the API, worker and orchestrator; tls.sh only adds key identifiers to the certificates it mints (temporal-server.md)."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -82,8 +82,8 @@ a no-op. Rows ingest records as already run (`cli_run_import`, `ingest`) are
 
 `admit` is the old tick's count-and-claim under `pg_advisory_xact_lock(0x474521)`:
 local lanes against `max_running_jobs`, and every `uses_vm` lane in
-`ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100), counted
-across every job kind, minus
+`ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100), a default lane
+that holds a VM (ec2) under both caps, counted across every job kind, minus
 quota-waiting rows, with Studio lanes and run-group concurrency allocated
 jointly. Only a row whose workflow
 marked it waiting (`wait_reason` capacity) is admissible. The dispatcher then

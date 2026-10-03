@@ -137,6 +137,15 @@ run "main_vm_security_contract" {
     )
     error_message = "The worker on the VM mints the central registry pull token as the runtime account, keylessly."
   }
+  assert {
+    condition = (
+      google_service_account_iam_member.main_vm_acts_as_batch_worker["ge-dev-main"].role == "roles/iam.serviceAccountTokenCreator"
+      && google_service_account_iam_member.main_vm_acts_as_batch_worker["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+      && endswith(google_service_account_iam_member.main_vm_acts_as_batch_worker["ge-dev-main"].service_account_id, "/serviceAccounts/ge-batch-worker@${var.project_id}.iam.gserviceaccount.com")
+    )
+    error_message = "The main VM submits Batch jobs as ge-batch-worker by impersonation, with no key (OQ4)."
+  }
+
 
   assert {
     condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["startup-script"] == file("${path.module}/../../main-vm/startup.sh")

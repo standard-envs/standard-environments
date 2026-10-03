@@ -51,10 +51,10 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
 
@@ -85,7 +85,14 @@ from ge_api.services.evaluation_config import (
     judge_model_exposed_to_agent,
 )
 from ge_api.services.evaluation_config_lineage import source_agent_quantization
-from ge_core.config import get_settings
+from ge_api.services.run_outputs import StoredTree
+from ge_api.services.transcript_projection import record_projection
+from ge_api.services.trial_artifacts import (
+    ProjectedTranscriptRead,
+    project_oversized_transcript,
+    projection_eligible,
+)
+from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -101,6 +108,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_verifier_stdout,
 )
 from ge_core.harbor.batch_evidence import (
+    PhaseTree,
     agent_phase_result,
     agent_phase_trial_dir,
     agent_phase_window,
@@ -133,9 +141,12 @@ from ge_core.harbor.reward_errors import (
     normalize_reward_error_kind,
 )
 from ge_core.harbor.verifier_details import (
+    MAX_COMPANION_BYTES,
+    TASK_COMPANION_FILES,
     InvalidVerifierDetails,
     collect_verifier_details,
 )
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
@@ -144,8 +155,10 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
+from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
+from ge_core.task_tree import ManifestPath, TaskPath, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
@@ -279,13 +292,18 @@ class _TrialEvidence:
     #: Batch regrade trial's own window; the row carries the agent trial's.
     grader_window: Mapping[str, Any] | None = None
     agent_trial_name: str | None = None
+    #: SN-U7b: the transcript re-fold, decided from the tree ingest holds.
+    transcript_projection: ProjectedTranscriptRead | None = None
+    transcript_projection_decided: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class _TrialCandidate:
+    """One trial's `result.json` and the evidence read beside it."""
+
     result: object
     evidence: _TrialEvidence
-    result_path: Path | None = None
+    result_path: TaskPath | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,23 +401,26 @@ def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
 
 
 def _read_trial_results(
-    output_dir: Path | str | None,
+    output_dir: Path | ManifestPath | str | None,
     *,
     expected_platform_job_id: UUID | None = None,
     expected_harbor_job_id: UUID | None = None,
     _publish_receipt: bool = False,
     included_directories: frozenset[str] | None = None,
+    task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
         return _TrialReadBatch([], 0)
-    root = Path(output_dir)
+    root: TaskPath = (
+        output_dir if isinstance(output_dir, ManifestPath) else Path(output_dir)
+    )
     if not root.is_dir():
         return _TrialReadBatch([], 0)
-    parsed: list[tuple[Path, dict[str, Any], UUID | None]] = []
+    parsed: list[tuple[TaskPath, dict[str, Any], UUID | None]] = []
     unreadable = 0
-    result_paths = (
+    result_paths: Iterable[TaskPath] = (
         (root / name / "result.json" for name in sorted(included_directories))
         if included_directories is not None
         else sorted(root.glob("*/result.json"))
@@ -426,7 +447,7 @@ def _read_trial_results(
         parsed.append((result_path, payload, _uuid(payload.get("id"))))
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
-    grader_windows: dict[Path, dict[str, Any]] = {}
+    grader_windows: dict[TaskPath, dict[str, Any]] = {}
     batch_root = batch_job_dir(root)
     batch_tree = batch_root is not None
     batch_handle = read_batch_handle(batch_root) if batch_root is not None else None
@@ -451,6 +472,7 @@ def _read_trial_results(
             trial_ids=trial_ids,
         )
     elif _publish_receipt and expected_platform_job_id is not None:
+        assert isinstance(root, Path)  # a stored tree is always a batch tree
         evidence_by_trial_id = reconcile_completed_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,
@@ -458,6 +480,7 @@ def _read_trial_results(
             trial_ids=trial_ids,
         )
     else:
+        assert isinstance(root, Path)
         evidence_by_trial_id = inspect_completed_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,
@@ -479,6 +502,8 @@ def _read_trial_results(
         agent_model_calls = None
         agent_model_calls_digest = None
         verifier_stdout = None
+        transcript_projection = None
+        projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
@@ -488,7 +513,9 @@ def _read_trial_results(
                 logger.warning("invalid reward errors at %s", result_path.parent)
                 reward_errors = invalid_reward_errors()
             collected_details = _collect_reward_details(
-                result_path.parent, task_bundle_root=task_bundle_root
+                result_path.parent,
+                task_trees=task_trees,
+                task_bundle_root=task_bundle_root,
             )
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
@@ -513,6 +540,15 @@ def _read_trial_results(
                     collect_agent_model_call_evidence(model_call_trial)
                 )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
+            agent_info = payload.get("agent_info")
+            harness = agent_info.get("name") if isinstance(agent_info, dict) else None
+            if isinstance(harness, str) and projection_eligible(harness):
+                # Parsed once here so no page view of this trial parses it again.
+                source, stored = _projection_source(result_path.parent)
+                transcript_projection = project_oversized_transcript(
+                    source, harness, stored
+                )
+                projection_decided = True
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
@@ -545,6 +581,8 @@ def _read_trial_results(
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
+                    transcript_projection=transcript_projection,
+                    transcript_projection_decided=projection_decided,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -557,15 +595,51 @@ def _read_trial_results(
     return _TrialReadBatch(candidates, unreadable)
 
 
-def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
-    """The trial's task bundle under our own root; its recorded path is not trusted."""
-    root = task_bundle_root or get_settings().bundle_root
+async def _task_trees(
+    session: AsyncSession, job_id: UUID, storage: ObjectStorage | None
+) -> dict[str, TaskPath]:
+    """Each task the job names by digest, read from its stored manifest with only
+    the verifier companions fetched (SN-U11); a task that cannot be read is absent."""
+    job = await session.get(JobSubmission, job_id) if storage is not None else None
+    if job is None or storage is None:
+        return {}
+    trees: dict[str, TaskPath] = {}
+    for task in job.harbor_job_config.get("tasks") or []:
+        path = task.get("path") if isinstance(task, Mapping) else None
+        digest = task_reference_digest(path) if isinstance(path, str) else None
+        if digest is None or digest in trees:
+            continue
+        try:
+            tree = await load_manifest_tree(
+                storage,
+                digest,
+                TASK_COMPANION_FILES,
+                caps=dict.fromkeys(TASK_COMPANION_FILES, MAX_COMPANION_BYTES),
+            )
+        except (OSError, ValueError, LayerManifestError) as exc:
+            logger.warning("task %s unreadable for details: %s", digest, exc)
+            continue
+        trees[digest] = tree.root
+    return trees
+
+
+def _task_dir(
+    trial_dir: TaskPath,
+    task_trees: Mapping[str, TaskPath],
+    task_bundle_root: Path | None,
+) -> TaskPath | None:
+    """The trial's task: one of the job's own stored tasks, or a directory under a
+    root the caller names; the trial's recorded path only picks among them."""
     try:
         config = json.loads((trial_dir / "config.json").read_text())
         name = Path(config["task"]["path"]).name
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    if name in {"", ".", ".."}:
+    digest = task_reference_digest(name)
+    if digest is not None and digest in task_trees:
+        return task_trees[digest]
+    root = task_bundle_root
+    if root is None or name in {"", ".", ".."}:
         return None
     # Resolved containment: a symlinked bundle must not lead out of our root.
     try:
@@ -576,15 +650,18 @@ def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
     return bundle if contained else None
 
 
-def _collect_reward_details(
-    trial_dir: Path, *, task_bundle_root: Path | None = None
+def _collect_reward_details[P: TaskPath](
+    trial_dir: P,
+    *,
+    task_trees: Mapping[str, TaskPath] | None = None,
+    task_bundle_root: Path | None = None,
 ) -> dict[str, Any] | None:
     """Read root and step details, in any registered format, by TrialReward's names."""
     verifiers = [
         trial_dir / "verifier",
         *sorted(path for path in trial_dir.glob("steps/*/verifier") if path.is_dir()),
     ]
-    task_dir = _task_dir(trial_dir, task_bundle_root)
+    task_dir = _task_dir(trial_dir, task_trees or {}, task_bundle_root)
     found = False
     collected: dict[str, Any] = {}
     for verifier in verifiers:
@@ -605,7 +682,31 @@ def _collect_reward_details(
     return collected if found else None
 
 
-def collect_atif_final_metrics(trial_dir: Path) -> dict[str, Any] | None:
+def _run_scrubbed_projection(
+    projected: ProjectedTranscriptRead | None, scrub: Callable[[str], str]
+) -> ProjectedTranscriptRead | None:
+    """The projection with this run's registered credentials masked too."""
+    if projected is None:
+        return None
+    scrubbed = _scrubbed(projected.model_dump(mode="json"), scrub)
+    if not isinstance(scrubbed, dict):
+        return None
+    return ProjectedTranscriptRead.model_validate(scrubbed)
+
+
+def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None]:
+    """Where `project_oversized_transcript` reads a trial: its disk path, or, for a
+    remote trial (SN-U11), its path inside the phase's stored tree."""
+    if isinstance(trial_dir, ManifestPath) and isinstance(trial_dir.tree, PhaseTree):
+        job, phase, *rest = trial_dir.parts
+        storage, _digest, entries = trial_dir.tree.phases[f"{job}/{phase}"]
+        stored = StoredTree(storage, {entry.path: entry for entry in entries}, None)
+        return PurePosixPath(*rest), stored
+    assert isinstance(trial_dir, Path)
+    return trial_dir, None
+
+
+def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
     """Read bounded ATIF final metrics; absent or invalid evidence is no metric."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
@@ -632,7 +733,8 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
     return value
 
 
-def _trajectory_agent(trial_dir: Path) -> Mapping[str, Any] | None:
+def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
+    """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
         if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
@@ -667,7 +769,7 @@ def _resolved_model_name(agent: Mapping[str, Any] | None) -> str | None:
     return name if shape_scrub(name) == name else None
 
 
-def _read_lock_digest(lock_path: Path) -> str | None:
+def _read_lock_digest(lock_path: TaskPath) -> str | None:
     """`task.digest` from a trial's `lock.json`, if present and well-formed."""
     try:
         lock = json.loads(lock_path.read_text())
@@ -848,8 +950,9 @@ async def ingest_job_result(
     credential_source: CredentialSource | None = None,
     credential_id: UUID | None = None,
     scrub: Callable[[str], str] = shape_scrub,
-    output_dir: Path | str | None = None,
+    output_dir: Path | ManifestPath | str | None = None,
     resolve_task_by_digest: bool = True,
+    task_storage: ObjectStorage | None = None,
     task_bundle_root: Path | None = None,
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
@@ -886,12 +989,14 @@ async def ingest_job_result(
     else:
         # Filesystem/provider classification may block, but every DB operation
         # below remains on this task and in its original transaction order.
+        task_trees = await _task_trees(session, job_id, task_storage)
         batch = await asyncio.to_thread(
             _read_trial_results,
             output_dir,
             expected_platform_job_id=job_id,
             expected_harbor_job_id=_uuid(result.get("id")),
             _publish_receipt=True,
+            task_trees=task_trees,
             task_bundle_root=task_bundle_root,
         )
         trial_candidates = batch.candidates
@@ -1873,6 +1978,12 @@ async def ingest_trial_result(
             attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )
+        if sidecars_allowed and evidence.transcript_projection_decided:
+            await record_projection(
+                session,
+                trial_id,
+                _run_scrubbed_projection(evidence.transcript_projection, scrub),
+            )
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)):

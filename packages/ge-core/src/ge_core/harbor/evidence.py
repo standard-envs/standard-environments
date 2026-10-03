@@ -33,7 +33,8 @@ from ge_core.harbor.provider_liveness import docker_client_environment
 
 #: The one topology A1a can observe: local Docker plus a single-step
 #: separate verifier. Everything else stays on the compatibility path.
-_SUPPORTED_ENVIRONMENT_TYPE = "docker"
+#: The shim proves agent absence for these providers (`harbor_plugin_shim`).
+_SUPPORTED_ENVIRONMENT_TYPES = frozenset({"docker", "ec2"})
 _SUPPORTED_VERIFIER_MODE = "separate"
 
 
@@ -1733,7 +1734,7 @@ def _declares_unsupported_topology(pinned: _PinnedTrialBytes) -> bool:
         # itself the declaration that this is not the supported provider.
         if (
             isinstance(environment, Mapping)
-            and environment.get("type") != _SUPPORTED_ENVIRONMENT_TYPE
+            and environment.get("type") not in _SUPPORTED_ENVIRONMENT_TYPES
         ):
             return True
     return False
@@ -1759,7 +1760,7 @@ def _confirms_supported_topology(pinned: _PinnedTrialBytes) -> bool:
       on every result and leaves it null for a single-step trial, so its absence
       means this Harbor did not record scope structure at all.
     - separate verifier -- ``verifier_environment_mode`` is exactly ``separate``.
-    - Docker environment -- the lock's ``environment.type`` is exactly ``docker``.
+    - a proven provider -- the lock's ``environment.type`` is ``docker`` or ``ec2``.
     """
     result = _pinned_document(pinned.result)
     lock = _pinned_document(pinned.lock)
@@ -1772,7 +1773,7 @@ def _confirms_supported_topology(pinned: _PinnedTrialBytes) -> bool:
     environment = lock.get("environment")
     return (
         isinstance(environment, Mapping)
-        and environment.get("type") == _SUPPORTED_ENVIRONMENT_TYPE
+        and environment.get("type") in _SUPPORTED_ENVIRONMENT_TYPES
     )
 
 

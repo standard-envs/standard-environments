@@ -258,13 +258,15 @@ def _stub_lane_reasons(monkeypatch, provider: str, reasons: list[str]) -> None:
     async def readiness(_services, _session) -> list[str]:
         return reasons
 
-    real = _run_group_lanes.lane_for(provider)
-    stub = replace(real, readiness=readiness)
+    original = _run_group_lanes.lane_for
+    stub = replace(original(provider), readiness=readiness)
 
     def fake_lane_for(candidate: str):
-        return stub if candidate == provider else _run_group_lanes.lane_for(candidate)
+        """The stubbed lane for *provider*, every other lane unchanged."""
+        return stub if candidate == provider else original(candidate)
 
-    monkeypatch.setattr("ge_api.routers.run_groups.lane_for", fake_lane_for)
+    # `remote_lane_reasons` resolves lanes in its own module, for jobs and groups.
+    monkeypatch.setattr("ge_api.services.run_group_lanes.lane_for", fake_lane_for)
 
 
 async def _bare_sandboxes(_selection, *, tasks, **_kwargs):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,8 +17,11 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services import verifier_details_backfill as backfill_module
+from ge_api.services.run_outputs import JobOutputReference, StoredTree
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_api.services.verifier_details_backfill import backfill_verifier_details
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -110,17 +113,35 @@ async def _stored_trial(session, *, authority: str | None = "batch_attested") ->
     return trial
 
 
-def _resolver(tmp_path: Path, trial: Trial, *, snapshot_digest: str | None = None):
+def _resolver(tmp_path: Path, trial: Trial, *, stored: bool = False):
+    """The trial's grader tree on this host, or (*stored*) shipped to a bucket and
+    read from its manifest, as the API reads a lane's phase tree."""
     trial_dir = _write_tree(tmp_path, trial.job_id)
 
     async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """The trial's artifacts, stored or on this host."""
         assert trial_id == trial.trial_id
+        if not stored:
+            return ResolvedTrialArtifacts(
+                trial_id=trial_id,
+                trial_dir=trial_dir,
+                job_dir=tmp_path,
+                agent_name="claude-code",
+            )
+        bucket = LocalFileStorage(tmp_path.parent / f"{tmp_path.name}-bucket")
+        shipped = await bucket.put_dir_layered(tmp_path / "jobs")
+        entries = decode_layer_manifest(
+            await read_layer_manifest(bucket, shipped.digest)
+        )
         return ResolvedTrialArtifacts(
             trial_id=trial_id,
-            trial_dir=trial_dir,
-            job_dir=tmp_path,
+            trial_dir=PurePosixPath(
+                trial_dir.relative_to(tmp_path / "jobs").as_posix()
+            ),
+            job_dir=PurePosixPath("."),
             agent_name="claude-code",
-            snapshot_digest=snapshot_digest,
+            tree=StoredTree(bucket, {entry.path: entry for entry in entries}),
+            reference=JobOutputReference(None, bucket, shipped.digest),
         )
 
     return resolve
@@ -138,12 +159,18 @@ async def _criteria(session, trial: Trial) -> list[TrialCriterionResult]:
 
 @pytest.fixture
 def attested(monkeypatch) -> dict[str, bool]:
-    """Attestation has its own suite; here it is a switch the test controls."""
+    """Re-attesting a tree on this host has its own suite; here it is a switch the
+    test controls. A stored tree keeps the real rule (bound by its digest)."""
     state = {"ok": True}
+    real = backfill_module.retained_evidence_validator
     monkeypatch.setattr(
         backfill_module,
         "retained_evidence_validator",
-        lambda trial, job, resolved: lambda: state["ok"],
+        lambda trial, job, resolved: (
+            real(trial, job, resolved)
+            if resolved.tree is not None
+            else lambda: state["ok"]
+        ),
     )
     return state
 
@@ -233,7 +260,7 @@ async def test_a_bucket_slice_is_trusted_by_its_digest_not_by_the_worker_layout(
 
     report = await backfill_verifier_details(
         session,
-        _resolver(tmp_path, trial, snapshot_digest="sha256:" + "3e" * 32),
+        _resolver(tmp_path, trial, stored=True),
         task_bundle_root=tmp_path / "bundles",
         job_id=trial.job_id,
     )
@@ -242,15 +269,16 @@ async def test_a_bucket_slice_is_trusted_by_its_digest_not_by_the_worker_layout(
     assert len(await _criteria(session, trial)) == 1
 
 
-async def test_a_host_attested_snapshot_is_still_re_attested(
+async def test_a_host_attested_stored_tree_is_not_re_attested_here(
     session, users, tmp_path, attested
 ) -> None:
+    """A host attestation re-runs only on the tree its host wrote; a shipped copy
+    cannot be re-attested here, so it is skipped, never trusted."""
     trial = await _stored_trial(session, authority="host_attested")
-    attested["ok"] = False
 
     report = await backfill_verifier_details(
         session,
-        _resolver(tmp_path, trial, snapshot_digest="sha256:" + "3e" * 32),
+        _resolver(tmp_path, trial, stored=True),
         task_bundle_root=None,
         job_id=trial.job_id,
     )

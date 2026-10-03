@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -31,6 +31,9 @@ from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.model_gateway import ModelRoute
+
+if TYPE_CHECKING:
+    from ge_core.task_tree import ManifestPath
 
 
 class RunStatus(StrEnum):
@@ -220,4 +223,13 @@ class JobRunner(Protocol):
         Harbor's model, stored verbatim in jsonb and indexed on promoted
         columns. Do not shred it here.
         """
+        ...
+
+
+@runtime_checkable
+class PhaseTreeSource(Protocol):
+    """A remote runner whose output ingest reads from its shipped phase manifests."""
+
+    async def phase_tree(self, handle: RunHandle) -> ManifestPath:
+        """The job output's root, read from the bucket; nothing on this host."""
         ...

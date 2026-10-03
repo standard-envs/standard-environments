@@ -1,0 +1,313 @@
+# Control-plane code that may touch a guarded name (SN-U14). Each entry names a
+# module, optionally one function (dotted qualname, covering what it nests), the
+# guarded names it uses, the host it runs on and why. Hosts: EH execution host
+# (Batch VM, Harbor task container, the local Docker lane), BH build host (beast),
+# DT developer or operator tooling, CONFIG the setting's own definition, OPEN a
+# control-plane writer still on the VM's data disk and reported to the principal.
+# An entry nothing uses fails the test; `get_bytes` is never allowed outside the
+# test fixtures.
+
+# -- adapters: the port's own bodies, used by execution hosts -----------------
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+names = ["download_as_bytes", "tempfile"]
+host = "EH"
+reason = "materialise_dir, extract_dir and put_dir bodies for execution hosts, and the bounded get_prefix read"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/local_storage.py"
+names = ["tempfile"]
+host = "EH"
+reason = "the local store is the store on the local lane, not scratch"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/subscription_taxonomy.py"
+names = ["tempfile"]
+host = "BH"
+reason = "subscription taxonomy classification runs in the orchestrator on beast"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/factory.py"
+function = "build_object_storage"
+names = ["storage_root"]
+host = "EH"
+reason = "the local storage backend, chosen only where the store is a directory"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/factory.py"
+function = "build_job_runner"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "the local Docker runner's run folders"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/factory.py"
+function = "build_ec2_runner"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "the ec2 lane's Harbor process and run folders live on the worker, like the local Docker runner's (#618); the guard is #651's SN-U14"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/adapters/factory.py"
+function = "build_gcp_batch_runner"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "a path prefix for the opaque output_dir string; the runner opens nothing under it (SN-U11)"
+
+# -- execution hosts -----------------------------------------------------------
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+names = ["materialise_bundle", "materialise_dir", "put_dir_layered"]
+host = "EH"
+reason = "the GCP Batch in-container runner"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/runner_bootstrap.py"
+names = ["download_as_bytes", "tempfile"]
+host = "EH"
+reason = "Batch VM bootstrap"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/source_token_channel.py"
+names = ["/tmp", "tempfile"]
+host = "EH"
+reason = "inside the Harbor task container"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/benchmark_agents/answer_delivery.py"
+names = ["tempfile"]
+host = "EH"
+reason = "inside the Harbor task container"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py"
+names = ["/tmp"]
+host = "EH"
+reason = "inside the Harbor task container"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/benchmark_agents/artifacts.py"
+names = ["tempfile"]
+host = "EH"
+reason = "inside the Harbor task container"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/benchmark_agents/task_tools.py"
+names = ["/tmp", "tempfile"]
+host = "EH"
+reason = "inside the Harbor task container"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/bundle.py"
+names = ["extract_dir", "materialise_dir", "tempfile"]
+host = "EH"
+reason = "materialise_bundle and its cache serve the local Docker lane"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/harbor/local_image_staging.py"
+names = ["tempfile"]
+host = "EH"
+reason = "image staging for the local Docker lane"
+
+[[allow]]
+module = "services/api/src/ge_api/services/gate.py"
+function = "prepare_gate_run"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "only the local-lane branch materialises; the remote branch reads the manifest (SN-U6)"
+
+[[allow]]
+module = "services/api/src/ge_api/services/draft_quality.py"
+function = "prepare_draft_quality_check"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "its wrapper runs only on the local lane; remote lanes refuse it at claim (Q-SN5)"
+
+[[allow]]
+module = "services/api/src/ge_api/services/jobs.py"
+function = "prepare_task_job"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "called only for lanes outside REMOTE_PHASE_LANES"
+
+[[allow]]
+module = "services/api/src/ge_api/services/jobs.py"
+function = "_shipped_trial_dir"
+names = ["materialise_dir"]
+host = "EH"
+reason = "a local-lane regrade rebuilds its source trial from the shipped tree (457)"
+
+[[allow]]
+module = "services/api/src/ge_api/services/run_outputs.py"
+function = "ship_run_folder"
+names = ["put_dir_layered"]
+host = "EH"
+reason = "uploads a local lane's run folder"
+
+[[allow]]
+module = "services/worker/src/ge_worker/service.py"
+function = "JobService.claim_and_launch"
+names = ["bundle_root", "runner_work_dir"]
+host = "EH"
+reason = "local-lane preparers and claim-time reference resolution; image builds run on beast"
+
+[[allow]]
+module = "services/worker/src/ge_worker/service.py"
+function = "JobService._bound_bundle_cache"
+names = ["bundle_root"]
+host = "EH"
+reason = "both callers skip remote lanes; bounds the local lane's bundle cache"
+
+[[allow]]
+module = "services/worker/src/ge_worker/service.py"
+function = "JobService._discard_grading_retry_wrapper"
+names = ["bundle_root"]
+host = "EH"
+reason = "removes a local-lane regrade wrapper"
+
+[[allow]]
+module = "services/worker/src/ge_worker/service.py"
+function = "JobService._finish_terminal"
+names = ["bundle_root"]
+host = "EH"
+reason = "the local lane's task root for ingest; remote lanes pass None (SN-U11)"
+
+[[allow]]
+module = "services/api/src/ge_api/routers/run_purge.py"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "a purge frees local-lane run folders; remote lanes keep none (SN-U11)"
+
+# -- build host ----------------------------------------------------------------
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/harbor/image_build.py"
+names = ["tempfile"]
+host = "BH"
+reason = "image builds run on beast"
+
+[[allow]]
+module = "services/api/src/ge_api/services/image_compose.py"
+names = ["tempfile"]
+host = "BH"
+reason = "image composition runs where Docker is (beast)"
+
+[[allow]]
+module = "services/api/src/ge_api/services/harbor_dataset_import.py"
+names = ["tempfile"]
+host = "BH"
+reason = "dataset import runs in the orchestrator on beast"
+
+[[allow]]
+module = "services/api/src/ge_api/services/harbor_dataset_publish.py"
+names = ["put_dir_layered"]
+host = "BH"
+reason = "dataset publish runs in the orchestrator on beast"
+
+[[allow]]
+module = "services/api/src/ge_api/services/bundles.py"
+function = "prepare_bundle"
+names = ["put_dir", "put_dir_layered"]
+host = "BH"
+reason = "callers are the orchestrator's dataset publish and the corpus ingest CLI; uploads stream (SN-U5)"
+
+# -- developer and operator tooling --------------------------------------------
+
+[[allow]]
+module = "services/api/src/ge_api/cli.py"
+names = ["bundle_root", "cli_home_root", "tempfile"]
+host = "DT"
+reason = "the ge-api operator CLI, run from a checkout"
+
+[[allow]]
+module = "services/api/src/ge_api/services/ingest.py"
+names = ["bundle_root", "put_dir", "put_dir_layered", "tempfile"]
+host = "DT"
+reason = "corpus ingest from a checkout (ge-ingest)"
+
+[[allow]]
+module = "services/api/src/ge_api/services/cli_run_artifact_storage.py"
+names = ["put_dir_layered", "tempfile"]
+host = "DT"
+reason = "the CLI run import stages the source run on the importer's machine"
+
+[[allow]]
+module = "services/api/src/ge_api/services/application_taxonomy_rollout.py"
+names = ["bundle_root", "tempfile"]
+host = "DT"
+reason = "operator rollout command"
+
+[[allow]]
+module = "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+names = ["tempfile"]
+host = "DT"
+reason = "operator rollout command"
+
+[[allow]]
+module = "services/api/src/ge_api/services/bundle_restore.py"
+names = ["extract_dir", "put_dir_layered", "tempfile"]
+host = "DT"
+reason = "operator restore command"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+names = ["tempfile"]
+host = "DT"
+reason = "the operator CLI's local snapshot and proof ledger; the API keeps a row (SN-U13)"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/runner_code.py"
+names = ["tempfile"]
+host = "DT"
+reason = "fallback wheel build from a checkout; the VM reads image-baked wheels"
+
+[[allow]]
+module = "services/api/src/ge_api/testing.py"
+names = ["get_bytes", "materialise_dir"]
+host = "DT"
+reason = "test fixtures: a recording wrapper over the store"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/gcp_batch/testing.py"
+names = ["bundle_root", "put_dir_layered"]
+host = "DT"
+reason = "test fixtures for the Batch runner"
+
+# -- settings ------------------------------------------------------------------
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/config.py"
+names = ["data_dir"]
+host = "CONFIG"
+reason = "each data-dir setting's own default"
+
+# -- still on the VM's data disk, reported (SN-U12) ----------------------------
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/pinned_clis.py"
+names = ["tempfile"]
+host = "OPEN"
+reason = "vendor CLI homes for model catalogs; Q-SN3 left them to the model-listing lane"
+
+[[allow]]
+module = "services/api/src/ge_api/deps.py"
+function = "get_model_catalogs"
+names = ["cli_home_root"]
+host = "OPEN"
+reason = "vendor CLI homes for model catalogs (Q-SN3)"
+
+[[allow]]
+module = "services/api/src/ge_api/main.py"
+function = "lifespan"
+names = ["cli_home_root"]
+host = "OPEN"
+reason = "vendor CLI homes for model catalogs (Q-SN3)"
+
+[[allow]]
+module = "services/worker/src/ge_worker/main.py"
+function = "run"
+names = ["runner_work_dir"]
+host = "OPEN"
+reason = "the worker's Temporal host-queue marker and per-queue instance locks"

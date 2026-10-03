@@ -18,6 +18,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import restless
 from fastapi import FastAPI, Request, status
@@ -90,6 +91,8 @@ from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
     schedule_platform_catalog_warm,
 )
+from ge_api.services.run_outputs import LaneOutputUnavailable
+from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
@@ -183,6 +186,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             principal_repository,
             key_prefix=core_settings.identity.api_key_prefix,
         ),
+        handle_store=PostgresHandleStore(app.state.sessionmaker),
     )
     artifact_storage = None
     original_artifact_storage = None
@@ -425,6 +429,14 @@ async def _private_cache_boundary(
     return _apply_private_cache_boundary(request, response)
 
 
+async def _lane_output_unavailable(request: Request, exc: Exception) -> Response:
+    """A run's stored tree could not be read: an outage (503), never a miss (445)."""
+    response = JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": str(exc)}
+    )
+    return _apply_private_cache_boundary(request, response)
+
+
 async def _unhandled_error_response(request: Request, exc: Exception) -> Response:
     """Preserve the private boundary on Starlette's outer 500 response."""
     del exc
@@ -465,6 +477,7 @@ _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
+    """Build the API application and its routes."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = FastAPI(
@@ -492,6 +505,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
     app.add_exception_handler(Exception, _unhandled_error_response)
+    app.add_exception_handler(LaneOutputUnavailable, _lane_output_unavailable)
     for error_type in (
         AuthoringNotFound,
         AuthoringConflict,
@@ -525,7 +539,26 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(endpoints_router.router)
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
+    _publish_streamed_body_schemas(app)
     return app
+
+
+def _publish_streamed_body_schemas(app: FastAPI) -> None:
+    """Add the request-body schemas of routes that read the raw stream, so the
+    contract is unchanged (FastAPI's "Extending OpenAPI" hook)."""
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        """The OpenAPI schema, with the streamed upload's body described."""
+        if app.openapi_schema is None:
+            schema = generate()
+            schema.setdefault("components", {}).setdefault("schemas", {}).update(
+                bundles.STREAMED_BODY_SCHEMAS
+            )
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 fastapi_app = create_app()

@@ -634,7 +634,6 @@ async def create_gate_run(
             session,
             task,
             meter=services.meter,
-            bundle_root=services.settings.bundle_root,
             submitted_by=principal.user_id,
             estimated_usd=estimated_usd,
             quality_estimated_usd=quality_estimated_usd,

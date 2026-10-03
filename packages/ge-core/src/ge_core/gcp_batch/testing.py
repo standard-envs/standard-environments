@@ -273,7 +273,7 @@ def batch_settings(**overrides: object) -> GcpBatchSettings:
         runner_service_account="runner@proj.iam.gserviceaccount.com",
         runner_image="us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "b" * 64,
         registry_host="us-east1-docker.pkg.dev",
-        worker_credential_ref="ref-1",
+        worker_service_account="ge-batch-worker@proj.iam.gserviceaccount.com",
         network="ge-batch-vpc",
         subnetwork="ge-batch-subnet",
         job_retention_seconds=3600,
@@ -426,8 +426,28 @@ class FakeImages:
         return self.entrypoint
 
 
+class MemoryHandleStore:
+    """A `HandleStore` for tests: one dict standing in for `runner_handles`."""
+
+    def __init__(self) -> None:
+        """No handles saved yet."""
+        self.rows: dict[UUID, str] = {}
+
+    async def load(self, job_id: UUID) -> str | None:
+        """The saved handle, or None."""
+        return self.rows.get(job_id)
+
+    async def save(self, job_id: UUID, provider: str, handle: str) -> None:
+        """Replace the saved handle."""
+        del provider
+        self.rows[job_id] = handle
+
+
 class Harness:
+    """A `GcpBatchRunner` over fakes for Batch, secrets, capacity and handle rows."""
+
     def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
+        """Fakes rooted at *tmp_path*, with *settings* or the test defaults."""
         self.batch = FakeBatch()
         self.secrets = FakeSecrets()
         self.named = LocalNamedObjectStore(tmp_path / "named")
@@ -436,9 +456,11 @@ class Harness:
         self.now = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
         self.settings = settings or batch_settings()
         self.wheel = code_wheel(tmp_path / "wheels")
+        self.handles = MemoryHandleStore()
         self.runner = GcpBatchRunner(
             tmp_path / "runs",
             settings=self.settings,
+            handles=self.handles,
             task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
             clients=self._clients,
             n_concurrent_trials=2,

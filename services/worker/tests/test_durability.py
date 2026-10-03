@@ -68,6 +68,7 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
 from ge_worker.image_build import IMAGE_BUILD_KIND
 from ge_worker.ingest import ingest_job_result as real_ingest_job_result
@@ -127,6 +128,10 @@ class FakeRunner:
     async def cancel(self, handle: RunHandle) -> RunHandle:
         self.cancellations.append(handle.job_id)
         return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    async def phase_tree(self, handle: RunHandle) -> ManifestPath:
+        """A remote lane's stored output; these fakes ship no trial files."""
+        return ManifestTree((), {}).root / "grader" / "jobs" / str(handle.job_id)
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         if self.collect_error is not None:
@@ -1657,6 +1662,80 @@ async def test_cancel_after_runtime_completion_preserves_paid_trials(
         )
         == 1
     )
+
+
+async def test_a_remote_lanes_async_handle_and_cleanup_are_awaited(
+    session, users, worker_settings
+) -> None:
+    """SN-U10: a remote runner reads its handle row and deletes its secret with
+    coroutines; the worker awaits both rather than running them off-loop."""
+
+    class RowBackedRunner(FakeRunner):
+        """A runner whose handle is only a row: nothing live, a settled handle."""
+
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            """Nothing is live."""
+            return RuntimeState.INACTIVE
+
+        async def read_handle(self, job_id: UUID) -> RunHandle:
+            """The settled handle its row records."""
+            return RunHandle(
+                job_id=job_id, status=RunStatus.SUCCEEDED, external_ref="4242"
+            )
+
+        async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+            """Record the discard and report it complete."""
+            self.discarded.append(job_id)
+            return EvidenceCleanupResult(complete=True, progressed=True)
+
+    runner = RowBackedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert job.external_ref == "4242"
+    assert runner.discarded == [job.job_id]
+
+
+@pytest.mark.parametrize("lane", ["gcpbatch", "docker"])
+async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
+    session, users, worker_settings, monkeypatch, lane
+) -> None:
+    """SN-U11: every lane's ingest gets the task store, so verifier details never
+    depend on a cached bundle; only a local lane's own disk holds a wrapper task."""
+    import ge_worker.service as worker_service
+
+    seen: dict[str, object] = {}
+    real = worker_service.ingest_job_result
+
+    async def spy(*args, **kwargs):
+        """Record the ingest's keyword arguments, then ingest."""
+        seen.update(kwargs)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(worker_service, "ingest_job_result", spy)
+    runner = FakeRunner(result=job_result([trial_result()]))
+    service = make_service(session, runner, worker_settings)
+    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    job.environment = lane
+    await session.flush()
+    runner.status_value = RunStatus.SUCCEEDED
+
+    await service.poll(session, job)
+
+    assert seen["task_storage"] is service._services.storage
+    local_root = service._services.settings.bundle_root
+    assert seen["task_bundle_root"] == (None if lane == "gcpbatch" else local_root)
 
 
 async def test_cancel_rehydrates_terminal_result_without_database_external_ref(
@@ -4922,12 +5001,12 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     assert polled == [first_id, second_id]
 
 
-@pytest.mark.parametrize(("lane", "discards"), [("gcpbatch", 1), ("docker", 0)])
-async def test_a_finished_batch_job_discards_its_local_trees(
-    session, users, worker_settings, monkeypatch, lane, discards
+@pytest.mark.parametrize("lane", ["gcpbatch", "docker"])
+async def test_a_finished_job_has_no_runner_output_for_the_worker_to_discard(
+    session, users, worker_settings, monkeypatch, lane
 ) -> None:
-    """445 S4: after the terminal ack a batch lane's trees are scratch; the docker
-    lane's run folder is its record and is never touched."""
+    """SN-U11: a batch lane extracts nothing here, so there is no scratch to
+    discard; the docker lane's run folder is its record and is never touched."""
 
     class DiscardingRunner(FakeRunner):
         def __init__(self, **kwargs) -> None:
@@ -4956,31 +5035,7 @@ async def test_a_finished_batch_job_discards_its_local_trees(
     await _drain_live_previews(service)
 
     assert finished.status is RunStatus.SUCCEEDED
-    assert runner.trees_discarded == [job.job_id] * discards
-
-
-async def test_an_unserved_batch_lane_skips_the_scratch_discard(
-    session, users, worker_settings, monkeypatch
-) -> None:
-    """445: the discard runs after the ack, so a lane this worker does not serve
-    is skipped rather than raised (PR 441 review)."""
-    from ge_worker.service import UnservedEnvironment
-
-    runner = FakeRunner(result=job_result([trial_result()]))
-    service = make_service(
-        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
-    )
-    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await launch_next(service, session)
-    assert job is not None
-    job.environment = "gcpbatch"
-
-    def unserved(job):
-        raise UnservedEnvironment(job.environment)
-
-    monkeypatch.setattr(service, "_runner_for", unserved)
-
-    await service._discard_run_output(session, job)
+    assert runner.trees_discarded == []
 
 
 async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest(

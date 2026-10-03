@@ -53,7 +53,7 @@ import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 import pathspec
 import sqlalchemy as sa
@@ -75,10 +75,11 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
-from ge_core.layer_manifest import LayerEntry
+from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.task_tree import ManifestPath, ManifestTree, TaskPath
 
 #: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
 #: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
@@ -129,7 +130,7 @@ def _harbor_ignore_spec(lines: list[str] | None = None) -> pathspec.PathSpec:
     return pathspec.PathSpec.from_lines("gitignore", patterns)
 
 
-def collect_hashed_files(root: Path) -> list[Path]:
+def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
     """The files that contribute to a bundle's Harbor digest.
 
     A faithful reimplementation of `Packager.collect_files`
@@ -143,9 +144,7 @@ def collect_hashed_files(root: Path) -> list[Path]:
     test fails rather than trials quietly stopping resolving.
     """
     root = root.resolve()
-    files: list[Path] = [
-        root / name for name in _HASHED_FILES if (root / name).is_file()
-    ]
+    files: list[P] = [root / name for name in _HASHED_FILES if (root / name).is_file()]
     for directory in _HASHED_DIRS:
         target = root / directory
         if target.is_dir():
@@ -181,21 +180,21 @@ def _file_sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def _outer_digest(root: Path, file_digest: Callable[[Path, str], str]) -> str:
+def _outer_digest(root: TaskPath, file_digest: Callable[[Any, str], str]) -> str:
     """The manifest-of-per-file-hashes construction, per-file source pluggable.
 
     Shared by `harbor_content_digest` and `harbor_content_digest_from_entries`.
     """
-    root = Path(root)
+    resolved = root.resolve()
     outer = hashlib.sha256()
-    for path in collect_hashed_files(root):
-        relative = path.relative_to(root.resolve()).as_posix()
+    for path in collect_hashed_files(resolved):
+        relative = path.relative_to(resolved).as_posix()
         outer.update(f"{relative}\0{file_digest(path, relative)}\n".encode())
     return f"sha256:{outer.hexdigest()}"
 
 
 def harbor_content_digest(
-    root: Path, *, captured_files: Mapping[str, bytes] | None = None
+    root: TaskPath, *, captured_files: Mapping[str, bytes] | None = None
 ) -> str:
     """Harbor's content hash for a task directory, as `sha256:<hex>`.
 
@@ -210,6 +209,9 @@ def harbor_content_digest(
     lock digest instead, which is what we join on.
     """
 
+    if isinstance(root, ManifestPath):
+        return _outer_digest(root, _manifest_file_digest(root.tree))
+
     def file_digest(path: Path, relative: str) -> str:
         captured = None if captured_files is None else captured_files.get(relative)
         return (
@@ -221,8 +223,24 @@ def harbor_content_digest(
     return _outer_digest(root, file_digest)
 
 
+def _manifest_file_digest(tree: ManifestTree) -> Callable[[Any, str], str]:
+    """Each file's Harbor hash from its manifest entry (an edit hashes its bytes):
+    a layer digest is sha256 of the raw file, which is Harbor's per-file hash."""
+
+    def file_digest(_path: Any, relative: str) -> str:
+        """The SHA-256 of one file, from its edit or its manifest entry."""
+        if relative in tree.edits:
+            return hashlib.sha256(tree.edits[relative]).hexdigest()
+        entry = tree.entry(relative)
+        if entry is None or entry.digest is None:
+            raise ValueError(f"no known digest for {relative!r} in entries")
+        return entry.digest.removeprefix("sha256:")
+
+    return file_digest
+
+
 def harbor_content_digest_from_entries(
-    root: Path, entries: Sequence[LayerEntry]
+    root: TaskPath, entries: Sequence[LayerEntry]
 ) -> str:
     """`harbor_content_digest`, sourcing each file's digest from `entries`.
 
@@ -316,7 +334,7 @@ class BundleMetadata:
 
 
 def parse_bundle(
-    root: Path,
+    root: TaskPath,
     *,
     dataset: dict[str, object] | None = None,
     dataset_id: str | None = None,
@@ -566,6 +584,22 @@ async def prepare_bundle(
     )
 
 
+async def prepare_stored_bundle(
+    storage: ObjectStorage, manifest_digest: str, *, unpacked_bytes: int
+) -> PreparedBundle:
+    """Parse and hash a bundle already stored as a layer manifest, reading only
+    `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
+    from ge_core.bundle import parse_view
+
+    async with parse_view(storage, manifest_digest) as opened:
+        metadata = parse_bundle(opened.root)
+        digest = harbor_content_digest(opened.root)
+    stored = StoredObject(
+        digest=manifest_digest, size_bytes=unpacked_bytes, content_type=CONTENT_TYPE
+    )
+    return PreparedBundle(metadata=metadata, digest=digest, stored=stored)
+
+
 async def index_prepared_bundle(
     session: AsyncSession,
     principal: Principal,
@@ -783,44 +817,6 @@ async def _write_gate(
     session.add(gate)
     await session.flush()
     return gate
-
-
-def extract_upload(archive_bytes: bytes, target: Path) -> Path:
-    """Unpack an in-memory upload and return its bundle root."""
-    import io
-
-    return _extract_upload(io.BytesIO(archive_bytes), target)
-
-
-def extract_upload_file(archive: Path, target: Path) -> Path:
-    """Unpack a file-backed upload without loading it into memory."""
-    try:
-        with archive.open("rb") as handle:
-            return _extract_upload(handle, target)
-    except OSError as exc:
-        raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
-
-
-def _extract_upload(archive: IO[bytes], target: Path) -> Path:
-    import tarfile
-
-    target.mkdir(parents=True, exist_ok=True)
-    try:
-        with tarfile.open(fileobj=archive, mode="r:gz") as tar:
-            tar.extractall(path=target, filter="data")
-    except (OSError, tarfile.TarError, EOFError) as exc:
-        raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
-
-    return _uploaded_bundle_root(target)
-
-
-def _uploaded_bundle_root(target: Path) -> Path:
-    if (target / "task.toml").is_file():
-        return target
-    entries = [path for path in target.iterdir() if not path.name.startswith(".")]
-    if len(entries) == 1 and entries[0].is_dir():
-        return entries[0]
-    raise BundleError("bundle has no task.toml at its root")
 
 
 def archive_dir(source: Path) -> bytes:

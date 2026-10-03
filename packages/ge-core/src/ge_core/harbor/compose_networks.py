@@ -2,10 +2,11 @@
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ge_core.task_tree import TaskPath
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,7 +119,8 @@ def _bind_source(entry: Any) -> str | None:
     return None if named and not source.startswith((".", "~")) else source
 
 
-def _escapes_task_directory(source: str, directory: Path) -> bool:
+def _escapes_task_directory(source: str, directory: TaskPath) -> bool:
+    """Whether a Compose bind source reaches outside *directory*."""
     if _PLATFORM_PATHS.fullmatch(source):
         return False
     match = _CONTEXT_DIR.match(source)
@@ -180,7 +182,8 @@ def _check_service_shape(name: str, service: dict[str, Any]) -> None:
         raise _refuse(f"deploy on service {name!r} may only size cpus, memory and pids")
 
 
-def validate_compose_networks(path: Path) -> dict[str, Any] | None:
+def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
+    """The Compose file at *path* parsed, after refusing networks and host access."""
     if not path.is_file():
         return None
     try:

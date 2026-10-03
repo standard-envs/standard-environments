@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-#: Where the wheels live: `gs://<bucket>` or `s3://<bucket>/<prefix>`.
+#: Where the wheels live: `gs://<bucket>[/<prefix>]`.
 CODE_STORE_ENV = "GE_CODE_STORE"
 #: Space-separated `<wheel filename>=sha256:<hex>` entries.
 CODE_WHEELS_ENV = "GE_CODE_WHEELS"
@@ -36,7 +36,7 @@ def parse_wheels(value: str) -> list[tuple[str, str]]:
 
 
 def cas_key(prefix: str, digest: str) -> str:
-    """The CAS layout `GcsStorage` and `S3Storage` both write."""
+    """The CAS layout `GcsStorage` writes."""
     hexdigest = digest.removeprefix("sha256:")
     key = f"sha256/{hexdigest[:2]}/{hexdigest[2:4]}/{hexdigest}"
     return f"{prefix}/{key}" if prefix else key
@@ -50,16 +50,6 @@ def _reader(store: str):
 
         blobs = storage.Client().bucket(bucket)
         return lambda digest: blobs.blob(cas_key(prefix, digest)).download_as_bytes()
-    if scheme == "s3" and bucket:
-        import boto3
-
-        s3 = boto3.client("s3")
-
-        def read(digest: str) -> bytes:
-            reply = s3.get_object(Bucket=bucket, Key=cas_key(prefix, digest))
-            return reply["Body"].read()
-
-        return read
     raise BootstrapError(f"unsupported {CODE_STORE_ENV}: {store!r}")
 
 

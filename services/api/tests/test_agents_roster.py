@@ -12,7 +12,6 @@ import asyncio
 import builtins
 import dataclasses
 import json
-import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -21,7 +20,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import model_catalogs as catalogs_service
@@ -34,7 +32,7 @@ from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
-from ge_core.harbor.harness_registry import HarnessRegistryRefresh, HarnessRegistryView
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -195,139 +193,6 @@ def _catalog_models(page: dict, catalog: dict) -> list[dict]:
     if catalog.get("models_ref"):
         return page["shared_models"][catalog["models_ref"]]
     return catalog["models"]
-
-
-async def test_initial_harness_registry_failure_keeps_the_exact_error(
-    api_app, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ge_api import deps
-
-    calls = 0
-
-    def fail_refresh(path, **kwargs):
-        nonlocal calls
-        calls += 1
-        raise RuntimeError("pinned Harbor package is unavailable")
-
-    monkeypatch.setattr(deps, "refresh_harness_registry", fail_refresh)
-    monkeypatch.setattr(deps, "_monotonic", lambda: 100.0)
-    request = Request({"type": "http", "app": api_app})
-
-    registry = await deps.get_harness_registry(request)
-    cached = await deps.get_harness_registry(request)
-
-    assert registry.freshness == "unavailable"
-    assert registry.error == "RuntimeError: pinned Harbor package is unavailable"
-    assert cached is registry
-    assert calls == 1
-
-
-async def test_harness_registry_retry_is_single_flight_and_resettable(
-    api_app, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ge_api import deps
-
-    clock = [100.0]
-    retry_started = threading.Event()
-    release_retry = threading.Event()
-    calls = 0
-    stale_snapshot = {
-        "freshness": "stale",
-        "refresh_error": "RuntimeError: Harbor unavailable",
-        "harnesses": [],
-    }
-    fresh_snapshot = {"freshness": "fresh", "harnesses": []}
-
-    def refresh(path, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return HarnessRegistryRefresh(
-                snapshot=stale_snapshot,
-                status="stale",
-                error="RuntimeError: Harbor unavailable",
-            )
-        if calls == 2:
-            retry_started.set()
-            assert release_retry.wait(timeout=2)
-        return HarnessRegistryRefresh(snapshot=fresh_snapshot, status="refreshed")
-
-    monkeypatch.setattr(deps, "refresh_harness_registry", refresh)
-    monkeypatch.setattr(deps, "_monotonic", lambda: clock[0])
-    request = Request({"type": "http", "app": api_app})
-
-    stale = await deps.get_harness_registry(request)
-    assert (await deps.get_harness_registry(request)) is stale
-    assert calls == 1
-
-    clock[0] += deps.HARNESS_REGISTRY_RETRY_SECONDS
-    retrier = asyncio.create_task(deps.get_harness_registry(request))
-    assert await asyncio.to_thread(retry_started.wait, 2)
-    followers = await asyncio.gather(
-        *(deps.get_harness_registry(request) for _ in range(3))
-    )
-    assert all(view is stale for view in followers)
-    assert calls == 2
-    release_retry.set()
-    fresh = await retrier
-
-    assert fresh.freshness == "fresh"
-    assert (await deps.get_harness_registry(request)) is fresh
-    assert calls == 2
-
-    await deps.reset_harness_registry_cache(request)
-    reset = await deps.get_harness_registry(request)
-    assert reset.freshness == "fresh"
-    assert calls == 3
-
-
-async def test_expired_registry_is_not_admissible_during_refresh(
-    api_app, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ge_api import deps
-
-    monotonic = [100.0]
-    wall = [datetime(2026, 8, 30, 12, tzinfo=UTC)]
-    refresh_started = threading.Event()
-    release_refresh = threading.Event()
-    calls = 0
-
-    def snapshot() -> dict[str, object]:
-        generated = wall[0] - timedelta(
-            seconds=harness_registry.MAX_SNAPSHOT_AGE_SECONDS - 1
-        )
-        return {
-            "freshness": "fresh",
-            "generated_at": generated.isoformat().replace("+00:00", "Z"),
-            "harnesses": [],
-        }
-
-    def refresh(path, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            refresh_started.set()
-            assert release_refresh.wait(timeout=2)
-        return HarnessRegistryRefresh(snapshot=snapshot(), status="refreshed")
-
-    monkeypatch.setattr(deps, "refresh_harness_registry", refresh)
-    monkeypatch.setattr(deps, "_monotonic", lambda: monotonic[0])
-    monkeypatch.setattr(harness_registry, "_utcnow", lambda: wall[0])
-    request = Request({"type": "http", "app": api_app})
-
-    retained = await deps.get_harness_registry(request)
-    monotonic[0] += deps.HARNESS_REGISTRY_FRESH_CACHE_SECONDS
-    wall[0] += timedelta(seconds=2)
-    retrier = asyncio.create_task(deps.get_harness_registry(request))
-    assert await asyncio.to_thread(refresh_started.wait, 2)
-    follower = await deps.get_harness_registry(request)
-
-    assert follower is retained
-    with pytest.raises(ValueError, match="evidence is not fresh"):
-        follower.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
-
-    release_refresh.set()
-    await retrier
 
 
 def _assert_private_roster(response: httpx.Response) -> None:

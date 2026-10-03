@@ -2313,7 +2313,6 @@ async def test_the_gate_attaches_only_an_explicit_judge_credential(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
         judge_credential_id=credential.credential_id,
     )
@@ -2572,7 +2571,6 @@ async def test_the_gate_refuses_someone_elses_credential(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             submitted_by=users["lab"],
             credential_id=credential.credential_id,
         )
@@ -2669,14 +2667,13 @@ async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
     assert await secret_store.get(gateway_ref) == "sk-funded-gateway-key"
 
 
-def test_settings_secret_refs_names_the_platform_worker_key() -> None:
-    """One place names the refs only settings hold, for the CLI and the schedule."""
+def test_no_setting_keeps_a_vault_ref_since_the_worker_key_retired() -> None:
+    """OQ4: the Batch worker is impersonated, so a stale key ref keeps nothing alive."""
     from ge_api.services.credentials import settings_secret_refs
 
-    worker_ref = "kms:7a1700962352ed024c29ece30d4c410e"
-    configured = Settings(gcpbatch={"worker_credential_ref": worker_ref})
+    stale = Settings(gcpbatch={"worker_credential_ref": "kms:" + "7a" * 16})
 
-    assert settings_secret_refs(configured) == frozenset({worker_ref})
+    assert settings_secret_refs(stale) == frozenset()
     assert settings_secret_refs(Settings()) == frozenset()
 
 
@@ -3084,7 +3081,6 @@ async def test_the_database_refuses_a_credential_variable_directly(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         model_catalogs=[],
         agents=["claude-code"],
         submitted_by=users["contributor"],
@@ -3118,7 +3114,6 @@ async def test_the_gate_carries_the_judge_selector_too(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
         env={"REWARDKIT_JUDGE": "codex"},
     )
@@ -3146,7 +3141,6 @@ async def test_the_gate_refuses_a_credential_in_its_env_too(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             submitted_by=users["contributor"],
             env={"CODEX_AUTH_JSON": "smuggled"},
         )
@@ -3449,7 +3443,6 @@ async def test_a_named_credential_without_a_submitter_is_refused(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             model_catalogs=[],
             agents=["claude-code"],
             credential_id=uuid4(),

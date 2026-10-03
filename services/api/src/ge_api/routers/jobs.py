@@ -72,6 +72,7 @@ from ge_api.services.job_logs import (
     read_job_logs,
 )
 from ge_api.services.jobs import (
+    ZERO_COST_NATIVE_AGENTS,
     ActiveJobInvariantError,
     DraftRunSubject,
     JobSubmissionRefused,
@@ -82,10 +83,12 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.visibility import visible_to
+from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -297,6 +300,19 @@ async def create_job(
             environment_kwargs = exc.environment_kwargs
         if refusal := services.settings.runner.lane_refusal(environment):
             raise JobSubmissionRefused(refusal)
+        harnesses = [t.harness for t in body.targets or ()] or list(body.agents)
+        if (
+            environment in VM_LANES
+            and body.n_attempts > 1
+            and any(h in ZERO_COST_NATIVE_AGENTS for h in harnesses)
+        ):
+            # Unbounded here (run groups cap rounds at 8): a $0 estimate would leave
+            # every extra attempt's trial VM unmetered.
+            raise JobSubmissionRefused(
+                f"zero-cost agents run with n_attempts=1 on {environment}"
+            )
+        if reasons := await remote_lane_reasons(environment, services, session):
+            raise JobSubmissionRefused("; ".join(reasons))
         try:
             continuation = await read_task_continuation(
                 services.storage, subject.archive_digest
@@ -307,7 +323,6 @@ async def create_job(
             session,
             subject,
             meter=services.meter,
-            bundle_root=services.settings.bundle_root,
             agents=body.agents,
             targets=(
                 [
@@ -536,11 +551,13 @@ async def retry_agent(
 async def get_job_logs(
     principal: CurrentUser, session: DbSession, services: CoreServices, job_id: UUID
 ) -> list[JobLogRead]:
+    """The job's phase logs, for its submitter or an admin."""
     job = await session.get(JobSubmission, job_id)
     if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
         raise HTTPException(status_code=404, detail=f"no job {job_id}")
 
     async def read() -> list[JobLogRead]:
+        """Every phase's log, read under the log-read admission."""
         phases = list(
             await session.scalars(
                 sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
@@ -563,7 +580,6 @@ async def get_job_logs(
             services.settings,
             services.secrets,
             scrub_log,
-            cache_scope=(principal.user_id, fingerprint),
             default_storage=services.storage,
         )
 

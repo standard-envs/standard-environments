@@ -232,7 +232,7 @@ async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
     from ge_core.ports.secrets import SecretNotFound
 
     store = LocalFileSecretStore(tmp_path / "vault")
-    # The platform worker key: only `GE_GCPBATCH__WORKER_CREDENTIAL_REF` names it.
+    # OQ4: the retired worker key's vault copy is an orphan, even under a stale ref.
     worker_ref = await store.put("worker-service-account-key-material")
     service = make_service(session, FakeRunner(), WorkerSettings(), secrets=store)
     service._services = replace(
@@ -272,9 +272,9 @@ async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
     )
     await activities.housekeeping("collect_orphaned_secrets")
 
-    with pytest.raises(SecretNotFound):
-        await store.get(orphan)
-    assert await store.get(worker_ref) == "worker-service-account-key-material"
+    for swept in (orphan, worker_ref):
+        with pytest.raises(SecretNotFound):
+            await store.get(swept)
     assert await store.get(route_ref) == "sk-funded-gateway-key"
     assert await store.get(context.secret_ref) == '["sk-injected-key-0123456789abcdef"]'
 

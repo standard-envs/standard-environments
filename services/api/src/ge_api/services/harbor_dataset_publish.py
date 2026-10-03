@@ -123,6 +123,7 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedObjectSnapshot,
 )
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
+from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
@@ -427,7 +428,11 @@ async def _classify_license_diff(
     """Classify a manifest whose digest differs from the stored one (ticket 134).
     Reads the row's `license_expression`; backfill never rewrites `manifest_digest`."""
     try:
-        stored_bytes = await storage.get_bytes(publication.manifest_digest)
+        stored_bytes = await storage.get_prefix(
+            publication.manifest_digest, MAX_LAYER_MANIFEST_BYTES + 1
+        )
+        if len(stored_bytes) > MAX_LAYER_MANIFEST_BYTES:
+            return "conflict"
         stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
     except Exception:
         return "conflict"
