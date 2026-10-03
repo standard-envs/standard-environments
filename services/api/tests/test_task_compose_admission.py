@@ -15,6 +15,7 @@ from ge_api.services.bundles import (
     ingest_bundle,
     parse_bundle,
     prepare_bundle,
+    prepare_stored_bundle,
 )
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.harbor_dataset_curate import (
@@ -222,3 +223,43 @@ def test_parse_leaves_the_egress_rule_off_a_yml_harbor_never_loads(tmp_path):
         "network_mode = 'allowlist'\nallowed_hosts = ['a.example']\n"
     )
     assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+
+
+STEP_TASK_TOML = (
+    '[task]\nname = "fixture/compose"\n'
+    "[verifier]\nenvironment_mode = 'separate'\n"
+    "[verifier.environment]\nnetwork_mode = 'no-network'\n"
+    "[[steps]]\nname = 'one'\n"
+)
+
+
+async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
+    tmp_path, bundle_storage
+):
+    """Review (Codex, PR 659): Harbor starts `steps/<name>/tests/docker-compose.yaml`
+    for that step's verifier, and admission never opened it."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    with pytest.raises(TaskComposeRefused) as refused:
+        await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+    assert str(refused.value).startswith(
+        "steps/one/tests/docker-compose.yaml: task Compose key 'privileged'"
+    )
+
+    # The step's own no-network policy brings the sidecar, which refuses `expose`.
+    (step / "docker-compose.yaml").write_text(
+        "services:\n  judge:\n    image: j:1\n    expose: ['8081']\n"
+    )
+    with pytest.raises(TaskComposeRefused, match="steps/one/tests.*cannot keep expose"):
+        parse_bundle(tmp_path)
+
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    prepared = await prepare_stored_bundle(
+        bundle_storage, stored.digest, unpacked_bytes=1
+    )
+    assert prepared.metadata.qualified_name == "fixture/compose"

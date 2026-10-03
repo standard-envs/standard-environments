@@ -44,6 +44,11 @@ COMPOSE_FILES: tuple[str, ...] = (
     "tests/docker-compose.yaml",
     "tests/docker-compose.yml",
 )
+#: A step's own verifier directory, which Harbor starts in place of `tests/` (globs).
+STEP_COMPOSE_FILES: tuple[str, ...] = (
+    "steps/*/tests/docker-compose.yaml",
+    "steps/*/tests/docker-compose.yml",
+)
 #: The small files admission, runtime indexing and image publish read; the next
 #: file a check needs is a row here, never another whole-bundle copy.
 ADMISSION_FILES: tuple[str, ...] = (
@@ -51,6 +56,7 @@ ADMISSION_FILES: tuple[str, ...] = (
     "environment/Dockerfile",
     "tests/Dockerfile",
     *COMPOSE_FILES,
+    *STEP_COMPOSE_FILES,
 )
 #: What taxonomy evidence reads (`taxonomy_evidence_from_bundle`), as globs.
 TAXONOMY_FILES: tuple[str, ...] = (

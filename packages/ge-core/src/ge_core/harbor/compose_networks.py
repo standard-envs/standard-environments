@@ -363,7 +363,8 @@ def _check_narrowing(name: str, service: dict[str, Any]) -> None:
 
 def egress_controlled_phases(root: TaskPath) -> set[str]:
     """The phase directories Harbor starts with its egress sidecar: any policy it
-    hands that environment (baseline or phase, every step) is not public."""
+    hands that environment (baseline or phase, every step) is not public; a step
+    with its own `steps/<name>/tests` answers for that directory, not `tests`."""
     try:
         task = TaskConfig.model_validate(
             tomllib.loads((root / "task.toml").read_text())
@@ -383,9 +384,11 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
         separate = plan.verifier_env_baseline is not None
         agent = [plan.agent_env_baseline, plan.agent_phase]
         verifier = [plan.verifier_env_baseline, plan.verifier_phase]
+        own = f"steps/{step.name}/tests" if step is not None else "tests"
+        tests = own if (root / own).is_dir() else "tests"
         for phase, policies in (
             ("environment", agent if separate else [*agent, plan.verifier_phase]),
-            ("tests", verifier if separate else []),
+            (tests, verifier if separate else []),
         ):
             if any(p and p.network_mode != NetworkMode.PUBLIC for p in policies):
                 phases.add(phase)
