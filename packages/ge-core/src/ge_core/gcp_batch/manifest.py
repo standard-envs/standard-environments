@@ -61,6 +61,9 @@ class PhaseManifest(BaseModel):
     harbor_job_config: dict[str, Any]
     task_archive_digests: list[str] = Field(default_factory=list)
     task_cas: CasLocation
+    #: U9: where this phase writes its tree (the shared CAS); None for a job begun
+    #: before it, whose trees stay in the batch bucket the VM is started with.
+    tree_cas: CasLocation | None = None
     #: Layer-manifest digest of the agent phase's runner job dir (grader only).
     source_output_digest: str | None = None
     #: 182: whose id the source digest's own directory layout uses -- the

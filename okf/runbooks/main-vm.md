@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-03T14:35:35Z"
+timestamp: "2026-10-03T15:45:56Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/taxonomy-jev-decides"
-  at: "2026-10-03T14:35:35Z"
-  details: "Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
-  method: "OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  at: "2026-10-03T15:45:56Z"
+  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
+  method: "OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: U9 (2026-10-02): read the switch section against deployment_switches.py (new OFF row with reason) and test_deployment_switches.py (both templates still pass with the row absent). Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -374,6 +374,9 @@ install that cannot prove its pin (the chain is in `okf/architectures/harbor-for
 manifest `/opt/ge/harbor-wheels.json`); lanes and platform catalogs follow from a background
 task. `GET /health/capabilities` (admins only) returns the same list plus harness-registry
 admission; `/health/ready` stays generic. On the VM, docker is `off_by_design`.
+`GE_GCPBATCH__LEGACY_TREES_MIGRATED` is an `off` row (U9, 2026-10-02): neither template sets
+it until the pre-U9 tree copy in the two-vm-gcp-batch note has run, when it becomes a
+`required` row at `true`.
 
 ## Beast's dataset worker
 
@@ -417,6 +420,16 @@ their manifests, and since SN-U7 it serves trial artifacts from their stored man
 with no cache, so nothing of a run is written there. A worker preparing local-lane jobs
 would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM runs none
 (below).
+
+## Generate runner publication trust (2026-10-02)
+
+`uv run python infra/beast/runner_publication_keys.py --directory <protected-key-directory>`
+generates an Ed25519 pair once and refuses to replace either existing key file.
+The private PEM has mode 0600 and stays on the trusted builder host; distribute
+only the public PEM and its printed authority fingerprint to API and worker hosts.
+Runtime `runner_publication.public_key_file` reads that external public key;
+`runner_publication.signing_key_file` belongs only to the builder. The helper
+contains no key installation or deployment step.
 
 ## What the main VM does not run
 

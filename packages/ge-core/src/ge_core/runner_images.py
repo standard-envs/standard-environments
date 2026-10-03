@@ -1,0 +1,293 @@
+"""Provider-scoped runner image identities and verification."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import re
+import subprocess
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+from ge_core.gcp_batch.registry import ImageResolver
+from ge_core.lanes import LANES
+from ge_core.runner_contract import (
+    hosted_metadata,
+    image_contract_digest,
+    repo_root,
+    worker_runner_contract_digest,
+)
+
+RUNNER_MODULES = {
+    spec.environment.value: spec.runner_module
+    for spec in LANES.values()
+    if spec.runner_module is not None
+}
+RUNNER_PREPARATION_DEADLINE = timedelta(minutes=45)
+PublicationVerifier = Callable[[str, str, str, str], Awaitable[bool]]
+PROBE_REASONS = tuple(f"{provider}_probe_failed:" for provider in RUNNER_MODULES)
+_LAUNCH_PREPARATION: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
+    "runner_launch_preparation", default=None
+)
+
+REPAIRABLE_REASONS = (
+    "runner_image_behind_contract:",
+    "runner_image_wrong_provider:",
+    "runner_image_missing:",
+)
+
+
+class RunnerPreparationFailed(ValueError):
+    """A bounded build failed permanently; waiting cannot recover it."""
+
+
+class RunnerPreparationPending(Exception):
+    """A new phase waits without interrupting observation of its predecessor."""
+
+
+@contextmanager
+def runner_launch_preparation(prepare: Callable[[], Awaitable[None]]) -> Iterator[None]:
+    """Bind preparation only to new phase launches in this status invocation."""
+    token = _LAUNCH_PREPARATION.set(prepare)
+    try:
+        yield
+    finally:
+        _LAUNCH_PREPARATION.reset(token)
+
+
+async def prepare_before_launch() -> None:
+    """Adapters call this before allocating capacity for a new phase."""
+    prepare = _LAUNCH_PREPARATION.get()
+    if prepare is not None:
+        await prepare()
+
+
+def expected_entrypoint(provider: str) -> list[str]:
+    """The provider registry selects the common bootstrap invocation."""
+    return ["python", "/opt/ge/runner_bootstrap.py", RUNNER_MODULES[provider]]
+
+
+def probe_failed(reasons: list[str]) -> bool:
+    """Only probe faults and image refusals can share a transient hold."""
+    return any(reason.startswith(PROBE_REASONS) for reason in reasons) and all(
+        reason.startswith(PROBE_REASONS + REPAIRABLE_REASONS) for reason in reasons
+    )
+
+
+def repository_of(reference: str) -> str:
+    """Discard a reference's tag or digest, preserving registry ports."""
+    repository = reference.split("@", 1)[0]
+    if ":" in repository.rsplit("/", 1)[-1]:
+        repository = repository.rsplit(":", 1)[0]
+    return repository
+
+
+@dataclass(frozen=True)
+class RunnerImageRequest:
+    """Non-secret build facts frozen by the requesting worker."""
+
+    provider: str
+    repository: str
+    contract: str
+    source_commit: str
+    authority: str = ""
+
+    def __post_init__(self) -> None:
+        """Refuse arguments that cannot name an internal committed build."""
+        if self.provider not in RUNNER_MODULES or not re.fullmatch(
+            r"[0-9a-f]{16}", self.contract
+        ):
+            raise ValueError("invalid runner provider or contract")
+        if self.authority and not re.fullmatch(r"[0-9a-f]{64}", self.authority):
+            raise ValueError("invalid runner publication authority")
+        if not re.fullmatch(r"[0-9a-f]{40}", self.source_commit):
+            raise ValueError("runner source must be a committed revision")
+        if not re.fullmatch(r"[a-zA-Z0-9.:_-]+/[a-zA-Z0-9/._-]+", self.repository):
+            raise ValueError("invalid runner repository")
+
+    @property
+    def tag(self) -> str:
+        """A contract tag never replaces another branch's image."""
+        return f"{self.repository}:toolchain-{self.contract}-{self.provider}"
+
+    @property
+    def workflow_id(self) -> str:
+        """Code-only commits share the same preparation workflow."""
+        key = hashlib.sha256(self.repository.encode()).hexdigest()[:16]
+        return f"runner-image/v2/{self.authority}/{key}/{self.provider}/{self.contract}"
+
+    @property
+    def publication_workflow_id(self) -> str:
+        """A live receipt outlasts completed execution-history retention."""
+        return self.workflow_id.replace("runner-image/", "runner-publication/", 1)
+
+
+@dataclass(frozen=True)
+class RunnerImagePublication:
+    """Signed build facts retained by Temporal without making it the trust root."""
+
+    request: RunnerImageRequest
+    digest: str
+    version: int = 2
+    signature: str = ""
+
+    def __post_init__(self) -> None:
+        """Bind provenance to one immutable image and its committed build facts."""
+        if (
+            type(self.version) is not int
+            or self.version != 2
+            or not re.fullmatch(
+                re.escape(self.request.repository) + r"@sha256:[0-9a-f]{64}",
+                self.digest,
+            )
+        ):
+            raise ValueError("invalid runner publication receipt")
+
+
+def publication_from(value: Any) -> RunnerImagePublication | None:
+    """Parse v2 build facts; callers must still verify their signature."""
+    if isinstance(value, RunnerImagePublication):
+        return value
+    if not isinstance(value, dict) or set(value) != {
+        "request",
+        "digest",
+        "version",
+        "signature",
+    }:
+        return None
+    try:
+        return RunnerImagePublication(
+            RunnerImageRequest(**value["request"]),
+            value["digest"],
+            value["version"],
+            value["signature"],
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def build_request(provider: str, reference: str) -> RunnerImageRequest:
+    """Use hosted metadata or this checkout's committed source identity."""
+    metadata = hosted_metadata()
+    root = repo_root()
+    source = metadata.get("source_commit")
+    if not source and root is not None:
+        source = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    contract = worker_runner_contract_digest()
+    if not source or not contract:
+        raise ValueError("runner source or toolchain metadata is unavailable")
+    from ge_core.runner_publications import public_key, publication_authority
+
+    return RunnerImageRequest(
+        provider,
+        repository_of(reference),
+        contract,
+        source,
+        publication_authority(public_key()),
+    )
+
+
+def verify_image(request: RunnerImageRequest, image: dict[str, Any]) -> None:
+    """Only the requested linux/amd64 bootstrap can release a build wait."""
+    config = image.get("config") or {}
+    if image.get("architecture") != "amd64" or image.get("os") != "linux":
+        raise ValueError("runner image has the wrong architecture")
+    if image_contract_digest(config.get("Labels") or {}) != request.contract:
+        raise ValueError("runner image has the wrong contract")
+    expected = expected_entrypoint(request.provider)
+    if config.get("Entrypoint") != expected:
+        raise ValueError("runner image has the wrong provider entrypoint")
+
+
+def repairable(reasons: list[str]) -> bool:
+    """A repairable lane has no unrelated configuration refusal."""
+    return bool(reasons) and all(
+        reason.startswith(REPAIRABLE_REASONS) for reason in reasons
+    )
+
+
+async def compatible_publication(
+    images: ImageResolver | None,
+    reference: str,
+    provider: str,
+    *,
+    contract: str | None = None,
+    publication_verifier: PublicationVerifier | None = None,
+    refresh: bool = False,
+) -> str | None:
+    """Look up a contract publication without starting any workflow."""
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
+
+    fresh = getattr(images, "fresh_digest_for", None)
+    if refresh and fresh is None:
+        raise ImageResolveError("runner image fresh resolution unavailable")
+    contract = contract or await asyncio.to_thread(worker_runner_contract_digest)
+    if (
+        not contract
+        or images is None
+        or not hasattr(images, "labels_for")
+        or not hasattr(images, "entrypoint_for")
+    ):
+        return None
+    tag = f"{repository_of(reference)}:toolchain-{contract}-{provider}"
+    try:
+        if refresh:
+            assert fresh is not None
+            resolve = fresh
+        else:
+            resolve = images.digest_for
+        digest = await resolve(tag)
+        if refresh:
+            digest = await resolve(digest)
+        labels = await images.labels_for(digest)
+        entrypoint = await images.entrypoint_for(digest)
+    except ImageMissingError:
+        return None
+    except (ImageResolveError, ValueError):
+        if refresh:
+            raise
+        return None
+    if image_contract_digest(labels) != contract:
+        return None
+    if entrypoint != expected_entrypoint(provider):
+        return None
+    if publication_verifier is None or not await publication_verifier(
+        provider, repository_of(reference), contract, digest
+    ):
+        return None
+    return digest
+
+
+async def provider_reason(
+    images: ImageResolver, reference: str, provider: str, *, refresh: bool = False
+) -> str | None:
+    """Require the exact bootstrap command whenever entrypoint metadata is readable."""
+    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
+
+    try:
+        entrypoint = await images.entrypoint_for(reference)
+    except ImageMissingError:
+        if refresh:
+            return f"runner_image_missing: {reference}"
+        return None
+    except ImageResolveError:
+        if refresh:
+            raise
+        return None
+    expected = expected_entrypoint(provider)
+    if entrypoint != expected:
+        return (
+            f"runner_image_wrong_provider: {reference} entrypoint {entrypoint!r} "
+            f"differs from {expected!r}"
+        )
+    return None

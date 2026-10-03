@@ -52,10 +52,9 @@ generated:
   by: "claude/cli-model-lists"
   at: "2026-10-02T13:00:00Z"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:04Z"
-  details: "OKF sweep (2026-10-02): the long-horizon constant is named LONG_HORIZON_AGENT_TIMEOUT_SEC in ge_core/harbor/continuation.py; the runner list adds Ec2HarborRunner; the job-submit example lists docker, gcpbatch and ec2; the publish step says admin or dev."
-  method: "OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -72,7 +71,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-10-03T00:57:05Z"
+timestamp: "2026-10-03T09:31:01Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -326,7 +325,7 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
   runtime payload.
 - **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
 
-GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
+GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (live `jobs/` scratch, and the trees of runs begun before U9 moved phase trees to `-cas` on 2026-10-02), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
 
 ## Retained CLI Evidence Projection
 
