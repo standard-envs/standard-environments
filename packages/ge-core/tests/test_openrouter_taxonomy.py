@@ -222,6 +222,7 @@ async def test_jev_refuses_an_answer_another_model_served(
     """Only the Jev alias or its dated revision may answer; the cost is kept."""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Answer every question, naming the served model."""
         return httpx.Response(
             200,
             json={
