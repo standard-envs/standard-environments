@@ -129,3 +129,76 @@ def test_host_vm_readiness_does_not_offer_runner_image_preparation():
     refusal = ["runner_image_behind_contract: old"]
     assert LaneStatus(batch, refusal).can_prepare
     assert not LaneStatus(ec2, refusal).can_prepare
+
+
+@pytest.mark.parametrize(
+    "reasons,expected",
+    [
+        (["runner_image_behind_contract: old"], []),
+        (["runner_image_missing: old"], []),
+        (
+            ["runner_image_behind_contract: old", "missing bucket"],
+            ["runner_image_behind_contract: old", "missing bucket"],
+        ),
+        (["missing bucket"], ["missing bucket"]),
+    ],
+)
+async def test_remote_gcp_preflight_allows_only_automatic_image_repairs(
+    monkeypatch: pytest.MonkeyPatch, reasons: list[str], expected: list[str]
+) -> None:
+    """Submission queues repairable images while raw readiness retains refusals."""
+    from ge_api.services import run_group_lanes as lanes
+
+    runner = _FakeGcpRunner(reasons[0])
+    services = _gcp_services(runner)
+    configured = reasons if len(reasons) > 1 or reasons[0] == "missing bucket" else []
+    monkeypatch.setattr(lanes, "preflight_reasons", lambda *a, **k: configured.copy())
+    assert await lanes._gcpbatch_reasons(services, _FAKE_SESSION) == reasons
+    assert (
+        await lanes.remote_lane_reasons("gcpbatch", services, _FAKE_SESSION) == expected
+    )
+    assert await lanes._gcpbatch_reasons(services, _FAKE_SESSION) == reasons
+
+
+async def test_remote_ec2_preflight_preserves_image_shaped_admission_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EC2 readiness keeps every refusal because host Harbor owns its VMs."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import run_group_lanes as lanes
+
+    reasons = ["runner_image_behind_contract: unavailable"]
+    services = SimpleNamespace(
+        settings=SimpleNamespace(ec2=SimpleNamespace(missing=lambda: [])),
+        runner_for=lambda _: object(),
+    )
+    admission = AsyncMock(return_value=reasons)
+    monkeypatch.setattr(lanes, "_ec2_probe", None)
+    monkeypatch.setattr(lanes, "_ec2_admission", admission)
+    assert await lanes.remote_lane_reasons("ec2", services, _FAKE_SESSION) == reasons
+    admission.assert_awaited_once_with(services.settings.ec2)
+    assert not lanes.LaneStatus(lanes.lane_for("ec2"), reasons).can_prepare
+
+
+async def test_remote_preflight_never_probes_docker_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Docker remains owned by the caller's host readiness boundary."""
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import run_group_lanes as lanes
+
+    readiness = AsyncMock(side_effect=AssertionError("unexpected Docker probe"))
+    docker = replace(lanes.lane_for("docker"), readiness=readiness)
+    monkeypatch.setattr(
+        lanes,
+        "EXECUTION_LANES",
+        tuple(
+            docker if lane.provider == "docker" else lane
+            for lane in lanes.EXECUTION_LANES
+        ),
+    )
+    assert await lanes.remote_lane_reasons("docker", object(), _FAKE_SESSION) == []
+    readiness.assert_not_awaited()

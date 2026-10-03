@@ -212,8 +212,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
 async def remote_lane_reasons(
     provider: str, services: Services, session: AsyncSession
 ) -> list[str]:
-    """Why a non-Docker lane cannot take work now, from its registered readiness;
-    run groups and single jobs both refuse on it before writing any job row."""
+    """Submission refusals exclude image repairs that the worker can prepare."""
     # gke has no lane row: the docker runner serves it and it reports no readiness.
     if provider == RunnerEnvironment.DOCKER.value or provider not in lane_providers():
         return []
@@ -225,7 +224,7 @@ async def remote_lane_reasons(
         lane.provider,
         round((time.monotonic() - started) * 1000),
     )
-    return reasons
+    return [] if LaneStatus(lane, reasons).can_prepare else reasons
 
 
 def lane_providers() -> tuple[str, ...]:

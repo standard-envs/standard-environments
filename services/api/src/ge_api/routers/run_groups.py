@@ -97,7 +97,6 @@ from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import RunnerEnvironment
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
@@ -222,14 +221,8 @@ async def _preflight_lane(
         raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
-    else:
-        from ge_core.runner_images import repairable
-
-        reasons = await remote_lane_reasons(run.sandbox.provider, services, session)
-        if reasons and (
-            run.sandbox.provider not in RUNNER_IMAGE_LANES or not repairable(reasons)
-        ):
-            raise RunGroupRefused("; ".join(reasons))
+    elif reasons := await remote_lane_reasons(run.sandbox.provider, services, session):
+        raise RunGroupRefused("; ".join(reasons))
 
 
 async def _check_launch(
