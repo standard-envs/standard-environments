@@ -21,10 +21,12 @@ from temporalio.exceptions import ApplicationError
 
 from ge_core.config import RunnerCloudBuildSettings, get_settings
 from ge_core.harbor.pin import HarborPin
+from ge_core.runner_build_admission import verify_build_admission
 from ge_core.runner_contract import repo_root
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
+from .runner_build_budget import claim_build_budget, complete_build_budget
 from .runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 TERMINAL = {"SUCCESS", "FAILURE", "INTERNAL_ERROR", "TIMEOUT", "CANCELLED", "EXPIRED"}
@@ -174,7 +176,7 @@ def build_config(
         + shlex.quote(request.source_commit)
         + '; test "$(git rev-parse HEAD)" = '
         + shlex.quote(request.source_commit)
-        + "; /usr/local/bin/uv run --frozen python -c "
+        + "; /usr/local/bin/uv run --frozen --package ge-core --no-dev python -c "
         + shlex.quote(probe)
         + " > /workspace/probe-contract"
     )
@@ -192,6 +194,9 @@ def build_config(
             "/usr/local/bin/uv",
             "run",
             "--frozen",
+            "--package",
+            "ge-core",
+            "--no-dev",
             "python",
             "scripts/build_batch_runner_image.py",
             "--registry",
@@ -309,6 +314,7 @@ async def remote_build(
 ) -> str:
     """Submit or rejoin one fresh managed worker; never execute source on the
     controller."""
+    verify_build_admission(request)
     config = cloud_build_settings()
     info = activity.info()
     if (
@@ -356,6 +362,12 @@ async def remote_build(
             and info.attempt > intent.data["activity_attempt"]
         ):
             sequence = 1 if intent is None else intent.data["sequence"] + 1
+            await _call(
+                claim_build_budget(
+                    client, config, request.repository, f"{invocation}/{sequence}"
+                ),
+                {"invocation": invocation},
+            )
             archive = await source_archive(checkout, env, run, pin)
             source_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
             source_name = f"runner-builds/{invocation}/{sequence}/{source_hash}.tar.gz"
@@ -376,6 +388,8 @@ async def remote_build(
             }
             data = {
                 "phase": "ready",
+                "project": config.project,
+                "location": config.location,
                 "sequence": sequence,
                 "activity_attempt": info.attempt,
                 "config_digest": digest,
@@ -388,11 +402,16 @@ async def remote_build(
                 client.save_intent(name, data, intent.generation if intent else 0), data
             )
         data = intent.data
+        permit = f"{invocation}/{data['sequence']}"
+        await _call(
+            claim_build_budget(client, config, request.repository, permit), data
+        )
         if data["phase"] == "ready":
             data = {**data, "phase": "submitting"}
             intent = await _call(
                 client.save_intent(name, data, intent.generation), data
             )
+            verify_build_admission(request)
             build = await _call(client.create(data["config"]), data)
             data = {**data, "phase": "accepted", "build_id": build["id"]}
             intent = await _call(
@@ -422,6 +441,7 @@ async def remote_build(
                 intent = await _call(
                     client.save_intent(name, data, intent.generation), data
                 )
+                await _call(complete_build_budget(client, permit), data)
                 await _call(
                     client.delete_source(
                         data["source_name"], data["source_generation"]

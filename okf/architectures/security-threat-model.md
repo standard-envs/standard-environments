@@ -580,7 +580,7 @@ Source authorization accepts only the deployed revision or trusted-origin `main`
 
 ## Runner contract foundation (2026-10-02)
 
-The recipe ingredient covers executable runner inputs, including provider entrypoints and parser directives, while ignoring catalog-only edits and ordinary comments. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.
+The recipe ingredient covers runner Docker instructions, provider entrypoints, parser directives, the build script's static local Python import closure, and ge-core/workspace-dependency backend configuration and custom hooks. Managed probe/build steps synchronize only ge-core without dev dependencies; unsupported backend paths, dynamic metadata/loaders and backend environment overrides refuse. Python AST normalization excludes ordinary comments, leading docstrings and formatting; unimported job source and catalog-only Dockerfile instructions do not change the epoch. A signed receipt from a changed executable epoch fails adoption after clean-source revert. This foundation prepares the ingredient and provenance fixtures; the worker and image contract formulas retain their previous inputs until automatic preparation is enabled. Hosted workers read the baked descriptor and reject an invalid or missing contract.
 
 Each completed fresh registry probe seeds the mutable tag cache, including overlapping probes that return different digests. Explicit cache invalidation prevents earlier probes from repopulating it; a fresh completion also prevents older ordinary lookups from overwriting its digest.
 

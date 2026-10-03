@@ -819,6 +819,8 @@ class RunnerCloudBuildSettings(BaseModel):
     )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
+    max_builds_per_day: int = Field(default=3, ge=1, le=100)
+    max_reserved_runtime_seconds_per_day: int = Field(default=4500, ge=60, le=150000)
 
 
 class RunnerPublicationSettings(BaseModel):
@@ -826,6 +828,8 @@ class RunnerPublicationSettings(BaseModel):
 
     public_key_file: Path | None = None
     signing_key_file: Path | None = None
+    admission_public_key_file: Path | None = None
+    admission_signing_key_file: Path | None = None
     cloud_build: RunnerCloudBuildSettings | None = None
     build_work_dir: Path | None = None
 

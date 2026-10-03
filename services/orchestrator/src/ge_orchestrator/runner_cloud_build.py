@@ -18,6 +18,10 @@ from google.cloud import storage
 from ge_core.config import RunnerCloudBuildSettings
 
 
+class BuildIntentConflict(RuntimeError):
+    """A generation-fenced writer lost its compare-and-swap."""
+
+
 @dataclass(frozen=True)
 class BuildIntent:
     """A durable submission checkpoint and its optimistic storage generation."""
@@ -105,7 +109,9 @@ class GoogleCloudBuild:
                     retry=None,
                 )
             except PreconditionFailed as exc:
-                raise RuntimeError("runner build intent changed concurrently") from exc
+                raise BuildIntentConflict(
+                    "runner build intent changed concurrently"
+                ) from exc
             return BuildIntent(data, int(blob.generation))
 
         return await asyncio.to_thread(execute)

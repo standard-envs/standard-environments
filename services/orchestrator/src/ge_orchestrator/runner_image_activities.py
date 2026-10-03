@@ -186,6 +186,12 @@ class RunnerImageActivities:
 
     def _authorize_build(self, request: RunnerImageRequest) -> None:
         """Bind requests to this deployment's provider repository and workflow."""
+        from ge_core.runner_build_admission import verify_build_admission
+
+        try:
+            verify_build_admission(request)
+        except ValueError as exc:
+            raise ApplicationError(str(exc), non_retryable=True) from exc
         settings = get_settings()
         provider_settings = getattr(settings, request.provider, None)
         references = [getattr(provider_settings, "runner_image", None)]
@@ -307,6 +313,7 @@ class RunnerImageActivities:
         env.pop("GE_RUNNER_METADATA", None)
         await self._acquire()
         try:
+            self._authorize_build(request)
             try:
                 verification = public_key()
                 if request.authority != publication_authority(verification):

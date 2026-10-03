@@ -35,6 +35,28 @@ def configured_runner_destination(monkeypatch):
         }
     )
     monkeypatch.setattr(module, "get_settings", lambda: configured)
+    from datetime import UTC, datetime
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core.runner_build_admission import authorize_request
+
+    admission_key = Ed25519PrivateKey.generate()
+    request_type = RunnerImageRequest
+
+    def authorized_request(*args, **kwargs):
+        """Exercise existing build tests with evaluator-authorized requests."""
+        return authorize_request(
+            request_type(*args, **kwargs),
+            admission_key,
+            expires_at=int(datetime.now(UTC).timestamp()) + 3600,
+        )
+
+    monkeypatch.setitem(globals(), "RunnerImageRequest", authorized_request)
+    monkeypatch.setattr(
+        "ge_core.runner_build_admission.admission_public_key",
+        lambda: admission_key.public_key(),
+    )
 
 
 async def test_reuse_inspects_the_resolved_digest_not_the_mutable_tag(

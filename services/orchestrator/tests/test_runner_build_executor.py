@@ -21,6 +21,30 @@ from ge_orchestrator import runner_build_executor as module
 from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 
+@pytest.fixture(autouse=True)
+def evaluator_admission(monkeypatch):
+    """Cloud execution fixtures carry real independent evaluator signatures."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core.runner_build_admission import authorize_request
+
+    key = Ed25519PrivateKey.generate()
+    request_type = RunnerImageRequest
+
+    def admitted_request(*args, **kwargs):
+        """Sign the current fixture facts without weakening any cloud assertion."""
+        return authorize_request(
+            request_type(*args, **kwargs),
+            key,
+            expires_at=int(datetime.now(UTC).timestamp()) + 3600,
+        )
+
+    monkeypatch.setitem(globals(), "RunnerImageRequest", admitted_request)
+    monkeypatch.setattr(
+        "ge_core.runner_build_admission.admission_public_key", lambda: key.public_key()
+    )
+
+
 @pytest.fixture
 def config():
     """Trusted deployment settings carry a pinned independent execution image."""
@@ -75,6 +99,7 @@ class ManagedService:
     def __init__(self, status="SUCCESS", probe_exit=None, lost_ack=False):
         """Keep service state across activity retries without trusting build stdout."""
         self.intent = None
+        self.ledger = None
         self.builds = []
         self.status = status
         self.probe_exit = probe_exit
@@ -83,12 +108,18 @@ class ManagedService:
         self.cancelled = []
         self.archives = []
 
-    async def load_intent(self, _):
+    async def load_intent(self, name):
         """Return the durable state left by the previous controller attempt."""
-        return copy.deepcopy(self.intent)
+        return copy.deepcopy(
+            self.ledger if name.endswith("admission.json") else self.intent
+        )
 
-    async def save_intent(self, _, data, generation):
+    async def save_intent(self, name, data, generation):
         """Reject concurrent stale writers before another create can be authorized."""
+        if name.endswith("admission.json"):
+            assert generation == (self.ledger.generation if self.ledger else 0)
+            self.ledger = BuildIntent(copy.deepcopy(data), generation + 1)
+            return copy.deepcopy(self.ledger)
         assert generation == (self.intent.generation if self.intent else 0)
         self.intent = BuildIntent(copy.deepcopy(data), generation + 1)
         return copy.deepcopy(self.intent)
@@ -522,7 +553,9 @@ assert pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.environ['TMPDIR'])
                 "#!"
                 + sys.executable
                 + (
-                    "\nimport os,pathlib,subprocess,sys,tempfile\nassert not path"
+                    "\nimport os,pathlib,subprocess,sys,tempfile\n"
+                    'assert sys.argv[1:6] == ["run","--frozen",'
+                    '"--package","ge-core","--no-dev"]\nassert not path'
                     'lib.Path(os.environ["HOME"],".local/bin/uv").exists()\nasse'
                     "rt pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.envi"
                     'ron["TMPDIR"])\nif "-c" in sys.argv: print("'
@@ -530,7 +563,8 @@ assert pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.environ['TMPDIR'])
                 + image_request.contract
                 + (
                     '")\nelse: subprocess.run([sys.executable,"scripts/build_bat'
-                    'ch_runner_image.py",*sys.argv[4:]],check=True)\n'
+                    'ch_runner_image.py",*sys.argv[sys.argv.index('
+                    '"scripts/build_batch_runner_image.py")+1:]],check=True)\n'
                 )
             )
             uv.chmod(0o700)
@@ -670,7 +704,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
     consumer.mkdir()
     consumer.joinpath("pyproject.toml").write_text(
         (
-            '[project]\nname="consumer"\nversion="1.0"\nrequires-python=">'
+            '[project]\nname="ge-core"\nversion="1.0"\nrequires-python=">'
             '=3.12"\ndependencies=["fixture-private @ git+'
         )
         + url
@@ -693,6 +727,9 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
             uv,
             "run",
             "--frozen",
+            "--package",
+            "ge-core",
+            "--no-dev",
             "--offline",
             "--no-build-isolation",
             "--python",
@@ -734,7 +771,7 @@ async def test_activity_budget_exhaustion_cancels_the_accepted_build(
     service = ManagedService(status="WORKING")
     now = context[0].started_time.timestamp()
     clock = iter([now, now + 1800])
-    monkeypatch.setattr(module.time, "time", lambda: next(clock))
+    monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: next(clock)))
     with pytest.raises(TimeoutError, match="activity budget"):
         await module.remote_build(
             image_request, tmp_path, {}, no_command, client=service
@@ -789,3 +826,33 @@ async def test_accepted_execution_bounds_must_match_persisted_configuration(
             image_request, tmp_path, {}, no_command, client=service
         )
     assert service.cancelled == ["1"]
+
+
+async def test_expired_admission_before_post_cannot_create_paid_worker(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """Admission is rechecked after durable staging and immediately before POST."""
+    from ge_core import runner_build_admission
+
+    service = ManagedService()
+    original = service.save_intent
+
+    async def expire(name, data, generation):
+        """Simulate authorization expiry after the submitting checkpoint commits."""
+        result = await original(name, data, generation)
+        if data.get("phase") == "submitting":
+            monkeypatch.setattr(
+                runner_build_admission,
+                "time",
+                SimpleNamespace(time=lambda: image_request.admission_expires_at),
+            )
+        return result
+
+    service.save_intent = expire
+    with pytest.raises(ValueError, match="expired"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.builds == []
+    assert service.intent.data["phase"] == "submitting"
+    assert service.ledger.data["active"] is not None

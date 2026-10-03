@@ -107,6 +107,31 @@ when controller connectivity is unavailable.
 Set the deployment's `GE_GCPBATCH__RUNNER_IMAGE` consistently on signing, API and
 evaluation hosts. Catalog SSH settings are independent of this managed route.
 
+## Build admission and aggregate limits
+
+The evaluator worker authorizes the exact provider, repository, expected contract,
+committed source and publication authority with a separate Ed25519 admission key.
+Its one-hour signature expires after the 45-minute preparation deadline. The
+signer verifies it before registry inspection or managed cloud execution. Public
+Temporal credentials cannot mint build permission. Authorization fields do not
+change the singleton workflow identity or the existing v2 receipt payload.
+
+A generation-fenced object at `runner-build-admission/admission.json` allows one
+globally active build across controller processes. Each repository defaults to
+three new build attempts and 4,500 reserved execution seconds in a rolling 24-hour
+window. Every attempt reserves its configured maximum execution time (at most
+25 minutes), including failures; an exact intent retry/rejoin adds no charge.
+The window advances automatically. These are submission and runtime resource
+bounds, not an exact billing guarantee. Configure only finite positive limits.
+
+A terminal provider response releases the active slot. A later controller can
+reconcile an abandoned accepted build only when its exact ID, trusted config,
+project/location and unchanged intent generation prove terminal execution; the
+ledger's generation and active identity fence release. Unknown submissions,
+pre-intent crashes and uncertain cancellation keep the slot charged. Never put
+the admission ledger under source/intent lifecycle deletion, or erase it to bypass
+the rolling allowance. Ordinary source objects can keep their separate lifecycle.
+
 ## Generate and distribute trust
 
 Create the service account and its key directory on the runner host, then run
@@ -147,7 +172,14 @@ set their public path in each runtime environment and use a separate runner role
 
 Missing, malformed, mismatched or permissive private key files refuse runner
 startup. Missing public trust refuses preparation before launch attempts.
-A verified existing receipt remains reusable across code-only revisions.
+A verified existing receipt remains reusable across code-only revisions. The
+recipe epoch binds runner Docker instructions, the build script's static local
+imports, and ge-core/workspace-dependency backend configuration and custom hooks.
+Managed probe/build steps synchronize only ge-core without dev dependencies.
+Unsupported backend paths, dynamic metadata/loaders and backend environment
+overrides refuse. Ordinary Python comments, formatting, unimported job code and
+catalog-only Dockerfile edits preserve the epoch. A receipt for a changed
+executable epoch cannot authorize its image after a clean-source revert.
 For a new build, the deployed revision is authorized directly. Other requested
 revisions must belong to `main` fetched from the release checkout's configured
 `origin`; the request cannot select a remote or ref. Fetches and ancestry checks

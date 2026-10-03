@@ -1,4 +1,4 @@
-"""Generate a builder-only Ed25519 key and distributable runtime verification key."""
+"""Generate separate publication or evaluator-admission Ed25519 key pairs."""
 
 import argparse
 import os
@@ -21,11 +21,13 @@ def _write_key(path: Path, data: bytes, mode: int) -> None:
         raise
 
 
-def generate(directory: Path) -> tuple[Path, Path, str]:
+def generate(directory: Path, purpose: str = "publication") -> tuple[Path, Path, str]:
     """Create a new pair without replacing an existing deployment authority."""
+    if purpose not in {"publication", "admission"}:
+        raise ValueError("unknown runner key purpose")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    private_path = directory / "runner-publication-private.pem"
-    public_path = directory / "runner-publication-public.pem"
+    private_path = directory / f"runner-{purpose}-private.pem"
+    public_path = directory / f"runner-{purpose}-public.pem"
     if private_path.exists() or public_path.exists():
         raise FileExistsError("runner publication key files already exist")
     key = Ed25519PrivateKey.generate()
@@ -50,12 +52,16 @@ def main() -> None:
     """Print paths and the public fingerprint, never private key material."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument(
+        "--purpose", choices=["publication", "admission"], default="publication"
+    )
     args = parser.parse_args()
     private_path, public_path, authority = generate(
-        args.directory.expanduser().resolve()
+        args.directory.expanduser().resolve(), args.purpose
     )
-    print(f"signing_key_file={private_path}")
-    print(f"public_key_file={public_path}")
+    prefix = "admission_" if args.purpose == "admission" else ""
+    print(f"{prefix}signing_key_file={private_path}")
+    print(f"{prefix}public_key_file={public_path}")
     print(f"authority={authority}")
 
 
