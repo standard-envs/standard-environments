@@ -355,13 +355,13 @@ async def _drive(
     quality_estimated_usd: float | None,
     runner: _LadderRunner | None = None,
 ) -> tuple[_LadderRunner, ValidityGateResult | None]:
+    """Run the check rung for *task* to completion and return its gate run."""
     runner = runner or _LadderRunner(task.digest)
     service = _service(session, runner, bundle_storage)
     await enqueue_gate_run(
         session,
         task,
         meter=service._services.meter,
-        bundle_root=bundle_root,
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=quality_estimated_usd,
@@ -578,7 +578,6 @@ async def test_task_workspace_reports_pending_then_running_rung_lifecycle(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.25,
     )
@@ -627,7 +626,6 @@ async def test_task_workspace_reports_the_active_rung_execution_lane(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.25,
         environment=environment,
@@ -671,7 +669,6 @@ async def test_task_workspace_does_not_mix_a_new_ladder_with_old_rungs(
         session,
         gated_task,
         meter=service._services.meter,
-        bundle_root=tmp_path / "bundles",
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,

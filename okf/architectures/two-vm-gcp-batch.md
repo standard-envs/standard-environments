@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-02T16:07:46Z"
+timestamp: "2026-10-03T00:57:05Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -23,15 +23,17 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/live/vm.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
-  - resource: "packages/ge-core/src/ge_core/batch_scratch.py"
+  - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T16:07:46Z"
-  method: "AWS Batch retired (2026-10-02): read against build_batch_runner_image.py PROVIDER_REPOSITORIES, the Dockerfile (no awsbatch stage), test_run_bucket_retention.py (gcpbatch only), source_token_channel.py, gcp_batch/runner.py (PullToken import) and gcp_batch_runner.py _wrong_provider (unchanged guard); ge-core runner, image-script and retention suites green. Earlier: Codex round 5 (2026-10-02): read against registry_cleanup.json/.py (repository), main.tf (local.registry_cleanup, repository_id), images.cleaned_repository, registry._bearer (ARTIFACT_REGISTRY_SUFFIX) and _split_digest_reference; test_the_managed_repository_is_reserved_wherever_the_runner_image_lives, test_the_pin_scan_matches_packages_the_way_the_policy_does, test_confirm_drops_a_decorative_tag_before_the_digest and test_no_worker_token_goes_to_a_registry_outside_artifact_registry red then green. Earlier: Codex round 4 (2026-10-02): read against images.cleaned_repository/refuse_cleaned_package, gcp_batch_runner._resolve_image/_confirm_pin (setting parameter) and _platform_images, main.tf KEEP note; test_another_projects_ge_repository_is_not_the_cleaned_one and test_a_gone_sidecar_pin_names_the_sidecar_setting red then green. Earlier: Codex round 3 (2026-10-02): read against images.refuse_cleaned_package/record_image, dataset_images.registry_ref_for/record_registry_image, registry.ImageNotFound/confirm, gcp_batch_runner._confirm_pin and _check_source_commit (labels warn only), main.tf cleanup comments and the tftest; tests red then green: test_confirm_heads_a_digest_every_time_and_names_a_404_not_found, test_a_deleted_digest_pin_is_refused_even_with_cached_labels, test_a_registry_fault_never_refuses_a_digest_pin, test_ingestion_cannot_record_an_image_under_a_cleaned_package, test_an_external_registry_image_with_a_runner_like_name_is_recorded; tftest shown to miss then catch a tagged DELETE rule. Earlier: Codex round 2 (2026-10-02): read against registry_cleanup.py/.json, infra/gcpbatch/main.tf (jsondecode(file(...))), dataset_images.record_registry_image and gcp_batch_runner._check_source_commit; test_an_unreadable_digest_pin_is_refused_not_launched, test_recording_a_task_image_under_a_cleaned_package_is_refused and test_terraform_reads_the_cleaned_packages_from_the_shared_file red then green. Earlier: Codex PR 616 round (2026-10-02): read against infra/gcpbatch/main.tf (DELETE tag_state UNTAGGED; tag KEEP rule removed), dataset_images.RUNNER_PACKAGES and registry_ref_for (an earlier draft of this entry said sandbox_images, where the constant never landed); test_a_task_image_named_like_a_cleaned_runner_package_is_refused and the UNTAGGED tftest assertion failed before and pass after. Earlier: Runner image cleanup review fix (2026-10-02): runner_packages narrowed to batch-runner after the review found litellm's Cloud Run job pins catalog-sync@sha256; cli/tests/test_registry_cleanup_scope.py failed before the narrowing and passes after. Earlier: Runner image cleanup (2026-10-02): read against infra/gcpbatch/main.tf cleanup_policies (DELETE older_than 2592000s; KEEP 10 most recent; KEEP tags main and toolchain-, all scoped to batch-runner and catalog-sync) and gcp_batch_runner._runner_image (resolves the configured tag per phase, so old digests are not pulled); terraform test 1 passed; live plan: 1 in-place update; 15 of 151 batch-runner versions are older than 30 days. Earlier: Grader failure stage (2026-09-30): the grader-only regrade section says a FAILED Batch phase reports its own phase as the stage (batch_job_failed), so a crashed grader regrades on retry; re-read against gcp_batch_runner.py status() and service._record_terminal_failure; test_a_failed_batch_phase_is_recorded_under_its_own_stage red then green. Earlier: Runner provider guard (2026-09-30): the runner-image paragraph adds the wrong-provider refusal (entrypoint_for vs GCP_RUNNER_MODULE) and per-provider repositories in the build script; re-read against gcp_batch_runner.py, gcp_batch/registry.py and build_batch_runner_image.py; four tests red then green. Earlier: Attestation only (parity lane C, 2026-09-30): config.py gained only the derived Settings.cli_home_root property; re-read the gcpbatch settings this note cites, unchanged. Earlier: No local task data (2026-09-29): gcpbatch submit reads admission files only and runtime_from_storage lost its whole-bundle fallback; phase-tree slicing unchanged; re-read against sandbox.py resolve_run_group_sandboxes, task_runtime_backfill.py, batch_scratch.py and gcp_batch/runner.py; test_no_local_task_data.py and test_task_runtime_backfill.py green. Earlier: Zone stock-out placement (2026-09-28): Phase 2 provisioning now says the grader keeps its hold and never moves the group decision, as gcp_batch_runner.py _place reads the decision after a probe only in the agent phase; the rest re-read against the runner with no other change; ge-core runner suite green. Earlier: Main VM layer 1 (2026-09-28): RunnerSettings.code_wheels_dir lets a deployed image supply the shipped wheels instead of a checkout; re-read against config.py and runner_code.py; ge-core test_runner_code green. Earlier: Invite friends (2026-09-25): re-read against activities.start_workflows, JobService.allowed_lanes and service._served_environments (Studio claim_environments) after merging PR 503. Earlier: Invite friends (2026-09-25): read against ge_worker service._served_environments and the retry entry points; test_aws_batch_lane served-lane test fails before and passes after. Earlier: Invite friends (2026-09-25): read against config.py RunnerSettings, routers/jobs.py, routers/run_groups.py and run_group_lanes.lane_readiness; allowlist tests in test_jobs_api and test_run_groups_api green. Earlier: Runner code per job (2026-09-23): the automatic image preparation section now describes _create shipping the wheels and _runner_image refusing a differing or unlabelled image at submit and every phase; the live-publication and source-build paragraphs no longer say the image carries the live code or the protocol; re-read against gcp_batch_runner.py and runner_contract.py. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: harness versions layer 2 (2026-09-23): config.py gained two top-level Settings fields, harness_versions_enabled (default off) and harness_version_window (default 20), for the harness version picker; re-read the settings this note documents, none of them changed. Earlier: PR 464 review round 4 (2026-09-22): the pointer is written before the boundary object, a lost object still resets a returning viewer, and a full page is judged on the raw listing count; re-read against live_relay._sync_trial, batches and steps. Earlier: PR 464 review round 3 (2026-09-22): the boundary past a full page is found through the trial's restart.json pointer the push writes, not a capped name listing; re-read against live_relay.RESTART_POINTER_NAME, _sync_trial and _latest_boundary. Earlier: PR 464 review round 1 (2026-09-22): the boundary object has its own name, so a pre-450 reader skips it, and a full page is followed by a name-only boundary lookup; re-read against live_relay.boundary_object_name, _latest_boundary and LiveRelayReader.steps. Earlier: PR pre-review fix (2026-09-22): an ordinary batch no longer serialises `restart: false`, so a reader one release behind still parses it; sentence added and re-read against live_trajectory.LiveStepBatch and live_relay._BOUNDARY_BATCH. Earlier: Ticket 450 (2026-09-22, controller): the live-publication paragraph now covers a replacement VM that dies before its first step -- LiveRelayPush writes a boundary LiveStepBatch (no steps, restart: true) on a fresh push's first sync when the store already holds a prior sequence, and LiveRelayReader.steps treats it like a step-1 batch; re-read against live_relay.py and live_trajectory.py; ge-core live/relay suite and the API trial-stream suite green. Earlier: 456 controller rework (2026-09-21): the key denylist became an allowlist from a census of the bundle store, the short volume split respects variable braces, platform log-path variables are permitted as whole sources and a shipped .env is refused; re-read against compose_networks.py and checked against all 66 stored Compose files (0 verdicts changed). Earlier: Ticket 456: invariant 4's caveat is corrected -- task Compose is now refused `privileged`, `cap_add`, `pid: host` and host bind mounts, with no per-dataset exception; the validator, invariants and test evidence are documented in okf/architectures/aws-batch.md, which this note points to rather than duplicating. Earlier: PR 449 review round 1 (2026-09-20): invariant 5's heading now scopes immutability to sha256/ and names jobs/ as mutable shared scratch; re-read against infra/gcpbatch/main.tf. Earlier: ticket 454 (2026-09-20): security invariants 4 and 5 added (metadata guard plus host-network runner, prefix-scoped runner grants); written against gcp_batch/client.py, infra/gcpbatch/main.tf and gcs_storage.py, with the live probe results; pre-PR review round: the guard now waits for dockerd and adds its rule once, invariant 5 names the shared jobs/ scratch as residual, and the soft-delete window is declared; test_gcp_batch_runner and test_run_bucket_access 189 passed. Earlier: ticket 453 (2026-09-20): added that the batch bucket is the run record and carries no delete rule; written against infra/gcpbatch/main.tf, infra/awsbatch/region/main.tf and the live bucket configuration; test_run_bucket_retention red then green. Earlier: 2026-09-20: the live-publication section said the live modules are part of the runner contract digest; that stopped being true with ticket 426. Corrected against runner_contract.py and confirmed on the dev host: the worker log shows the 2026-09-17 image loaded and eight gcpbatch jobs launched by a post-446 worker without refusal. Earlier: tickets 446 and 448: the pushed stream opens on the task instruction, and a retried VM's restart is announced with a reset event the client clears on; re-read against live_relay.py, routers/trials.py and web/src/data/trial-stream.ts; relay, stream and web stream tests green, not a full-suite run. Earlier: 445 pre-push review, finding 4: a read stalled on an unreadable batch is named and streamed as degraded; sentence added and re-read against live_relay.py and routers/trials.py relay_events. Earlier: ticket 445 D6: the scratch-tree paragraph now states the sliced extraction, the manifest receipt and the attested_tree rule with its four refusals; re-read against batch_scratch.py, batch_evidence.py and test_gcp_batch_evidence.py. Earlier: ticket 445 second half: the live relay paragraph was rewritten after deleting LiveRelayPull, the rotation cursor and stash_live_state; it now states that the API reads the relay prefix through LiveRelayReader with bounded reads, that _materialise stages and renames and replaces an unmarked tree, that ingest still needs the whole tree because batch_evidence._job_reason re-hashes it, and that discard_output runs after the terminal ack; re-read against live_relay.py, batch_scratch.py, gcp_batch_runner.py and the named tests. Earlier: ticket 445: gcp_batch_runner.py collect() now re-extracts a missing result and live_relay.py stash_live_state moves every pull-written file; the live relay paragraph was rewritten to state both and re-read against the code. Earlier: ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); nothing this note documents changed; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 426 / PR 424 (rebased onto #418, 2026-09-17T11:35:55Z): runner contract is the manifest schema plus the Harbor pin; the snapshot probes its own contract before a build; ge-core runner/contract/provenance suites 264 passed; then as before: PR 418 r4 (2026-09-17T02:55:00Z): live_relay.py, live/vm.py and gcp_batch/objects.py declared as sources; one relay pull is budgeted across trials (16 trials in rotation, 64 batches, 32 MiB, bounded discovery listing) and the worker settles the pull before status and cancel; relay, GCP runner live and worker durability suites green, repo-wide mypy clean; then as before: 414 layer 3: the worker pulls the relay prefix into the job's output dir on every poll and once more before the terminal seal; _materialise keeps the pulled .ge-live and harbor.log.tail across archive extraction on both batch lanes; the relayed tail is scrubbed on the VM and streamed by the API with the unterminated last line dropped; ge-core, worker durability/live/aws and API job-log suites green, ruff and mypy clean; then as before: 414 layer 1 (PR 416): run_phase runs VmLivePublication beside Harbor on the agent phase and pushes scrubbed live objects through the relay prefix; live modules in the runner contract; test_gcp_batch_runner_live and test_live_vm green, ge-core CI-style suite 2595 passed; then as before: PR 392 r1: estate cap boot_disk_gb_max at preflight; worker group placement fits by the job's disk; then as before: ticket 415: boot disk default 50 GB, per-launch sandbox.disk_gb rides handle, Batch request and placement fit; then as before: per-job materialise lock: two concurrent terminal polls of one job materialise once with no error (test_two_concurrent_terminal_polls_materialise_once_without_error); ge-core gcpbatch suites 221 passed; then as before: PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Reviewed shared Settings diff for AWS-only schema isolation; GcpBatchSettings validation and placement behavior are unchanged. Focused config regressions passed. No GCP deployment or live acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the allowed-lanes paragraph against deployment_switches.py and env.example; sandbox.py's gcpbatch path is unchanged apart from the gateway refusal naming the lane. Earlier: Store-nothing layer 5 review (2026-10-02): LazyFiles.stream now refuses over INGEST_READ_MAX_BYTES as a whole read does (read against task_tree._capped and collect_verifier_stdout); the runner-handle paragraph says load_phase_tree serves the row's handle at <job_id>/handle.json instead of the deleted _materialise receipt."
   status: pass
 stale_after: "2027-08-29"
 covers:
+  # Deleted in SN-U11; kept so a change at this path still maps here.
+  - "packages/ge-core/src/ge_core/batch_scratch.py"
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - "docs/implementation/central-image-registry.md"
@@ -139,9 +141,9 @@ plane: `resolve_run_group_sandboxes` reads each task's `ADMISSION_FILES` through
 its manifest (`admission_view`), and the Batch VM still fetches its own bundle
 (`gcp_batch/runner.py` `materialise_bundle`). `runtime_from_storage`, behind
 `ge-ingest task-runtime-backfill` and the worker's index sweep, reads the same
-view and has no whole-bundle fallback for source builds or tarballs. The
-worker's phase trees were already the ingest slice only (`extract_phase_tree`
-with `ingest_slice`, discarded after the terminal ack); that path is unchanged.
+view and has no whole-bundle fallback for source builds or tarballs. Since
+SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
+shipped manifests from the bucket (below).
 
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 
@@ -189,14 +191,10 @@ not just a locally materialized directory a different worker instance
 cannot reach, and not a job id that silently drifts across a chain of
 regrades.
 
-Materialisation of a finished phase into `<job_dir>/<phase>/` runs under a
-per-job `.materialise.lock` (`flock`, acquired in a thread so the poll loop
-keeps running). Two pollers of one job -- a second worker process, or an
-overlapping poll step -- would otherwise extract into the same tree at once; the
-loser saw a half-written `agent/` directory without its `jobs/<job>/result.json`
-marker and reported `output not materialised` on a job that had succeeded
-(2026-09-14). Under the lock the second poller waits, finds the marker, and
-skips.
+Nothing of a finished phase is materialised on the worker since SN-U11
+(2026-10-01): `_materialise`, its per-job `.materialise.lock` and the race it
+guarded (a second poller seeing a half-written `agent/`, 2026-09-14) went with
+the trees. Two pollers of one job each read the same manifests from the bucket.
 
 ## Security Invariants and Scrubber Guarantees
 
@@ -405,42 +403,53 @@ the terminal state. The worker's `LiveRelayPull`, its rotation cursor and
 `stash_live_state` are deleted, and with them the refusal that failed six
 succeeded runs on 2026-09-18 (`unexpected files under <tree>`).
 
-The phase trees on the worker are scratch (`ge_core.batch_scratch`). `_materialise`
-extracts each archive into a staging directory beside its target and renames it
-in, so a killed extraction never leaves something that looks like a tree, and
-anything already at the target with no `result.json` marker is replaced, never a
-reason to refuse (`test_materialise_discards_whatever_an_unfinished_tree_holds`).
-The extraction is a slice, not the tree (445 D6, principal 2026-09-18):
-`batch_scratch.extract_phase_tree` materialises what `batch_evidence.ingest_slice`
-selects, which is everything except a trial's `artifacts/` files over
-`INGEST_ARTIFACT_MAX_BYTES` (8 MiB; a 1.4 GB `apex_final.tar.gz` stays in the
-bucket, where the API serves it), and keeps the shipped manifest beside the tree
-as `.<phase>.manifest`. Ingest's attestation (`attested_tree`, called by
-`_job_reason`) no longer needs the whole tree: the receipt must hash to the
-digest the VM reported, every local file must equal its manifest entry, no local
-file may be absent from the manifest, and only entries the slice skips may be
-missing. A rewritten result, a deleted small file, an added file and a swapped
-receipt are each `batch_output_digest_mismatch`
-(`test_a_sliced_tree_that_is_not_the_shipped_one_is_refused`); a tree with no
-receipt is still re-hashed whole, as before. After the terminal ack
-the worker calls `discard_output` and only `handle.json` and the runner's small
-files remain (`test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle`).
-`collect` re-runs `_materialise` when the local `result.json` is missing (ticket
-445), resolving the handle through `_rehydrate` (the local `handle.json`, else the
-durable `external_ref` column, as `status` and `cancel` do), so the replica that
-claims the row need not be the one that ran it
-(`test_collect_on_another_worker_recovers_from_the_durable_handle`). A terminal poll
-that failed to extract is therefore healed by any worker's next result-processing
-attempt, or by an operator's free result recovery, instead of ending as "harbor
-reported success but wrote no result"
-(`test_collect_fetches_a_result_the_terminal_poll_failed_to_extract`). The bucket
-is the record; the run directory on the worker is a cache of it. The
-console is the last 414 layer.
+Since SN-U11 (2026-10-01) the worker holds no phase tree. `GcpBatchRunner.phase_tree(handle)`
+returns a path inside a `batch_evidence.PhaseTree`, one `ManifestTree` over the agent and grader
+manifests the handle names (`<job_id>/agent/...`, `<job_id>/grader/...`, plus
+`<job_id>/handle.json`), sliced by `ingest_slice`: a trial's `artifacts/` file over
+`INGEST_ARTIFACT_MAX_BYTES` (8 MiB; a 1.4 GB `apex_final.tar.gz`) stays in the bucket, where
+the API serves it. Its files are `task_tree.LazyFiles`, fetched through the verifying reader
+only when a parser reads one, refused before any transfer above `INGEST_READ_MAX_BYTES`
+(64 MiB, `FileTooLarge`, which readers treat as unreadable; a streamed `open("rb")` too, so a
+larger verifier stdout reads as absent, `test_a_streamed_over_cap_file_is_refused_before_any_transfer`), and held in an LRU of
+`INGEST_KEEP_BYTES`; a stored object whose bytes do not match its digest raises
+`StoredTreeCorrupt` and aborts the ingest
+(`test_a_corrupt_stored_file_aborts_ingest_rather_than_reading_as_missing`). `attested_tree`
+on a stored phase is true when the digest the VM reported names that manifest, and a manifest
+the handle does not name is refused (`test_a_shipped_tree_is_attested_without_the_large_outputs`,
+`test_a_manifest_the_handle_does_not_name_is_refused`); the receipt and slice rules for an
+extracted tree are deleted with the trees. `collect` reads `result.json` from the same tree,
+and raises `FileNotFoundError` while the handle names no grader output. The replica that
+claims the row reads the handle from its `runner_handles` row (SN-U10), else from the durable
+`external_ref` column, as `status` and `cancel` do
+(`test_collect_on_another_worker_recovers_from_the_durable_handle`). `batch_scratch`,
+`_materialise`, `discard_output` and every output-directory `mkdir` are deleted, so a finished
+job leaves nothing on the worker (`test_a_finished_job_keeps_nothing_on_the_worker`). The
+bucket is the record and the worker keeps no copy of it. The console is the last 414 layer.
+
+## Runner state is a row (SN-U10)
+
+The handle `GcpBatchRunner` writes before every provider call lives in
+`runner_handles` (`ge_core.ports.runner_state.HandleStore`, implemented by
+`ge_api.services.runner_handles.PostgresHandleStore`), one row per job, saved in its own
+short transaction so it never waits on the job row the worker holds `FOR UPDATE` (the
+table has no foreign key for that reason). That second connection is why
+`ge_worker.main.database_settings` lets the pool overflow to two per running VM
+(`test_every_running_vms_poll_gets_its_handle_connection`). Any replica rehydrates a job from that row
+(`test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committed`), and the
+per-phase payload `provider_metadata` reports is derived from the handle, so no
+`batch-phases.json` is kept. A handle a pre-SN-U10 worker left on the VM disk is copied
+into its row on first read (`test_a_handle_a_previous_worker_left_on_disk_moves_into_its_row`);
+that read is removed only after a deploy has run it, because a disk handle written just
+before the restart can be newer than the committed `external_ref`. `load_phase_tree` places
+the row's handle at the tree's `<job_id>/handle.json`, which `batch_evidence.batch_job_dir`
+recognises a batch tree by (`test_ingest_recognises_the_tree_the_runner_itself_materialised`);
+nothing is written to the worker's disk.
 
 ## The batch bucket is the record (453)
 
-Since 449 the worker deletes its slice after the ack, so the shipped tree in the bucket is
-the only copy of a finished run's folder. `infra/gcpbatch/main.tf` therefore gives the bucket
+Since 449 the shipped tree in the bucket is the only copy of a finished run's folder, and
+since SN-U11 the worker never extracts one. `infra/gcpbatch/main.tf` therefore gives the bucket
 no lifecycle rule: the 14-day delete it carried from ticket 121, when the worker's disk was
 the record, removed 1,052 objects of 5 to 6 Sep runs on 2026-09-20 before it was cleared.
 `test_run_bucket_retention.py` fails if the lane's Terraform gives the run bucket a rule
@@ -448,6 +457,6 @@ that deletes objects.
 
 ## Hosted deployments launch only on this lane (2026-09-25)
 
-`RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
+`RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch","ec2"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
 The same retries, and run-group operator retries, ask `lane_refusal` about the lane they clone, and the Temporal dispatcher's start pass leaves a row on a lane the allowlist leaves out unowned (and Studio admission never claims it), so a docker job queued by any path never runs on a gcpbatch-only VM.

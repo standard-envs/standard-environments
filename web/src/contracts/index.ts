@@ -988,7 +988,7 @@ export interface Transcript {
     readonly output: number | null;
   };
   readonly steps: readonly TranscriptStep[];
-  /** The execution lane the job ran on (docker, gcpbatch), when known. */
+  /** The execution lane the job ran on (docker, gcpbatch, ec2), when known. */
   readonly lane?: string | null;
   /** The Batch phase the live stream comes from, when known. */
   readonly phase?: string | null;

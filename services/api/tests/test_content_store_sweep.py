@@ -16,6 +16,7 @@ from ge_api.services.content_store_sweep import (
     sweep_content_store,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import task_reference
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance
@@ -440,6 +441,56 @@ async def test_the_report_keeps_samples_not_the_inventory(
 
     assert report.unknown == 5
     assert len(report.samples) == 2
+
+
+@pytest.mark.parametrize("spelling", ["cas", "legacy_path"])
+async def test_a_cli_snapshot_named_only_by_output_dir_is_kept(
+    session, users, tmp_path, spelling
+) -> None:
+    """A CLI import's `output_dir` alone keeps its snapshot live, in the
+    `cas:<digest>` form new rows write and the directory form older rows hold."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    shared = b"a leaf a purged run and a CLI snapshot both hold"
+    purged = await storage.put_dir_layered(
+        _tree(tmp_path / "purged", ("jobs/j/shared.txt", shared))
+    )
+    retained = await storage.put_dir_layered(
+        _tree(tmp_path / "retained", ("t1/shared.txt", shared))
+    )
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    shared_leaf = next(
+        e.digest
+        for e in decode_layer_manifest(await storage.get_bytes(purged.digest))
+        if e.path == "jobs/j/shared.txt"
+    )
+    await _purged_job(session, uuid4(), output_digest=purged.digest)
+    output_dir = (
+        task_reference(retained.digest)
+        if spelling == "cas"
+        else "/srv/trial-artifacts/" + retained.digest.replace(":", "-")
+    )
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            output_dir=output_dir,
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+
+    report = await sweep_content_store(session, storage, delete=True)
+
+    assert retained.digest not in {sample.digest for sample in report.samples}
+    assert shared_leaf not in report.deleted
+    assert await storage.exists(shared_leaf)
+    assert purged.digest in report.deleted
 
 
 async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(

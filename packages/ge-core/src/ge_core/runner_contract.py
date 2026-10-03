@@ -5,8 +5,10 @@ job ships its own ge-core (`runner_code`). Only a toolchain change moves it.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Mapping
 from functools import lru_cache
@@ -21,6 +23,8 @@ HARBOR_COMMIT_LABEL = "ge.harbor.commit"
 REQUIREMENTS_LABEL = "ge.requirements"
 #: OCI label baked at build: `bootstrap_ingredient()` of the entrypoint script.
 BOOTSTRAP_LABEL = "ge.bootstrap"
+#: OCI label for executable runner recipe inputs.
+RECIPE_LABEL = "ge.recipe"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
 #: Set by a deploy to override the computed digest (233c-2).
@@ -62,6 +66,54 @@ def bootstrap_ingredient() -> str:
 
 
 @lru_cache(maxsize=1)
+def recipe_ingredient() -> str:
+    """The image recipe pins the base, Docker plugins and deno."""
+    root = repo_root()
+    if root is None:
+        raise ValueError("runner recipe requires a checkout or hosted metadata")
+    recipe = (root / "images/batch-runner/Dockerfile").read_text()
+    lines: list[str] = []
+    catalog = False
+    # Provider entrypoints affect runner bytes too; hashing only toolchain misses them.
+    for line in recipe.splitlines():
+        tokens = line.split()
+        if tokens and tokens[0].upper() == "FROM":
+            catalog = (
+                len(tokens) >= 3
+                and tokens[-2].upper() == "AS"
+                and tokens[-1].lower() == "catalogsync"
+            )
+        if not catalog:
+            lines.append(line)
+    # Preserve literal heredoc content conservatively if the recipe gains one.
+    if not any("<<" in line for line in lines):
+        lines = [
+            line
+            for line in lines
+            if line.strip()
+            and (
+                not line.lstrip().startswith("#")
+                or re.match(r"\s*#\s*(syntax|escape|check)\s*=", line, re.IGNORECASE)
+            )
+        ]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+
+
+def hosted_metadata() -> dict[str, str]:
+    """Read the descriptor baked alongside the hosted runner wheels."""
+    path = os.environ.get("GE_RUNNER_METADATA")
+    if not path:
+        return {}
+    metadata = json.loads(Path(path).read_text())
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid hosted runner metadata")
+    contract = metadata.get("contract")
+    if not isinstance(contract, str) or not contract.strip():
+        raise ValueError("invalid hosted runner metadata: contract is required")
+    return metadata
+
+
+@lru_cache(maxsize=1)
 def requirements_ingredient() -> str | None:
     """This checkout's requirements digest, or `None` for a deployed install."""
     from ge_core.runner_code import export_requirements, requirements_digest
@@ -75,12 +127,16 @@ def requirements_ingredient() -> str | None:
         return None
 
 
-def contract_digest(*, harbor_commit: str, requirements: str, bootstrap: str) -> str:
+def contract_digest(
+    *, harbor_commit: str, requirements: str, bootstrap: str, recipe: str = ""
+) -> str:
     """The one derivation the worker and an image's labels both go through."""
     hasher = hashlib.sha256()
     hasher.update(f"harbor_commit={harbor_commit}\n".encode())
     hasher.update(f"requirements={requirements}\n".encode())
     hasher.update(f"bootstrap={bootstrap}\n".encode())
+    if recipe:
+        hasher.update(f"recipe={recipe}\n".encode())
     return hasher.hexdigest()[:16]
 
 
@@ -90,6 +146,7 @@ def runner_contract_digest() -> str | None:
     requirements = requirements_ingredient()
     if requirements is None:
         return None
+    # Activate the recipe with automatic preparation to preserve early rollout.
     return contract_digest(
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
@@ -108,7 +165,9 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
         return None
     harbor_commit, requirements, bootstrap = (str(value) for value in values)
     return contract_digest(
-        harbor_commit=harbor_commit, requirements=requirements, bootstrap=bootstrap
+        harbor_commit=harbor_commit,
+        requirements=requirements,
+        bootstrap=bootstrap,
     )
 
 
@@ -117,7 +176,8 @@ def worker_runner_contract_digest() -> str | None:
     env = os.environ.get(_CONTRACT_ENV, "").strip()
     if env:
         return env
-    return runner_contract_digest()
+    metadata = hosted_metadata()
+    return metadata["contract"] if metadata else runner_contract_digest()
 
 
 def contract_mismatch_reason(
@@ -157,6 +217,9 @@ __all__ = [
     "READINESS_CACHE_TTL_SECONDS",
     "BOOTSTRAP_LABEL",
     "REQUIREMENTS_LABEL",
+    "RECIPE_LABEL",
+    "recipe_ingredient",
+    "hosted_metadata",
     "contract_digest",
     "contract_mismatch_reason",
     "bootstrap_ingredient",

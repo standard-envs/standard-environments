@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ge_core.task_tree import ManifestPath, TaskPath
+
 logger = logging.getLogger(__name__)
 
 MAX_DETAILS_BYTES = 8 * 1024 * 1024
@@ -212,8 +214,20 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
 )
 
 
-def _inside(task_dir: Path, relative: str) -> Path | None:
+#: The task files a detail format reads beside its document, fetched from the task's
+#: manifest at ingest (SN-U11); a new companion is a row above, not a code edit.
+TASK_COMPANION_FILES: tuple[str, ...] = tuple(
+    row.companion for row in VERIFIER_DETAIL_FORMATS if row.companion is not None
+)
+
+
+def _inside(task_dir: TaskPath, relative: str) -> TaskPath | None:
     """The companion's real path, or None when a symlink leads out of the task."""
+    if isinstance(task_dir, ManifestPath):
+        # A manifest holds no links, and a path climbing above its root exists nowhere.
+        companion = task_dir / relative
+        return companion if companion.is_file() else None
+    assert isinstance(task_dir, Path)
     try:
         path = (task_dir / relative).resolve(strict=True)
         return path if path.is_relative_to(task_dir.resolve(strict=True)) else None
@@ -221,7 +235,8 @@ def _inside(task_dir: Path, relative: str) -> Path | None:
         return None
 
 
-def _read_json(path: Path | None, limit: int) -> object | None:
+def _read_json(path: TaskPath | None, limit: int) -> object | None:
+    """The JSON at *path* read under *limit*; None when absent or invalid."""
     if path is None:
         return None
     try:
@@ -234,12 +249,14 @@ def _read_json(path: Path | None, limit: int) -> object | None:
         return None
 
 
-def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
+def _read_object(path: TaskPath | None, limit: int) -> Mapping[str, Any] | None:
+    """The JSON object at *path*, or None when it is not an object."""
     document = _read_json(path, limit)
     return document if isinstance(document, Mapping) else None
 
 
-def detail_format(verifier_dir: Path) -> VerifierDetailFormat | None:
+def detail_format(verifier_dir: TaskPath) -> VerifierDetailFormat | None:
+    """The registry's details format whose file *verifier_dir* holds, if any."""
     return next(
         (
             row
@@ -251,7 +268,7 @@ def detail_format(verifier_dir: Path) -> VerifierDetailFormat | None:
 
 
 def collect_verifier_details(
-    verifier_dir: Path, *, task_dir: Path | None
+    verifier_dir: TaskPath, *, task_dir: TaskPath | None
 ) -> dict[str, Any] | None:
     """RewardKit-shaped details, or None when the grader wrote no details file."""
     row = detail_format(verifier_dir)
@@ -270,6 +287,7 @@ def collect_verifier_details(
 
 
 __all__ = [
+    "TASK_COMPANION_FILES",
     "VERIFIER_DETAIL_FORMATS",
     "CheckListFields",
     "InvalidVerifierDetails",

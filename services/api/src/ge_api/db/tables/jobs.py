@@ -176,6 +176,19 @@ class JobSandboxImage(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
 
 
+class RunnerHandle(Base):
+    """A remote runner's per-job handle (SN-KTD5). No foreign key: the worker holds
+    the job row `FOR UPDATE` while the runner saves this one in its own transaction."""
+
+    __tablename__ = "runner_handles"
+
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    provider: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The provider's handle document, written and read verbatim.
+    handle: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    updated_at: Mapped[datetime] = created_at()
+
+
 class JobProviderPhase(Base):
     """One remote execution phase of a job (121): what the provider reported.
 
@@ -475,12 +488,11 @@ class JobSubmission(Base):
                     row.reference: row.registry_reference for row in self.sandbox_images
                 }
             }
-        if self.sandbox_project_id is None and self.sandbox_region is None:
-            return {}
-        kwargs: dict[str, Any] = {
-            "project_id": self.sandbox_project_id,
-            "region": self.sandbox_region,
-        }
+        # A GCP row names its estate; an EC2 row has none, only the shape it froze.
+        kwargs: dict[str, Any] = {}
+        if self.sandbox_project_id is not None or self.sandbox_region is not None:
+            kwargs["project_id"] = self.sandbox_project_id
+            kwargs["region"] = self.sandbox_region
         if self.sandbox_machine_type:
             kwargs["machine_type"] = self.sandbox_machine_type
         if self.sandbox_provisioning_model:

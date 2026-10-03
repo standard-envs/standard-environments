@@ -21,7 +21,9 @@ from ge_api.services.results import (
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.task_tree import load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
@@ -42,30 +44,49 @@ class VerifierDetailsBackfillReport:
     page_exhausted: bool = True
 
 
-def _attestation(
-    trial: Trial, job: Job, resolved: ResolvedTrialArtifacts
-) -> Callable[[], bool]:
-    """A bucket slice is bound to the phase digest ingest recorded, and verified
-    against it when materialised; only a worker-local tree is re-attested."""
-    authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
-    if authority == "batch_attested" and resolved.snapshot_digest is not None:
-        return lambda: True
-    return retained_evidence_validator(trial, job, resolved)
-
-
 def _retained_details(
     resolved: ResolvedTrialArtifacts,
     task_bundle_root: Path | None,
     still_attested: Callable[[], bool],
 ) -> dict[str, object] | None:
-    """Details read between two attestations of the same tree. Blocking."""
-    with resolved.cache_lease():
-        if not still_attested():
-            return None
-        details = _collect_reward_details(
-            resolved.trial_dir, task_bundle_root=task_bundle_root
+    """Details read between two attestations of a tree on this host. Blocking."""
+    if not still_attested():
+        return None
+    details = _collect_reward_details(
+        Path(resolved.trial_dir), task_bundle_root=task_bundle_root
+    )
+    return details if details and still_attested() else None
+
+
+async def _stored_details(
+    resolved: ResolvedTrialArtifacts, task_bundle_root: Path | None
+) -> dict[str, object] | None:
+    """Details read from a stored tree: only the registered detail files and the
+    trial config are fetched, each checked against its content address."""
+    assert resolved.tree is not None and resolved.reference is not None
+    assert resolved.reference.digest is not None
+    trial = resolved.trial_dir.as_posix()
+    details = [
+        pattern
+        for row in VERIFIER_DETAIL_FORMATS
+        for pattern in (
+            f"{trial}/verifier/{row.filename}",
+            f"{trial}/steps/*/verifier/{row.filename}",
         )
-        return details if details and still_attested() else None
+    ]
+    try:
+        view = await load_manifest_tree(
+            resolved.tree.storage,
+            resolved.reference.digest,
+            [f"{trial}/config.json", *details],
+            caps=dict.fromkeys(details, MAX_DETAILS_BYTES),
+        )
+    except (FileNotFoundError, ValueError):  # TooLarge and CorruptObject alike
+        return None
+    collected = await asyncio.to_thread(
+        _collect_reward_details, view.root / trial, task_bundle_root=task_bundle_root
+    )
+    return collected or None
 
 
 async def _backfill_one(
@@ -81,15 +102,18 @@ async def _backfill_one(
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
         return False
+    still_attested = retained_evidence_validator(trial, job, resolved)
     try:
-        details = await asyncio.to_thread(
-            _retained_details,
-            resolved,
-            task_bundle_root,
-            _attestation(trial, job, resolved),
-        )
+        if resolved.tree is None:
+            details = await asyncio.to_thread(
+                _retained_details, resolved, task_bundle_root, still_attested
+            )
+        elif still_attested():
+            details = await _stored_details(resolved, task_bundle_root)
+        else:
+            details = None
     finally:
-        resolved.close()
+        await resolved.aclose()
     # The same check the write applies, so a dry run counts what a run stores.
     if details is None or not await storable_criterion_rows(
         session, trial.trial_id, details, scrub=shape_scrub

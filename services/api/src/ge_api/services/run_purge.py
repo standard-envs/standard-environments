@@ -4,11 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import secrets
 import shutil
-import time
-from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -25,6 +24,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunPurge,
     RunPurgeJobOutcome,
+    RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
     TrialReward,
@@ -35,7 +35,6 @@ from ge_api.services.run_outputs import (
     local_run_folder,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_core.harbor.batch_evidence import batch_job_dir
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -49,7 +48,7 @@ PURGEABLE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CANCELLED})
 _ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
 
 _PREVIEW_TTL_SECONDS = 600.0
-_PREVIEW_CACHE_LIMIT = 256
+_PREVIEW_LIMIT = 256
 #: One purge acts on at most this many jobs: exactly the ids its preview showed.
 #: `total` reports how many more are eligible, for the next preview.
 _PREVIEW_JOB_IDS_SHOWN = 200
@@ -214,51 +213,80 @@ async def _still_eligible(
 # Preview: read-only, and the only way to mint a token `execute_purge` honours.
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class _PreviewEntry:
+    """A purge preview's job ids and the filters that chose them."""
+
     job_ids: tuple[UUID, ...]
     filters: RunPurgeFilterValues
-    expires_at: float
 
 
-#: Module-level, matching the coalescing caches in `routers/settings.py`: one
-#: API process, one in-flight set of previews, cleared on eviction and TTL.
-_PREVIEW_CACHE: OrderedDict[str, _PreviewEntry] = OrderedDict()
+def _token_sha256(token: str) -> str:
+    """The stored name of a preview token; the token itself is never kept."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _evict_expired_previews(now: float) -> None:
-    for token in [t for t, e in _PREVIEW_CACHE.items() if e.expires_at < now]:
-        del _PREVIEW_CACHE[token]
-
-
-def _store_preview(job_ids: list[UUID], filters: RunPurgeFilterValues) -> str:
-    now = time.monotonic()
-    _evict_expired_previews(now)
+async def _store_preview(
+    session: AsyncSession, job_ids: list[UUID], filters: RunPurgeFilterValues
+) -> tuple[str, datetime]:
+    """Mint a token for this preview and its expiry, dropping expired previews
+    and any older than the newest `_PREVIEW_LIMIT`."""
+    now = await session.scalar(sa.select(sa.func.now()))
+    assert now is not None
+    expires_at = now + timedelta(seconds=_PREVIEW_TTL_SECONDS)
     token = secrets.token_urlsafe(24)
-    _PREVIEW_CACHE[token] = _PreviewEntry(
-        tuple(job_ids), filters, now + _PREVIEW_TTL_SECONDS
+    await session.execute(
+        sa.delete(RunPurgePreviewToken).where(RunPurgePreviewToken.expires_at < now)
     )
-    while len(_PREVIEW_CACHE) > _PREVIEW_CACHE_LIMIT:
-        _PREVIEW_CACHE.popitem(last=False)
-    return token
+    session.add(
+        RunPurgePreviewToken(
+            token_sha256=_token_sha256(token),
+            statuses=sorted(status.value for status in filters.statuses),
+            lanes=list(filters.lanes) if filters.lanes else None,
+            older_than_days=filters.older_than_days,
+            job_ids=job_ids,
+            expires_at=expires_at,
+        )
+    )
+    await session.flush()
+    newest = (
+        sa.select(RunPurgePreviewToken.token_sha256)
+        .order_by(RunPurgePreviewToken.expires_at.desc())
+        .limit(_PREVIEW_LIMIT)
+    )
+    await session.execute(
+        sa.delete(RunPurgePreviewToken).where(
+            RunPurgePreviewToken.token_sha256.not_in(newest.scalar_subquery())
+        )
+    )
+    return token, expires_at
 
 
-def _consume_preview(token: str) -> _PreviewEntry:
+async def _consume_preview(session: AsyncSession, token: str) -> _PreviewEntry:
     """One-shot: a token is good for exactly one purge attempt, successful or
     not, so a stale confirm can never replay an admin's earlier preview."""
-    entry = _PREVIEW_CACHE.pop(token, None)
-    if entry is None or entry.expires_at < time.monotonic():
+    now = await session.scalar(sa.select(sa.func.now()))
+    row = await session.scalar(
+        sa.delete(RunPurgePreviewToken)
+        .where(RunPurgePreviewToken.token_sha256 == _token_sha256(token))
+        .returning(RunPurgePreviewToken)
+    )
+    if row is None or now is None or row.expires_at < now:
         raise PreviewExpired(token)
-    return entry
+    filters = RunPurgeFilterValues(
+        statuses=frozenset(RunStatus(status) for status in row.statuses),
+        lanes=tuple(row.lanes) if row.lanes else None,
+        older_than_days=row.older_than_days,
+    )
+    return _PreviewEntry(tuple(row.job_ids), filters)
 
 
 def _local_target(job: JobSubmission, data_root: Path) -> Path | None:
-    """The job's own folder under `data_root`: a batch job dir (`batch_job_dir`) or a
-    local lane's run folder (`local_run_folder`). Any other path: None."""
+    """A local lane's run folder (`local_run_folder`) under `data_root`; None for
+    anything else (SN-U11: a remote lane keeps no folder on any host)."""
     if not job.output_dir:
         return None
-    target = batch_job_dir(Path(job.output_dir)) or local_run_folder(job)
-    # `batch_job_dir` checks the shape, not the owner: the folder must be this job's.
+    target = local_run_folder(job)
     if target is None or target.name != str(job.job_id):
         return None
     try:
@@ -287,6 +315,7 @@ async def preview_purge(
     older_than_days: int,
     data_root: Path,
 ) -> RunPurgePreview:
+    """The runs a purge with these filters would delete, kept as a row under a token."""
     filters = RunPurgeFilterValues(
         statuses=frozenset(RunStatus(s) for s in statuses),
         lanes=tuple(lanes) if lanes else None,
@@ -303,7 +332,7 @@ async def preview_purge(
             target = _local_target(job, data_root)
             if target is not None and target.is_dir():
                 bytes_estimate += await asyncio.to_thread(_tree_bytes, target)
-    token = _store_preview(shown, filters)
+    token, expires_at = await _store_preview(session, shown, filters)
     return RunPurgePreview(
         preview_token=token,
         total=len(job_ids),
@@ -311,7 +340,7 @@ async def preview_purge(
         job_ids=shown,
         job_ids_truncated=len(job_ids) > len(shown),
         local_bytes_estimate=bytes_estimate,
-        expires_at=datetime.now(UTC) + timedelta(seconds=_PREVIEW_TTL_SECONDS),
+        expires_at=expires_at,
     )
 
 
@@ -450,7 +479,7 @@ async def execute_purge(
 ) -> RunPurge:
     """Purges exactly the jobs the preview showed, committing after each one: a
     job's files cannot come back, so its stamp and its audit row must not roll back."""
-    entry = _consume_preview(preview_token)
+    entry = await _consume_preview(session, preview_token)
     purge = RunPurge(
         requested_by=requested_by,
         statuses=sorted(status.value for status in entry.filters.statuses),

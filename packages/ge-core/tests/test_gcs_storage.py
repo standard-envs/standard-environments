@@ -95,6 +95,7 @@ def _precondition() -> Exception:
 
 
 def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> None:
+    """The factory builds GcsStorage with the configured bucket and settings."""
     constructed: list[tuple[str, dict[str, object]]] = []
 
     class RecordingGcsStorage:
@@ -127,6 +128,7 @@ def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> N
                 "project": PROJECT,
                 "signing_service_account": SIGNING_ACCOUNT,
                 "upload_concurrency": 32,
+                "upload_chunk_bytes": 8 * 1024 * 1024,
             },
         )
     ]

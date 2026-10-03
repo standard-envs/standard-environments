@@ -29,10 +29,12 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import time
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from pathlib import Path
 from types import TracebackType
-from typing import IO, cast
+from typing import IO, BinaryIO, cast
 
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -45,6 +47,12 @@ from ge_core.layer_manifest import (
     selected_entries,
 )
 from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+from ge_core.storage_stream import (
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+    HashingReader,
+    VerifyingReader,
+)
 
 _ALGO = "sha256"
 _FANOUT = (2, 4)  # <hex[0:2]>/<hex[2:4]>/<hex>
@@ -226,6 +234,64 @@ class LocalFileStorage:
     ) -> StoredObject:
         return await asyncio.to_thread(
             self._put_file_sync, source, expected_digest, content_type
+        )
+
+    def _put_stream_sync(
+        self, reader: IO[bytes], size: int, content_type: str | None
+    ) -> StoredObject:
+        """Copy *reader* to a temp file in the store and publish it at its digest."""
+        staging = self._root / "tmp"
+        staging.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=staging, suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        hashing = HashingReader(reader)
+        try:
+            with os.fdopen(fd, "wb") as stage:
+                shutil.copyfileobj(hashing, stage, STREAM_CHUNK_BYTES)
+            if hashing.size != size:
+                raise CorruptObject("stream length does not match its declared size")
+            target = self._path_for(hashing.digest)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                tmp_path.unlink()
+            else:
+                os.replace(tmp_path, target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return StoredObject(
+            digest=hashing.digest, size_bytes=size, content_type=content_type
+        )
+
+    def _sweep_staging_sync(self, older_than: timedelta) -> int:
+        """Delete store temp files older than *older_than*; return how many."""
+        staging = self._root / "tmp"
+        if not staging.is_dir():
+            return 0
+        cutoff = time.time() - older_than.total_seconds()
+        deleted = 0
+        for path in staging.iterdir():
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+                deleted += 1
+        return deleted
+
+    async def sweep_staging(self, *, older_than: timedelta) -> int:
+        """Delete staging files a crashed write left in the store's own `tmp`."""
+        return await asyncio.to_thread(self._sweep_staging_sync, older_than)
+
+    async def put_stream(
+        self,
+        reader: IO[bytes],
+        *,
+        size: int,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Store *size* bytes read from *reader* at their content address."""
+        if size < 0:
+            raise ValueError("size must not be negative")
+        return await asyncio.to_thread(
+            self._put_stream_sync, reader, size, content_type
         )
 
     @staticmethod
@@ -506,6 +572,38 @@ class LocalFileStorage:
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await asyncio.to_thread(self._get_prefix_sync, digest, max_bytes)
+
+    def read_range(self, digest: str, start: int, end: int) -> bytes:
+        """Bytes *start* through *end* of one stored object, unverified."""
+        path = self._path_for(digest)
+        if not path.exists():
+            raise FileNotFoundError(f"no object for {digest}")
+        with path.open("rb") as source:
+            source.seek(start)
+            return source.read(end - start + 1)
+
+    def open_reader(
+        self,
+        digest: str,
+        *,
+        expected_size: int,
+        chunk_bytes: int = STREAM_CHUNK_BYTES,
+    ) -> BinaryIO:
+        """A blocking verified stream of one stored object."""
+        path = self._path_for(digest)
+        if not path.exists():
+            raise FileNotFoundError(f"no object for {digest}")
+
+        def fetch(start: int, end: int) -> bytes:
+            """Bytes *start* through *end* of the object file."""
+            with path.open("rb") as source:
+                source.seek(start)
+                return source.read(end - start + 1)
+
+        reader = VerifyingReader(
+            fetch, digest=digest, size=expected_size, chunk_bytes=chunk_bytes
+        )
+        return cast("BinaryIO", reader)
 
     def _extract_dir_sync(self, digest: str, target: Path) -> None:
         data = self._get_bytes_sync(digest)

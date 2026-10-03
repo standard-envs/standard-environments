@@ -518,9 +518,7 @@ async def test_a_relay_bucket_in_another_estate_is_unavailable_not_missing(
     job.external_ref = json.dumps({"bucket": "someone-elses", "project": "other"})
     await session.flush()
     services = api_app.state.services
-    api_app.state.live_relay_store = live_relay_store_for(
-        services.settings, services.secrets
-    )
+    api_app.state.live_relay_store = live_relay_store_for(services.settings)
 
     response = await client.get(
         f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",

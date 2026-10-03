@@ -29,6 +29,7 @@ from ge_api.db.session import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
+from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     connect_temporal,
@@ -60,6 +61,7 @@ logger = logging.getLogger("ge_worker")
 
 
 async def run() -> None:
+    """Start the worker: take the queue locks, check the schema and serve its queues."""
     settings = get_worker_settings()
     logging.basicConfig(
         level=settings.log_level,
@@ -97,7 +99,8 @@ async def run() -> None:
         await assert_verifier_parity(settings.verifier_image)
 
         services = build_services(
-            principal_repository=DatabasePrincipalRepository(sessionmaker)
+            principal_repository=DatabasePrincipalRepository(sessionmaker),
+            handle_store=PostgresHandleStore(sessionmaker),
         )
         await warm_runner_code(services.runners)
         service = JobService(sessionmaker, services, settings)
@@ -170,9 +173,9 @@ def _stop_on(cause: WorkerFailFast) -> None:
 
 
 def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings:
-    """Each running VM's poll holds a connection across `runner.status`, so the
-    pool may overflow to one per VM; idle, it shrinks back to its base size."""
-    overflow = max(api.database_max_overflow, settings.max_concurrent_vms)
+    """A running VM's poll holds its job connection while the handle store takes a
+    second, so the pool may overflow to two per VM; idle, it shrinks back."""
+    overflow = max(api.database_max_overflow, 2 * settings.max_concurrent_vms)
     return api.model_copy(update={"database_max_overflow": overflow})
 
 

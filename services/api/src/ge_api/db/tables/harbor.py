@@ -316,6 +316,38 @@ class TrialAnalysis(Base):
     result_recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+class TrialTranscriptProjection(Base):
+    """A finished trial's transcript re-fold (181), computed once and kept, so a
+    page view reads this row and never re-parses the transcript (SN-U7b)."""
+
+    __tablename__ = "trial_transcript_projections"
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The scrubbed `ProjectedTranscriptRead`; None when the trial is not eligible.
+    document: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    projected_at: Mapped[datetime] = created_at()
+
+
+class HarnessRegistrySnapshot(Base):
+    """The harness registry one image's Harbor and proof ledger produce (SN-U13),
+    shared by every API replica of that image and overwritten by each refresh."""
+
+    __tablename__ = "harness_registry_snapshots"
+
+    #: `harness_registry_source_key`: what the snapshot is current for.
+    source_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The snapshot document; None while no build for this key has succeeded.
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    #: Why the last build failed when no snapshot was there to keep.
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    #: When a build last succeeded or was last attempted.
+    attempted_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+
+
 class TrialReward(Base):
     """One entry of `VerifierResult.rewards`, flattened into a row.
 

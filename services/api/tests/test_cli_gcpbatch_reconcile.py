@@ -22,7 +22,7 @@ async def test_oidc_operator_reconcile_filters_jobs_and_reports_cleanup(
             bucket="synthetic-bucket",
             runner_service_account="runner@synthetic-project.iam.gserviceaccount.com",
             runner_image="registry.example/runner:synthetic",
-            worker_credential_ref="synthetic-unread-secret",
+            worker_service_account="ge-batch-worker@synthetic-project.iam.gserviceaccount.com",
         ),
     )
     pending = JobSubmission(environment="gcpbatch", status=RunStatus.PENDING)

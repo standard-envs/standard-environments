@@ -3392,12 +3392,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
             except (OSError, ValueError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
-        artifact_cache_root = settings.bundle_root / "trial-artifacts"
+        snapshot_root = settings.bundle_root / "trial-artifacts"
 
         async def apply_one(
             dataset: DatasetRunInventory,
             semaphore: asyncio.Semaphore,
         ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
+            """Import one dataset's selected runs under the shared semaphore."""
             dataset_issues = tuple(
                 issues_by_dataset.get(dataset.catalog_dataset_id, ())
             )
@@ -3419,20 +3420,14 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             dataset,
                             persisted,
                             storage=artifact_storage,
-                            artifact_cache_root=artifact_cache_root,
+                            snapshot_root=snapshot_root,
                             **policy_kwargs,
                             **private_storage_kwargs,
                             max_snapshot_bytes=(
                                 api_settings.trial_artifact_snapshot_max_bytes
                             ),
-                            max_cache_bytes=(
-                                api_settings.trial_artifact_cache_max_bytes
-                            ),
                             max_snapshot_files=(
                                 api_settings.trial_artifact_snapshot_max_files
-                            ),
-                            max_cache_files=(
-                                api_settings.trial_artifact_cache_max_files
                             ),
                         )
                     return report, None
@@ -3600,17 +3595,17 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     api_settings = get_api_settings()
     storage = build_object_storage(services.settings)
     original = build_private_evidence_storage(services.settings, api_settings, storage)
-    lane_outputs = lane_output_storage_for(services.settings, services.secrets, storage)
+    lane_outputs = lane_output_storage_for(services.settings, storage)
     async with session_scope() as session:
 
         async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+            """The trial's artifacts, as an admin backfill sees them."""
             return await resolve_trial_artifacts(
                 session,
                 Principal(user_id="verifier-details-backfill", role=Role.ADMIN),
                 trial_id,
                 storage=storage,
                 original_storage=original,
-                artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
                 lane_output_storage=lane_outputs,
             )
 
@@ -3699,9 +3694,7 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
     elsewhere = (
         [
             store
-            async for name, store in configured_content_stores(
-                settings, build_secret_store(settings), target
-            )
+            async for name, store in configured_content_stores(settings, target)
             if name != "default"
         ]
         if args.referenced_only
@@ -3756,13 +3749,10 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
     settings = get_settings()
-    secrets = build_secret_store(settings)
     default_storage = build_object_storage(settings)
     verb = "deleted" if args.delete else "would delete"
     async with session_scope() as session:
-        async for name, storage in configured_content_stores(
-            settings, secrets, default_storage
-        ):
+        async for name, storage in configured_content_stores(settings, default_storage):
             try:
                 report = await sweep_content_store(
                     session, storage, store=name, limit=args.limit, delete=args.delete
@@ -3791,6 +3781,7 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
 
 
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
+    """The `attempt-outcome-backfill` command: report, and apply unless dry run."""
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
@@ -3807,7 +3798,8 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
-        f"no_answer={report.score_reasons_backfilled}"
+        f"no_answer={report.score_reasons_backfilled} "
+        f"unattestable={len(report.unattestable_trial_ids)}"
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")
@@ -4008,7 +4000,6 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     session,
                     task,
                     meter=meter,
-                    bundle_root=settings.bundle_root,
                     submitted_by=principal.user_id,
                     estimated_usd=args.estimated_usd if args.include_oracle else 0.0,
                     environment=settings.runner.environment.value,
@@ -4041,6 +4032,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
 
 
 async def _run_gate(args: argparse.Namespace) -> int:
+    """`ge-api gate`: run the gate ladder for one task, or every task with --all."""
     if args.all:
         return await _run_gate_all(args)
     if not args.task_id:
@@ -4069,7 +4061,6 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 session,
                 task,
                 meter=build_cost_meter(settings),
-                bundle_root=settings.bundle_root,
                 submitted_by=principal.user_id,
                 estimated_usd=estimated_usd,
                 environment=settings.runner.environment.value,
@@ -4107,6 +4098,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
 
 
 async def _run_job_submit(args: argparse.Namespace) -> int:
+    """`ge-api job submit`: queue a run of the given task for each target."""
     settings = get_settings()
     api_settings = get_api_settings()
     if args.targets and (args.agents or args.models):
@@ -4159,7 +4151,6 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 session,
                 task,
                 meter=build_cost_meter(settings),
-                bundle_root=settings.bundle_root,
                 model_catalogs=api_settings.credential_model_catalogs,
                 agents=agents,
                 targets=targets,
@@ -4345,7 +4336,7 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
 async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
     """Sweep the Batch estate against the queue. Names only, never values."""
     settings = get_settings()
-    runner = build_gcp_batch_runner(settings, build_secret_store(settings))
+    runner = build_gcp_batch_runner(settings)
     if runner is None:
         print(
             "error: gcpbatch is not configured here: "
@@ -4431,10 +4422,6 @@ async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:
     )
     for column, count in report.rewritten.items():
         print(f"  {column}: {count}")
-    worker_ref = settings.gcpbatch.worker_credential_ref
-    if not args.dry_run and worker_ref and worker_ref.startswith(f"{args.source}:"):
-        moved = f"{args.target}:{worker_ref.split(':', 1)[1]}"
-        print(f"set GE_GCPBATCH__WORKER_CREDENTIAL_REF={moved}")
     return 0
 
 
