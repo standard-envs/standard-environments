@@ -214,6 +214,10 @@ class Ec2Lane:
         ]
         if orphans:
             ec2.terminate_instances(InstanceIds=orphans)
+            # Attestation counts `shutting-down` as live, so the retry waits it out.
+            ec2.get_waiter("instance_terminated").wait(
+                InstanceIds=orphans, WaiterConfig={"Delay": 5, "MaxAttempts": 60}
+            )
         return orphans
 
     async def reconcile(

@@ -62,6 +62,13 @@ class _Ec2:
         self.reply = reply
         self.terminated: list[str] = []
         self.filters: list[dict[str, Any]] = []
+        self.waited: list[tuple[str, list[str]]] = []
+
+    def get_waiter(self, name: str) -> Any:
+        """A waiter that records what it was asked to wait for."""
+        return SimpleNamespace(
+            wait=lambda *, InstanceIds, **_: self.waited.append((name, InstanceIds))
+        )
 
     def get_paginator(self, name: str) -> _Ec2:
         assert name == "describe_instances"
@@ -432,6 +439,8 @@ def test_a_jobs_leftover_vms_are_terminated_before_it_launches_again() -> None:
     terminated = _lane(_Session(ec2)).terminate_job_instances(PROBE_JOB)
 
     assert terminated == ["i-08deb19dd3532ff93"] == ec2.terminated
+    # Codex PR 618: the probe counts `shutting-down` as live, so the retry waits for it.
+    assert ec2.waited == [("instance_terminated", ["i-08deb19dd3532ff93"])]
     names = {f["Name"]: f["Values"] for f in ec2.filters}
     assert names[f"tag:{JOB_TAG}"] == [str(PROBE_JOB)]
     assert names[f"tag:{DEPLOYMENT_TAG}"] == ["probe"]
