@@ -1596,6 +1596,7 @@ async def test_controlled_backfill_stops_scheduling_after_cost_limit(
 async def test_controlled_backfill_materializes_evidence_concurrently(
     session, users, bundle_storage, tmp_path
 ) -> None:
+    """Controlled backfill materializes evidence concurrently."""
     for index in range(2):
         task = await _publish_controlled_task(
             session,
@@ -1608,15 +1609,20 @@ async def test_controlled_backfill_materializes_evidence_concurrently(
     await session.flush()
 
     class ConcurrentStorage:
+        """A store that holds each task's first read until both have started."""
+
         def __init__(self) -> None:
             self.calls = 0
             self.both_started = asyncio.Event()
 
         async def get_prefix(self, digest, max_bytes):
-            self.calls += 1
-            if self.calls == 2:
-                self.both_started.set()
-            await self.both_started.wait()
+            # Each task's view starts with one 1-byte format check.
+            """Read through once both tasks have begun."""
+            if max_bytes == 1:
+                self.calls += 1
+                if self.calls == 2:
+                    self.both_started.set()
+                await self.both_started.wait()
             return await bundle_storage.get_prefix(digest, max_bytes)
 
         async def get_bytes(self, digest):

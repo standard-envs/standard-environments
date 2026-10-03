@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import re
-import tempfile
 import tomllib
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Literal, cast
 from uuid import UUID, uuid4
 
@@ -63,9 +62,14 @@ from ge_core.harbor.authoring import (
 )
 from ge_core.harbor.authoring_paths import AuthoringPathError, editable_authoring_path
 from ge_core.harbor.authoring_schema import task_authoring_schema
-from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
+from ge_core.harbor.scaffold import (
+    TaskScaffold,
+    build_task_scaffold,
+    scaffold_directories,
+)
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
+    EXECUTABLE_MODE,
     REGULAR_MODE,
     LayerEntry,
     LayerManifestError,
@@ -77,6 +81,8 @@ from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
+from ge_core.task_tree import ManifestTree
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -92,7 +98,6 @@ _EDITABLE_ROOTS = frozenset({"instruction.md", "task.toml"})
 _EDITABLE_DIRS = frozenset({"tests", "solution"})
 _PRESERVED_AUTHORING_DIRS = frozenset({"environment", "solution", "tests"})
 _STORAGE_CAPABILITIES = (
-    "get_bytes",
     "get_prefix",
     "put_bytes",
     "put_dir_layered",
@@ -458,7 +463,8 @@ async def _require_editable_revision(session: AsyncSession, revision_id: UUID) -
 async def _manifest_entries(
     storage: ObjectStorage, revision: DraftRevision
 ) -> tuple[LayerEntry, ...]:
-    raw = await storage.get_bytes(revision.manifest_digest)
+    """The entries of a draft revision's manifest, checked and decoded."""
+    raw = await storage.get_prefix(revision.manifest_digest, MAX_MANIFEST_BYTES + 1)
 
     return await asyncio.to_thread(
         _decode_manifest_entries, raw, revision.manifest_digest
@@ -486,6 +492,7 @@ def _decode_manifest_entries(
 async def _read_entry(
     storage: ObjectStorage, entries: tuple[LayerEntry, ...], path: str
 ) -> bytes:
+    """The verified bytes of the file at *path* in *entries*."""
     if any(item.path == path and item.directory for item in entries):
         raise AuthoringValidationError(f"{path} is a directory, not a text file")
     entry = next(
@@ -493,33 +500,34 @@ async def _read_entry(
     )
     if entry is None or entry.digest is None or entry.size is None:
         raise AuthoringNotFound(f"draft has no file {path}")
-    if entry.size > MAX_FILE_BYTES:
-        raise AuthoringValidationError(f"draft file {path} exceeds 2 MiB")
-    data = await storage.get_bytes(entry.digest)
-    if len(data) != entry.size or digest_bytes(data) != entry.digest:
+    return await _read_draft_file(storage, entry, f"draft file {path}")
+
+
+async def _read_draft_file(
+    storage: ObjectStorage, entry: LayerEntry, label: str
+) -> bytes:
+    """*entry*'s verified bytes under the 2 MiB authoring cap; *label* names it."""
+    try:
+        return await read_entry(storage, entry, cap=MAX_FILE_BYTES)
+    except TooLarge as exc:
+        raise AuthoringValidationError(f"{label} exceeds 2 MiB") from exc
+    except CorruptObject as exc:
         raise AuthoringValidationError(
-            f"draft file {path} does not match its content address"
-        )
-    return data
+            f"{label} does not match its content address"
+        ) from exc
 
 
 async def _reject_ignored(
     storage: ObjectStorage, entries: tuple[LayerEntry, ...], path: str
 ) -> None:
+    """Refuse *path* when the draft's .gitignore makes Harbor ignore it."""
     gitignore = next(
         (item for item in entries if item.path == ".gitignore" and not item.directory),
         None,
     )
     lines: list[str] | None = None
     if gitignore is not None:
-        assert gitignore.digest is not None and gitignore.size is not None
-        if gitignore.size > MAX_FILE_BYTES:
-            raise AuthoringValidationError("draft .gitignore exceeds 2 MiB")
-        raw = await storage.get_bytes(gitignore.digest)
-        if len(raw) != gitignore.size or digest_bytes(raw) != gitignore.digest:
-            raise AuthoringValidationError(
-                "draft .gitignore does not match its content address"
-            )
+        raw = await _read_draft_file(storage, gitignore, "draft .gitignore")
         try:
             lines = raw.decode("utf-8").splitlines()
         except UnicodeDecodeError as exc:
@@ -672,16 +680,12 @@ async def create_or_resume_new_draft(
             )
         return _snapshot(existing, await _current_revision(session, existing))
 
-    with tempfile.TemporaryDirectory(prefix="ge-new-task-") as temporary:
-        root = Path(temporary) / scaffold.name
-        write_task_scaffold(scaffold, root)
-        harbor_digest = harbor_content_digest(root)
-        try:
-            stored = await storage.put_dir_layered(root)
-        except OSError as exc:
-            raise AuthoringStorageUnavailable(
-                "layered authoring storage could not persist the new task scaffold"
-            ) from exc
+    try:
+        stored, harbor_digest = await _store_scaffold(storage, scaffold)
+    except OSError as exc:
+        raise AuthoringStorageUnavailable(
+            "layered authoring storage could not persist the new task scaffold"
+        ) from exc
 
     draft_id, revision_id = uuid4(), uuid4()
     draft = TaskDraft(
@@ -735,12 +739,28 @@ async def _visible_fork_parent(
     return parent
 
 
+async def _store_scaffold(
+    storage: ObjectStorage, scaffold: TaskScaffold
+) -> tuple[StoredObject, str]:
+    """Store a new task's scaffold file by file from memory; return its manifest
+    and Harbor digest, as `put_dir_layered` of the written tree would."""
+    directories = tuple(
+        LayerEntry(path, directory=True) for path in scaffold_directories(scaffold)
+    )
+    files = {file.path: file.data for file in scaffold.files}
+    modes = {
+        file.path: EXECUTABLE_MODE if file.mode & 0o111 else REGULAR_MODE
+        for file in scaffold.files
+    }
+    stored, entries = await derive_bundle(storage, directories, files, modes=modes)
+    tree = ManifestTree(entries, files)
+    return stored, harbor_content_digest(tree.root)
+
+
 async def _stored_harbor_digest(storage: ObjectStorage, archive_digest: str) -> str:
     """A stored bundle's Harbor digest from its manifest, reading `DIGEST_FILES`."""
     try:
-        async with open_bundle(
-            storage, archive_digest, DIGEST_FILES, skeleton=True
-        ) as opened:
+        async with open_bundle(storage, archive_digest, DIGEST_FILES) as opened:
             return harbor_content_digest_from_entries(opened.root, opened.entries)
     except (CorruptBundleObject, LegacyTarballBundle) as exc:
         raise AuthoringValidationError(str(exc)) from exc
@@ -756,7 +776,7 @@ async def _derive_fork_bundle(
     """The fork's manifest: the parent's entries with only `task.toml` renamed."""
     try:
         async with open_bundle(
-            storage, archive_digest, ("task.toml", *DIGEST_FILES), skeleton=True
+            storage, archive_digest, ("task.toml", *DIGEST_FILES)
         ) as opened:
             parent = harbor_content_digest_from_entries(opened.root, opened.entries)
             if parent != parent_digest:
@@ -1118,6 +1138,7 @@ async def read_draft_revision_texts(
     semaphore = asyncio.Semaphore(MAX_AUTHORING_READ_CONCURRENCY)
 
     async def read_text(raw_path: str) -> tuple[str, str]:
+        """The text of one draft file and its canonical path."""
         path = _canonical_path(raw_path)
         entry = by_path.get(path)
         if entry is None or entry.directory or entry.digest is None:
@@ -1131,7 +1152,7 @@ async def read_draft_revision_texts(
         if entry.size_bytes > MAX_FILE_BYTES:
             raise AuthoringValidationError(f"draft file {path} exceeds 2 MiB")
         async with semaphore:
-            data = await storage.get_bytes(entry.digest)
+            data = await storage.get_prefix(entry.digest, entry.size_bytes + 1)
         if len(data) != entry.size_bytes or digest_bytes(data) != entry.digest:
             raise AuthoringValidationError(
                 f"draft file {path} does not match its content address"

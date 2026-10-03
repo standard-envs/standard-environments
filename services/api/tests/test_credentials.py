@@ -2313,7 +2313,6 @@ async def test_the_gate_attaches_only_an_explicit_judge_credential(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
         judge_credential_id=credential.credential_id,
     )
@@ -2572,7 +2571,6 @@ async def test_the_gate_refuses_someone_elses_credential(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             submitted_by=users["lab"],
             credential_id=credential.credential_id,
         )
@@ -3084,7 +3082,6 @@ async def test_the_database_refuses_a_credential_variable_directly(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         model_catalogs=[],
         agents=["claude-code"],
         submitted_by=users["contributor"],
@@ -3118,7 +3115,6 @@ async def test_the_gate_carries_the_judge_selector_too(
         session,
         task,
         meter=NoopCostMeter(MeterSettings()),
-        bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
         env={"REWARDKIT_JUDGE": "codex"},
     )
@@ -3146,7 +3142,6 @@ async def test_the_gate_refuses_a_credential_in_its_env_too(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             submitted_by=users["contributor"],
             env={"CODEX_AUTH_JSON": "smuggled"},
         )
@@ -3449,7 +3444,6 @@ async def test_a_named_credential_without_a_submitter_is_refused(
             session,
             task,
             meter=NoopCostMeter(MeterSettings()),
-            bundle_root=Path("/tmp/bundles"),
             model_catalogs=[],
             agents=["claude-code"],
             credential_id=uuid4(),

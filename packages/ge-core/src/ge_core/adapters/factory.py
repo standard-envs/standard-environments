@@ -59,6 +59,7 @@ from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
+from ge_core.ports.runner_state import HandleStore, UnconfiguredHandleStore
 from ge_core.ports.secrets import (
     EnumerableSecretStore,
     ReservedSecretStore,
@@ -74,6 +75,7 @@ def _not_built(port: str, setting: str, value: object) -> NotImplementedError:
 
 
 def build_object_storage(settings: Settings) -> ObjectStorage:
+    """The object store the settings name: GCS, or a local directory store."""
     match settings.storage.backend:
         case StorageBackend.LOCAL:
             return LocalFileStorage(settings.storage_root)
@@ -86,6 +88,7 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
                 project=settings.storage.project,
                 signing_service_account=settings.storage.signing_service_account,
                 upload_concurrency=settings.storage.upload_concurrency,
+                upload_chunk_bytes=settings.storage.upload_chunk_bytes,
             )
 
 
@@ -138,7 +141,10 @@ async def load_gcp_worker_credentials(
 
 
 def build_gcp_batch_runner(
-    settings: Settings, secrets: SecretStore
+    settings: Settings,
+    secrets: SecretStore,
+    *,
+    handles: HandleStore | None = None,
 ) -> GcpBatchRunner | None:
     """The `gcpbatch` lane, or None when the estate names are not configured.
 
@@ -225,6 +231,7 @@ def build_gcp_batch_runner(
         settings=batch,
         task_cas=task_cas,
         clients=clients,
+        handles=handles or UnconfiguredHandleStore(),
         n_concurrent_trials=settings.runner.n_concurrent_trials,
     )
 
@@ -317,12 +324,14 @@ def build_services(
     *,
     principal_repository: PrincipalRepository | None = None,
     api_key_authenticator: ApiKeyAuthenticator | None = None,
+    handle_store: HandleStore | None = None,
 ) -> Services:
+    """The adapters *settings* select; remote runner handles go to *handle_store*."""
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
     storage = build_object_storage(resolved)
     runners: dict[str, JobRunner] = {}
-    gcpbatch = build_gcp_batch_runner(resolved, secrets)
+    gcpbatch = build_gcp_batch_runner(resolved, secrets, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
     gateway_route_lifecycle = None

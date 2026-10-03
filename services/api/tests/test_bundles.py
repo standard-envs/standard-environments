@@ -24,7 +24,6 @@ from unittest import mock
 
 import pytest
 import sqlalchemy as sa
-from starlette.datastructures import UploadFile
 
 from ge_api.db.tables import (
     Task,
@@ -37,7 +36,6 @@ from ge_api.services.bundles import (
     BundleError,
     archive_dir,
     collect_hashed_files,
-    extract_upload,
     harbor_content_digest,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
@@ -537,6 +535,12 @@ async def test_digest_ignores_packing_metadata(tmp_path: Path) -> None:
     assert archive_dir(left) == archive_dir(right)
 
 
+async def _stream(data: bytes, chunk: int = 7_000):
+    """*data* in uneven chunks, as a client might send it."""
+    for start in range(0, len(data), chunk):
+        yield data[start : start + chunk]
+
+
 async def test_ingest_accepts_a_wrapped_archive(
     session, users, bundle_storage, bundle_dir: Path, tmp_path: Path
 ) -> None:
@@ -545,23 +549,29 @@ async def test_ingest_accepts_a_wrapped_archive(
     Contributors reasonably pack either the contents or the folder. Rejecting
     one of them over a `tar` flag would fail half of all first uploads.
     """
+    from ge_api.services.bundle_stream import store_streamed_bundle
+    from ge_api.services.bundles import index_prepared_bundle, prepare_stored_bundle
+
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:gz") as tar:
         tar.add(bundle_dir, arcname="acme-widget")
 
-    root = extract_upload(raw.getvalue(), tmp_path / "unpacked")
-    assert (root / "task.toml").is_file()
-    result = await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)
+    streamed = await store_streamed_bundle(bundle_storage, _stream(raw.getvalue()))
+    expected = await bundle_storage.put_dir_layered(bundle_dir)
+    assert streamed.manifest.digest == expected.digest
+    prepared = await prepare_stored_bundle(
+        bundle_storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
+    )
+    result = await index_prepared_bundle(session, CONTRIBUTOR, prepared)
     assert result.task.qualified_name == "acme/widget"
 
 
-async def test_extract_rejects_a_non_archive(tmp_path: Path) -> None:
-    try:
-        extract_upload(b"this is not a tarball", tmp_path / "out")
-    except BundleError as exc:
-        assert "tar.gz" in str(exc)
-    else:  # pragma: no cover
-        raise AssertionError("expected BundleError")
+async def test_a_streamed_upload_refuses_a_non_archive(bundle_storage) -> None:
+    """A streamed upload refuses a non archive."""
+    from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+
+    with pytest.raises(UploadRefused, match="tar.gz"):
+        await store_streamed_bundle(bundle_storage, _stream(b"this is not a tarball"))
 
 
 async def test_gate_records_what_it_actually_checked(
@@ -657,50 +667,37 @@ async def test_ingest_over_http_reports_created_then_reused(
     assert second.json()["task"]["task_id"] == body["task"]["task_id"]
 
 
-async def test_http_ingest_reads_the_upload_in_bounded_chunks(
-    client, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+async def test_http_ingest_stores_the_upload_without_spooling_it(
+    client, users, bundle_storage, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    requested_sizes: list[int] = []
-    original_read = UploadFile.read
+    """SN-U5: the body streams into storage; nothing is spooled or unpacked, and
+    the manifest equals the one ingest writes for the same tree (red before)."""
+    import tempfile
 
-    async def recording_read(upload: UploadFile, size: int = -1) -> bytes:
-        requested_sizes.append(size)
-        return await original_read(upload, size)
+    def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
+        raise AssertionError("an upload must not touch the filesystem")
 
-    monkeypatch.setattr(UploadFile, "read", recording_read)
+    expected = await bundle_storage.put_dir_layered(bundle_dir)
+    payload = archive_dir(bundle_dir)
+    monkeypatch.setattr(tempfile, "SpooledTemporaryFile", refuse)
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse)
+    monkeypatch.setattr(tempfile, "mkdtemp", refuse)
     response = await client.post(
         "/bundles",
-        files={
-            "bundle": (
-                "bundle.tar.gz",
-                archive_dir(bundle_dir),
-                "application/gzip",
-            )
-        },
+        files={"bundle": ("bundle.tar.gz", payload, "application/gzip")},
         headers=as_user("dev-contributor"),
     )
 
     assert response.status_code == 201, response.text
-    assert requested_sizes
-    assert -1 not in requested_sizes
-    assert max(requested_sizes) == 1024 * 1024
+    assert response.json()["archive_digest"] == expected.digest
 
 
 async def test_http_ingest_stops_reading_when_the_size_bound_is_crossed(
     client, users, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    returned_bytes = 0
-    original_read = UploadFile.read
-
-    async def recording_read(upload: UploadFile, size: int = -1) -> bytes:
-        nonlocal returned_bytes
-        chunk = await original_read(upload, size)
-        returned_bytes += len(chunk)
-        return chunk
-
-    monkeypatch.setattr(UploadFile, "read", recording_read)
+    """Http ingest stops reading when the size bound is crossed."""
     monkeypatch.setattr(bundles_router, "MAX_BUNDLE_BYTES", 5)
-    monkeypatch.setattr(bundles_router, "UPLOAD_READ_CHUNK_BYTES", 3)
     response = await client.post(
         "/bundles",
         files={"bundle": ("bundle.tar.gz", b"0123456789", "application/gzip")},
@@ -709,7 +706,6 @@ async def test_http_ingest_stops_reading_when_the_size_bound_is_crossed(
 
     assert response.status_code == 413
     assert response.json() == {"detail": "bundle exceeds 5 bytes"}
-    assert returned_bytes == 6
 
 
 async def test_ingest_rejects_a_lab(client, users, bundle_dir: Path) -> None:

@@ -558,6 +558,37 @@ describe("trial traces", () => {
     ]);
   });
 
+  it("accepts a stored tree's rows, which carry no modification time", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}/artifacts`]: [
+          {
+            name: "harbor.log",
+            kind: "harbor-log",
+            media_type: "text/plain",
+            size_bytes: 24,
+            modified_at: null,
+            truncated: false,
+          },
+        ],
+      }),
+    );
+
+    const traces = await fetchTrialTraces(TRIAL);
+
+    expect(traces).toEqual([
+      {
+        name: "harbor.log",
+        kind: "harbor-log",
+        mediaType: "text/plain",
+        sizeBytes: 24,
+        modifiedAt: null,
+        truncated: false,
+      },
+    ]);
+  });
+
   it("maps retained archive members into output rows", async () => {
     vi.stubGlobal(
       "fetch",

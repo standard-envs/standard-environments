@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.task_tree import TaskPath
 
 _PORT = 3128
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
@@ -47,7 +48,8 @@ def build_network_policy(raw: Any) -> BuildNetworkPolicy:
     return BuildNetworkPolicy(mode, tuple(hosts))
 
 
-def read_build_network_policy(root: Path) -> BuildNetworkPolicy:
+def read_build_network_policy(root: TaskPath) -> BuildNetworkPolicy:
+    """The build network policy task.toml declares for source builds."""
     from ge_core.harbor.image_sources import ImageSourceError
 
     try:

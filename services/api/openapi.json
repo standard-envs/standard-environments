@@ -14848,9 +14848,16 @@
             "type": "array"
           },
           "modified_at": {
-            "format": "date-time",
-            "title": "Modified At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
           },
           "name": {
             "title": "Name",
@@ -14874,7 +14881,6 @@
           "kind",
           "media_type",
           "size_bytes",
-          "modified_at",
           "truncated",
           "text"
         ],
@@ -14924,9 +14930,16 @@
             "type": "array"
           },
           "modified_at": {
-            "format": "date-time",
-            "title": "Modified At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
           },
           "name": {
             "title": "Name",
@@ -14946,7 +14959,6 @@
           "kind",
           "media_type",
           "size_bytes",
-          "modified_at",
           "truncated"
         ],
         "title": "TrialArtifactRead",
@@ -17418,7 +17430,7 @@
     },
     "/bundles": {
       "post": {
-        "description": "Store a bundle under its content digest and index it.\n\nThe digest is computed from a *re-packed* archive, not from the upload as\nreceived, so two contributors packing the same tree get the same digest.\nSee `services.bundles` for why that is load-bearing.",
+        "description": "Store a bundle file by file as it arrives and index it; identity is Harbor's\nper-file digest, so any packing of the same tree gets the same digest.",
         "operationId": "ingest",
         "requestBody": {
           "content": {
@@ -20057,6 +20069,7 @@
     },
     "/drafts/{draft_id}/gate": {
       "post": {
+        "description": "Queue a gate run of the draft's pinned revision for its owner.",
         "operationId": "createDraftGateRun",
         "parameters": [
           {
@@ -21036,6 +21049,7 @@
     },
     "/jobs/{job_id}/logs": {
       "get": {
+        "description": "The job's phase logs, for its submitter or an admin.",
         "operationId": "getJobLogs",
         "parameters": [
           {
@@ -24906,6 +24920,7 @@
     },
     "/tasks/{task_id}/workspace": {
       "get": {
+        "description": "A task's read-only workspace, projected from its stored manifest.",
         "operationId": "readTaskWorkspace",
         "parameters": [
           {
@@ -25337,6 +25352,7 @@
     },
     "/trials/{trial_id}/analyze": {
       "post": {
+        "description": "Queue an analysis of the trial with the chosen agent and model.",
         "operationId": "analyzeTrial",
         "parameters": [
           {
@@ -25438,7 +25454,7 @@
     },
     "/trials/{trial_id}/artifacts/projected-transcript": {
       "get": {
-        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step, any size (181). Declared before the greedy `{name:path}` route.",
+        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step (181): its stored row (SN-U7b), else projected once and stored.",
         "operationId": "getTrialProjectedTranscript",
         "parameters": [
           {
@@ -25581,7 +25597,7 @@
     },
     "/trials/{trial_id}/files": {
       "get": {
-        "description": "Harbor's job folder for this trial, for its submitter or an admin.\n\nWith *directory*, one directory's files and child names (452); a shipped\ntree is listed from its manifest and never fetched.",
+        "description": "Harbor's job folder for this trial, for its submitter or an admin; with\n*directory*, one directory's files and children (452), from the manifest.",
         "operationId": "listTrialFiles",
         "parameters": [
           {
@@ -25641,6 +25657,7 @@
     },
     "/trials/{trial_id}/files/archive": {
       "get": {
+        "description": "The whole run folder as one scrubbed tar.gz.",
         "operationId": "downloadTrialRunFolder",
         "parameters": [
           {
@@ -25677,6 +25694,7 @@
     },
     "/trials/{trial_id}/files/content": {
       "get": {
+        "description": "One run-folder file's content, for preview.",
         "operationId": "getTrialFile",
         "parameters": [
           {
@@ -25729,6 +25747,7 @@
     },
     "/trials/{trial_id}/files/download": {
       "get": {
+        "description": "One run-folder file, as an attachment.",
         "operationId": "downloadTrialFile",
         "parameters": [
           {
@@ -25774,6 +25793,7 @@
     },
     "/trials/{trial_id}/outputs/content": {
       "get": {
+        "description": "One retained output file's content, for preview.",
         "operationId": "getTrialOutput",
         "parameters": [
           {
@@ -25837,6 +25857,7 @@
     },
     "/trials/{trial_id}/outputs/download": {
       "get": {
+        "description": "One retained output file of the trial, as an attachment.",
         "operationId": "downloadTrialOutput",
         "parameters": [
           {

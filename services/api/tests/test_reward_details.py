@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from importlib.util import find_spec
 from pathlib import Path
 from uuid import UUID
@@ -1086,6 +1087,47 @@ async def test_a_grade_details_grader_ingests_criteria_and_reasoning(
     assert row.judge_model == "vertex_ai/gemini-2.5-flash"
 
 
+async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised(
+    session, users, tmp_path
+) -> None:
+    """SN-U11: details no longer depend on whether a gate happened to cache the
+    task here; the job's own task is read from the store. Red before: None."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.results import _task_trees
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import bundle_path, task_reference
+    from ge_core.ports.runner import RunStatus
+
+    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
+    payload = _write_apex_trial(jobs, bundles)
+    bucket = LocalFileStorage(tmp_path / "cas")
+    stored = await bucket.put_dir_layered(bundles / ("sha256-" + "c" * 64))
+    shutil.rmtree(bundles)  # never materialised on this host
+    (jobs / str(payload["trial_name"]) / "config.json").write_text(
+        json.dumps(
+            {"task": {"path": str(bundle_path(Path("/data/bundles"), stored.digest))}}
+        ),
+        encoding="utf-8",
+    )
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        harbor_job_config={"tasks": [{"path": task_reference(stored.digest)}]},
+    )
+    session.add(job)
+    await session.flush()
+
+    trees = await _task_trees(session, job.job_id, bucket)
+    [candidate] = _read_trial_results(jobs, task_trees=trees).candidates
+
+    details = candidate.evidence.reward_details
+    assert details is not None
+    assert (
+        details["reward"]["criteria"][0]["description"] == "States the impact is $7.1M"
+    )
+
+
 def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> None:
     jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
     payload = _write_apex_trial(jobs, bundles)
@@ -1102,22 +1144,19 @@ def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> N
     assert details["reward"]["criteria"][0]["description"] is None
 
 
-def test_the_configured_bundle_root_is_the_default_so_no_caller_can_forget_it(
-    tmp_path, monkeypatch
+def test_no_host_directory_is_read_for_a_task_unless_a_caller_names_one(
+    tmp_path,
 ) -> None:
+    """SN-U11: ingest reads a task from its manifest; a host's bundle root is read
+    only where an operator tool names one, never as a silent default."""
     jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
     _write_apex_trial(jobs, bundles)
-    monkeypatch.setattr(
-        results, "get_settings", lambda: type("S", (), {"bundle_root": bundles})()
-    )
 
     [candidate] = _read_trial_results(jobs).candidates
 
     details = candidate.evidence.reward_details
     assert details is not None
-    assert (
-        details["reward"]["criteria"][0]["description"] == "States the impact is $7.1M"
-    )
+    assert details["reward"]["criteria"][0]["description"] is None
 
 
 def test_a_bundle_symlinked_out_of_our_root_is_not_the_task(tmp_path) -> None:

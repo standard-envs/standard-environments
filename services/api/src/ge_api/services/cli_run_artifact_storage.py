@@ -1,4 +1,4 @@
-"""Content-address and materialise complete historical trial snapshots."""
+"""Content-address and store complete historical trial snapshots."""
 
 from __future__ import annotations
 
@@ -23,12 +23,10 @@ from ge_api.services.cli_evidence_policy import (
 from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.cli_run_artifacts import _artifact_digest
 from ge_api.services.trial_artifacts import (
-    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
-    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    materialise_retained_bundle,
 )
+from ge_core.bundle import task_reference
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
@@ -50,11 +48,17 @@ from ge_core.ports.storage import ObjectStorage
 
 @dataclass(frozen=True, slots=True)
 class StoredCliTrialArtifacts:
+    """A CLI import's stored snapshot and trial digests."""
+
     snapshot_digest: str
     trial_digest: str
-    output_dir: Path
+    #: `cas:<snapshot_digest>`: rows name a snapshot by content (SN-U9).
+    output_dir: str
     snapshot_files: dict[str, str] | None = None
     historical_aggregate_details: frozenset[str] = frozenset()
+    #: `historical_aggregate_payload` of each snapshot directory holding a
+    #: result.json, by "<dir>/" prefix, read while the staged copy existed.
+    historical_aggregate_payloads: dict[str, str] | None = None
     private_snapshot_digest: str | None = None
     private_storage_scope: str | None = None
     evidence_policy: EvidencePolicy = "full"
@@ -496,7 +500,7 @@ def _read_bound_json(
 
 async def store_cli_trial_artifacts(
     storage: ObjectStorage,
-    artifact_cache_root: Path,
+    snapshot_root: Path,
     *,
     projected_job_id: UUID,
     trial_name: str,
@@ -515,20 +519,18 @@ async def store_cli_trial_artifacts(
     before_upload: Callable[[], None] | None = None,
     expected_projection: dict | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
-    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> StoredCliTrialArtifacts:
-    """Upload and cache the complete artifact tree for one projected job."""
+    """Upload the complete artifact tree for one projected job, staged under
+    *snapshot_root*'s parent; its job row names it `cas:<digest>`."""
     if evidence_policy not in {"full", "numeric-grading-v1"}:
         raise ValueError("unknown evidence policy")
     if evidence_policy != "full" and evidence_role not in {"real_agent", "analysis"}:
         raise ValueError("protected evidence requires explicit projection role")
     if evidence_policy != "full" and private_storage is None:
         private_storage = storage
-    artifact_cache_root = Path(artifact_cache_root)
-    artifact_cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    staging_root = artifact_cache_root.parent / f".{artifact_cache_root.name}-staging"
+    snapshot_root = Path(snapshot_root)
+    staging_root = snapshot_root.parent / f".{snapshot_root.name}-staging"
     staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(
         tempfile.mkdtemp(prefix=f"cli-run-{projected_job_id}-", dir=staging_root)
@@ -708,36 +710,39 @@ async def store_cli_trial_artifacts(
             if name.endswith("/verifier/reward-details.json")
             and _is_historical_aggregate_details(staging / name)
         )
+        historical_aggregate_payloads = _aggregate_payloads(staging, snapshot_files)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
         if private_staging is not None:
             shutil.rmtree(private_staging, ignore_errors=True)
 
-    async def snapshot_requirements() -> tuple[int, int]:
-        return budget.logical_bytes, budget.entries
-
-    output_dir = await materialise_retained_bundle(
-        storage,
-        stored.digest,
-        artifact_cache_root,
-        requirements=snapshot_requirements,
-        max_cache_bytes=max_cache_bytes,
-        max_cache_files=max_cache_files,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_snapshot_files=max_snapshot_files,
-    )
-    if output_dir is None:
-        raise ValueError("historical artifact cache exceeds configured limits")
     return StoredCliTrialArtifacts(
         snapshot_digest=stored.digest,
         private_snapshot_digest=private_snapshot_digest,
         private_storage_scope=scope,
         evidence_policy=evidence_policy,
         trial_digest=trial_digest,
-        output_dir=output_dir,
+        output_dir=task_reference(stored.digest),
         snapshot_files=snapshot_files,
         historical_aggregate_details=historical_aggregate_details,
+        historical_aggregate_payloads=historical_aggregate_payloads,
     )
+
+
+def _aggregate_payloads(staging: Path, files: dict[str, str]) -> dict[str, str]:
+    """Each staged directory's reconstructable sidecar bytes, by "<dir>/" prefix."""
+    payloads: dict[str, str] = {}
+    for name in files:
+        if name != "result.json" and not name.endswith("/result.json"):
+            continue
+        prefix = name.removesuffix("result.json")
+        try:
+            payload = historical_aggregate_payload(staging / prefix)
+        except ValueError:
+            continue
+        if payload is not None:
+            payloads[prefix] = payload
+    return payloads
 
 
 __all__ = ["StoredCliTrialArtifacts", "store_cli_trial_artifacts"]

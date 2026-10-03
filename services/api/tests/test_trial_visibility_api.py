@@ -803,6 +803,7 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     client, session, corpus, tmp_path, api_app, monkeypatch
 ) -> None:
+    """Analysis wrapper contains only scrubbed retained evidence."""
     trial = corpus["benchmark_trial"]
     source_output = tmp_path / "source" / "jobs" / "source-job"
     trial_dir = source_output / trial.trial_name
@@ -851,22 +852,24 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
 
     original_read_artifact = trial_analysis.read_artifact
 
-    def read_while_leased(resolved, name):
-        assert resolved.snapshot_lease is not None
-        assert not resolved.snapshot_lease.handle.closed
+    def read_from_the_store(resolved, name):
+        # Store-nothing: the source is read file by file from its stored tree.
+        """Read the artifact, asserting it comes from the stored tree."""
+        assert resolved.tree is not None
         return original_read_artifact(resolved, name)
 
-    monkeypatch.setattr(trial_analysis, "read_artifact", read_while_leased)
+    monkeypatch.setattr(trial_analysis, "read_artifact", read_from_the_store)
 
     wrapper = await prepare_trial_analysis(
         session,
         job,
+        bundle_root=api_app.state.services.settings.bundle_root,
         storage=api_app.state.services.storage,
-        artifact_cache_root=tmp_path / "analysis-source-cache",
         before_recovery=release_connection,
     )
 
     assert recovery_released_connection
+    assert not (tmp_path / "analysis-source-cache").exists()
     copied = wrapper / "environment" / "trial" / "agent" / "trajectory.json"
     assert copied.is_file()
     assert secret not in copied.read_text()
@@ -978,6 +981,7 @@ async def test_succeeded_analysis_with_no_result_records_a_readable_error(
 def test_analysis_source_filesystem_errors_remain_retryable(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Analysis source filesystem errors remain retryable."""
     from ge_api.services import trial_analysis
 
     def fail_lookup(_output_dir, _trial_name):
@@ -986,12 +990,7 @@ def test_analysis_source_filesystem_errors_remain_retryable(
     monkeypatch.setattr(trial_analysis, "safe_trial_directory", fail_lookup)
 
     with pytest.raises(OSError, match="mount temporarily unavailable"):
-        trial_analysis._resolved_source(
-            trial_id=uuid4(),
-            trial_name="trial",
-            agent_name="nop",
-            output_dir=tmp_path,
-        )
+        trial_analysis._local_trial_dir(tmp_path, "trial")
 
 
 async def test_stranger_sees_scores_costs_and_agent_metadata(client, corpus) -> None:

@@ -19,6 +19,7 @@ from ge_core.harbor.batch_evidence import (
     agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
+    load_phase_tree,
     tree_digest,
 )
 from ge_core.harbor.evidence import (
@@ -26,6 +27,7 @@ from ge_core.harbor.evidence import (
     FilesystemEvidence,
     inspect_completed_runs,
 )
+from ge_core.task_tree import ManifestPath, StoredTreeCorrupt
 
 TASK_DIGEST = "sha256:" + "1" * 64
 
@@ -297,16 +299,18 @@ def test_agent_phase_window_comes_from_the_source_trial(tmp_path: Path) -> None:
     assert agent_phase_window(agent_dir) is None
 
 
-class SlicedTree(Tree):
-    """445 D6: the same job as a worker now holds it. The VM's trees carry a large
-    output file; each is shipped, and `extract_phase_tree` brings back the slice."""
+class ShippedTree(Tree):
+    """SN-U11: the same job as the worker reads it. Each phase is shipped to the
+    bucket with a large output file, and ingest reads the manifests, not a copy."""
 
     BIG = b"x" * 4096
 
     @classmethod
-    async def ship(cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SlicedTree:
+    async def ship(
+        cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[ShippedTree, LocalFileStorage, ManifestPath]:
+        """Ship both phases to a local bucket; the job's grader tree from it."""
         import ge_core.harbor.batch_evidence as batch_evidence
-        from ge_core.batch_scratch import extract_phase_tree
 
         monkeypatch.setattr(batch_evidence, "INGEST_ARTIFACT_MAX_BYTES", 1024)
         tree = cls(tmp_path / "vm")
@@ -316,51 +320,90 @@ class SlicedTree(Tree):
             (trial / "artifacts" / "tmp" / "apex_final.tar.gz").write_bytes(cls.BIG)
         tree.write_handle()  # the digests the VM reported, big file included
         bucket = LocalFileStorage(tmp_path / "bucket")
-        for phase in ("agent", "grader"):
-            shipped = await bucket.put_dir_layered(tree.job_dir / phase)
-            shutil.rmtree(tree.job_dir / phase)
-            await extract_phase_tree(bucket, shipped.digest, tree.job_dir / phase)
-        return tree
+        phases = []
+        for phase in BatchPhase:
+            shipped = await bucket.put_dir_layered(tree.job_dir / phase.value)
+            phases.append((phase, bucket, shipped.digest))
+        handle = (tree.job_dir / "handle.json").read_text()
+        root = (await load_phase_tree(tree.job_id, phases, handle)).root
+        return (
+            tree,
+            bucket,
+            root / str(tree.job_id) / "grader" / "jobs" / str(tree.job_id),
+        )
 
-    def big_files(self) -> list[Path]:
-        return list(self.job_dir.rglob("apex_final.tar.gz"))
+    def inspect_stored(self, output: ManifestPath) -> FilesystemEvidence:
+        """The grader trial's evidence, read from the stored phase tree."""
+        return inspect_batch_runs(
+            output,
+            expected_platform_job_id=self.job_id,
+            trial_ids=[self.grader_trial_id],
+        )[self.grader_trial_id]
 
 
-async def test_a_sliced_tree_is_attested_without_the_large_outputs(
+async def test_a_shipped_tree_is_attested_without_the_large_outputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The worker never downloads a trial's large outputs, and every file ingest reads
-    is still proven to be the shipped one. Red before: a digest mismatch."""
-    tree = await SlicedTree.ship(tmp_path, monkeypatch)
+    """The worker never downloads a trial's large outputs and keeps no copy, and
+    every file ingest reads is still proven to be the shipped one."""
+    tree, _, output = await ShippedTree.ship(tmp_path, monkeypatch)
+    trial = next(path for path in output.iterdir() if path.is_dir())
 
-    assert tree.big_files() == []
-    assert (tree.grader_out / "result.json").is_file()
-    assert next(tree.grader_out.glob("*/artifacts/manifest.json")).is_file()
-    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+    assert not (trial / "artifacts" / "tmp" / "apex_final.tar.gz").exists()
+    assert json.loads((output / "result.json").read_text())["id"] == str(tree.job_id)
+    assert tree.inspect_stored(output) == FilesystemEvidence(
+        "batch_attested", None, True
+    )
+    assert batch_job_dir(output) == output.tree.root / str(tree.job_id)
 
 
-@pytest.mark.parametrize(
-    "tamper",
-    ["rewrite_a_result", "delete_a_small_file", "add_a_file", "swap_the_receipt"],
-)
-async def test_a_sliced_tree_that_is_not_the_shipped_one_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tamper: str
+async def test_a_manifest_the_handle_does_not_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tree = await SlicedTree.ship(tmp_path, monkeypatch)
-    trial = next(p for p in tree.grader_out.iterdir() if p.is_dir())
-    if tamper == "rewrite_a_result":
-        payload = json.loads((trial / "result.json").read_text())
-        payload["verifier_result"] = {"rewards": {"reward": 0.0}}
-        (trial / "result.json").write_text(json.dumps(payload))
-    elif tamper == "delete_a_small_file":
-        (trial / "lock.json").unlink()
-    elif tamper == "add_a_file":
-        (trial / "verifier").mkdir()
-        (trial / "verifier" / "reward.json").write_text('{"reward": 1.0}')
-    else:
-        from ge_core.harbor.batch_evidence import manifest_receipt
+    """A phase tree whose manifest is not the digest the VM reported is never
+    attested, so a swapped or stale tree cannot grant a score."""
+    tree, _, _ = await ShippedTree.ship(tmp_path, monkeypatch)
+    tree.write_handle(
+        grader=tree_handle(tree).grader.model_copy(
+            update={"output_digest": "sha256:" + "0" * 64}
+        )
+    )
+    bucket = LocalFileStorage(tmp_path / "bucket")
+    phases = [
+        (phase, bucket, digest)
+        for phase, digest in (
+            (BatchPhase.AGENT, tree_handle(tree).agent.output_digest),
+            (BatchPhase.GRADER, tree_digest(tree.job_dir / "grader")),
+        )
+    ]
+    handle = (tree.job_dir / "handle.json").read_text()
+    stored = await load_phase_tree(tree.job_id, phases, handle)
+    job_dir = stored.root / str(tree.job_id)
 
-        other = manifest_receipt(tree.job_dir / "agent").read_bytes()
-        manifest_receipt(tree.job_dir / "grader").write_bytes(other)
+    evidence = tree.inspect_stored(job_dir / "grader" / "jobs" / str(tree.job_id))
 
-    assert tree.inspect().reason == "batch_output_digest_mismatch"
+    assert evidence.reason == "batch_output_digest_mismatch"
+
+
+async def test_a_corrupt_stored_file_aborts_ingest_rather_than_reading_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Disk extraction failed the whole collect on a corrupt object; a read from
+    the bucket must too, never fall back to "unreadable"."""
+    tree, bucket, output = await ShippedTree.ship(tmp_path, monkeypatch)
+    trial = next(path for path in output.iterdir() if path.is_dir())
+    entry = output.tree.entry((trial / "lock.json").as_posix())
+    assert entry is not None and entry.digest is not None
+    blob = bucket._path_for(entry.digest)
+    blob.chmod(0o644)
+    blob.write_bytes(b"x" * (entry.size or 0))
+
+    with pytest.raises(StoredTreeCorrupt):
+        tree.inspect_stored(output)
+
+
+def tree_handle(tree: Tree) -> GcpBatchHandle:
+    """The handle the fixture wrote beside its phase trees."""
+    return GcpBatchHandle.model_validate_json(
+        (tree.job_dir / "handle.json").read_text()
+    )

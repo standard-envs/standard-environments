@@ -1543,6 +1543,7 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def submit_once() -> JobSubmission:
+        """Submit the task once, in a session of its own."""
         async with factory() as isolated:
             stored_task = await isolated.get(Task, task_id)
             assert stored_task is not None
@@ -1550,7 +1551,6 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
                 isolated,
                 stored_task,
                 meter=meter,
-                bundle_root=tmp_path / "bundles",
                 model_catalogs=[],
                 agents=["nop"],
                 submitted_by=user_id,
@@ -5156,7 +5156,6 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
     credential_id = UUID(created.json()["credential_id"])
     submit = {
         "meter": api_app.state.services.meter,
-        "bundle_root": api_app.state.services.settings.bundle_root,
         "model_catalogs": ApiSettings().credential_model_catalogs,
         "catalogs": _fake_codex_catalog_service(["gpt-5.4-mini"]),
         "agents": ["codex"],
@@ -7209,7 +7208,6 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
     assert created.status_code == 201, created.text
     submit = {
         "meter": api_app.state.services.meter,
-        "bundle_root": api_app.state.services.settings.bundle_root,
         "model_catalogs": [
             CredentialModelCatalog(
                 provider=CredentialProvider.OPENAI,
@@ -7238,7 +7236,6 @@ async def test_submit_task_job_holds_a_pending_image_publish(
         session,
         task,
         meter=api_app.state.services.meter,
-        bundle_root=api_app.state.services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -7266,7 +7263,6 @@ async def test_a_submitted_job_is_stamped_with_this_stacks_deployment(
         session,
         task,
         meter=api_app.state.services.meter,
-        bundle_root=api_app.state.services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
@@ -7287,7 +7283,6 @@ async def test_submit_task_job_without_a_pending_publish_is_not_held(
         session,
         task,
         meter=api_app.state.services.meter,
-        bundle_root=api_app.state.services.settings.bundle_root,
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",

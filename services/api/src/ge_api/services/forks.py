@@ -35,7 +35,6 @@ import re
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -73,6 +72,7 @@ from ge_core.bundle import (
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ class ForkRefused(RuntimeError):
     """
 
 
-def rewrite_task_name(task_toml: Path, qualified_name: str) -> None:
+def rewrite_task_name(task_toml: TaskPath, qualified_name: str) -> None:
     """Point `[task] name` at `qualified_name`, touching nothing else.
 
     A line rewrite rather than a TOML round-trip because `tomllib` is read-only

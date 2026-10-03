@@ -166,6 +166,7 @@ async def test_draft_workspace_reads_near_limit_concurrently_and_refuses_overflo
     users,
     bundle_storage,
 ) -> None:
+    """Draft workspace reads near limit concurrently and refuses overflow."""
     draft = (
         await client.post(
             "/drafts",
@@ -190,6 +191,8 @@ async def test_draft_workspace_reads_near_limit_concurrently_and_refuses_overflo
         draft = response.json()
 
     class _ObservedStorage:
+        """The real store, counting concurrent reads."""
+
         active = 0
         peak = 0
         reads = 0
@@ -198,14 +201,17 @@ async def test_draft_workspace_reads_near_limit_concurrently_and_refuses_overflo
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
-        async def get_bytes(self, digest: str) -> bytes:
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Read through, tracking how many reads overlap."""
+            if max_bytes == 1:
+                return await bundle_storage.get_prefix(digest, max_bytes)
             self.reads += 1
             self.digests.append(digest)
             self.active += 1
             self.peak = max(self.peak, self.active)
             try:
                 await asyncio.sleep(0.01)
-                return await bundle_storage.get_bytes(digest)
+                return await bundle_storage.get_prefix(digest, max_bytes)
             finally:
                 self.active -= 1
 
@@ -252,6 +258,7 @@ async def test_draft_workspace_storage_failure_is_private_categorical_and_read_o
     users,
     bundle_storage,
 ) -> None:
+    """Draft workspace storage failure is private categorical and read only."""
     response = await client.post(
         "/drafts",
         headers=as_user(users["contributor"]),
@@ -265,13 +272,16 @@ async def test_draft_workspace_storage_failure_is_private_categorical_and_read_o
     )
 
     class _UnavailableStorage:
+        """A store whose every read fails."""
+
         reads = 0
 
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
-        async def get_bytes(self, digest: str) -> bytes:
-            del digest
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Fail as an unreachable bucket would."""
+            del digest, max_bytes
             self.reads += 1
             raise FileNotFoundError("secret object-store bucket path")
 
@@ -452,6 +462,7 @@ async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    """Hidden or corrupt parent never creates a fork draft."""
     parent = (
         await ingest_bundle(
             session,
@@ -478,6 +489,8 @@ async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
     await session.flush()
 
     class _CorruptingStorage:
+        """The real store, with each file's bytes replaced on read."""
+
         def __getattr__(self, name: str):
             return getattr(bundle_storage, name)
 
@@ -494,9 +507,12 @@ async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
             del source, expected_digest, content_type
             raise AssertionError("put_file is not expected in this test")
 
-        async def get_bytes(self, digest: str) -> bytes:
-            data = await bundle_storage.get_bytes(digest)
-            return data if data.startswith(b"{") else b"corrupted after storage\n"
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Return manifests as stored and other objects corrupted."""
+            data = await bundle_storage.get_prefix(digest, max_bytes)
+            if max_bytes == 1 or data.startswith(b"{"):
+                return data
+            return b"corrupted after storage\n"
 
     api_app.dependency_overrides[get_object_storage] = _CorruptingStorage
     try:

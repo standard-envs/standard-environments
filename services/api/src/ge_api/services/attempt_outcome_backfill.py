@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -34,11 +35,15 @@ GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 
 @dataclass(frozen=True, slots=True)
 class AttemptOutcomeBackfillReport:
+    """What one attempt-outcome backfill pass found and changed."""
+
     considered: int = 0
     reclassified: int = 0
     rewards_errored: int = 0
     score_reasons_backfilled: int = 0
     no_answer_trial_ids: list[UUID] = field(default_factory=list)
+    #: Stored trees recorded as host-attested: no host can re-attest them, so skipped.
+    unattestable_trial_ids: list[UUID] = field(default_factory=list)
     reclassified_trial_ids: list[UUID] = field(default_factory=list)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
@@ -81,6 +86,7 @@ async def backfill_attempt_outcomes(
     reclassified: list[UUID] = []
     rewards_errored = 0
     no_answers: list[UUID] = []
+    unattestable: list[UUID] = []
     for trial in trials:
         payload = dict(trial.harbor_payload or {})
         failure = classify_agent_phase(
@@ -88,7 +94,7 @@ async def backfill_attempt_outcomes(
         )
         if failure is None:
             dimensions = (
-                await _retained_no_answer(session, trial)
+                await _retained_no_answer(session, trial, unattestable)
                 if include_score_reasons
                 else None
             )
@@ -153,6 +159,7 @@ async def backfill_attempt_outcomes(
         rewards_errored=rewards_errored,
         score_reasons_backfilled=len(no_answers),
         no_answer_trial_ids=no_answers,
+        unattestable_trial_ids=unattestable,
         reclassified_trial_ids=reclassified,
         last_trial_id=trials[-1].trial_id if trials else None,
         page_exhausted=limit is None or len(trials) < limit,
@@ -182,12 +189,17 @@ def _stored_no_answer_clause(
 def retained_evidence_validator(
     trial: Trial, job: Job, resolved: ResolvedTrialArtifacts
 ) -> Callable[[], bool]:
-    """Re-attest a retained tree under the authority its ingest recorded. Blocking."""
+    """Re-attest a retained tree under its ingest authority (blocking): a stored tree
+    rests on its recorded digest, so only a batch attestation holds there."""
     job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
     authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
+    if resolved.tree is not None:
+        stored_attests = authority == "batch_attested"
+        return lambda: stored_attests
 
     def revalidate() -> bool:
-        output = resolved.trial_dir.parent
+        """Re-run the recorded authority's inspection on this host's tree."""
+        output = Path(resolved.trial_dir.parent)
         if authority == "batch_attested":
             evidence = inspect_batch_runs(
                 output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
@@ -204,8 +216,11 @@ def retained_evidence_validator(
     return revalidate
 
 
-async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] | None:
-    """Classify unlabelled legacy rows only from retained attested verifier evidence."""
+async def _retained_no_answer(
+    session: AsyncSession, trial: Trial, unattestable: list[UUID]
+) -> set[str] | None:
+    """Classify unlabelled legacy rows only from retained attested verifier
+    evidence; a stored host-attested tree is recorded in *unattestable*."""
     payload = trial.harbor_payload or {}
     if payload.get(SCORE_REASON_KEY) is not None or payload.get(
         "_ge_evidence_authority"
@@ -218,14 +233,22 @@ async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] |
     )
     if resolved is None:
         return None
-    job = await session.get(Job, trial.job_id)
-    if job is None:
-        return None
-    details = await asyncio.to_thread(
-        read_retained_reward_details,
-        resolved,
-        validate=retained_evidence_validator(trial, job, resolved),
-    )
+    try:
+        if resolved.tree is not None and payload["_ge_evidence_authority"] == (
+            "host_attested"
+        ):
+            unattestable.append(trial.trial_id)
+            return None
+        job = await session.get(Job, trial.job_id)
+        if job is None:
+            return None
+        details = await asyncio.to_thread(
+            read_retained_reward_details,
+            resolved,
+            validate=retained_evidence_validator(trial, job, resolved),
+        )
+    finally:
+        await resolved.aclose()
     return (
         set(details)
         if details and classify_score_reason(details) == NO_ANSWER

@@ -307,7 +307,6 @@ async def create_job(
             session,
             subject,
             meter=services.meter,
-            bundle_root=services.settings.bundle_root,
             agents=body.agents,
             targets=(
                 [
@@ -536,11 +535,13 @@ async def retry_agent(
 async def get_job_logs(
     principal: CurrentUser, session: DbSession, services: CoreServices, job_id: UUID
 ) -> list[JobLogRead]:
+    """The job's phase logs, for its submitter or an admin."""
     job = await session.get(JobSubmission, job_id)
     if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
         raise HTTPException(status_code=404, detail=f"no job {job_id}")
 
     async def read() -> list[JobLogRead]:
+        """Every phase's log, read under the log-read admission."""
         phases = list(
             await session.scalars(
                 sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
@@ -563,7 +564,6 @@ async def get_job_logs(
             services.settings,
             services.secrets,
             scrub_log,
-            cache_scope=(principal.user_id, fingerprint),
             default_storage=services.storage,
         )
 

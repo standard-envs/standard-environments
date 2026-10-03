@@ -86,11 +86,6 @@ from ge_api.services.endpoints import (
     owned_alias_facts,
     self_hosted_route_refusal,
 )
-from ge_api.services.gate import (
-    bundle_path,
-    digest_from_bundle_path,
-    materialise_bundle,
-)
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
@@ -118,6 +113,12 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.bundle import (
+    materialise_bundle,
+    task_reference,
+    task_reference_digest,
+)
+from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
@@ -2387,7 +2388,6 @@ async def request_job_cancellation(session: AsyncSession, job: JobSubmission) ->
 
 
 def task_job_config(
-    bundle_root: Path,
     task: Task | DraftRunSubject,
     *,
     agents: list[str],
@@ -2469,7 +2469,7 @@ def task_job_config(
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
-        "tasks": [{"path": str(bundle_path(bundle_root, task.archive_digest or ""))}],
+        "tasks": [{"path": task_reference(task.archive_digest or "")}],
     }
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
@@ -2483,7 +2483,6 @@ async def submit_task_job(
     task: Task | DraftRunSubject,
     *,
     meter: CostMeter,
-    bundle_root: Path,
     model_catalogs: Sequence[CredentialModelCatalog],
     agents: list[str],
     models: list[str] | None = None,
@@ -2975,7 +2974,6 @@ async def submit_task_job(
         raise JobSubmissionRefused(str(exc)) from exc
     launched_agents = effective_agents if gateway_model is not None else agents
     config = task_job_config(
-        bundle_root,
         task,
         agents=launched_agents,
         models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
@@ -3133,36 +3131,20 @@ async def submit_task_job(
 async def prepare_task_job(
     job: JobSubmission, *, storage: ObjectStorage, bundle_root: Path
 ) -> list[Path]:
-    """Put every bundle the job names on disk. Returns the roots materialised.
-
-    Called from the worker's claim path, the same place and for the same reason
-    as `prepare_gate_run`.
-
-    **Only paths that are ours are touched.** A config entry is materialised
-    when it sits directly under the configured `bundle_root` *and* its leaf name
-    parses as a digest; anything else -- a path into an on-disk corpus checkout,
-    which is how a large apex task will be run before it is ever ingested -- is
-    left exactly as the caller wrote it. Both conditions, not either: the name
-    check alone would let a config aim a digest-shaped directory anywhere on the
-    filesystem and have us unpack into it, and the location check alone would
-    have us try to materialise a hand-made directory someone dropped in the
-    cache. A path we do not recognise is not an error, it is a path that needs
-    no work.
-
-    Idempotent by content address, so a retry, a second worker, or a restart all
-    cost at most one extra unpack.
-    """
+    """Materialise every bundle the job names under this host's *bundle_root*
+    and return the roots; called from the local lane's claim path."""
     root = Path(bundle_root).resolve()
     materialised: list[Path] = []
     for entry in job.harbor_job_config.get("tasks") or []:
         raw = entry.get("path") if isinstance(entry, dict) else None
-        if not raw:
+        if not isinstance(raw, str) or not raw:
             continue
-        target = Path(raw)
-        if target.parent.resolve() != root:
-            continue
-        digest = digest_from_bundle_path(target)
+        digest = task_reference_digest(raw)
         if digest is None:
+            continue
+        # A legacy path is ours only directly under the root, so a config cannot
+        # aim a digest-named directory elsewhere and have us unpack into it.
+        if not raw.startswith(TASK_PATH_SCHEME) and Path(raw).parent.resolve() != root:
             continue
         materialised.append(await materialise_bundle(storage, digest, root))
     return materialised

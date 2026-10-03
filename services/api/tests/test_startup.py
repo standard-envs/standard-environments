@@ -39,6 +39,7 @@ GCS_KWARGS: dict[str, object] = {
     # building storage the *same* way -- which is the whole point of the two
     # tests below.
     "upload_concurrency": 32,
+    "upload_chunk_bytes": 8 * 1024 * 1024,
 }
 
 

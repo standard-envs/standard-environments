@@ -49,6 +49,8 @@ def key_for(digest: str) -> str:
 
 @dataclass
 class FakeObject:
+    """One stored version of a fake object."""
+
     data: bytes
     content_type: str | None
     generation: int
@@ -59,12 +61,17 @@ class FakeObject:
     #: the fake has to be able to withhold it -- otherwise the fallback path
     #: that keeps composite objects working is never exercised.
     md5_suppressed: bool = False
+    created_at: float = 0.0
 
 
 class FakeBlob:
+    """One fake GCS object: its bytes, metadata and generation."""
+
     def __init__(self, bucket: FakeBucket, name: str) -> None:
+        """A blob named *name* in *bucket*."""
         self._bucket = bucket
         self.name = name
+        self.chunk_size: int | None = None
 
     @property
     def size(self) -> int | None:
@@ -80,6 +87,14 @@ class FakeBlob:
         if obj is None or obj.md5_suppressed:
             return None
         return base64.b64encode(hashlib.md5(obj.data).digest()).decode("ascii")
+
+    @property
+    def time_created(self) -> Any:
+        """When the object was stored, as the client's timezone-aware datetime."""
+        from datetime import UTC, datetime
+
+        obj = self._bucket.objects.get(self.name)
+        return None if obj is None else datetime.fromtimestamp(obj.created_at, UTC)
 
     @property
     def generation(self) -> int | None:
@@ -113,6 +128,57 @@ class FakeBlob:
             Path(filename).read_bytes(), content_type, if_generation_match, kwargs
         )
 
+    def upload_from_file(
+        self,
+        file_obj: Any,
+        *,
+        size: int | None = None,
+        content_type: str | None = None,
+        if_generation_match: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Read the stream in `chunk_size` pieces, as a resumable upload does."""
+        assert file_obj.tell() == 0, "upload streams must start at position 0"
+        piece = self.chunk_size or 8 * 1024 * 1024
+        parts: list[bytes] = []
+        remaining = size
+        while remaining is None or remaining > 0:
+            want = piece if remaining is None else min(piece, remaining)
+            data = file_obj.read(want)
+            self._bucket.max_upload_read = max(self._bucket.max_upload_read, len(data))
+            if not data:
+                break
+            parts.append(data)
+            if remaining is not None:
+                remaining -= len(data)
+        self._upload(b"".join(parts), content_type, if_generation_match, kwargs)
+
+    def rewrite(
+        self,
+        source: FakeBlob,
+        *,
+        token: str | None = None,
+        if_generation_match: int | None = None,
+        **kwargs: Any,
+    ) -> tuple[str | None, int, int]:
+        """Server-side copy of *source* to this name, honouring generation zero."""
+        bucket = self._bucket
+        bucket._enter_remote("rewrite", kwargs)
+        try:
+            bucket.rewrite_calls.append(
+                {"source": source.name, "target": self.name, "token": token}
+            )
+            obj = bucket.objects.get(source.name)
+            if obj is None:
+                raise FileNotFoundError(source.name)
+            if if_generation_match == 0 and self.name in bucket.objects:
+                assert bucket.precondition_error is not None
+                raise bucket.precondition_error
+            bucket._store(self.name, obj.data, obj.content_type)
+            return None, len(obj.data), len(obj.data)
+        finally:
+            bucket._leave_remote()
+
     def _upload(
         self,
         data: bytes,
@@ -120,6 +186,7 @@ class FakeBlob:
         if_generation_match: int | None,
         kwargs: dict[str, Any],
     ) -> None:
+        """Store *data* honouring the generation precondition, as GCS does."""
         bucket = self._bucket
         bucket._enter_remote("upload", kwargs)
         try:
@@ -129,6 +196,7 @@ class FakeBlob:
                     "data": data,
                     "content_type": content_type,
                     "if_generation_match": if_generation_match,
+                    "chunk_size": self.chunk_size,
                     **kwargs,
                 }
             )
@@ -291,12 +359,17 @@ class FakePageIterator:
 
 
 class FakeBucket:
+    """An in-memory GCS bucket that records uploads, reads and rewrites."""
+
     def __init__(self, name: str, *, delay_seconds: float = 0.0) -> None:
+        """An empty bucket named *name*."""
         self.name = name
         self.delay_seconds = delay_seconds
         self.page_size = 100
         self.objects: dict[str, FakeObject] = {}
         self.upload_calls: list[dict[str, Any]] = []
+        self.rewrite_calls: list[dict[str, Any]] = []
+        self.max_upload_read = 0
         self.list_calls: list[dict[str, Any]] = []
         self.signed_calls: list[dict[str, Any]] = []
         self.signed_thread_ids: list[int] = []
@@ -350,9 +423,12 @@ class FakeBucket:
         )
 
     def _store(self, name: str, data: bytes, content_type: str | None) -> None:
+        """Write *data* at *name* as a new generation."""
         with self._lock:
             self._generation += 1
-            self.objects[name] = FakeObject(data, content_type, self._generation)
+            self.objects[name] = FakeObject(
+                data, content_type, self._generation, created_at=time.time()
+            )
 
     def put_digest(
         self,

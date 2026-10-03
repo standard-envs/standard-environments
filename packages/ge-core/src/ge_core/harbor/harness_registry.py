@@ -527,11 +527,11 @@ def _proof_identity(proof: GatewaySmokeProof) -> tuple[object, ...]:
 
 
 def _load_gateway_smoke_proofs(
-    path: Path, seed_path: Path | None
+    path: Path | None, seed_path: Path | None
 ) -> tuple[tuple[GatewaySmokeProof, ...], str | None]:
     """Union of seed and data-dir proofs; admissibility is decided at apply time.
     The combined digest changes whenever either ledger does."""
-    proofs, digest = _read_gateway_smoke_proofs(path)
+    proofs, digest = _read_gateway_smoke_proofs(path) if path else ((), None)
     seed_proofs: tuple[GatewaySmokeProof, ...] = ()
     seed_digest: str | None = None
     if seed_path is not None and seed_path != path:
@@ -797,10 +797,15 @@ def write_harness_registry(path: Path, snapshot: dict[str, Any]) -> None:
 
 
 def _read_valid_snapshot(path: Path) -> dict[str, Any] | None:
+    """The snapshot retained at *path*, or None when absent or not intact."""
     try:
-        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        return _valid_snapshot(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _valid_snapshot(snapshot: object) -> dict[str, Any] | None:
+    """*snapshot* when it is an intact snapshot of this schema, else None."""
     if (
         not isinstance(snapshot, dict)
         or snapshot.get("schema_version") != SCHEMA_VERSION
@@ -816,7 +821,18 @@ def _read_valid_snapshot(path: Path) -> dict[str, Any] | None:
 def _read_current_snapshot(
     path: Path, *, now: datetime, smoke_proofs_digest: str | None = None
 ) -> dict[str, Any] | None:
-    snapshot = _read_valid_snapshot(path)
+    """The snapshot at *path* when it is current, else None."""
+    return current_harness_registry(
+        _read_valid_snapshot(path), now=now, smoke_proofs_digest=smoke_proofs_digest
+    )
+
+
+def current_harness_registry(
+    retained: object, *, now: datetime, smoke_proofs_digest: str | None
+) -> dict[str, Any] | None:
+    """*retained* when it is a fresh, unexpired snapshot of this image's Harbor,
+    custom agents and proof ledger; otherwise None."""
+    snapshot = _valid_snapshot(retained)
     if snapshot is None or snapshot.get("freshness") != "fresh":
         return None
     generated = _snapshot_generated_at(snapshot)
@@ -839,6 +855,56 @@ def _read_current_snapshot(
     if snapshot.get("smoke_proofs_digest") != smoke_proofs_digest:
         return None
     return snapshot
+
+
+def gateway_smoke_proofs_digest(
+    smoke_proof_path: Path | None, seed_proof_path: Path | None
+) -> str | None:
+    """The digest a snapshot built from these proof ledgers records."""
+    return _load_gateway_smoke_proofs(smoke_proof_path, seed_proof_path)[1]
+
+
+def harness_registry_source_key(smoke_proofs_digest: str | None) -> str:
+    """What a stored snapshot is current for: this schema, Harbor source, custom
+    agent sources and proof ledger. Another image computes another key."""
+    identity = {
+        "schema_version": SCHEMA_VERSION,
+        "source": _current_source(),
+        "custom_agents": {
+            binding.name: custom_agent_source_sha256(binding)
+            for binding in CUSTOM_AGENT_BINDINGS
+        },
+        "smoke_proofs_digest": smoke_proofs_digest,
+    }
+    value = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    return f"sha256:{hashlib.sha256(value.encode()).hexdigest()}"
+
+
+def build_harness_registry(
+    *,
+    smoke_proof_path: Path | None,
+    seed_proof_path: Path | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """Discover a fresh snapshot from Harbor and apply the retained smoke proofs."""
+    snapshot = discover_harness_registry(generated_at=now)
+    proofs, proof_digest = _load_gateway_smoke_proofs(smoke_proof_path, seed_proof_path)
+    _apply_gateway_smoke_proofs(snapshot, proofs)
+    snapshot["smoke_proofs_digest"] = proof_digest
+    snapshot["digest"] = _snapshot_digest(snapshot)
+    return snapshot
+
+
+def stale_harness_registry(
+    retained: Mapping[str, Any], error: str, *, now: datetime
+) -> dict[str, Any]:
+    """*retained* marked stale by a refresh that failed with *error* at *now*."""
+    stale = dict(retained)
+    stale["freshness"] = "stale"
+    stale["refresh_attempted_at"] = now.isoformat().replace("+00:00", "Z")
+    stale["refresh_error"] = error
+    stale["digest"] = _snapshot_digest(stale)
+    return stale
 
 
 @contextmanager
@@ -891,13 +957,11 @@ def refresh_harness_registry(
             return HarnessRegistryRefresh(snapshot=snapshot, status="current")
         retained = _read_valid_snapshot(path)
         try:
-            snapshot = discover_harness_registry(generated_at=locked_observed)
-            proofs, proof_digest = _load_gateway_smoke_proofs(
-                proof_path, seed_proof_path
+            snapshot = build_harness_registry(
+                smoke_proof_path=proof_path,
+                seed_proof_path=seed_proof_path,
+                now=locked_observed,
             )
-            _apply_gateway_smoke_proofs(snapshot, proofs)
-            snapshot["smoke_proofs_digest"] = proof_digest
-            snapshot["digest"] = _snapshot_digest(snapshot)
         except Exception as exc:
             _, current_proof_digest = _load_gateway_smoke_proofs(
                 proof_path, seed_proof_path
@@ -923,16 +987,9 @@ def refresh_harness_registry(
             if retained is None:
                 raise
             error = f"{type(exc).__name__}: {exc}"
-            retained["freshness"] = "stale"
-            retained["refresh_attempted_at"] = locked_observed.isoformat().replace(
-                "+00:00", "Z"
-            )
-            retained["refresh_error"] = error
-            retained["digest"] = _snapshot_digest(retained)
-            write_harness_registry(path, retained)
-            return HarnessRegistryRefresh(
-                snapshot=retained, status="stale", error=error
-            )
+            stale = stale_harness_registry(retained, error, now=locked_observed)
+            write_harness_registry(path, stale)
+            return HarnessRegistryRefresh(snapshot=stale, status="stale", error=error)
         write_harness_registry(path, snapshot)
         return HarnessRegistryRefresh(snapshot=snapshot, status="refreshed")
 
@@ -945,9 +1002,14 @@ __all__ = [
     "HarnessRegistryRefresh",
     "HarnessRegistryRow",
     "HarnessRegistryView",
+    "build_harness_registry",
+    "current_harness_registry",
     "discover_harness_registry",
     "gateway_smoke_proof_from_trial_result",
+    "gateway_smoke_proofs_digest",
+    "harness_registry_source_key",
     "record_gateway_smoke_proof",
     "refresh_harness_registry",
+    "stale_harness_registry",
     "write_harness_registry",
 ]
