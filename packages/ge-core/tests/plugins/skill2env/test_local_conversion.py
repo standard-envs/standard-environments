@@ -24,6 +24,193 @@ from ge_core.plugins.skill2env.local_runner import (
 from ge_core.ports.runner import JobSpec, RunStatus, RuntimeState
 
 
+def login(access):
+    """Return synthetic same-account native login bytes."""
+    return json.dumps(
+        {
+            "tokens": {
+                "account_id": "owner",
+                "access_token": access,
+                "refresh_token": "fake-refresh-" + access,
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "success",
+        "creator_failed",
+        "validator_failed",
+        "cancel_creator",
+        "cancel_validator",
+        "deadline",
+        "cleanup_failed",
+        "revalidation",
+    ],
+)
+def test_supervisor_preserves_rotation_and_phase_boundaries(
+    tmp_path, monkeypatch, outcome
+):
+    """Every supervisor outcome strips usable login before validation or cleanup."""
+    from ge_core.plugins.skill2env import local_runtime as runtime
+
+    root = tmp_path / "conversion"
+    root.mkdir()
+    configuration = settings(tmp_path).skill2env.model_copy(
+        update={"max_run_seconds": 60}
+    )
+    write_private(
+        root / "policy.json",
+        json.dumps({"settings": configuration.model_dump(mode="json")}),
+    )
+    state = LocalConversionState(
+        job_id=uuid4(),
+        run_id=uuid4(),
+        created_at=datetime.now(UTC),
+        phase="validation" if outcome == "revalidation" else "generation",
+    )
+    save_state(root, state)
+    if outcome != "revalidation":
+        (root / "credential").mkdir()
+        write_private(root / "credential/original.json", login("old"))
+        write_private(root / "credential/auth.json", login("old"))
+    calls, signals, clock = [], [], []
+
+    class Process:
+        """Represent one phase child with a controlled terminal state."""
+
+        def __init__(self, phase):
+            """Model cancellation, failure or normal exit."""
+            self.returncode = (
+                None
+                if outcome
+                in {
+                    "cancel_" + ("creator" if phase == "generation" else "validator"),
+                    "deadline",
+                }
+                else int(
+                    outcome
+                    == (
+                        "creator_failed"
+                        if phase == "generation"
+                        else "validator_failed"
+                    )
+                )
+            )
+
+        def poll(self):
+            """Expose the phase state without spawning an external process."""
+            return self.returncode
+
+        def wait(self, timeout):
+            """Observe termination after a recorded runtime signal."""
+            self.returncode = -15
+            return self.returncode
+
+    def launch(command, **kwargs):
+        """Assert login removal before any validator process starts."""
+        phase = command[command.index("--phase") + 1]
+        calls.append(phase)
+        if phase == "generation":
+            write_private(root / "credential/auth.json", login("new"))
+        else:
+            assert not (root / "credential/auth.json").exists()
+        if outcome == (
+            "cancel_creator" if phase == "generation" else "cancel_validator"
+        ):
+            write_private(root / "cancel_requested", "true")
+        return Process(phase)
+
+    async def cleanup(directory, job_id):
+        """Inspect private-state cleanup before recording external resource teardown."""
+        assert not (root / "credential/auth.json").exists()
+        if outcome == "cleanup_failed":
+            raise RuntimeError("external teardown failed")
+
+    def monotonic():
+        """Advance past the configured deadline only for that outcome."""
+        clock.append(True)
+        return 0 if len(clock) == 1 or outcome != "deadline" else 61
+
+    monkeypatch.setattr(runtime.subprocess, "Popen", launch)
+    monkeypatch.setattr(runtime, "cleanup", cleanup)
+    monkeypatch.setattr(
+        runtime, "signal_runtime", lambda path, value: signals.append(value)
+    )
+    monkeypatch.setattr(runtime.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(runtime.time, "monotonic", monotonic)
+    runtime.supervise(root)
+    saved = LocalConversionState.model_validate_json(
+        json.loads((root / "handle.json").read_text())["external_ref"]
+    )
+    expected = (
+        RunStatus.CANCELLED
+        if outcome.startswith("cancel_")
+        else RunStatus.SUCCEEDED
+        if outcome in {"success", "revalidation"}
+        else RunStatus.FAILED
+    )
+    assert saved.status is expected
+    assert calls == (
+        ["validation"]
+        if outcome == "revalidation"
+        else ["generation"]
+        if outcome in {"creator_failed", "cancel_creator", "deadline"}
+        else ["generation", "validation"]
+    )
+    assert not (root / "credential/auth.json").exists()
+    if outcome != "revalidation":
+        assert (root / "credential/rotated.json").read_text() == login("new")
+        assert (root / "credential/original.json").read_text() == login("old")
+    if outcome.startswith("cancel_"):
+        assert saved.error is None and signals
+    elif outcome == "deadline":
+        assert saved.error == "local conversion deadline exceeded" and signals
+    elif outcome == "cleanup_failed":
+        assert saved.error == "local resource cleanup failed"
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_interrupted_submit_wipes_login_and_can_retry(
+    tmp_path, monkeypatch, stale
+):
+    """A pre-journal disk failure cannot strand login state or wedge resubmission."""
+    from ge_core.plugins.skill2env import local_runner as module
+
+    runner, admitted = Skill2EnvLocalRunner(settings(tmp_path)), spec()
+    root = runner._directory(admitted.job_id)
+    if stale:
+        (root / "credential").mkdir(parents=True)
+        write_private(root / "credential/auth.json", "stale-login")
+    original = module.write_private
+
+    def write(path, data):
+        """Fail after the login was written but before its handle exists."""
+        if path.name == "request.json":
+            raise OSError("disk write failed")
+        original(path, data)
+
+    monkeypatch.setattr(module, "write_private", write)
+    with pytest.raises(OSError, match="disk write failed"):
+        await runner.submit(admitted)
+    assert not (root / "credential").exists()
+    assert runner.read_handle(admitted.job_id) is None
+    monkeypatch.setattr(module, "write_private", original)
+
+    class Process:
+        """Stand in for the successful retried supervisor launch."""
+
+        def wait(self):
+            """Return without executing a creator."""
+            return 0
+
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *args, **kwargs: Process())
+    handle = await runner.submit(admitted)
+    assert handle.job_id == admitted.job_id and handle.status is RunStatus.RUNNING
+
+
 def settings(root):
     """Configure immutable local conversion without any cloud services."""
     return Settings(
@@ -151,6 +338,39 @@ async def test_dead_runtime_cleanup_precedes_cancel_receipt(tmp_path, monkeypatc
     monkeypatch.setattr(module, "runtime_state", lambda path: RuntimeState.INACTIVE)
     result = await runner.status(handle)
     assert result.status is RunStatus.CANCELLED and cleaned == [admitted.job_id]
+    assert not (root / "credential").exists()
+
+
+async def test_dead_runtime_keeps_rotation_until_reconciled(tmp_path, monkeypatch):
+    """Stopped runtime recovery preserves the changed login until explicit release."""
+    from ge_core.plugins.skill2env import local_runner as module
+    from ge_core.plugins.skill2env import local_runtime as runtime
+
+    runner, admitted = Skill2EnvLocalRunner(settings(tmp_path)), spec()
+    root = runner._directory(admitted.job_id)
+    (root / "credential").mkdir(parents=True)
+    write_private(root / "credential/original.json", login("old"))
+    write_private(root / "credential/auth.json", login("new"))
+    handle = save_state(
+        root,
+        LocalConversionState(
+            job_id=admitted.job_id, run_id=uuid4(), created_at=datetime.now(UTC)
+        ),
+    )
+
+    async def cleanup(directory, job_id):
+        """Require stopped-creator capture before resource cleanup begins."""
+        assert not (directory / "credential/auth.json").exists()
+
+    monkeypatch.setattr(runtime, "cleanup", cleanup)
+    monkeypatch.setattr(module, "runtime_state", lambda path: RuntimeState.INACTIVE)
+    terminal = await runner.status(handle)
+    assert terminal.status is RunStatus.FAILED
+    assert await runner.read_auth_rotation(admitted.job_id) == (
+        login("old"),
+        login("new"),
+    )
+    await runner.release_auth_rotation(admitted.job_id)
     assert not (root / "credential").exists()
 
 

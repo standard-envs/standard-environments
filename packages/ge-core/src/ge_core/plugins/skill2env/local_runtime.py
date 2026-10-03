@@ -171,13 +171,18 @@ def finish_creator_login(root: Path) -> None:
     """Keep only changed same-account login bytes for stopped-creator reconciliation."""
     credentials = root / "credential"
     original = credentials / "original.json"
-    rotation = native_auth_rotation(
-        original.read_text() if original.exists() else None, credentials / "auth.json"
-    )
-    if rotation is not None:
-        write_private(credentials / "rotated.json", rotation.decode())
-        (credentials / "auth.json").unlink(missing_ok=True)
-    else:
+    auth = credentials / "auth.json"
+    if not auth.exists() and (credentials / "rotated.json").exists():
+        return
+    try:
+        rotation = native_auth_rotation(
+            original.read_text() if original.exists() else None, auth
+        )
+        if rotation is not None:
+            write_private(credentials / "rotated.json", rotation.decode())
+    finally:
+        auth.unlink(missing_ok=True)
+    if rotation is None:
         shutil.rmtree(credentials, ignore_errors=True)
 
 
@@ -278,14 +283,15 @@ def supervise(root: Path) -> None:
             signal_runtime(root / "phase-runtime.json", signal.SIGKILL)
             child.wait(timeout=5)
         try:
+            finish_creator_login(root)
             asyncio.run(cleanup(root, state.job_id))
         except Exception:
             state.status, state.error = (
                 RunStatus.FAILED,
                 "local resource cleanup failed",
             )
-        if state.status is not RunStatus.SUCCEEDED:
-            shutil.rmtree(root / "credential", ignore_errors=True)
+        finally:
+            (root / "credential/auth.json").unlink(missing_ok=True)
         save_state(root, state)
 
 

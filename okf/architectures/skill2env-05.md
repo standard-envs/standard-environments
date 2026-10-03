@@ -30,3 +30,5 @@ covers:
 Explicit Docker conversion requires a local development deployment, local storage, an immutable Codex image and the isolation policy. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
 
 The host-boundary registry records local run-folder ownership, local CAS-root handoff and phase archive materialisation. These entries describe the explicit Docker execution host; they do not approve hosted provisioning.
+
+Failed, cancelled and timed-out conversions capture a changed same-account login after the creator stops, remove its usable mount, and retain the private reconciliation channel until the worker releases it. Stopped-supervisor recovery follows the same order. A submit interrupted before its journal exists removes staged login files and can retry under the job lock. Fake-process tests exercise both phase orders, failure outcomes and rotation release without using Docker or real credentials.

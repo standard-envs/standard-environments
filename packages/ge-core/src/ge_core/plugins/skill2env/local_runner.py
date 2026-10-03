@@ -152,30 +152,35 @@ class Skill2EnvLocalRunner:
             )
             if request.revalidate_task_id is None and not auth:
                 raise ValueError("local conversion credential missing")
-            if auth:
-                json.loads(auth)
-                credentials = root / "credential"
-                credentials.mkdir(mode=0o700)
-                write_private(credentials / "original.json", auth)
-                write_private(credentials / "auth.json", auth)
-            write_private(root / "request.json", request.model_dump_json())
-            write_private(
-                root / "policy.json",
-                json.dumps(
-                    {
-                        "storage_root": str(self.settings.storage_root.absolute()),
-                        "settings": self.settings.skill2env.model_dump(mode="json"),
-                    }
-                ),
-            )
-            state = LocalConversionState(
-                job_id=spec.job_id,
-                run_id=uuid4(),
-                phase="validation" if request.revalidate_task_id else "generation",
-                created_at=datetime.now(UTC),
-            )
-            handle = save_state(root, state)
-            write_launch_intent(root / "runtime.json", str(state.run_id))
+            credentials = root / "credential"
+            shutil.rmtree(credentials, ignore_errors=True)
+            try:
+                if auth:
+                    json.loads(auth)
+                    credentials.mkdir(mode=0o700)
+                    write_private(credentials / "original.json", auth)
+                    write_private(credentials / "auth.json", auth)
+                write_private(root / "request.json", request.model_dump_json())
+                write_private(
+                    root / "policy.json",
+                    json.dumps(
+                        {
+                            "storage_root": str(self.settings.storage_root.absolute()),
+                            "settings": self.settings.skill2env.model_dump(mode="json"),
+                        }
+                    ),
+                )
+                state = LocalConversionState(
+                    job_id=spec.job_id,
+                    run_id=uuid4(),
+                    phase="validation" if request.revalidate_task_id else "generation",
+                    created_at=datetime.now(UTC),
+                )
+                handle = save_state(root, state)
+                write_launch_intent(root / "runtime.json", str(state.run_id))
+            except BaseException:
+                shutil.rmtree(credentials, ignore_errors=True)
+                raise
             try:
                 with (root / "runtime.log").open("ab") as log:
                     os.chmod(root / "runtime.log", 0o600)
@@ -248,12 +253,15 @@ class Skill2EnvLocalRunner:
             if runtime_state(root / "phase-runtime.json") is RuntimeState.ACTIVE:
                 signal_runtime(root / "phase-runtime.json", signal.SIGKILL)
         if await self.runtime_state(handle.job_id) is RuntimeState.INACTIVE:
-            from ge_core.plugins.skill2env.local_runtime import cleanup
+            from ge_core.plugins.skill2env.local_runtime import (
+                cleanup,
+                finish_creator_login,
+            )
 
             root = self._directory(handle.job_id)
             state = LocalConversionState.model_validate_json(current.external_ref or "")
+            finish_creator_login(root)
             await cleanup(root, state.job_id)
-            shutil.rmtree(root / "credential", ignore_errors=True)
             state.status = (
                 RunStatus.CANCELLED
                 if (root / "cancel_requested").exists()
