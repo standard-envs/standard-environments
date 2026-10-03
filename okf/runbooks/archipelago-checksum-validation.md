@@ -15,9 +15,9 @@ sources:
   - ".notes/runbooks/archipelago-skills.sha256"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T04:10:31Z"
-  details: "OKF sweep (2026-10-02): rewrote the manifest format, validation procedure and remediation sections to match the real manifest; sample lines are copied from it. Claim-by-claim read (2026-10-03): the validation step says to run from the repo root, since only the skill paths in the manifest are absolute."
-  method: "OKF sweep (2026-10-02): read .notes/runbooks/archipelago-skills.sha256 and ran shasum -a 256 -c against it. Claim-by-claim read (2026-10-03): read the manifest and ran shasum -a 256 -c on it: comment lines are skipped, one OK or FAILED line per skill, exit 1 on a mismatch. Earlier: automated-schema-check"
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): rewrote the manifest format, validation procedure and remediation sections to match the real manifest; sample lines are copied from it. Claim-by-claim read (2026-10-03): the validation step says to run from the repo root, since only the skill paths in the manifest are absolute. Review fix (2026-10-03, round 4): the note says where .notes lives and that a clone or worktree without it has no manifest."
+  method: "OKF sweep (2026-10-02): read .notes/runbooks/archipelago-skills.sha256 and ran shasum -a 256 -c against it. Claim-by-claim read (2026-10-03): read the manifest and ran shasum -a 256 -c on it: comment lines are skipped, one OK or FAILED line per skill, exit 1 on a mismatch. Review fix (2026-10-03, round 4): checked that .notes is absent from this worktree and present at the main checkout root. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -37,7 +37,7 @@ The archipelago-to-harbor plugin skills drive benchmark conversion on this machi
 
 ## Checksum Manifest Format
 
-The manifest lives in the principal's notebook, outside the repo. It starts with two comment lines, then has one `sha256sum` line per skill. Each line names the file by absolute path under the plugin checkout at `/Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor`, which is not in this repo:
+The manifest lives in the principal's notebook: `.notes/` is a separate repository checked out at the root of the main checkout and ignored by this one, so a fresh clone or a git worktree has no manifest. It starts with two comment lines, then has one `sha256sum` line per skill. Each line names the file by absolute path under the plugin checkout at `/Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor`, which is not in this repo:
 
 ```text
 # Local execution dependency: /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor
@@ -54,7 +54,7 @@ It pins six skills: `build-mcp-image`, `convert-benchmark`, `debug-trial`, `desi
 shasum -a 256 -c .notes/runbooks/archipelago-skills.sha256
 ```
 
-Run it from the repo root: the skill paths inside the manifest are absolute, but the manifest path is relative. `shasum` skips the two comment lines. It prints one `<path>: OK` or `<path>: FAILED` line per skill and exits 1 if any file fails or is missing.
+Run it from the root of the main checkout, where `.notes/` exists: the skill paths inside the manifest are absolute, but the manifest path is relative. Anywhere else `shasum` fails with a missing-file error before it checks a skill. `shasum` skips the two comment lines. It prints one `<path>: OK` or `<path>: FAILED` line per skill and exits 1 if any file fails or is missing.
 
 ## Remediation on Checksum Mismatch
 

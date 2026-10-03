@@ -55,12 +55,12 @@ sources:
     resource: "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
 generated:
   by: "claude/cli-model-lists"
-  at: "2026-10-02T17:30:00Z"
+  at: "2026-10-03T04:53:58Z"
 verified:
   by: "claude/okf-sweep"
   at: "2026-10-03T03:50:41Z"
-  details: "OKF sweep (2026-10-02): TM-06 and TM-17 now say an unlabelled runner image is refused; the hosted-VM bullet names the KMS vault bucket; scope, diagram and the folded-in list now cover the EC2 lane and mark AWS Batch retired; the live-relay row no longer links the retired aws-batch note."
-  method: "OKF sweep (2026-10-02): read the TM-06, TM-17, scope, diagram, live-relay and hosted-VM passages against packages/ge-core/src/ge_core/runner_contract.py (image_contract_digest, contract_mismatch_reason), adapters/ec2_lane.py, config.py secrets backends, infra/main-vm/env.example and okf/architectures/aws-batch.md and aws-ec2-lane.md. Earlier: Read against LocalHarborRunner._child_env (allowlist plus runner-owned HOME); test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the vendor-CLI control row now cites cli_listing.list_with_cli and the baked, digest-checked binaries instead of the removed _CachedCliCatalog; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  details: "OKF sweep (2026-10-02): TM-06 and TM-17 now say an unlabelled runner image is refused; the hosted-VM bullet names the KMS vault bucket; scope, diagram and the folded-in list now cover the EC2 lane and mark AWS Batch retired; the live-relay row no longer links the retired aws-batch note. Review fix (2026-10-03, round 4): the hosted-VM bullet cites the environment template for the KMS backend."
+  method: "OKF sweep (2026-10-02): read the TM-06, TM-17, scope, diagram, live-relay and hosted-VM passages against packages/ge-core/src/ge_core/runner_contract.py (image_contract_digest, contract_mismatch_reason), adapters/ec2_lane.py, config.py secrets backends, infra/main-vm/env.example and okf/architectures/aws-batch.md and aws-ec2-lane.md. Review fix (2026-10-03, round 4): read it against infra/main-vm/env.example; the deployed secret was not read. Earlier: Read against LocalHarborRunner._child_env (allowlist plus runner-owned HOME); test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the vendor-CLI control row now cites cli_listing.list_with_cli and the baked, digest-checked binaries instead of the removed _CachedCliCatalog; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 stale_after: "2026-12-18T00:00:00-05:00"
 related:
@@ -544,7 +544,7 @@ A picked harness CLI release reaches Harbor installers that splice it into shell
 
 - **Anonymous reads (closed at the site, 2026-09-30).** The API still answers a request with no credential for the dataset list, facets, detail and leaderboard and runs of completed, graded benchmark tasks, and an invalid credential is 401. The web bridge, the only internet path to the API (the tunnel reaches port 3000 alone), now answers every call without a session 401 and forwards nothing.
 - **Dev role.** A dev has admin reach but not `is_owner`, so it cannot spend the platform keys outside `local`, invite, or change roles.
-- **Hosted VM.** Only 80 and 443 are public; SSH is IAP with OS Login; friends' keys sit in the KMS-backed vault bucket (`GE_SECRETS__BACKEND=kms`); the file vault is local-only.
+- **Hosted VM.** Only 80 and 443 are public; SSH is IAP with OS Login; friends' keys sit in the KMS-backed vault bucket (`GE_SECRETS__BACKEND=kms` in the VM's environment template, `infra/main-vm/env.example`); the file vault is local-only.
 
 Every app page and bridged call needs a WorkOS session, so no API route, `/docs`, `/openapi.json` and `/health/ready` included, is reachable anonymously through the site.
 

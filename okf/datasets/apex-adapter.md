@@ -21,9 +21,9 @@ sources:
   - ".notes/planning/conversion_failures.jsonl"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T04:10:31Z"
-  details: "OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader. Claim-by-claim read (2026-10-03): the conversion-failures keys add exception_type, present on 24 of 33 rows."
-  method: "OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Claim-by-claim read (2026-10-03): read every claim against adapter.py, main.py, loader.py and the task template (task.toml, environment/Dockerfile, tests/test.sh, tests/Dockerfile), and the key sets in the conversion failures log. Earlier: automated-schema-check"
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader. Claim-by-claim read (2026-10-03): the conversion-failures keys add exception_type, present on 24 of 33 rows. Review fix (2026-10-03, round 4): the loader sentence says a task absent from dataset.toml is still yielded, with no digest."
+  method: "OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Claim-by-claim read (2026-10-03): read every claim against adapter.py, main.py, loader.py and the task template (task.toml, environment/Dockerfile, tests/test.sh, tests/Dockerfile), and the key sets in the conversion failures log. Review fix (2026-10-03, round 4): read it against load_tasks and load_task in loader.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -60,7 +60,7 @@ The APEX adapter (`packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py`) con
 
 ## Reading the Converted Corpus
 
-`loader.py` only reads. `load_tasks` yields one `TaskRecord` per directory that holds a `task.toml`. It takes criteria from `tests/<dimension>/rubric.toml` and the digest from `dataset.toml`, and never recomputes the digest. Indexing into Postgres is `ge_api.services.ingest`, not this package.
+`loader.py` only reads. `load_tasks` yields one `TaskRecord` per directory that holds a `task.toml`. It lists directories, not the manifest, so a task missing from `dataset.toml` still surfaces. It takes criteria from `tests/<dimension>/rubric.toml` and the digest from the task's `dataset.toml` entry when one exists; a task without an entry has no digest, and none is recomputed. Indexing into Postgres is `ge_api.services.ingest`, not this package.
 
 ## Conversion Failures (`conversion_failures.jsonl`)
 

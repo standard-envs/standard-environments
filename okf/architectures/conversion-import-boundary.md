@@ -18,9 +18,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T04:40:30Z"
-  details: "OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed. Review fix (2026-10-03, round 3): the sole-writer claim is scoped to canonical v1 publications, and the older ge-ingest dataset directory ingest is named as a second writer of Dataset and Task rows."
-  method: "OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Review fix (2026-10-03, round 3): read it against ingest_dataset, _ingest_one_task and _upsert_dataset in ge_api/services/ingest.py and the dataset command in ge_api/cli.py. Earlier: automated-schema-check"
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed. Review fix (2026-10-03, round 3): the sole-writer claim is scoped to canonical v1 publications, and the older ge-ingest dataset directory ingest is named as a second writer of Dataset and Task rows. Review fix (2026-10-03, round 4): the session-scope sentence names the publish activity's short sessions for the requesting User and the import attempts."
+  method: "OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Review fix (2026-10-03, round 3): read it against ingest_dataset, _ingest_one_task and _upsert_dataset in ge_api/services/ingest.py and the dataset command in ge_api/cli.py. Review fix (2026-10-03, round 4): read it against the session_scope uses in ge_orchestrator/dataset_activities.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -104,6 +104,6 @@ To support novel benchmark environments containing custom Model Context Protocol
 
 ## Operational & Reliability Invariants
 
-1. **Zero Database Polling for Conversion**: Conversion tasks execute as stateful Temporal workflows; a conversion holds no database connection while it runs. Activities open a short session only to read or update the pipeline run's state, and the publish stage opens its own transaction.
+1. **Zero Database Polling for Conversion**: Conversion tasks execute as stateful Temporal workflows; a conversion holds no database connection while it runs. Activities open a short session to read or update the pipeline run's state. The publish activity also opens short sessions to load the requesting `User` and to read the import attempts (`read_import_attempts`), and the publisher writes in its own transaction.
 2. **Strict Idempotency**: Re-importing a manifest whose digest matches the stored publication for the same dataset name, version and source revision returns an import report with status `duplicate` and writes no dataset or task rows, only the attempt receipt (`record_terminal`); the preflight detects it before any upload, and the locked re-check inside the publish transaction repeats the test.
 3. **Replay Reproducibility**: Because all bundle files and layered manifests reside in CAS, any historical task state can be reconstructed bit-for-bit without querying the original upstream data source.

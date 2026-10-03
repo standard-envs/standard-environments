@@ -20,9 +20,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:44:17Z"
-  details: "OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages."
-  method: "OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
+  method: "OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -78,7 +78,7 @@ The user interface of `general-environments` (`web/`) is built on Next.js (App R
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
 - **Schema-driven config form and read-only `task.toml` preview**: `HarborAuthoringEditor` (`tasks/drafts/[id]/harbor-authoring-editor.tsx`) builds its controls from the server's authoring schema and stages edits as config operations; the `task.toml` section is a read-only `<pre>` of the previewed result, and a staged change is written only by the compile call. A text-file editor handles the draft's other files.
 - **Instruction editor**: the `instruction-editor` module (`web/src/modules/instruction-editor/module.tsx`) is a plain textarea for `instruction.md`. It autosaves after a short delay and on blur, with a canary-GUID provenance hint and an unsaved-changes warning; it has no preview or variable hints.
-- **Server-side validation**: the editor sends staged operations to `previewDraftAuthoring` (debounced 350 ms) and shows the returned diagnostics. Compile is disabled until the preview is valid. The browser runs no schema or AST validator.
+- **Server-side validation**: the editor sends staged operations to `previewDraftAuthoring` (debounced 350 ms) and shows the returned diagnostics. Save changes is disabled while the last returned preview is invalid. It does not wait for a preview still in flight: `preview.valid` keeps its previous value during the 350 ms debounce and the request, so a newly staged operation can be submitted before its own preview returns; `compile_draft` (`services/api/src/ge_api/services/authoring.py`) checks the operations again on the server. The browser runs no schema or AST validator.
 - **Fork lineage filter**: `GET /tasks?forked=true` returns only tasks with a `forked_from_digest` (`false` excludes them), so a list of forks follows lineage and keeps a fork its author later shared.
 
 ### 2. App & Base Selection Interface (Ticket 113 / 133)

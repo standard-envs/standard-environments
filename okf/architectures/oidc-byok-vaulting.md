@@ -20,9 +20,9 @@ sources:
   - "web/src/lib/credential-catalog.ts"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:58Z"
-  details: "OKF sweep (2026-10-02): The implemented-boundary section and the deployment paragraph now say the main VM runs OIDC identity and the KMS vault; the stale 2026-09-05 date is dropped from the heading."
-  method: "OKF sweep (2026-10-02): Read the implemented-boundary and deployment-and-proof passages against infra/main-vm/env.example and the SecretStore factory in packages/ge-core/src/ge_core/adapters/factory.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; vaulting is unchanged."
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): The implemented-boundary section and the deployment paragraph now say the main VM runs OIDC identity and the KMS vault; the stale 2026-09-05 date is dropped from the heading. Review fix (2026-10-03, round 4): the two main-VM sentences cite the environment template, not the running VM."
+  method: "OKF sweep (2026-10-02): Read the implemented-boundary and deployment-and-proof passages against infra/main-vm/env.example and the SecretStore factory in packages/ge-core/src/ge_core/adapters/factory.py. Review fix (2026-10-03, round 4): read them against infra/main-vm/env.example; the deployed deploy.env secret was not read. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; vaulting is unchanged."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -66,9 +66,9 @@ principal mapping and an authenticated current-account endpoint. The browser use
 AuthKit sessions and a fixed-upstream server bridge when OIDC is selected. See the
 [foundation runbook](../runbooks/workos-auth-foundation.md) for configuration and the
 boundary between local test evidence and still-unverified real WorkOS onboarding.
-The main VM runs this adapter: `infra/main-vm/env.example` sets
+The main VM's environment template, `infra/main-vm/env.example`, sets
 `GE_IDENTITY__BACKEND=oidc` with the WorkOS client and issuer, and
-`GE_SECRETS__BACKEND=kms`.
+`GE_SECRETS__BACKEND=kms`; this note did not read the deployed secret.
 
 Credential rows hold owner, provider, kind, health, role/default metadata, and an
 opaque secret reference. The `SecretStore` factory implements two backends.
@@ -179,8 +179,8 @@ behavior, with attribution policy retained in private Ticket 177.
 
 This reconciliation inspected factory, store, credential model, and service
 source. It did not register credentials, execute a refresh, or validate a deployed
-identity service. The main VM uses OIDC identity and the KMS vault
-(`infra/main-vm/env.example`), but this reconciliation did not exercise that
+identity service. The main VM's environment template sets OIDC identity and the KMS vault
+(`infra/main-vm/env.example`). This reconciliation did not exercise that
 deployment; the KMS store's
 request and response shapes were recorded live against `ge-dev-vault` on 2026-09-28;
 [control-plane architecture](gcp-control-plane.md) tracks hosting evidence.
