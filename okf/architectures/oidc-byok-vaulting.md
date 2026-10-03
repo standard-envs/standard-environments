@@ -88,10 +88,10 @@ released route, a purged redaction context or a revoked endpoint had its
 material destroyed on purpose, and it never copies material only such a row
 names (a delete that failed must not revive a revoked secret). The orphan sweep (`credentials gc`) enumerates
 the store, so it works on either, and keeps the refs only settings hold
-(`settings_secret_refs`: the platform worker key that
-`GE_GCPBATCH__WORKER_CREDENTIAL_REF` names, which no column does). It matches refs
+(`settings_secret_refs`, empty since the Batch worker's key was retired for
+impersonation, so that key's vault copy is now swept as an orphan). It matches refs
 by their hex, not their backend prefix, so after a migration the file store's
-rollback copy and a worker-key setting still naming the old backend both survive.
+rollback copy survives.
 `--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks launch captures. Only a missing
 object is a missing secret: a key wrapped for another reference, a tampered body,
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking

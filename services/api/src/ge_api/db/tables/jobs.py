@@ -488,12 +488,11 @@ class JobSubmission(Base):
                     row.reference: row.registry_reference for row in self.sandbox_images
                 }
             }
-        if self.sandbox_project_id is None and self.sandbox_region is None:
-            return {}
-        kwargs: dict[str, Any] = {
-            "project_id": self.sandbox_project_id,
-            "region": self.sandbox_region,
-        }
+        # A GCP row names its estate; an EC2 row has none, only the shape it froze.
+        kwargs: dict[str, Any] = {}
+        if self.sandbox_project_id is not None or self.sandbox_region is not None:
+            kwargs["project_id"] = self.sandbox_project_id
+            kwargs["region"] = self.sandbox_region
         if self.sandbox_machine_type:
             kwargs["machine_type"] = self.sandbox_machine_type
         if self.sandbox_provisioning_model:

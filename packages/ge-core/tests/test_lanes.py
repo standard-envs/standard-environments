@@ -34,7 +34,7 @@ def test_a_runner_environment_without_a_row_refuses_at_import(
         DOCKER = "docker"
         GKE = "gke"
         GCPBATCH = "gcpbatch"
-        AWSBATCH = "awsbatch"
+        EC2 = "ec2"
         MODAL = "modal"
 
     monkeypatch.setattr(ge_core.config, "RunnerEnvironment", Extended)
@@ -51,14 +51,16 @@ def test_local_lanes_run_on_their_host_and_hold_no_vm() -> None:
         spec = lane(environment)
         assert spec.queue_scope == QueueScope.HOST
         assert not spec.uses_vm
-    assert {"docker", "gke"} == WORKER_LOCAL_ENVIRONMENTS
+    # EC2 runs Harbor here too and only its VMs are remote (KTD4).
+    assert {"docker", "gke", "ec2"} == WORKER_LOCAL_ENVIRONMENTS
 
 
 def test_batch_lanes_are_shared_and_count_against_the_vm_ceiling() -> None:
     spec = lane("gcpbatch")
     assert spec.queue_scope == QueueScope.SHARED
     assert spec.uses_vm
-    assert VM_LANES == REMOTE_PHASE_LANES == {"gcpbatch"}
+    assert {"gcpbatch"} == REMOTE_PHASE_LANES
+    assert {"gcpbatch", "ec2"} == VM_LANES
 
 
 def test_the_retired_aws_batch_lane_is_no_runner_environment() -> None:
