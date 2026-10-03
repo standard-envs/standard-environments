@@ -19,7 +19,7 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/cli.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-09-30T14:20:36Z"
+  at: "2026-10-03T19:13:36Z"
 verified:
   by: "claude/okf-graph-html"
   at: "2026-10-03T19:12:15Z"
