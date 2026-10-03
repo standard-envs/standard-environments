@@ -1,0 +1,765 @@
+"""Review regressions at the generated-task trust and owner-deletion boundaries."""
+
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_skill2env_portfolio import generated_task
+
+from ge_api.db.tables import Job, JobSubmission, Task, Trial
+from ge_api.db.tables.skill2env import (
+    Skill2EnvShareRequest,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
+)
+from ge_api.services.owned_run_deletion import preview_owned_deletion
+from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+
+async def owned_trial(session, task, *, purged=False):
+    """Create one owner's terminal job and exact-task trial as production writes it."""
+    job = JobSubmission(
+        submitted_by=task.contributor_id,
+        task_id=task.task_id,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        purged_at=datetime.now(UTC) if purged else None,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(Job(job_id=job.job_id, harbor_payload={}))
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        task_id=task.task_id,
+        task_digest=task.digest,
+        trial_name="selected",
+        task_name=task.qualified_name,
+        agent_name="codex",
+        submitted_by=task.contributor_id,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    return job, trial
+
+
+async def test_skillhub_query_limit_returns_documented_422(client, users):
+    """An overlong catalog query is rejected before invoking the source parser."""
+    response = await client.get(
+        "/skill2env/skillhub",
+        params={"q": "x" * 201},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 422
+
+
+async def test_configuration_efforts_match_conversion_contract(client, users):
+    """The UI must not offer reasoning efforts rejected by conversion admission."""
+    from ge_core.plugins.skill2env.contracts import GenerationOptions
+
+    response = await client.get("/skill2env/config", headers=as_user("dev-contributor"))
+    assert response.status_code == 200
+    choices = response.json()["reasoning_efforts"]
+    assert "xhigh" in choices and "ultra" not in choices
+    for effort in choices:
+        assert GenerationOptions(reasoning_effort=effort).reasoning_effort == effort
+
+
+async def test_sharing_refuses_trial_of_purged_owned_run(client, session, users):
+    """Deletion tombstones cannot become selectable evidence in a sharing request."""
+    task = await generated_task(session, users)
+    _, trial = await owned_trial(session, task, purged=True)
+    response = await client.post(
+        f"/skill2env/tasks/{task.task_id}/sharing-requests",
+        headers=as_user(task.contributor_id),
+        json={"selected_trial_ids": [str(trial.trial_id)]},
+    )
+    assert response.status_code == 422, response.text
+    assert not await session.scalar(sa.select(Skill2EnvShareRequest.request_id))
+
+
+async def test_preview_pressure_is_isolated_per_owner(session, users, monkeypatch):
+    """One owner's previews cannot exhaust another owner's capacity."""
+    import ge_api.services.owned_run_deletion as deletion
+
+    monkeypatch.setattr(deletion, "_PREVIEWS", {})
+    own = JobSubmission(
+        submitted_by="dev-contributor",
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+    )
+    other = JobSubmission(
+        submitted_by="dev-reviewer",
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+    )
+    session.add_all([own, other])
+    await session.flush()
+    for _ in range(257):
+        await preview_owned_deletion(session, "dev-contributor", [own.job_id])
+    assert len(deletion._PREVIEWS) <= 5
+    preview = await preview_owned_deletion(session, "dev-reviewer", [other.job_id])
+    assert preview["job_ids"] == [other.job_id]
+
+
+async def test_direct_bundle_successor_inherits_generated_containment(session, users):
+    """A direct successor inherits lineage without a validation receipt."""
+    task = await generated_task(session, users)
+    successor = Task(
+        org=task.org,
+        name=task.name,
+        version=2,
+        digest="sha256:" + "d" * 64,
+        title="Edited",
+        contributor_id=task.contributor_id,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(successor)
+    await session.flush()
+    task.superseded_by_task_id = successor.task_id
+    await session.flush()
+    origin = await session.get(Skill2EnvTaskOrigin, successor.task_id)
+    assert origin is not None and origin.source_task_id == task.task_id
+    assert origin.validated_at is None and origin.security_approved_at is None
+
+
+async def test_withdrawal_retry_preserves_first_timestamp(client, session, users):
+    """A retry of withdrawal leaves the original audit timestamp unchanged."""
+    task = await generated_task(session, users)
+    row = Skill2EnvShareRequest(
+        owner_id=task.contributor_id,
+        task_id=task.task_id,
+        digest=task.digest,
+        selected_trial_ids=[],
+        status="pending",
+    )
+    session.add(row)
+    await session.flush()
+    headers = as_user(task.contributor_id)
+    first = await client.post(
+        f"/skill2env/sharing-requests/{row.request_id}/withdraw", headers=headers
+    )
+    assert first.status_code == 200
+    stamp = row.withdrawn_at
+    second = await client.post(
+        f"/skill2env/sharing-requests/{row.request_id}/withdraw", headers=headers
+    )
+    assert second.status_code == 200
+    assert row.withdrawn_at == stamp
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "job",
+        "request_job",
+        "request_owner",
+        "snapshot",
+        "options",
+        "owner",
+        "source",
+        "revision",
+        "duplicate",
+        "missing",
+        "evidence",
+        "later_missing",
+    ],
+)
+async def test_import_refuses_untrusted_candidates_without_portfolio_rows(
+    session, users, bundle_dir, bundle_storage, fault
+):
+    """Receipt failures refuse every candidate before importing tasks."""
+    import json
+
+    from test_skill2env_portfolio import conversion_fixture
+
+    from ge_api.services.skill2env import Skill2EnvRefused, complete_generation
+
+    job, generation, request, result, evidence = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    if fault == "job":
+        result.job_id = uuid4()
+    elif fault == "request_job":
+        job.harbor_job_config = {
+            "skill2env": request.model_copy(update={"job_id": uuid4()}).model_dump(
+                mode="json"
+            )
+        }
+    elif fault == "request_owner":
+        job.harbor_job_config = {
+            "skill2env": request.model_copy(
+                update={"owner_id": "dev-reviewer"}
+            ).model_dump(mode="json")
+        }
+    elif fault == "snapshot":
+        source = await session.get(Skill2EnvSource, generation.source_id)
+        source.snapshot = {**source.snapshot, "name": "changed-snapshot"}
+    elif fault == "options":
+        generation.options = {**generation.options, "model": "changed-model"}
+    elif fault == "owner":
+        result.owner_id = "dev-reviewer"
+    elif fault == "source":
+        result.source_bundle_digest = "b" * 64
+    elif fault == "revision":
+        result.converter_revision = "b" * 40
+    elif fault == "duplicate":
+        result.candidates.append(result.candidates[0].model_copy())
+    elif fault == "missing":
+        result.candidates[0].evidence_digest = None
+    elif fault == "later_missing":
+        result.candidates.append(
+            result.candidates[0].model_copy(
+                update={"variant": 1, "evidence_digest": None}
+            )
+        )
+    else:
+        evidence["task_digest"] = "sha256:" + "e" * 64
+        obj = await bundle_storage.put_bytes(
+            json.dumps(evidence).encode(), content_type="application/json"
+        )
+        result.candidates[0].evidence_digest = obj.digest
+    with pytest.raises(Skill2EnvRefused):
+        await complete_generation(session, bundle_storage, job, result)
+    assert not await session.scalar(sa.select(Task.task_id))
+    assert not await session.scalar(sa.select(Skill2EnvTaskOrigin.task_id))
+
+
+@pytest.mark.parametrize("fault", [None, "task", "digest", "archive", "frozen"])
+async def test_revalidation_updates_only_the_frozen_owned_version(
+    session, users, bundle_dir, bundle_storage, fault
+):
+    """Revalidation renews only the exact task and archive frozen at admission."""
+    from test_skill2env_portfolio import conversion_fixture
+
+    from ge_api.services.skill2env import Skill2EnvRefused, complete_generation
+
+    job, generation, request, result, _ = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    candidate = result.candidates[0]
+    task = await generated_task(session, users)
+    task.archive_digest = candidate.archive_digest
+    await session.delete(await session.get(Skill2EnvTaskOrigin, task.task_id))
+    await session.flush()
+    task.digest = candidate.task_digest
+    await session.flush()
+    origin = Skill2EnvTaskOrigin(
+        task_id=task.task_id,
+        digest=task.digest,
+        generation_id=generation.generation_id,
+        source_task_id=None,
+    )
+    session.add(origin)
+    await session.flush()
+    request = request.model_copy(
+        update={
+            "revalidate_task_id": task.task_id,
+            "revalidate_task_digest": task.digest,
+            "revalidate_archive_digest": task.archive_digest,
+        }
+    )
+    pinned = {
+        "task_id": str(task.task_id),
+        "digest": task.digest,
+        "archive_digest": task.archive_digest,
+        "owner_id": task.contributor_id,
+        "variant": 0,
+    }
+    if fault in ("task", "digest", "archive"):
+        pinned[
+            {"task": "task_id", "digest": "digest", "archive": "archive_digest"}[fault]
+        ] = str(uuid4()) if fault == "task" else "sha256:" + "e" * 64
+    elif fault == "frozen":
+        request = request.model_copy(
+            update={"revalidate_task_digest": "sha256:" + "e" * 64}
+        )
+    job.harbor_job_config = {
+        "skill2env": request.model_dump(mode="json"),
+        "skill2env_revalidate": pinned,
+    }
+    if fault:
+        with pytest.raises(Skill2EnvRefused):
+            await complete_generation(session, bundle_storage, job, result)
+        assert origin.validated_at is None
+    else:
+        imported = await complete_generation(session, bundle_storage, job, result)
+        assert imported.candidates[0].task_id == task.task_id
+        assert origin.validated_at is not None
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+
+
+@pytest.mark.parametrize(
+    "fault", ["invalid", "list", "tokens_list", "short", "account"]
+)
+async def test_refused_rotation_preserves_selected_vault_material(
+    session, users, tmp_path, fault
+):
+    """Invalid runtime rotations never replace the saved credential."""
+    import json
+
+    from test_skill2env_portfolio import credential_rotation_fixture
+
+    from ge_api.services.skill2env import (
+        Skill2EnvRefused,
+        reconcile_generation_credential,
+    )
+    from ge_core.models.credential import CredentialShapeRejected
+    from ge_core.scrubber import CredentialTooShort
+
+    store, credential, job, original, rotated, _ = await credential_rotation_fixture(
+        session, users, tmp_path, False
+    )
+    before_ref = credential.secret_ref
+    if fault == "invalid":
+        rotated = "invalid-json-runtime-rotation-with-enough-length"
+    elif fault == "list":
+        rotated = json.dumps(["runtime-rotation-with-enough-length"])
+    elif fault == "tokens_list":
+        rotated = json.dumps({"tokens": ["runtime-rotation-with-enough-length"]})
+    elif fault == "short":
+        rotated = json.dumps(
+            {"tokens": {"access_token": "tiny", "refresh_token": "tiny"}}
+        )
+    else:
+        obj = json.loads(rotated)
+        obj["tokens"]["account_id"] = "foreign-account"
+        rotated = json.dumps(obj)
+    with pytest.raises((Skill2EnvRefused, CredentialShapeRejected, CredentialTooShort)):
+        await reconcile_generation_credential(session, store, job, original, rotated)
+    assert credential.secret_ref == before_ref
+    assert await store.get(before_ref) == original
+
+
+async def test_later_database_failure_retains_earlier_purge_audit(
+    session, users, tmp_path, monkeypatch
+):
+    """Later rollback preserves earlier deletion and its durable audit."""
+    import ge_api.services.owned_run_deletion as deletion
+    from ge_api.db.tables import RunPurge, RunPurgeJobOutcome, TrialReward
+
+    task = await generated_task(session, users)
+    first, _ = await owned_trial(session, task)
+    second, _ = await owned_trial(session, task)
+    ids = [first.job_id, second.job_id]
+    deleted_files = []
+
+    async def remove_bucket(job, *args):
+        """Record irreversible output deletion before the later database failure."""
+        deleted_files.append(job.job_id)
+        return 3
+
+    async def no_local(*args):
+        """Keep byte accounting deterministic while testing transaction durability."""
+        return 11
+
+    execute = session.execute
+
+    async def fail_second_delete(statement, *args, **kwargs):
+        """Fail result deletion after the second job's files have gone."""
+        if (
+            len(deleted_files) == 2
+            and isinstance(statement, sa.sql.dml.Delete)
+            and statement.table.name == TrialReward.__tablename__
+        ):
+            raise sa.exc.SQLAlchemyError("injected database failure")
+        return await execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(deletion, "_purge_bucket", remove_bucket)
+    monkeypatch.setattr(deletion, "_purge_local", no_local)
+    monkeypatch.setattr(session, "execute", fail_second_delete)
+    preview = await deletion.preview_owned_deletion(session, task.contributor_id, ids)
+    result = await deletion.delete_owned_runs(
+        session,
+        task.contributor_id,
+        preview["preview_token"],
+        live_relay_store=None,
+        data_root=tmp_path,
+    )
+    assert result["deleted_job_ids"] == [ids[0]]
+    assert result["failed_job_ids"] == [ids[1]]
+    rows = list(
+        await session.scalars(
+            sa.select(RunPurgeJobOutcome).order_by(RunPurgeJobOutcome.purged.desc())
+        )
+    )
+    assert len(rows) == 2 and rows[0].purged and not rows[1].purged
+    assert rows[1].failed_step == "database"
+    purge = await session.get(RunPurge, UUID(result["purge_id"]))
+    assert purge.bucket_objects_deleted == 6 and purge.local_bytes_freed == 22
+    assert (await session.get(JobSubmission, ids[0])).purged_at is not None
+    assert (await session.get(JobSubmission, ids[1])).purged_at is None
+
+
+def enable_conversion(api_app, tmp_path):
+    """Use complete operator configuration with hermetic storage."""
+    from dataclasses import replace
+
+    from ge_core.config import Skill2EnvSettings
+
+    ready = Skill2EnvSettings(
+        enabled=True,
+        generator_image="gen@sha256:" + "a" * 64,
+        validation_image="val@sha256:" + "b" * 64,
+        codex_image="codex@sha256:" + "c" * 64,
+        generation_service_account="generation@test",
+        validation_service_account="validation@test",
+        isolation_policy_version="1",
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"skill2env": ready, "data_dir": tmp_path}
+        ),
+    )
+
+
+async def test_upload_streams_to_configured_disk_and_cleans_failure(
+    client, api_app, session, users, tmp_path, monkeypatch
+):
+    """HTTP intake hands the parser a bounded disk archive and removes it on refusal."""
+    from pathlib import Path
+
+    import ge_core.plugins.skill2env.sources as sources
+    from ge_core.plugins.skill2env.contracts import SkillSource
+
+    enable_conversion(api_app, tmp_path)
+    paths = []
+
+    async def preview(storage, archive):
+        """Inspect a staged path while returning a valid selectable source snapshot."""
+        assert isinstance(archive, Path) and archive.read_bytes() == b"zip-chunks"
+        paths.append(archive)
+        return [
+            SkillSource(
+                source_kind="upload",
+                skill_path="demo",
+                name="demo",
+                manifest_digest="sha256:" + "f" * 64,
+                bundle_digest="a" * 64,
+                file_count=1,
+                size_bytes=10,
+            )
+        ]
+
+    async def chunks():
+        """Exercise incremental request streaming instead of an eager bytes upload."""
+        yield b"zip-"
+        yield b"chunks"
+
+    monkeypatch.setattr(sources, "preview_upload", preview)
+    response = await client.post(
+        "/skill2env/sources/upload",
+        headers=as_user("dev-contributor"),
+        content=chunks(),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["source_id"]
+    assert paths[0].is_relative_to(tmp_path) and not paths[0].exists()
+
+    async def refused(storage, archive):
+        """Reject unsafe ZIP input after it was staged without keeping the file."""
+        paths.append(archive)
+        raise ValueError("invalid ZIP")
+
+    monkeypatch.setattr(sources, "preview_upload", refused)
+    response = await client.post(
+        "/skill2env/sources/upload",
+        headers=as_user("dev-contributor"),
+        content=chunks(),
+    )
+    assert response.status_code == 422 and not paths[-1].exists()
+    import ge_api.routers.skill2env as routes
+
+    monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 3)
+    response = await client.post(
+        "/skill2env/sources/upload",
+        headers=as_user("dev-contributor"),
+        content=chunks(),
+    )
+    assert response.status_code == 413
+    assert not list(
+        (api_app.state.services.settings.bundle_root / "skill2env-intake").glob(
+            "upload-*"
+        )
+    )
+
+
+@pytest.mark.parametrize("backend", ["gcpbatch", "docker"])
+async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
+    client, api_app, session, users, tmp_path, monkeypatch, backend
+):
+    """HTTP admission freezes source and credential with private lifecycle actions."""
+    from datetime import timedelta
+
+    from test_skill2env_portfolio import credential_rotation_fixture
+
+    import ge_api.services.credentials as credentials
+    from ge_api.db.tables import JobCredential
+    from ge_api.db.tables.skill2env import Skill2EnvGeneration
+
+    enable_conversion(api_app, tmp_path)
+    api_app.state.services.settings.skill2env.backend = backend
+    task = await generated_task(session, users)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    parent = await session.get(Skill2EnvGeneration, origin.generation_id)
+    _, credential, _, _, _, _ = await credential_rotation_fixture(
+        session, users, tmp_path, False
+    )
+    from ge_api.testing import seed_cli_listing
+
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="codex",
+        version="0.159.3",
+        slugs=[("gpt-5", ["low", "medium"])],
+    )
+    for prior in await session.scalars(sa.select(JobSubmission)):
+        prior.status = RunStatus.SUCCEEDED
+    credential.expires_at = datetime.now(UTC) + timedelta(days=3)
+    refreshed = []
+
+    async def refresh(session, store, *, user_id, credential_ids):
+        """Prove preflight refresh is reached only after live catalog validation."""
+        refreshed.extend(credential_ids)
+        return []
+
+    monkeypatch.setattr(credentials, "preflight_refresh", refresh)
+    headers = as_user(task.contributor_id)
+    body = {
+        "source_id": str(parent.source_id),
+        "credential_id": str(credential.credential_id),
+        "model": "gpt-5",
+        "reasoning_effort": "low",
+        "idempotency_key": "request-1",
+    }
+    invalid = await client.post(
+        "/skill2env/generations",
+        headers=headers,
+        json={**body, "model": "foreign-model"},
+    )
+    assert invalid.status_code == 409 and not refreshed
+    submitted = await client.post("/skill2env/generations", headers=headers, json=body)
+    assert submitted.status_code == 201, submitted.text
+    response = submitted.json()
+    assert refreshed == [credential.credential_id]
+    replay = await client.post("/skill2env/generations", headers=headers, json=body)
+    assert (
+        replay.status_code == 201
+        and replay.json()["generation_id"] == response["generation_id"]
+    )
+    job = await session.get(JobSubmission, UUID(response["job_id"]))
+    assert job.environment == backend
+    assert (
+        job.harbor_job_config["skill2env"]["source"]
+        == (
+            await session.get(
+                Skill2EnvSource,
+                parent.source_id,
+            )
+        ).snapshot
+    )
+    assert (
+        await session.scalar(
+            sa.select(JobCredential.credential_id).where(
+                JobCredential.job_id == job.job_id
+            )
+        )
+        == credential.credential_id
+    )
+    denied = await client.post(
+        f"/skill2env/generations/{response['generation_id']}/cancel",
+        headers=as_user("dev-reviewer"),
+    )
+    assert denied.status_code == 404
+    cancelled = await client.post(
+        f"/skill2env/generations/{response['generation_id']}/cancel", headers=headers
+    )
+    assert cancelled.status_code == 200 and job.cancel_requested_at is not None
+    job.status = RunStatus.CANCELLED
+    task.archive_digest = "sha256:" + "d" * 64
+    denied = await client.post(
+        f"/skill2env/tasks/{task.task_id}/revalidate", headers=as_user("dev-reviewer")
+    )
+    assert denied.status_code == 404
+    validation = await client.post(
+        f"/skill2env/tasks/{task.task_id}/revalidate", headers=headers
+    )
+    assert validation.status_code == 201, validation.text
+    vjob = await session.get(JobSubmission, UUID(validation.json()["job_id"]))
+    assert vjob.environment == backend
+    frozen = vjob.harbor_job_config["skill2env"]
+    assert (
+        frozen["revalidate_task_id"] == str(task.task_id)
+        and frozen["revalidate_task_digest"] == task.digest
+    )
+    assert not list(
+        await session.scalars(
+            sa.select(JobCredential).where(JobCredential.job_id == vjob.job_id)
+        )
+    )
+
+
+@pytest.mark.parametrize("path", ["insert", "link"])
+async def test_direct_successor_cannot_publish_without_review(session, users, path):
+    """Insertion and superseded links enforce publication review."""
+    from sqlalchemy.exc import DBAPIError
+
+    task = await generated_task(session, users)
+    with pytest.raises(DBAPIError, match="security approval"):
+        async with session.begin_nested():
+            successor = Task(
+                org=task.org,
+                name=task.name if path == "insert" else "unrelated",
+                version=2,
+                digest="sha256:" + "e" * 64,
+                title="Edited",
+                contributor_id=task.contributor_id,
+                visibility=TaskVisibility.SHARED,
+                state=ReviewState.DRAFT,
+            )
+            session.add(successor)
+            await session.flush()
+            if path == "link":
+                task.superseded_by_task_id = successor.task_id
+                await session.flush()
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+
+
+async def test_linked_private_successor_receives_lineage(session, users):
+    """A successor inserted under a different name receives containment when linked."""
+    task = await generated_task(session, users)
+    successor = Task(
+        org=task.org,
+        name="renamed",
+        version=2,
+        digest="sha256:" + "e" * 64,
+        title="Edited",
+        contributor_id=task.contributor_id,
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+    )
+    session.add(successor)
+    await session.flush()
+    assert await session.get(Skill2EnvTaskOrigin, successor.task_id) is None
+    task.superseded_by_task_id = successor.task_id
+    await session.flush()
+    origin = await session.get(Skill2EnvTaskOrigin, successor.task_id)
+    assert origin.source_task_id == task.task_id
+    assert origin.validated_at is None and origin.security_approved_at is None
+
+
+async def test_pending_trial_share_serializes_against_owner_purge(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """Purge rechecks sharing evidence committed while its job lock was blocked."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import ge_api.services.owned_run_deletion as deletion
+    from ge_api.db.tables import User
+    from ge_api.routers.skill2env import SharingRequest, request_sharing
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        setup.add(
+            User(user_id="dev-contributor", role=Role.CONTRIBUTOR, display_name="Owner")
+        )
+        await setup.flush()
+        task = await generated_task(setup, None)
+        job, trial = await owned_trial(setup, task)
+        task_id, trial_id, job_id = task.task_id, trial.trial_id, job.job_id
+        await setup.commit()
+        preview = await deletion.preview_owned_deletion(
+            setup, "dev-contributor", [job_id]
+        )
+    touched = []
+
+    async def should_not_delete(*args):
+        """Record unexpected output deletion after sharing evidence appears."""
+        touched.append(True)
+        return 0
+
+    monkeypatch.setattr(deletion, "_purge_bucket", should_not_delete)
+    async with factory() as sharing, factory() as purge:
+        principal = Principal(
+            user_id="dev-contributor", role=Role.CONTRIBUTOR, display_name="Owner"
+        )
+        request = await request_sharing(
+            task_id, SharingRequest(selected_trial_ids=[trial_id]), principal, sharing
+        )
+        assert request["status"] == "pending"
+        pending = asyncio.create_task(
+            deletion.delete_owned_runs(
+                purge,
+                "dev-contributor",
+                preview["preview_token"],
+                live_relay_store=None,
+                data_root=tmp_path,
+            )
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        await sharing.commit()
+        with pytest.raises(ValueError, match="changed"):
+            await asyncio.wait_for(pending, timeout=5)
+    assert not touched
+
+
+async def test_later_import_failure_rolls_back_all_candidate_writes(
+    session, users, bundle_dir, bundle_storage, monkeypatch
+):
+    """A later import failure leaves no partial portfolio or drafts."""
+    import json
+
+    from test_skill2env_portfolio import conversion_fixture
+
+    import ge_api.services.skill2env as conversion
+    from ge_api.db.tables import DraftRevision, TaskDraft
+
+    job, _, _, result, evidence = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    evidence = {**evidence, "variant": 1}
+    stored = await bundle_storage.put_bytes(
+        json.dumps(evidence).encode(), content_type="application/json"
+    )
+    result.candidates.append(
+        result.candidates[0].model_copy(
+            update={"variant": 1, "evidence_digest": stored.digest}
+        )
+    )
+    mint = conversion.mint_task_from_revision
+    calls = 0
+
+    async def fail_later(*args, **kwargs):
+        """Fail the second mint after writing the first task and origin."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise conversion.Skill2EnvRefused(
+                "injected second candidate import failure"
+            )
+        return await mint(*args, **kwargs)
+
+    monkeypatch.setattr(conversion, "mint_task_from_revision", fail_later)
+    with pytest.raises(conversion.Skill2EnvRefused, match="second candidate"):
+        await conversion.complete_generation(session, bundle_storage, job, result)
+    for model in (Task, Skill2EnvTaskOrigin, TaskDraft, DraftRevision):
+        assert await session.scalar(sa.select(sa.func.count()).select_from(model)) == 0
+    assert all(candidate.task_id is None for candidate in result.candidates)

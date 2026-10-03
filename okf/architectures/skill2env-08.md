@@ -1,0 +1,22 @@
+---
+type: architecture
+title: "Skill2Env security acceptance"
+description: "Skill2Env security acceptance delivery boundary."
+status: draft
+tags: [skill2env, harbor]
+sources:
+  - resource: "okf/architectures/security-threat-model.md"
+verified:
+  by: "codex/skill2env"
+  at: "2026-10-03T03:42:26Z"
+  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  status: pass
+stale_after: "2027-01-01"
+related:
+  - "okf/architectures/harbor-fork-chain.md"
+depends_on: []
+covers:
+  - "services/api/tests/test_skill2env_review.py"
+---
+
+Focused API tests exercise foreign-owner refusals, receipt/version mismatch, private lineage, sharing/purge races and credential handling. Passing runtime or security tests grants no publication approval. Executable solver probes sharing grader process state remain a limitation requiring a later independent publication review.

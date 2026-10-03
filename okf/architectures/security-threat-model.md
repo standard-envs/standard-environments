@@ -674,3 +674,14 @@ Only exact provider terminal proof frees an abandoned slot; unknown acceptance
 remains charged. Enabled ceilings bound submitted runtime resources, not exact
 billing. Each build still has a finite timeout. Offline signature, generation-race
 and terminal-recovery tests cover these boundaries; cloud provisioning and deployment remain unvalidated.
+
+## Skill2Env conversion boundary
+
+Imported skills are untrusted data, including their instructions and scripts. Skill2Env generation uses an owner-scoped native credential in bounded no-socket containers; a separate credential-free process performs local Harbor validation. Intake limits and immutable source snapshots, isolated source builds, denied task networks, and owner-scoped receipts are implemented local controls. A runtime-quality receipt does not grant publication: generated lineage has a database security-approval guard. Hosted enablement and cloud IAM acceptance are deferred; publication review is a later workflow. See [the conversion contract](skill2env.md).
+
+API intake streams downloads and archive members to bounded temporary files,
+rejects YAML aliases before upstream parsing, and bounds long-line inventory
+reads. Native rotations require the launch account and credential shape; invalid
+rotation cannot wedge cleanup. Successor insertions and subsequent version links
+inherit generated private lineage. Sharing locks selected jobs against purge;
+per-run purge outcomes remain durable if later deletion fails.
