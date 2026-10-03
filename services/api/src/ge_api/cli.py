@@ -234,13 +234,11 @@ from ge_api.services.verifier_details_backfill import backfill_verifier_details
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
-    Services,
     build_cost_meter,
     build_gcp_batch_runner,
     build_model_gateway,
     build_object_storage,
     build_secret_store,
-    build_services,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -3588,27 +3586,25 @@ async def _run_restore_layered(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
-def _admin_trial_resolver(
-    session: AsyncSession, services: Services, user_id: str
-) -> Resolve:
+def _admin_trial_resolver(user_id: str) -> Resolve:
     """Read trials' artifacts as an admin with every store the API serves them from,
-    so a backfill opens stored trees exactly as the trial page does."""
-    storage = build_object_storage(services.settings)
-    original = build_private_evidence_storage(
-        services.settings, get_api_settings(), storage
-    )
-    lane_outputs = lane_output_storage_for(services.settings, storage)
+    each in its own session: resolving closes it before object I/O."""
+    settings = get_settings()
+    storage = build_object_storage(settings)
+    original = build_private_evidence_storage(settings, get_api_settings(), storage)
+    lane_outputs = lane_output_storage_for(settings, storage)
 
     async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
         """The trial's artifacts, as an admin backfill sees them."""
-        return await resolve_trial_artifacts(
-            session,
-            Principal(user_id=user_id, role=Role.ADMIN),
-            trial_id,
-            storage=storage,
-            original_storage=original,
-            lane_output_storage=lane_outputs,
-        )
+        async with session_scope() as session:
+            return await resolve_trial_artifacts(
+                session,
+                Principal(user_id=user_id, role=Role.ADMIN),
+                trial_id,
+                storage=storage,
+                original_storage=original,
+                lane_output_storage=lane_outputs,
+            )
 
     return resolve
 
@@ -3618,12 +3614,12 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    services = build_services()
+    resolve = _admin_trial_resolver("verifier-details-backfill")
     async with session_scope() as session:
         report = await backfill_verifier_details(
             session,
-            _admin_trial_resolver(session, services, "verifier-details-backfill"),
-            task_bundle_root=services.settings.bundle_root,
+            resolve,
+            task_bundle_root=get_settings().bundle_root,
             job_id=args.job_id,
             limit=args.limit,
             after=args.after,
@@ -3796,13 +3792,11 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    services = build_services()
+    resolve = _admin_trial_resolver("attempt-outcome-backfill")
     async with session_scope() as session:
         report = await backfill_attempt_outcomes(
             session,
-            resolve=_admin_trial_resolver(
-                session, services, "attempt-outcome-backfill"
-            ),
+            resolve=resolve,
             limit=args.limit,
             job_id=args.job_id,
             dry_run=args.dry_run,

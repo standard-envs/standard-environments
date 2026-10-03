@@ -11,7 +11,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
+from ge_api.db.tables import (
+    Job,
+    JobSubmission,
+    Trial,
+    TrialCriterionResult,
+    TrialReward,
+)
+from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -243,6 +250,9 @@ async def _retained_no_answer(
         or payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
     ):
         return None
+    submission = await session.get(JobSubmission, trial.job_id)
+    if submission is not None and protected_projection(submission.harbor_job_config):
+        return None  # its stored tree is the private original: no public score reason
     resolved = await resolve(trial.trial_id)
     if resolved is None:
         return None

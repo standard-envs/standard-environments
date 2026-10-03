@@ -217,8 +217,8 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
         """Returns the trial's job row."""
 
         async def get(self, _model, _key):
-            """Any job: the stored branch never inspects it."""
-            return SimpleNamespace(harbor_job_id="h")
+            """Any job or submission: unprojected, and the stored branch reads neither."""
+            return SimpleNamespace(harbor_job_id="h", harbor_job_config={})
 
     monkeypatch.setattr(attempt_outcome_backfill, "read_retained_reward_details", read)
     monkeypatch.setattr(
@@ -241,8 +241,8 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
 
 
 async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> None:
-    """Review (#654): the command resolved artifacts with no object store, so a stored
-    tree never opened; it now resolves them with the stores the API serves them from."""
+    """Review (#654): the command opens stored trees with every store, in a session of
+    its own, and builds no identity services (OIDC cannot without a repository)."""
     import contextlib
     from argparse import Namespace
     from types import SimpleNamespace
@@ -254,24 +254,35 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
     )
 
     stores: dict = {}
+    sessions: list[object] = []
+    seen: dict[str, object] = {}
 
     @contextlib.asynccontextmanager
     async def session_scope():
-        """No database: the resolver is the subject."""
-        yield None
+        """No database: each scope is a distinct marker object."""
+        marker = object()
+        sessions.append(marker)
+        yield marker
 
     async def resolve_trial_artifacts(session, principal, trial_id, **kwargs):
-        """Record which stores the command hands the resolver."""
+        """Record which session and stores the command hands the resolver."""
+        seen["resolve"] = session
         stores.update(kwargs)
         return None
 
     async def backfill(session, *, resolve, **_kwargs):
         """Resolve one trial the way the backfill does."""
+        seen["backfill"] = session
         await resolve(uuid4())
         return AttemptOutcomeBackfillReport()
 
+    def no_identity_services():
+        """An OIDC deployment cannot build these without a principal repository."""
+        raise ValueError("OIDC requires a durable principal repository")
+
     monkeypatch.setattr(cli, "session_scope", session_scope)
-    monkeypatch.setattr(cli, "build_services", lambda: SimpleNamespace(settings=None))
+    monkeypatch.setattr(cli, "build_services", no_identity_services, raising=False)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
     monkeypatch.setattr(
         cli, "build_private_evidence_storage", lambda *_args: "original"
@@ -290,3 +301,46 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
         "original_storage": "original",
         "lane_output_storage": "lanes",
     }
+    # Resolving closes its session before object I/O, so it never shares the backfill's.
+    assert seen["resolve"] is not seen["backfill"]
+
+
+async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
+    """Review (#654): a numeric-grading-v1 import resolves to its private original,
+    so no score reason is derived from it for the public trial view."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import attempt_outcome_backfill
+    from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+
+    resolved: list = []
+
+    async def resolve(trial_id):
+        """Would open the private original."""
+        resolved.append(trial_id)
+        return None
+
+    class Session:
+        """The trial's submission carries a protected projection."""
+
+        async def get(self, model, _key):
+            """The projected submission, or a job row."""
+            if model is JobSubmission:
+                config = {PROJECTION_KEY: {"policy": "numeric-grading-v1"}}
+                return SimpleNamespace(harbor_job_config=config)
+            return SimpleNamespace(harbor_job_id="h")
+
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        harbor_payload={"_ge_evidence_authority": "host_attested"},
+    )
+
+    reasons = await attempt_outcome_backfill._retained_no_answer(
+        Session(), trial, resolve
+    )
+
+    assert reasons is None
+    assert resolved == []
