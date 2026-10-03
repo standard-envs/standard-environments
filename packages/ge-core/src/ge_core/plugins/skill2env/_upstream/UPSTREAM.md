@@ -13,5 +13,7 @@ probes bash enforcement before credential use; private CLI state is job-owned.
 GE modification: bundle.py counts text lines in bounded chunks during intake.
 GE modification: prompts.py aligns file intake, probe replay, dependency provisioning,
 and verifier failure handling with GE's task contracts.
-GE modification: buildaudit.py verifies pinned registry bytes through Buildx.
+GE modification: generator.py classifies retries from native errors rather than agent text.
+GE modification: buildaudit.py verifies pinned registry bytes through Buildx, refuses
+mismatches without retries, and pins continued FROM instructions while preserving heredocs.
 The planner workflow, axis sampler, and Oracle/NOP acceptance criteria remain upstream.

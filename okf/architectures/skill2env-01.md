@@ -6,6 +6,8 @@ status: draft
 tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/plugins/__init__.py"
+  - resource: "packages/ge-core/src/ge_core/plugins/skill2env/contracts.py"
+  - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
   at: "2026-10-03T03:42:26Z"
@@ -16,6 +18,9 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/plugins/skill2env/test_contracts.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_boundaries.py"
+  - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "packages/ge-core/tests/plugins/skill2env/test_generator_policy.py"
   - "packages/ge-core/src/ge_core/plugins/__init__.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/__init__.py"
@@ -46,3 +51,5 @@ covers:
 Vendored Skill2Env preserves NVIDIA Research attribution, Apache-2.0 licensing and retained third-party notices. The package contains the upstream generator Dockerfile and bounded GE request contracts; it includes no skill corpus or collection license archive.
 
 The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision in `_upstream/UPSTREAM.md`; it includes no SkillHub corpus. GE changes bound bundle line reads, pin registry digests, align creator prompts with Harbor contracts, and enforce native-login isolation in the generator. Vendored source stays outside GE lint and type scopes. Shared CLI state lives beside the job-owned credential and has no blanket shell approval rules.
+
+The image auditor pins continued FROM instructions with the parser used to inventory bases; heredoc bodies remain unchanged. Successful registry responses with different manifest bytes are refused immediately. Creator retries use native CLI error events and stderr, excluding agent messages. Boundary tests cover regular-tree limits, partial revalidation authority and model-default parity.

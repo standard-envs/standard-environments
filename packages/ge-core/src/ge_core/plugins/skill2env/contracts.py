@@ -1,4 +1,4 @@
-"""Immutable contracts for skill intake, conversion, and portfolio import."""
+"""Bounded contracts for skill intake, conversion, and portfolio import."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 UPSTREAM_REVISION = "3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91"
 UPSTREAM_URL = "https://github.com/NVlabs/Skill2Env"
 GENERATION_KIND = "skill2env_generate"
+# Request defaults stay usable on control-plane hosts without importing Harbor.
+# Boundary tests verify parity with the pinned NVIDIA generator defaults.
 DEFAULT_MODEL = "gpt-5.6-sol"
 DEFAULT_EFFORT: Literal["xhigh"] = "xhigh"
 MAX_SOURCE_BYTES = 128 * 1024**2
@@ -22,6 +24,7 @@ MAX_VARIANTS = 8
 PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
 MAX_CANDIDATE_FILES = 10_000
 MAX_CANDIDATE_BYTES = 128 * 1024**2
+# The phase runtime consumes this bound before mounting the native login file.
 MAX_AUTH_BYTES = 1024**2
 
 
@@ -111,6 +114,8 @@ class GenerationInput(BaseModel):
 class CandidateResult(BaseModel):
     """A candidate's trusted validation outcome and immutable artifact references."""
 
+    # Validation fills references incrementally; the importer checks retained
+    # references and unique variants before assigning portfolio task IDs.
     model_config = ConfigDict(extra="forbid")
     variant: int = Field(ge=0, le=MAX_VARIANTS - 1)
     task_name: str

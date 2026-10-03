@@ -101,25 +101,35 @@ def external_base_images(dockerfile: str) -> list[str]:
 
 
 def _dockerfile_instructions(dockerfile: str) -> list[str]:
-    instructions: list[str] = []
+    """Return the same logical instructions used by digest rewriting."""
+    return [text for text, _, _ in _dockerfile_instruction_spans(dockerfile)]
+
+
+def _dockerfile_instruction_spans(dockerfile: str) -> list[tuple[str, int, int]]:
+    """Locate logical instructions without treating heredoc file bodies as code."""
+    instructions: list[tuple[str, int, int]] = []
+    start = 0
     current = ""
     heredoc_terminators: list[str] = []
-    for raw_line in dockerfile.splitlines():
+    raw_lines = dockerfile.splitlines()
+    for index, raw_line in enumerate(raw_lines):
         if heredoc_terminators:
             if raw_line.strip() == heredoc_terminators[0]:
                 heredoc_terminators.pop(0)
             continue
+        if not current:
+            start = index
         stripped = raw_line.rstrip()
         current += stripped[:-1] + " " if stripped.endswith("\\") else stripped
         if stripped.endswith("\\"):
             continue
-        instructions.append(current)
+        instructions.append((current, start, index))
         heredoc_terminators = [
             match.group("word") for match in _HEREDOC.finditer(current)
         ]
         current = ""
     if current:
-        instructions.append(current)
+        instructions.append((current, start, len(raw_lines) - 1))
     if heredoc_terminators:
         raise BuildAuditError(f"unterminated Dockerfile heredoc: {heredoc_terminators[0]}")
     return instructions
@@ -319,6 +329,8 @@ class BuildAuditor:
                 )
                 if result.returncode == 0 and digest is not None:
                     return digest
+                if pinned and result.returncode == 0:
+                    raise RegistryResolutionError("registry manifest bytes differ from the immutable pin")
                 last_error = _tail(result)
             if attempt < self.registry_attempts:
                 # Exponential backoff: Docker Hub's unauthenticated pull
@@ -379,14 +391,16 @@ def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:
     """Rewrite external FROM references to include resolved content digests."""
     lines = path.read_text(encoding="utf-8").splitlines()
     aliases: set[str] = set()
-    for index, line in enumerate(lines):
+    for line, start, end in _dockerfile_instruction_spans("\n".join(lines)):
         match = _FROM.match(line)
         if match is None:
             continue
         reference, alias = match.group(1), match.group(2)
         key = reference.casefold()
         if key != "scratch" and key not in aliases and reference in digests and "@sha256:" not in reference:
-            lines[index] = line.replace(reference, f"{reference}@{digests[reference]}", 1)
+            lines[start] = line.replace(reference, f"{reference}@{digests[reference]}", 1)
+            for index in range(start + 1, end + 1):
+                lines[index] = ""
         if alias:
             aliases.add(alias.casefold())
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

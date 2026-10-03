@@ -83,7 +83,8 @@ _T = TypeVar("_T")
 
 
 def retryable_codex_error(exc: "GeneratorError") -> bool:
-    return exc.code in _RETRYABLE_CODES and bool(_RETRYABLE_OUTPUT.search(str(exc)))
+    """Classify trusted CLI failures without interpreting the agent transcript."""
+    return exc.code in _RETRYABLE_CODES and bool(_RETRYABLE_OUTPUT.search(exc.retry_output))
 
 
 def default_generator_image(codex_version: str) -> str:
@@ -92,9 +93,13 @@ def default_generator_image(codex_version: str) -> str:
 
 
 class GeneratorError(RuntimeError):
-    def __init__(self, code: str, message: str):
+    """Carry private diagnostics separately from trusted retry classification."""
+
+    def __init__(self, code: str, message: str, *, retry_output: str | None = None):
+        """Keep native error text as the sole retry authority when supplied."""
         super().__init__(message)
         self.code = code
+        self.retry_output = message if retry_output is None else retry_output
 
 
 @dataclass(frozen=True)
@@ -520,7 +525,8 @@ class ContainerizedCodexRunner:
             )
         except GeneratorError as exc:
             wrapped = GeneratorError(
-                exc.code, f"{exc} (diagnostic workspace: {workspace})"
+                exc.code, f"{exc} (diagnostic workspace: {workspace})",
+                retry_output=exc.retry_output,
             )
             # Let the retry loop discard this workspace before re-attempting.
             wrapped.workspace = workspace
@@ -702,7 +708,7 @@ class ContainerizedCodexRunner:
         if returncode != 0:
             completed = subprocess.CompletedProcess(command, returncode, transcript, stderr)
             failure = _bounded_output(completed, 12000)
-            raise GeneratorError("codex_failed", failure)
+            raise GeneratorError("codex_failed", failure, retry_output=_native_error_output(completed))
         if not output_path.is_file():
             raise GeneratorError("codex_output_missing", "Codex produced no final response file")
         return transcript
@@ -913,6 +919,25 @@ def _docker_user_args() -> list[str]:
 def _safe_name(value: str) -> str:
     cleaned = "".join(char if char.isalnum() or char in "-_" else "-" for char in value)
     return cleaned.strip("-") or "skill"
+
+
+def _native_error_output(result: subprocess.CompletedProcess[str]) -> str:
+    """Read bounded stderr and JSON CLI error events, excluding agent and tool items."""
+    messages = [(result.stderr or "")[-12000:]]
+    for line in (result.stdout or "")[-12000:].splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "error" and isinstance(event.get("message"), str):
+            messages.append(event["message"])
+        elif event.get("type") == "turn.failed" and isinstance(event.get("error"), dict):
+            message = event["error"].get("message")
+            if isinstance(message, str):
+                messages.append(message)
+    return "\n".join(messages)[-12000:]
 
 
 def _bounded_output(result: subprocess.CompletedProcess[str], limit: int) -> str:

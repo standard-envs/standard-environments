@@ -304,3 +304,9 @@ function = "run"
 names = ["runner_work_dir"]
 host = "OPEN"
 reason = "the worker's Temporal host-queue marker and per-queue instance locks"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
+names = ["tempfile"]
+host = "EH"
+reason = "the local generation executor creates private CLI state beside its job-owned login file"

@@ -20,6 +20,8 @@ from .validation import DEFAULT_MAX_TASK_SIZE_MIB, TaskPostChecker
 
 
 DONE_MARKER = ".skill2env_done.json"
+# This upstream CLI resumes completed partial batches without regenerating successes.
+# GE does not call this scheduler; its importer checks exact per-variant receipts.
 FINISHED_STATUSES = {"retained", "retained_partial", "skipped"}
 
 
