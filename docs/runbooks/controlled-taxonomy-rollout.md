@@ -27,6 +27,9 @@ while recording zero new calls, tokens or cost.
 Classifier prompt revisions reuse this ledger and its cumulative allowance, but
 reuse only responses from the same classifier version. Old request intents
 without a version inherit the ledger header's original classifier version.
+Dropping the fallback (`GE_API_TAXONOMY_FALLBACK_TRANSPORT=none`) also reuses this
+ledger and its charges; any other fallback-route change is refused, and each stage
+report still needs a new file because a stage is pinned to one fallback policy.
 After a quality failure, retain the rejected stage and start a new sample report
 at the merged correction commit. Stage journals remain pinned to their original
 commit and classifier version; the global $10 allowance does not restart.

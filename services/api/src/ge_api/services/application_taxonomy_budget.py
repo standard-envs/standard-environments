@@ -118,10 +118,14 @@ class ApplicationTaxonomyBudget:
                 if isinstance(original_identity, dict)
                 else None
             )
-            compatible_header = {
-                **header,
-                "identity": {**identity, "classifier_version": original_version},
-            }
+            carried = {"classifier_version": original_version}
+            # Dropping the fallback keeps the ledger: its charges are Jev's, and no
+            # fallback answer is asked for again. Any other route change is refused.
+            if identity.get("fallback_routes") == "none" and isinstance(
+                original_identity, dict
+            ):
+                carried["fallback_routes"] = original_identity.get("fallback_routes")
+            compatible_header = {**header, "identity": {**identity, **carried}}
             if (
                 not isinstance(original_version, str)
                 or not original_version
