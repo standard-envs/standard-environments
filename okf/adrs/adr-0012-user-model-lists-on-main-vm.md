@@ -9,7 +9,7 @@ tags:
   - credentials
   - harness-versions
   - main-vm
-timestamp: "2026-10-02T15:00:00Z"
+timestamp: "2026-10-03T03:59:25Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/cli_listing.py"
@@ -22,10 +22,10 @@ sources:
   - "scripts/build_hosted_image.py"
   - "images/control-plane/Dockerfile"
 verified:
-  by: "claude/cli-model-lists"
-  at: "2026-10-02T15:00:00Z"
-  method: "agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
-  details: "Earlier: Written with the stack (2026-10-02, plan revision of the same day): each decision read against cli_listing.py (LISTING_ROWS, baked_binary, list_with_cli, list_anthropic_models), baked_clis.py (baked_rows, newest_release), build_hosted_image.py _stage_clis and the control-plane Dockerfile CLI layer, cli_model_listing.py (run_listing_sweep, _refresh_lock), user_cli_models.py (request_listing, claim_listings, record_listing, request_relisting, drop_credential_listings), model_catalogs.py (listing_key, user_listed_catalog) and adapters/model_catalogs.py build_model_catalog_service; the baked rows were resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  by: "claude/worker-passwd-entry"
+  at: "2026-10-03T03:59:25Z"
+  method: "Read decision 4 against images/control-plane/Dockerfile: the useradd layer sits before the CLI layer and changes neither the baked releases nor the per-call homes. Earlier: agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
+  details: "Control-plane uid (2026-10-03): the image now creates uid 65532 (ge, /home/ge); decision 4's baked-CLI layer is unchanged and each listing still runs in its own fresh home."
   status: pass
 stale_after: "2027-04-01"
 related:

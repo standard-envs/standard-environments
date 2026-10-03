@@ -26,6 +26,12 @@ KNOWN_CHECKS = frozenset(
 KNOWN_OUTCOMES = frozenset({"pass", "fail", "not_applicable"})
 
 
+def protected_projection(job_config: Mapping | None) -> bool:
+    """Whether a job's public evidence derives from a privately retained original."""
+    projection = (job_config or {}).get(PROJECTION_KEY)
+    return isinstance(projection, Mapping) and projection.get("policy") != "full"
+
+
 def numeric_rewards(payload: Mapping) -> dict:
     verifier = payload.get("verifier_result")
     raw = verifier.get("rewards") if isinstance(verifier, Mapping) else None
