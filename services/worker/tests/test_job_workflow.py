@@ -70,6 +70,12 @@ class FakeRow:
         self.calls.append("prepare")
         self.phase = Phase.ADMIT
 
+    @activity.defn(name="job_prepare_once")
+    async def prepare_once(self, step: JobStep) -> float | None:
+        """Expose the one-look preparation step to new workflow histories."""
+        await self.prepare(step)
+        return None
+
     @activity.defn(name="job_launch")
     @boundary
     async def launch(self, step: JobStep) -> None:
@@ -109,6 +115,7 @@ class FakeRow:
             self.state,
             self.mark_waiting,
             self.prepare,
+            self.prepare_once,
             self.launch,
             self.recover_launch,
             self.poll,
@@ -443,3 +450,70 @@ def test_a_new_job_activity_is_served_on_the_job_queue_by_its_name() -> None:
 
     assert job == [next_step]
     assert control == [next_pass]
+
+
+async def test_preparation_waits_use_workflow_timers_and_release_activity_slots():
+    """Repeated preparation looks leave no sleeping job_prepare activity in history."""
+    import json
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    row = FakeRow(Phase.PREPARE)
+    looks = []
+
+    @activity.defn(name="job_prepare_once")
+    async def prepare_once(step: JobStep) -> float | None:
+        """Wait once, then complete preparation on the next durable look."""
+        looks.append(step.run_id)
+        if len(looks) == 1:
+            return 10.0
+        row.phase = Phase.ADMIT
+        return None
+
+    row.prepare_once = prepare_once
+    result, text = await _run(row)
+    assert result == "done"
+    assert len(looks) == 2
+    events = json.loads(text)["events"]
+    names = [
+        event["activityTaskScheduledEventAttributes"]["activityType"]["name"]
+        for event in events
+        if "activityTaskScheduledEventAttributes" in event
+    ]
+    assert names.count("job_prepare_once") == 2
+    assert "job_prepare" not in names
+    assert any(
+        event.get("timerStartedEventAttributes", {}).get("startToFireTimeout") == "10s"
+        for event in events
+    )
+    await Replayer(workflows=[JobWorkflow]).replay_workflow(
+        WorkflowHistory.from_json("prepared", text)
+    )
+
+
+async def test_old_preparation_activity_history_replays_without_the_new_patch():
+    """A recorded pre-patch PREPARE history retains its old activity command."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    recorded = Path(__file__).parent / "data" / "runner_preparation_legacy_history.json"
+    history = WorkflowHistory.from_json("old-preparation", recorded.read_text())
+    await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
+
+
+async def test_single_look_activity_returns_delay_without_sleeping():
+    """The activity releases its slot before the next preparation tick."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    service = SimpleNamespace(prepare=AsyncMock(return_value=10.0))
+    activities = JobActivities(service, None, TemporalSettings(), host_queue="local")
+    step = JobStep(job_id=str(uuid4()), run_id="exact")
+    assert await activities.prepare_once(step) == 10.0
+    service.prepare.assert_awaited_once()
