@@ -90,7 +90,7 @@ real-login and production-authorization gates are still open
 | --- | --- | --- |
 | `docker` | This machine | Harbor's Docker provider. The default for local work. |
 | `gcpbatch` | GCP Batch | Two VMs per trial: the agent works on one, and a separate grader VM scores the declared artifacts ([architecture](okf/architectures/two-vm-gcp-batch.md), [ADR-0004](okf/adrs/adr-0004-two-vm-isolated-execution.md)). |
-| `ec2` | AWS EC2 | One VM per trial under a keyless role, with host attestation ([architecture](okf/architectures/aws-ec2-lane.md)). The hosted VM allows `gcpbatch` and `ec2`. |
+| `ec2` | AWS EC2 | Fresh VMs per trial phase under a keyless role: the agent's VM must be terminated before the separate verifier's session runs ([architecture](okf/architectures/aws-ec2-lane.md)). The hosted VM allows `gcpbatch` and `ec2`. |
 
 Inside a trial, apps and their MCP servers live in the agent container, never as
 sidecars. The verifier runs separately, with no network, and sees only declared
@@ -132,8 +132,9 @@ scripts/             repo tooling, including the pre-push classifier and
 - [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
 - Node 24.14.0 (`.nvmrc`) and pnpm
 - [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI,
-  Terraform and Cloud SQL Auth Proxy (`mise install`); the proxy is for operator
-  migrations only, since the app opens Cloud SQL itself
+  Terraform and Cloud SQL Auth Proxy (`mise install`); the API, worker and
+  orchestrator open Cloud SQL themselves, while operator migrations and the hosted
+  Temporal server (`infra/temporal/temporal-server.service`) still use the proxy
 - Docker, for the local lane
 - Terraform 1.16.4 from `mise.toml` (not Homebrew), which `make contracts` uses to test the LiteLLM module
 - A local PostgreSQL on `localhost:5432` for test databases and the isolated
