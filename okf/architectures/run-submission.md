@@ -1105,3 +1105,7 @@ The benchmark launcher offers Task default, On for every task, or Off.
 ## Declared GPUs (2026-10-02)
 
 A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows.
+
+The AGY judge-mapping SQL tests remove their committed job after each case,
+including refused mappings. Later admission and worker-capacity tests therefore
+see only their own jobs when files run on the same test database.
