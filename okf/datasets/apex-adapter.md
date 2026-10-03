@@ -1,7 +1,7 @@
 ---
 type: dataset
 title: "APEX Benchmark Adapter and Conversion Specification"
-description: "Technical specification for the APEX benchmark source adapter, world data sharing, and conversion failure handling."
+description: "How the APEX adapter converts APEX-Agents entries into Harbor task directories, how a world reaches the task image, how the loader reads the result, and where conversion failures are recorded."
 resource: ".notes/planning/conversion_failures.jsonl"
 tags:
   - dataset
@@ -13,13 +13,17 @@ timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
   - "docs/adr/0001-dataset-conversion-import-boundary.md"
+  - "packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py"
+  - "packages/ge-adapter-apex/src/ge_adapter_apex/loader.py"
+  - "packages/ge-adapter-apex/src/ge_adapter_apex/task-template/environment/Dockerfile"
   - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
   - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/conversion_failures.jsonl"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader. Claim-by-claim read (2026-10-03): the conversion-failures keys add exception_type, present on 24 of 33 rows. Review fix (2026-10-03, round 4): the loader sentence says a task absent from dataset.toml is still yielded, with no digest."
+  method: "OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Claim-by-claim read (2026-10-03): read every claim against adapter.py, main.py, loader.py and the task template (task.toml, environment/Dockerfile, tests/test.sh, tests/Dockerfile), and the key sets in the conversion failures log. Review fix (2026-10-03, round 4): read it against load_tasks and load_task in loader.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -37,31 +41,27 @@ supersedes: []
 
 ## Overview and Adapter Role
 
-The APEX adapter (`packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py`) converts native APEX benchmark task definitions into canonical, self-contained Harbor task bundles compatible with the two-VM GCP Batch execution engine.
+The APEX adapter (`packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py`) converts the Mercor APEX-Agents benchmark into Harbor task directories. One APEX entry becomes one task directory. `ge_adapter_apex.main` is the CLI (`--output-dir`, `--source-dir`, `--limit`, `--overwrite`, `--task-ids`, `--domains`, `--world-source`, `--world-image-prefix`, `--world-image-tag`, `--judge`, `--dry-run`).
 
 ## Conversion Pipeline Details
 
-1. **Source Loading**: The adapter loads native task descriptors from APEX JSON datasets.
-2. **Task Directory Generation**:
-   - Compiles `instruction.md` from scenario descriptions and agent objectives.
-   - Generates `task.toml` declaring resource constraints, timeout, and verifier mode (`environment_mode = "separate"`).
-   - Generates `environment/Dockerfile` bundling the relevant MCP servers (e.g. SQLite, filesystem).
-   - Translates APEX evaluation criteria into `tests/rubric/rubric.toml` and `tests/test.sh`.
-3. **World Data Optimization**:
-   - Shared data files (e.g. large SQLite databases, document templates) are hashed into CAS blobs.
-   - Tasks reference shared blob layers rather than duplicating gigabytes of sample data across 480 directories.
+1. **Source Loading**: `ApexAdapter` reads `tasks_and_rubrics.json` and `world_descriptions.json` from the source directory. Selection is sorted by `task_name`, so task names are stable.
+2. **Task Directory Generation**: each task is a copy of `task-template/` with `%%TOKEN%%` placeholders filled in. The adapter writes:
+   - `instruction.md` from the APEX prompt, plus the deliverable path. A file-producing task must save to `/app/outputs/<gold filename>`; every task writes its answer to `/app/response.md`.
+   - `task.toml` with `[agent] timeout_sec` (3600 s for file outputs, 2700 s otherwise), a difficulty derived from the rubric criterion count, APEX provenance in `[metadata]`, and `[verifier] environment_mode = "separate"`. The `artifacts` list names `/app/response.md`, the output file when there is one, and `/logs/agent/trajectory.json`.
+   - `tests/rubric/rubric.toml` with one binary `[[criterion]]` per APEX rubric item. Each criterion `id` is the upstream `verifier_id`. The judge defaults to `anthropic/claude-sonnet-4-6`.
+   - `tests/test.sh`, which runs `ge-rewardkit /tests --workspace /app --output /logs/verifier/reward.json`, and `tests/Dockerfile`, which builds on `ge-verifier:0.3.0`.
+   - `solution/` from the gold response and gold files.
+3. **Environment**: `environment/Dockerfile` starts from `python:3.13-slim`. It installs `unzip`, `ripgrep`, `poppler-utils`, `tmux` and a pinned Python document toolchain (openpyxl, python-docx, python-pptx, pypdf, pandas, odfpy). It does not install MCP servers.
+4. **World Data**: 480 tasks reference 33 worlds, so `--world-source` picks how a world reaches the image.
+   - `embed` (default) unzips the world into the task's `environment/world/` and the Dockerfile copies it to `/app/workspace/` and `/app/apps/`. This suits subsets.
+   - `image` rewrites the Dockerfile to `FROM <prefix><world_id>:<tag>` (default `ge-apex-world-<world_id>:v1`), drops the copies and removes `environment/world/`. The adapter names this the production path.
+   Task-specific input files go to `environment/task_files/` in both modes.
 
-## Error Handling & Failure Quarantine (`conversion_failures.jsonl`)
+## Reading the Converted Corpus
 
-Tasks that cannot be converted automatically (e.g., missing dependencies, unparseable evaluation rubrics, or circular references) are quarantined into `.notes/planning/conversion_failures.jsonl`:
+`loader.py` only reads. `load_tasks` yields one `TaskRecord` per directory that holds a `task.toml`. It lists directories, not the manifest, so a task missing from `dataset.toml` still surfaces. It takes criteria from `tests/<dimension>/rubric.toml` and the digest from the task's `dataset.toml` entry when one exists; a task without an entry has no digest, and none is recomputed. Indexing into Postgres is `ge_api.services.ingest`, not this package.
 
-```json
-{
-  "task_id": "apex-office-392",
-  "reason": "MISSING_RUBRIC_SPEC",
-  "details": "Native task descriptor lacks criteria assertion block",
-  "timestamp": "2026-08-28T14:22:00Z"
-}
-```
+## Conversion Failures (`conversion_failures.jsonl`)
 
-Quarantining ensures that conversion of valid tasks proceeds without interruption while providing an actionable log for manual curation.
+`.notes/planning/conversion_failures.jsonl` is a portfolio-wide log, not an APEX-only quarantine. Each line is one failure category for one dataset, with the keys `failure_category`, `dataset`, `count`, `example_task`, `evidence`, `detail` and `proposed_remedy`, and on most rows `exception_type`. The adapter does not write it. The `apex-agents` rows record post-conversion run problems such as `verifier_produced_no_reward` and `missing_task_path`.

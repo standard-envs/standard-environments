@@ -1,8 +1,8 @@
 ---
 type: schema
 title: "Schema: Harbor task.toml Specification"
-description: "Formal schema specification and validation rules for Harbor task.toml configuration files."
-resource: "docs/spike/a2-sep/task.toml"
+description: "The task.toml the authoring scaffold writes, with its field notes and verifier-mode rules."
+resource: "packages/ge-core/src/ge_core/harbor/scaffold.py"
 tags:
   - schema
   - task-toml
@@ -12,13 +12,14 @@ tags:
 timestamp: "2026-10-02T12:00:00Z"
 status: stable
 sources:
-  - ".notes/planning/131-harbor-task-shape.md"
-  - "docs/spike/a2-pg/task.toml"
-  - "docs/spike/a2-sep/task.toml"
+  - "packages/ge-core/src/ge_core/harbor/scaffold.py"
+  - "cli/example/demo-sheet/task.toml"
+  - "cli/example/demo-mcp/task.toml"
 verified:
-  by: "claude/continue-until-budget"
-  at: "2026-10-02T12:00:00Z"
-  method: "Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:10:31Z"
+  details: "OKF sweep (2026-10-02): rewrote the schema, field notes and verifier-mode sections to the toml the scaffold writes; the continue_until_budget section is unchanged. Review fix (2026-10-03): Verifier Modes item 2 says environment_mode under the existing [verifier] table is valid and only a second [verifier] header is a duplicate table. Claim-by-claim read (2026-10-03): the artifacts note says the key precedes the first table header and that Harbor also accepts a path string and the destination, exclude and service keys; the docker_image line says Harbor never uploads tests/ to a separate verifier and names the failure."
+  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Review fix (2026-10-03): read it against Harbor VerifierConfig (environment_mode, _validate_mode_env_consistency), scaffold.py and the APEX task template task.toml. Claim-by-claim read (2026-10-03): read every field note and verifier-mode item against scaffold.py _task_toml, Harbor TaskConfig (ArtifactConfig, cpus, memory_mb, storage_mb, VerifierConfig), Harbor trial.py _run_separate_verifier (skip_tests_upload=True) and the comments in cli/example/demo-sheet/task.toml. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -35,67 +36,67 @@ supersedes:
 
 ## Specification Overview
 
-The `task.toml` manifest defines the configuration, execution limits, environment images, verifier topologies, and artifact boundaries for an individual evaluation task in Harbor and `general-environments`.
+`task.toml` holds a task's identity, agent and verifier limits, environment, artifacts and GE profile. `ge_core.harbor.scaffold` renders it for `ge task init`, and Harbor's `TaskConfig` (schema 1.4) parses it. `ge task validate` checks the whole task directory.
 
-## Complete TOML Schema Definition
+## Scaffolded `task.toml`
 
 ```toml
-# ==============================================================================
-# SECTION 1: TASK IDENTIFICATION & METADATA
-# ==============================================================================
+schema_version = "1.4"
+artifacts = [{ source = "/app/output.txt" }]
+
 [task]
-name = "task-apex-office-001"           # Required: Unique string identifier
-version = "1.0.0"                      # Required: Semantic version
-author = "General Environments Team"    # Optional: Author / Organization
-description = "Analyze sales data in SQLite and generate a summary report."
+name = "org/name"
+version = "1.0.0"
+description = ""
+authors = []
+keywords = []
 
-# ==============================================================================
-# SECTION 2: AGENT EXECUTION ENVIRONMENT (PHASE 1)
-# ==============================================================================
-[environment]
-docker_image = "us-east1-docker.pkg.dev/ge/datasets/apex-env:v1.0" # Agent world image
-cpus = 2                               # Required: CPU core allocation
-memory_gb = 4                          # Required: Memory allocation in GB
-timeout_sec = 600                      # Required: Maximum execution duration in seconds
-workdir = "/workspace"                 # Optional: Starting working directory
+[metadata]
 
-# ==============================================================================
-# SECTION 3: VERIFIER EXECUTION ENVIRONMENT (PHASE 2)
-# ==============================================================================
 [verifier]
-environment_mode = "separate"          # Required: "separate" (Two-VM) | "shared" (Single-VM)
-timeout_sec = 300                      # Required: Verifier maximum timeout in seconds
-
-[verifier.environment]
-docker_image = "us-east1-docker.pkg.dev/ge/datasets/apex-grader:v1.0" # Grader base image
+timeout_sec = 600.0
+collect = []
 
 [verifier.env]
-REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-codex}" # Safe secret interpolation syntax
-OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
 
-# ==============================================================================
-# SECTION 4: ARTIFACT PASSING BOUNDARY
-# ==============================================================================
-# List of explicit files copied from Agent VM to Grader VM upon agent completion
-artifacts = [
-  "/workspace/report.md",
-  "/workspace/output.json"
-]
+[agent]
+timeout_sec = 600.0
 
-# ==============================================================================
-# SECTION 5: PLATFORM COMPOSITION METADATA (OPTIONAL)
-# ==============================================================================
+[environment]
+docker_image = "ge-minimal:0.1.0"
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]
+
 [ge]
-base_image = "python:3.12-slim"
-app_slugs = ["sqlite-tools", "filesystem-mcp"]
-spec_digest = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+profile_version = "1"
+review_state = "draft"
+
+# Harbor builds this separate verifier from tests/.
+[verifier.environment]
 ```
 
-## Validation Invariants
+## Field Notes
 
-1. **`environment_mode` Enforcement**: Production datasets intended for GCP Batch execution MUST set `environment_mode = "separate"`.
-2. **Safe Interpolation (`${VAR:-}`)**: All credentials listed under `[verifier.env]` MUST use default fallback syntax (`${VAR:-}`) to prevent container launch crashes when optional secrets are omitted.
-3. **Artifact Path Specificity**: Paths in `artifacts` must be absolute paths inside the container filesystem.
+- `[task].name` is `org/name`, letters, digits, hyphens, underscores and dots, with no `..`.
+- `artifacts` is a top-level key and comes before the first table header; written after one, it belongs to that table and is not the task's artifact list. The scaffold writes each entry as `{ source = "/path" }`; Harbor also accepts a plain path string and the optional `destination`, `exclude` and `service` keys (`ArtifactConfig`). A separate verifier grades only these copied files.
+- Timeouts are `[agent].timeout_sec`, `[verifier].timeout_sec` and `[environment].build_timeout_sec`, all in seconds.
+- Resources are `[environment].cpus`, `memory_mb` and `storage_mb`, set only when needed.
+- `[[environment.mcp_servers]]` entries carry `name`, `transport`, `command` and `args` (see `cli/example/demo-mcp/task.toml`).
+- `[ge]` carries `profile_version` and `review_state`; vanilla Harbor ignores it.
+
+## Verifier Modes
+
+1. A separate verifier is selected by declaring `[verifier.environment]`; Harbor infers the mode from that table.
+2. The scaffold does not write `environment_mode`, because `[verifier.environment]` without it already implies `separate`. Setting `environment_mode = "separate"` as a key in the existing `[verifier]` table is also valid (the APEX task template does), while `shared` together with `[verifier.environment]` is refused. Only a second `[verifier]` header is a TOML duplicate-table error.
+3. The separate verifier image comes from `tests/Dockerfile`. Harbor does not upload `tests/` to a separate verifier, so a `docker_image` key under `[verifier.environment]` in place of that build fails grading with a missing `/tests/test.sh` (comment in `cli/example/demo-sheet/task.toml`).
+4. `ge task init --shared-verifier` omits `[verifier.environment]` and `tests/Dockerfile`, so grading runs in the agent's container.
+5. `--no-network` sets `network_mode = "no-network"` on the verifier environment, or on `[environment]` in shared mode.
 
 ## GE launch default: `[metadata.ge] continue_until_budget` (2026-10-02)
 

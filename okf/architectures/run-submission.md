@@ -7,10 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-03T02:19:35Z"
 status: stable
 verified:
-  by: "claude/ec2-built-images"
-  at: "2026-10-03T02:56:27Z"
-  details: "Restacked on main after #625-#630 and #656 (2026-10-02): both sides kept; Restacked on main after #625-#627 and #656 (2026-10-02): both sides kept; EC2 row (2026-10-02): role Dockerfiles build on the VM from a frozen base; Compose build: services are refused via task_runtime.compose_built_services (harbor_built_images removed)."
-  method: "Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:41:17Z"
+  details: "OKF sweep (2026-10-02): the grading-regrade refusal now names lane_for, retained output ref and single-slot checks; result recovery names phase_of; the log-read passages say no cache exists (LOG_READS admission only); the 1d9e2f3a4b5c schema head is marked superseded."
+  method: "OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -375,9 +375,9 @@ do not become retryable. This adds no credential substitution or budget authorit
   the bucket instead (`_shipped_trial_dir`, `trial_subtree`) and rehashes it
   under the same evidence check; a Batch source builds the same agent-less `cas:`
   `source_jobs` config the run-group grader retry builds and keeps the
-  source's sandbox placement; a lane the registry does not list, or lists
-  without `grader_only_regrade`, is refused with a reason rather than an
-  error. `grading_judge_switchable` is kept on the trial detail for a web build
+  source's sandbox placement; a lane the registry does not list
+  (`lane_for`), a remote source with no retained output ref, or a multi-slot
+  remote source is refused with a reason rather than an error. `grading_judge_switchable` is kept on the trial detail for a web build
   one release behind and is always true since ticket 445. Regrading a
   replacement trial regrades the attempt at its lineage root
   (`regrade_root_trial`), so every regrade of one attempt shares one
@@ -463,7 +463,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 - **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
   (`recover_run_group_results`) selects current slots that are `FAILED` with
   `terminal_status` `SUCCEEDED`, not cancelled, and no `jobs` row, and resets each to
-  what `store.claim_terminalization` scans for: `RUNNING`, the terminal status kept,
+  what `phase_of` (`ge_worker/phases.py`) routes to the terminalize phase: `RUNNING`, the terminal status kept,
   `terminalization_attempts` zero, no `workflow_run_id`, no failure fields. The
   dispatcher of the row's own `deployment` starts a fresh job workflow, which collects and ingests it; no job is created and no VM runs, so
   a second press finds nothing. `retry-state` reports `recoverable_count`.
@@ -881,7 +881,7 @@ User erasure nulls credential associations instead of blocking deletion. A worke
 pass deletes at most 32 invalidated copies, recording attempts and completion;
 failed deletes rotate behind unattempted work. Physical cleanup is asynchronous,
 while reads immediately refuse incomplete masking. Missing or corrupt recorded
-contexts refuse access before cache reuse. Job deletion releases the references
+contexts refuse access. Job deletion releases the references
 for the existing serialized secret garbage collector. A capture exceeding the
 1 MiB diagnostic limit persists an explicit unavailable marker instead of failing
 an otherwise valid execution. Readers cap captures at 128 and aggregate context
@@ -919,9 +919,8 @@ failures affect only their own phase and do not discard other phase
 diagnostics.
 
 Per-process request admission bounds expensive reads globally and per principal.
-A bounded cache retains sanitized remote previews by immutable output digest,
-storage identity and credential fingerprint; credential availability is checked
-before reuse. Mutable local logs are read afresh. Cancellation does not release
+No cache retains previews: every request reads the store, local or remote, and
+`LOG_READS` is the only per-process state. Cancellation does not release
 an admission slot while its background read or scrubbing work is still active.
 
 GCP reads act as the configured worker account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`),
@@ -1039,8 +1038,8 @@ subset must be members. `dataset_manifest_digest` holds `custom_benchmark_digest
 over the whole `[ordinal, task_id, digest]` membership, so the comparison
 fingerprint moves when a member's version does. `_canonical_run_intent` pops
 whichever source key is unset, so a dataset request hashes exactly as before; a
-frozen literal in `test_run_groups_custom_source.py` holds that. The schema head
-moves to `1d9e2f3a4b5c`, whose downgrade refuses while any run group uses a custom
+frozen literal in `test_run_groups_custom_source.py` holds that. This change moved the
+schema head to `1d9e2f3a4b5c` (since superseded; `2a7c4e1f9b3d` revises it), whose downgrade refuses while any run group uses a custom
 benchmark.
 
 `schemas.require_one_task_source` holds the one-source rule for both request

@@ -17,10 +17,10 @@ sources:
   - ".notes/planning/gcs.md"
   - ".notes/tickets/PROGRESS.md"
 verified:
-  by: "store-nothing"
-  at: "2026-10-02T20:03:39Z"
-  method: "Store nothing, layer 5 (SN-U14, 2026-10-02): the verified-streams section says get_bytes is off the port and names the static guard and its allowlist. Read against ports/storage.py and packages/ge-core/tests/test_control_plane_stores_nothing.py."
-  details: "Earlier: Review fixes, layer 3 (2026-10-02): the verified-streams section names read_range, the port's unverified window read. Read against ports/storage.py, gcs_storage.py and local_storage.py. Earlier: Store nothing, layer 2 (SN-U2..U5, 2026-10-02): the bundle-reading section says open_bundle returns an OpenedBundle over an in-memory ManifestTree under per-file caps, and the verified-streams section adds sweep_staging run by content_store_sweep --delete for staging objects over a day old; read against bundle.py, task_tree.py, gcs_storage.py, local_storage.py and content_store_sweep.py. Earlier: Store nothing, layer 1 (SN-U1, 2026-10-02): new section 'Verified streams on every adapter' (open_reader/VerifyingReader, put_stream through a staging object above SMALL_OBJECT_BYTES, upload_chunk_bytes, the GCS presence cache removed); read against storage_stream.py, ports/storage.py, gcs_storage.py and local_storage.py; test_storage_streams.py, test_gcs_storage.py and test_local_storage.py green. Earlier: Transient storage retry (2026-10-02): new paragraph under Physical CAS keys says requests timeouts, connection errors and truncated bodies join provider 5xx/429 in the bounded retry, and a lost upload reply settles by metadata; re-read against gcs_storage._TRANSIENT, _call, _upload_bytes and _upload_file; test_gcs_storage transport tests red then green. Earlier: PR 551 review (2026-09-29): restore_layered_bundles records a read or write failure per archive and goes on; re-read against bundle_restore.py; test_one_unreadable_tarball_stops_no_other_restore red then green. Earlier: No local task data (2026-09-29): new section on reading a bundle through its manifest, the file-set registry, derive_bundle, layered ingest default and restore-layered; U0 counts from a read-only query of the dev database and GCS prefixes; re-read against ge_core/bundle.py, bundles.py and bundle_restore.py; test_no_local_task_data.py and test_bundle_cache.py green. Earlier: PR 522 review round 3 (2026-09-28): storage-sync reports a target object whose size differs from the source as mismatched; test_storage_sync red then green. Earlier: PR 522 review (2026-09-28): the dry run hashes sources and reports corrupt digests; test_storage_sync red then green. Earlier: Review round (2026-09-28): --referenced-only counts a digest held by a gcpbatch or awsbatch bucket (configured_content_stores) as present; test_storage_sync red then green. Earlier: Main VM layer 1 (2026-09-28): storage-sync copies a local store into the configured one through put_file with digest refusal and reports corrupt and lost digests; re-read against services/storage_sync.py, local_storage.py (_path_for, url_for) and cli.py; API test_storage_sync green. Earlier: automated-schema-check Earlier: AWS Batch retired (2026-10-02): read against content_store_sweep.configured_content_stores (CAS + gcpbatch) and the deleted adapters/s3_storage.py; storage-sync and runner-code suites green."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): the Typed Reference Contracts section no longer names GitSourceRef, ObjectRef or OciImageRef, which do not exist; it now describes StoredObject, the ObjectStorage Protocol and the LayerEntry layer manifest. Review fix (2026-10-03): size_bytes is described per write method: full object size for put_bytes, put_file, put_stream and put_dir, newly stored bytes only for put_dir_layered."
+  method: "OKF sweep (2026-10-02): read the Typed Reference Contracts section against ports/storage.py (StoredObject, ObjectStorage methods) and layer_manifest.py (LayerEntry, VERSION, encode and decode, tree_resources); searched packages, services and scripts for the removed class names. Review fix (2026-10-03): read the size_bytes sentence against ports/storage.py put_dir_layered and the receipts in adapters/local_storage.py and gcs_storage.py. Earlier: Store nothing, layer 5 (SN-U14, 2026-10-02): the verified-streams section says get_bytes is off the port and names the static guard and its allowlist. Read against ports/storage.py and packages/ge-core/tests/test_control_plane_stores_nothing.py."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -67,28 +67,24 @@ The `general-environments` storage architecture is structured into four distinct
 
 ## Typed Reference Contracts
 
-To ensure type safety across Python, database schemas, and REST APIs, storage entities are wrapped in typed reference models (`packages/ge-core/src/ge_core/layer_manifest.py`):
+Storage code passes objects as `sha256:<64 hex>` digest strings, and two modules define the shapes around them.
 
-### 1. `GitSourceRef`
-Represents the upstream Git origin of a dataset or task:
-- `repo_url`: Fully qualified Git HTTPS/SSH URL.
-- `commit`: 40-character hexadecimal Git commit SHA.
-- `subpath`: Relative path within the repository.
-- `tree_digest`: Cryptographic SHA-256 hash of the directory tree.
+### `StoredObject` (`packages/ge-core/src/ge_core/ports/storage.py`)
+The receipt every write returns, a Pydantic model:
+- `digest`: `sha256:<hex>`, the same form as Harbor's `DatasetTaskRef.digest`.
+- `size_bytes`: method-specific. `put_bytes`, `put_file`, `put_stream` and `put_dir` report the object's full size, already stored or not; `put_dir_layered` reports only the bytes newly stored, so a tree that shares its files with an earlier one reports near zero.
+- `content_type`: optional MIME type.
 
-### 2. `ObjectRef`
-Represents an immutable content-addressed object in CAS:
-- `digest`: `sha256:<64_hex_chars>`
-- `size_bytes`: Integer byte count.
-- `kind`: `blob`, `manifest`, `archive`, or `evidence`.
-- `content_type`: MIME type (e.g. `application/x-tar`, `application/json`).
+`ObjectStorage` is the `runtime_checkable` Protocol every adapter implements: `put_bytes`, `put_file`, `put_stream`, `put_dir`, `put_dir_layered`, `materialise_dir`, `extract_dir`, `open_reader`, `read_range`, `get_prefix`, `exists`, `stat`, `delete`, `iter_digests`, `sweep_staging` and `url_for`.
 
-### 3. `OciImageRef`
-Represents an immutable container image:
-- `registry_host`: e.g. `us-east1-docker.pkg.dev`
-- `repository`: `general-environments/batch/ge-batch-base`
-- `declared_tag`: `v1.2.0` (for human display)
-- `resolved_digest`: `sha256:d5c8...` (for execution immutability)
+### Layer manifests (`packages/ge-core/src/ge_core/layer_manifest.py`)
+A directory stored by `put_dir_layered` is one manifest object plus one blob per file. The manifest is canonical JSON, `{"entries": [...], "version": 3}`, with content type `application/vnd.ge.layer-manifest+json`:
+- `LayerEntry`: a frozen dataclass with `path`, `digest`, `size`, `directory` and `mode`; a directory entry carries only `path` and `dir`.
+- `mode` is `0644` or `0755`; version 2 manifests decode as `0644`.
+- `encode_layer_manifest` and `decode_layer_manifest` round-trip, and decode refuses any manifest that is not byte-for-byte canonical (`LayerManifestError`).
+- `tree_resources` records the file count, logical bytes and largest file for one tree.
+
+No Git source, object or OCI image reference models exist in these modules.
 
 ## Physical CAS keys (source checked 2026-09-05)
 
