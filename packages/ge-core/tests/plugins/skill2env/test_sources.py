@@ -94,7 +94,112 @@ async def test_upload_refuses_archive_path_attacks(tmp_path, name):
     storage = LocalFileStorage(tmp_path / "store")
     with pytest.raises(ValueError):
         await preview_upload(storage, skill_zip({name: "unsafe"}))
-    assert not list((tmp_path / "store").rglob("*.json"))
+    assert not any(path.is_file() for path in (tmp_path / "store").rglob("*"))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/./repo",
+        "https://github.com/a/..",
+        "https://github.com/a/.git",
+    ],
+)
+def test_github_refuses_dot_repository_components(url):
+    """GitHub owner and repository components cannot collapse during URL resolution."""
+    with pytest.raises(ValueError, match="owner and repository"):
+        github_location(url)
+
+
+async def test_upload_refuses_file_directory_collisions(tmp_path):
+    """A regular file cannot also be an ancestor of another archive member."""
+    with pytest.raises(ValueError, match="collid"):
+        await preview_upload(
+            LocalFileStorage(tmp_path / "store"),
+            skill_zip(
+                {
+                    "SKILL.md": "Workflow.",
+                    "data": "file",
+                    "data/child": "other file",
+                }
+            ),
+        )
+
+
+async def test_upload_refuses_excessive_yaml_nesting(tmp_path):
+    """Small deeply nested frontmatter is rejected before recursive YAML parsing."""
+    header = "---\nname: " + "[" * 2000 + "sample" + "]" * 2000 + "\n---\nWorkflow."
+    with pytest.raises(ValueError, match="nesting"):
+        await preview_upload(
+            LocalFileStorage(tmp_path / "store"), skill_zip({"SKILL.md": header})
+        )
+
+
+async def test_upload_maps_invalid_deflate_to_refusal(tmp_path):
+    """Malformed compressed member bytes produce an intake error rather than a crash."""
+    import struct
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("SKILL.md", "Workflow." * 20)
+    payload = bytearray(output.getvalue())
+    name_size, extra_size = struct.unpack_from("<HH", payload, 26)
+    payload[30 + name_size + extra_size] = 0x07
+    with pytest.raises(ValueError, match="valid unencrypted"):
+        await preview_upload(LocalFileStorage(tmp_path / "store"), bytes(payload))
+
+
+async def test_upload_preserves_executable_mode_without_suffix_guesses(tmp_path):
+    """ZIP execute bits survive selection without granting permission by file suffix."""
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        for name, mode, body in [
+            ("SKILL.md", 0o100644, "Workflow."),
+            ("tool.py", 0o100755, "print('ok')"),
+            ("data.sh", 0o100644, "reference only"),
+        ]:
+            entry = zipfile.ZipInfo(name)
+            entry.external_attr = mode << 16
+            archive.writestr(entry, body)
+    storage = LocalFileStorage(tmp_path / "store")
+    source = (await preview_upload(storage, output.getvalue()))[0]
+    restored = tmp_path / "restored"
+    await storage.materialise_dir(source.manifest_digest, restored)
+    assert (restored / "tool.py").stat().st_mode & 0o111
+    assert not (restored / "data.sh").stat().st_mode & 0o111
+
+
+async def test_upload_bounds_discovered_skills_before_storage(tmp_path):
+    """A bounded source cannot fan out thousands of snapshots into private storage."""
+    storage = LocalFileStorage(tmp_path / "store")
+    with pytest.raises(ValueError, match="skill count"):
+        await preview_upload(
+            storage,
+            skill_zip({f"skill-{index}/SKILL.md": "Workflow." for index in range(33)}),
+        )
+    assert not any(path.is_file() for path in (tmp_path / "store").rglob("*"))
+
+
+async def test_upload_prepares_bundle_off_the_event_loop(tmp_path, monkeypatch):
+    """Archive expansion and bundle inspection use a worker thread."""
+    from threading import get_ident
+
+    from ge_core.plugins.skill2env._upstream import bundle
+
+    event_loop_thread = get_ident()
+    original = bundle.load_skill_bundle
+    inspected = []
+
+    def inspect(root):
+        """Record the actual thread that performs bundle inspection."""
+        inspected.append(get_ident())
+        return original(root)
+
+    monkeypatch.setattr(bundle, "load_skill_bundle", inspect)
+    await preview_upload(
+        LocalFileStorage(tmp_path / "store"), skill_zip({"SKILL.md": "Workflow."})
+    )
+    assert inspected and all(thread != event_loop_thread for thread in inspected)
 
 
 async def test_upload_selects_each_skill_with_supporting_files(tmp_path):

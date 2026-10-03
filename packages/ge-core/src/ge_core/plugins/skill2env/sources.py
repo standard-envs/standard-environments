@@ -11,6 +11,9 @@ import shutil
 import stat
 import tempfile
 import zipfile
+import zlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Literal
@@ -24,13 +27,17 @@ from ge_core.plugins.skill2env.contracts import (
     MAX_SOURCE_BYTES,
     MAX_SOURCE_FILES,
     MAX_UPLOAD_BYTES,
+    UPSTREAM_URL,
     SkillSource,
 )
 from ge_core.ports.storage import ObjectStorage
 
+_UPSTREAM_REPOSITORY = UPSTREAM_URL.removeprefix("https://github.com/")
 _CATALOG_TTL_SECONDS = 600
 _catalog_cache: tuple[float, list[dict]] | None = None
 _catalog_lock = asyncio.Lock()
+_MAX_SKILLS = 32
+_MAX_YAML_DEPTH = 64
 _GITHUB_COMPONENT = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -64,9 +71,11 @@ def github_location(url: str) -> tuple[str, str, str, str]:
     parts = unquote(parsed.path).strip("/").split("/")
     if len(parts) < 2 or not all(_GITHUB_COMPONENT.fullmatch(p) for p in parts[:2]):
         raise ValueError("GitHub URL must name an owner and repository")
-    owner, repository = parts[:2]
+    owner, repository = parts[0], parts[1].removesuffix(".git")
+    if owner in {".", ".."} or repository in {"", ".", ".."}:
+        raise ValueError("GitHub URL must name an owner and repository")
     if len(parts) == 2:
-        return owner, repository.removesuffix(".git"), "HEAD", ""
+        return owner, repository, "HEAD", ""
     if len(parts) < 4 or parts[2] not in {"tree", "blob"}:
         raise ValueError("use a repository or skill-folder GitHub URL")
     safe_path("/".join(parts[3:]))
@@ -78,6 +87,16 @@ def intake_root() -> Path:
     parent = get_settings().bundle_root / "skill2env-intake"
     parent.mkdir(parents=True, exist_ok=True)
     return parent
+
+
+@asynccontextmanager
+async def _intake_directory() -> AsyncIterator[Path]:
+    """Create owned intake spools and remove potentially large trees off the loop."""
+    temporary = await asyncio.to_thread(tempfile.TemporaryDirectory, dir=intake_root())
+    try:
+        yield Path(temporary.name)
+    finally:
+        await asyncio.to_thread(temporary.cleanup)
 
 
 async def _read_url(
@@ -152,7 +171,7 @@ async def preview_github(
         if folder == ".":
             folder = ""
     origin = f"https://api.github.com/repos/{owner}/{repository}"
-    with tempfile.TemporaryDirectory(dir=intake_root()) as temporary:
+    async with _intake_directory() as temporary:
         async with httpx.AsyncClient(
             timeout=30, follow_redirects=False, trust_env=False
         ) as client:
@@ -237,6 +256,7 @@ async def preview_github(
                     budget -= size
                     if budget < 0:
                         raise ValueError("skill folder exceeds 128 MiB")
+                    path.chmod(0o755 if entry["mode"] == "100755" else 0o644)
                     files[relative] = path
 
             try:
@@ -245,6 +265,8 @@ async def preview_github(
                         tasks.create_task(download(entry))
             except* ValueError as errors:
                 raise ValueError(str(errors.exceptions[0])) from None
+            except* OSError:
+                raise ValueError("GitHub source could not be spooled") from None
             for entry in license_entries:
                 if (
                     entry.get("mode") not in {"100644", "100755"}
@@ -269,65 +291,70 @@ async def preview_github(
         return await _snapshots(storage, files, "github", url, revision, folder)
 
 
+def _extract_upload(data: bytes | Path, root: Path) -> dict[str, Path]:
+    """Expand bounded members without executing files or trusting their path layout."""
+    if isinstance(data, bytes):
+        archive_path = root / "upload.zip"
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise ValueError("skill ZIP exceeds 32 MiB")
+        archive_path.write_bytes(data)
+    else:
+        archive_path = data
+    if archive_path.stat().st_size > MAX_UPLOAD_BYTES:
+        raise ValueError("skill ZIP exceeds 32 MiB")
+    files: dict[str, Path] = {}
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_SOURCE_FILES:
+                raise ValueError("skill ZIP exceeds 10,000 entries")
+            total = 0
+            seen: set[str] = set()
+            for index, entry in enumerate(entries):
+                relative = str(safe_path(entry.filename.rstrip("/")))
+                if relative in seen:
+                    raise ValueError("skill ZIP contains duplicate paths")
+                seen.add(relative)
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode) or stat.S_IFMT(mode) not in {
+                    0,
+                    stat.S_IFREG,
+                    stat.S_IFDIR,
+                }:
+                    raise ValueError("skill ZIP contains a symlink or special file")
+                if entry.flag_bits & 1:
+                    raise ValueError("encrypted skill ZIPs are unsupported")
+                if entry.is_dir():
+                    continue
+                total += entry.file_size
+                if total > MAX_SOURCE_BYTES:
+                    raise ValueError("expanded skill ZIP exceeds 128 MiB")
+                path = root / f"file-{index}"
+                count = 0
+                with archive.open(entry) as source, path.open("wb") as output:
+                    while chunk := source.read(65536):
+                        count += len(chunk)
+                        if count > entry.file_size:
+                            raise ValueError(
+                                "skill ZIP file size differs from its inventory"
+                            )
+                        output.write(chunk)
+                if count != entry.file_size:
+                    raise ValueError("skill ZIP file size differs from its inventory")
+                path.chmod(0o755 if mode & 0o111 else 0o644)
+                files[relative] = path
+    except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, zlib.error) as exc:
+        raise ValueError("upload a valid unencrypted skill ZIP") from exc
+    return files
+
+
 async def preview_upload(
     storage: ObjectStorage, data: bytes | Path
 ) -> list[SkillSource]:
     """Extract a bounded disk-spooled ZIP into separate immutable skill snapshots."""
-    with tempfile.TemporaryDirectory(dir=intake_root()) as temporary:
-        root = Path(temporary)
-        if isinstance(data, bytes):
-            archive_path = root / "upload.zip"
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise ValueError("skill ZIP exceeds 32 MiB")
-            archive_path.write_bytes(data)
-        else:
-            archive_path = data
-        if archive_path.stat().st_size > MAX_UPLOAD_BYTES:
-            raise ValueError("skill ZIP exceeds 32 MiB")
-        files: dict[str, Path] = {}
-        try:
-            with zipfile.ZipFile(archive_path) as archive:
-                entries = archive.infolist()
-                if len(entries) > MAX_SOURCE_FILES:
-                    raise ValueError("skill ZIP exceeds 10,000 entries")
-                total = 0
-                seen: set[str] = set()
-                for index, entry in enumerate(entries):
-                    relative = str(safe_path(entry.filename.rstrip("/")))
-                    if relative in seen:
-                        raise ValueError("skill ZIP contains duplicate paths")
-                    seen.add(relative)
-                    mode = entry.external_attr >> 16
-                    if stat.S_ISLNK(mode) or stat.S_IFMT(mode) not in {
-                        0,
-                        stat.S_IFREG,
-                        stat.S_IFDIR,
-                    }:
-                        raise ValueError("skill ZIP contains a symlink or special file")
-                    if entry.flag_bits & 1:
-                        raise ValueError("encrypted skill ZIPs are unsupported")
-                    if entry.is_dir():
-                        continue
-                    total += entry.file_size
-                    if total > MAX_SOURCE_BYTES:
-                        raise ValueError("expanded skill ZIP exceeds 128 MiB")
-                    path = root / f"file-{index}"
-                    count = 0
-                    with archive.open(entry) as source, path.open("wb") as output:
-                        while chunk := source.read(65536):
-                            count += len(chunk)
-                            if count > entry.file_size:
-                                raise ValueError(
-                                    "skill ZIP file size differs from its inventory"
-                                )
-                            output.write(chunk)
-                    if count != entry.file_size:
-                        raise ValueError(
-                            "skill ZIP file size differs from its inventory"
-                        )
-                    files[relative] = path
-        except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
-            raise ValueError("upload a valid unencrypted skill ZIP") from exc
+    # Bytes support local callers; HTTP intake passes its bounded disk spool.
+    async with _intake_directory() as root:
+        files = await asyncio.to_thread(_extract_upload, data, root)
         return await _snapshots(storage, files, "upload", None, None, "")
 
 
@@ -354,15 +381,36 @@ def _metadata(path: Path) -> dict[str, str]:
                 raise ValueError("skill frontmatter is missing its closing delimiter")
     except UnicodeError:
         raise ValueError("SKILL.md must be UTF-8 text") from None
+    # Discovery is advisory; malformed frontmatter is refused before upstream parsing.
     frontmatter = "".join(lines)
     try:
-        if any(
-            isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
-            for token in yaml.scan(frontmatter)
-        ):
-            raise ValueError("skill frontmatter cannot contain YAML aliases")
+        depth = 0
+        for token in yaml.scan(frontmatter):
+            if isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken)):
+                raise ValueError("skill frontmatter cannot contain YAML aliases")
+            if isinstance(
+                token,
+                (
+                    yaml.tokens.BlockMappingStartToken,
+                    yaml.tokens.BlockSequenceStartToken,
+                    yaml.tokens.FlowMappingStartToken,
+                    yaml.tokens.FlowSequenceStartToken,
+                ),
+            ):
+                depth += 1
+                if depth > _MAX_YAML_DEPTH:
+                    raise ValueError("skill frontmatter exceeds YAML nesting limit")
+            elif isinstance(
+                token,
+                (
+                    yaml.tokens.BlockEndToken,
+                    yaml.tokens.FlowMappingEndToken,
+                    yaml.tokens.FlowSequenceEndToken,
+                ),
+            ):
+                depth -= 1
         value = yaml.safe_load(frontmatter)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError) as exc:
         raise ValueError("skill frontmatter is invalid YAML") from exc
     if not isinstance(value, dict):
         return {}
@@ -371,6 +419,59 @@ def _metadata(path: Path) -> dict[str, str]:
         for key, item in value.items()
         if key in {"name", "description", "license"} and isinstance(item, str)
     }
+
+
+def _snapshot_roots(files: dict[str, Path]) -> list[PurePosixPath]:
+    """Bound discovery and reject conflicting path layouts before any storage write."""
+    names = {PurePosixPath(name) for name in files}
+    if any(parent in names for name in names for parent in name.parents):
+        raise ValueError("source file paths collide with directories")
+    roots = sorted(name.parent for name in names if name.name == "SKILL.md")
+    if not roots:
+        raise ValueError("source contains no SKILL.md")
+    if len(roots) > _MAX_SKILLS:
+        raise ValueError("source exceeds the skill count limit")
+    return roots
+
+
+def _prepare_snapshot(
+    root: PurePosixPath, files: dict[str, Path], directory: Path
+) -> tuple[dict[str, str], str, int, int]:
+    """Copy one bounded skill and inspect its bundle away from the API event loop."""
+    from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
+
+    selected = {
+        str(PurePosixPath(name).relative_to(root)): content
+        for name, content in files.items()
+        if PurePosixPath(name).is_relative_to(root)
+    }
+    selected.update(
+        {
+            name: data
+            for name, data in files.items()
+            if name.startswith("source-licenses/")
+        }
+    )
+    for name, content in files.items():
+        license_path = PurePosixPath(name)
+        if (
+            license_path.parent != root
+            and root.is_relative_to(license_path.parent)
+            and license_path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
+        ):
+            selected[f"source-licenses/{name}"] = content
+    metadata = _metadata(selected["SKILL.md"])
+    for name, content in selected.items():
+        path = directory.joinpath(*safe_path(name).parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(content, path)
+    bundle = load_skill_bundle(directory)
+    return (
+        metadata,
+        bundle.digest,
+        len(selected),
+        sum(path.stat().st_size for path in selected.values()),
+    )
 
 
 async def _snapshots(
@@ -382,49 +483,13 @@ async def _snapshots(
     folder: str,
 ) -> list[SkillSource]:
     """Store each discovered skill's own subtree as an immutable layered snapshot."""
-    from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
-
-    roots = sorted(
-        PurePosixPath(name).parent
-        for name in files
-        if PurePosixPath(name).name == "SKILL.md"
-    )
-    if not roots:
-        raise ValueError("source contains no SKILL.md")
+    roots = await asyncio.to_thread(_snapshot_roots, files)
     sources: list[SkillSource] = []
     for root in roots:
-        with tempfile.TemporaryDirectory(dir=intake_root()) as temporary:
-            selected = {
-                str(PurePosixPath(name).relative_to(root)): content
-                for name, content in files.items()
-                if PurePosixPath(name).is_relative_to(root)
-            }
-            selected.update(
-                {
-                    name: data
-                    for name, data in files.items()
-                    if name.startswith("source-licenses/")
-                }
+        async with _intake_directory() as directory:
+            metadata, digest, file_count, size_bytes = await asyncio.to_thread(
+                _prepare_snapshot, root, files, directory
             )
-            for name, content in files.items():
-                license_path = PurePosixPath(name)
-                if (
-                    license_path.parent != root
-                    and root.is_relative_to(license_path.parent)
-                    and license_path.name.upper().startswith(
-                        ("LICENSE", "COPYING", "NOTICE")
-                    )
-                ):
-                    selected[f"source-licenses/{name}"] = content
-            metadata = _metadata(selected["SKILL.md"])
-            directory = Path(temporary)
-            for name, content in selected.items():
-                path = directory.joinpath(*safe_path(name).parts)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(content, path)
-                if path.suffix == ".sh":
-                    path.chmod(0o755)
-            bundle = load_skill_bundle(directory)
             stored = await storage.put_dir_layered(directory)
             relative = "/".join(
                 part for part in (folder, root.as_posix()) if part and part != "."
@@ -439,9 +504,9 @@ async def _snapshots(
                     description=metadata.get("description", ""),
                     license=metadata.get("license", "unknown"),
                     manifest_digest=stored.digest,
-                    bundle_digest=bundle.digest,
-                    file_count=len(selected),
-                    size_bytes=sum(path.stat().st_size for path in selected.values()),
+                    bundle_digest=digest,
+                    file_count=file_count,
+                    size_bytes=size_bytes,
                 )
             )
     return sources
@@ -449,6 +514,8 @@ async def _snapshots(
 
 async def _catalog() -> list[dict]:
     """Cache only GitHub's current source index for ten minutes, never skill content."""
+    # This short-lived index is advisory; selected source bytes are commit-pinned.
+    # Cache expiry is covered by the GitHub-head refresh test.
     global _catalog_cache
     async with _catalog_lock:
         if _catalog_cache and monotonic() - _catalog_cache[0] < _CATALOG_TTL_SECONDS:
@@ -458,7 +525,8 @@ async def _catalog() -> list[dict]:
                 timeout=30, follow_redirects=False, trust_env=False
             ) as client:
                 commit = await _json_url(
-                    client, "https://api.github.com/repos/NVlabs/Skill2Env/commits/HEAD"
+                    client,
+                    f"https://api.github.com/repos/{_UPSTREAM_REPOSITORY}/commits/HEAD",
                 )
                 revision = commit.get("sha")
                 if not isinstance(revision, str) or not re.fullmatch(
@@ -470,7 +538,7 @@ async def _catalog() -> list[dict]:
                 inventory = Path(temporary) / "index.csv"
                 await _read_url(
                     client,
-                    "https://raw.githubusercontent.com/NVlabs/Skill2Env/"
+                    f"https://raw.githubusercontent.com/{_UPSTREAM_REPOSITORY}/"
                     f"{revision}/SkillHub/skillhub_source_licenses.csv",
                     4 * 1024**2,
                     inventory,
@@ -537,7 +605,7 @@ async def preview_skillhub(storage: ObjectStorage, path: str) -> list[SkillSourc
     owner, repository, _, _ = github_location(row["source_url"])
     sources = await preview_github(
         storage,
-        f"https://github.com/NVlabs/Skill2Env/tree/{row['source_revision']}/{path}",
+        f"{UPSTREAM_URL}/tree/{row['source_revision']}/{path}",
         _license_prefixes=(
             f"SkillHub/licenses/{owner}/{repository}/",
             "SkillHub/licenses/supplemental/",
