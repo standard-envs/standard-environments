@@ -93,7 +93,7 @@ def compose_image_references(compose_files: Iterable[str]) -> list[str]:
     return references
 
 
-def harbor_built_images(root: Path) -> list[str]:
+def harbor_built_images(root: TaskPath) -> list[str]:
     """What Harbor itself would build for this task: each role's Dockerfile with no
     `docker_image` set, and each compose service with a `build` key."""
     import yaml
