@@ -16,8 +16,8 @@ generated:
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"
-  details: "Docs folded into okf (2026-10-03): this index now says okf/ is the documentation (the docs/ tree was folded in and deleted), lists the three ADRs and sixteen other notes it had not linked, adds a Diagrams entry for okf/diagrams/, and drops its three docs/ sources. Earlier: Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
-  method: "Docs folded into okf (2026-10-03): listed every note under okf/ whose path the index body did not link and added each with its frontmatter title; Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
+  details: "Docs folded into okf (2026-10-03): this index now says okf/ is the documentation (the docs/ tree was folded in and deleted), lists the three ADRs and seventeen other notes it had not linked, adds a Diagrams entry for okf/diagrams/, and drops its three docs/ sources. Earlier: Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
+  method: "Docs folded into okf (2026-10-03): listed every Markdown file under okf/ that has frontmatter (nested folders included) whose path the index body did not link and added each with its frontmatter title; a review found the first pass had missed okf/research/wheel-104d81c8-evidence/README.md, now linked, and the recheck lists none; Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -163,6 +163,7 @@ Empirical findings, provider evaluations, probe matrices, and audit records:
 - [Research: Milestone Ticket History and Monorepo Roadmap Reconciliation](research/milestone-ticket-history.md)
 - [Harbor gateway route matrix (Ticket 152)](research/harbor-gateway-route-matrix.md)
 - [LiteLLM 1.97.0 Runtime Route Inventory](research/litellm-runtime-route-inventory.md)
+- [Reviewed Harbor wheel acceptance at 104d81c8](research/wheel-104d81c8-evidence/README.md)
 
 ### 6. [Schemas](schemas/)
 Formal JSON and TOML contracts, data models, and specification standards:
