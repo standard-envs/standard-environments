@@ -617,7 +617,7 @@ async def _docker_images_from(
         # Review (PR 652): aliases share one daemon, as central approvals already did;
         # only an operator's own docker stack runs this lane (the hosted VM allows
         # gcpbatch and ec2), so a reviewed task retagging another's base mid-build
-        # needs both on one local daemon at once; not given job-unique names here.
+        # needs both on one local daemon at once; a follow-up pins build contexts.
         approved = _approved_sources(root, sources, task, lane)
         for base, target in sorted(approved.items()):
             _require_stageable(target, lane, f"approved source for {base!r}")
