@@ -222,6 +222,16 @@ def test_a_recovered_g2_hold_keeps_its_plain_shape() -> None:
     assert gpu_of(_held_shape(properties)) is not None
 
 
+def test_a_recovered_t4_hold_named_by_url_keeps_its_bare_accelerator() -> None:
+    """Review (PR 641): Compute may list a hold's accelerator as a URL."""
+    from ge_core.gcp_batch.client import _held_shape
+
+    url = "projects/p/zones/us-east1-b/acceleratorTypes/nvidia-tesla-t4"
+    t4 = SimpleNamespace(accelerator_type=url, accelerator_count=1)
+    properties = SimpleNamespace(machine_type="n1-standard-4", guest_accelerators=[t4])
+    assert _held_shape(properties) == T4
+
+
 # --- placement: quota and zones ---------------------------------------------------
 
 

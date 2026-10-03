@@ -520,9 +520,9 @@ def _held_shape(properties: Any) -> str:
     if gpu_of(machine_type) is not None:
         return machine_type  # a G2 type implies its L4s, listed or not
     for accelerator in properties.guest_accelerators or []:
-        return attached_shape(
-            machine_type, accelerator.accelerator_type, accelerator.accelerator_count
-        )
+        # Compute may answer a full or partial URL; the shape names the bare type.
+        name = str(accelerator.accelerator_type).rsplit("/", 1)[-1]
+        return attached_shape(machine_type, name, accelerator.accelerator_count)
     return machine_type
 
 

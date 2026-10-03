@@ -80,6 +80,9 @@ class PlacementDecisionObserver:
         self._job_id = job_id
         self._placements = list(placements)
         #: This job's GPU shapes (its candidates are GPU-only); empty for a CPU job.
+        #: Agent-phase shapes suffice (review, PR 641): only the agent phase is ever
+        #: handed a decision; `attempt_started`/`attempt_ended` answer None to the
+        #: grader, and the runner reads `current_placement` in the agent phase only.
         self._gpu_shapes = frozenset(
             m for c in self._placements for m in c.machine_types if gpu_of(m)
         )
