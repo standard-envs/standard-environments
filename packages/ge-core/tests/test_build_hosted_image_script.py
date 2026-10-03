@@ -410,3 +410,16 @@ def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
     assert keep in dockerfile
     assert dockerfile.index(keep) < dockerfile.index("rm -rf /stage")
     assert str(pin.WHEEL_MANIFEST_PATH) == "/opt/ge/harbor-wheels.json"
+
+
+def test_the_control_plane_user_has_a_passwd_entry_and_home() -> None:
+    """OpenSSH refuses a uid with no passwd entry ("No user exists for uid 65532") and
+    Harbor cannot expand `~`, so the EC2 canary dac7b07c failed after its trial ran."""
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
+    created = dockerfile.find("useradd --uid 65532")
+    switched = dockerfile.rfind("USER 65532:65532")
+
+    assert created != -1 and created < switched
+    assert "--home-dir /home/ge" in dockerfile and "--create-home" in dockerfile
