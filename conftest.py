@@ -68,6 +68,8 @@ def _configure_dotenv_isolation(config: pytest.Config) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
     """Isolate collection settings and give each xdist worker a stable suffix."""
+    # A host umask of 002 makes fixtures group-writable; artifact checks refuse those.
+    os.umask(0o022)
     _configure_dotenv_isolation(config)
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if not worker or worker == "master":
