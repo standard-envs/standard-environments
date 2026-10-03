@@ -48,7 +48,9 @@ class SourceDockerEnvironment(DockerEnvironment):
             self.environment_dir / "docker-compose.yml",
             *self.extra_docker_compose_paths,
         ]:
-            validate_compose_networks(path)
+            validate_compose_networks(
+                path, egress_controlled=self._enable_egress_control
+            )
         root = self.environment_dir.parent
         if not (root / "task.toml").is_file():
             await super().start(force_build)

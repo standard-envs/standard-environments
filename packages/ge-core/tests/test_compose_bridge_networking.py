@@ -5,11 +5,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 from harbor.environments.docker.docker import DockerEnvironment
-from harbor.models.task.config import EnvironmentConfig
+from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPolicy
 from harbor.models.trial.paths import TrialPaths
 from test_task_resources import BASE
 
-from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.harbor.compose_networks import (
+    egress_controlled_phases,
+    validate_compose_networks,
+)
 from ge_core.harbor.source_environment import SourceDockerEnvironment
 from ge_core.task_resources import task_resources
 
@@ -438,5 +441,57 @@ async def test_a_refused_compose_never_reaches_harbor_start(
         task_env_config=EnvironmentConfig(),
     )
     with pytest.raises(ValueError, match="task Compose"):
+        await env.start(False)
+    start.assert_not_awaited()
+
+
+def test_an_exposed_service_the_egress_sidecar_joins_is_refused(tmp_path):
+    """Review (Codex, PR 659): under allowlist Harbor moves warehouse-api into the
+    sidecar's namespace and Docker refuses its `expose` (seen live on fe69a3ad)."""
+    path = bundle(tmp_path, TB4_NEXTJS_PERFORMANCE) / "docker-compose.yaml"
+    with pytest.raises(ValueError, match="'warehouse-api' cannot keep expose"):
+        validate_compose_networks(path, egress_controlled=True)
+    assert validate_compose_networks(path) is not None
+
+
+@pytest.mark.parametrize(
+    ("toml", "phases"),
+    [
+        ("[environment]\nnetwork_mode='allowlist'\nallowed_hosts=['a.example']\n"
+         "[verifier]\nenvironment_mode='separate'\n"
+         "[verifier.environment]\nnetwork_mode='no-network'\n",
+         {"environment", "tests"}),
+        ("[environment]\nnetwork_mode='public'\n", set()),
+        ("[agent]\nnetwork_mode='no-network'\n", {"environment"}),
+        ("[environment]\nnetwork_mode='no-network'\n"
+         "[verifier]\nenvironment_mode='separate'\n"
+         "[verifier.environment]\nnetwork_mode='public'\n", {"environment"}),
+    ],
+)  # fmt: skip
+def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, phases):
+    """A phase gets the sidecar when any policy Harbor starts it with is not public."""
+    (tmp_path / "task.toml").write_text(BASE + toml)
+    assert egress_controlled_phases(tmp_path) == phases
+
+
+async def test_runtime_refuses_an_exposed_service_under_egress(tmp_path, monkeypatch):
+    """The runtime applies the same rule with the policy Harbor gives it."""
+    directory = bundle(tmp_path, TB4_NEXTJS_PERFORMANCE)
+    monkeypatch.setattr(
+        DockerEnvironment, "_egress_control_kernel_support", staticmethod(lambda: True)
+    )
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="egress",
+        session_id="egress",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+        network_policy=NetworkPolicy(
+            network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["a.example"]
+        ),
+    )
+    with pytest.raises(ValueError, match="egress sidecar"):
         await env.start(False)
     start.assert_not_awaited()

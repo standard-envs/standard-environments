@@ -57,6 +57,16 @@ networks:
 """
 
 
+# terminal-bench-4 nextjs-performance (fe69a3ad) as published, trimmed.
+TB4_EXPOSED_SIBLING = """services:
+  main:
+    network_mode: "service:warehouse-api"
+  warehouse-api:
+    image: warehouse-api:test
+    expose: ["4100", "4101"]
+"""
+
+
 class UntouchableStorage:
     """Object storage that fails the test if anything reaches it."""
 
@@ -183,8 +193,21 @@ async def test_forking_a_task_published_before_admission_is_a_refusal(
     root = write_bundle(tmp_path / "parent")
     (root / "tests" / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
     with monkeypatch.context() as unchecked:
-        unchecked.setattr(bundles, "validate_compose_networks", lambda path: None)
+        unchecked.setattr(bundles, "validate_compose_networks", lambda *a, **k: None)
         parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
 
     with pytest.raises(ForkRefused, match="key 'privileged' on service 'judge'"):
         await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="w-fork")
+
+
+def test_parse_refuses_an_exposed_service_the_egress_sidecar_joins(tmp_path):
+    """Review (Codex, PR 659): tb4 nextjs-performance under allowlist never starts."""
+    _task(tmp_path, TB4_EXPOSED_SIBLING)
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "fixture/compose"\n[environment]\n'
+        "network_mode = 'allowlist'\nallowed_hosts = ['a.example']\n"
+    )
+    with pytest.raises(TaskComposeRefused, match="cannot keep expose"):
+        parse_bundle(tmp_path)
+    (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n')
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"

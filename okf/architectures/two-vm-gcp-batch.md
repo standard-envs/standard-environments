@@ -27,9 +27,9 @@ sources:
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   by: "claude-opus-5-5"
-  at: "2026-10-03T01:28:04Z"
-  method: "Bridge-safe task Compose (2026-10-02): invariant 4 and the shared-runtime section now list what task networking may set (Compose-made bridges, aliases, network_mode none or a sibling service, extra_hosts off metadata and link-local) and what stays refused (name, external, other drivers, driver_opts, ipam, enable_ipv6, host, bridge, container:, privileged, non-default cap_add); read against compose_networks.py and gcp_batch/client.py METADATA_GUARD; test_compose_bridge_networking.py green and a local reproduction of the guard blocked every allowed form."
-  details: "Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the allowed-lanes paragraph against deployment_switches.py and env.example; sandbox.py's gcpbatch path is unchanged apart from the gateway refusal naming the lane. Earlier: Store-nothing layer 5 review (2026-10-02): LazyFiles.stream now refuses over INGEST_READ_MAX_BYTES as a whole read does (read against task_tree._capped and collect_verifier_stdout); the runner-handle paragraph says load_phase_tree serves the row's handle at <job_id>/handle.json instead of the deleted _materialise receipt."
+  at: "2026-10-03T02:32:59Z"
+  method: "Egress sidecar Compose rule (2026-10-02, Codex on PR 659): the shared-runtime section says a service the egress sidecar joins may not keep expose or ports; read against compose_networks._check_egress_sidecar and egress_controlled_phases, source_environment.start and Harbor docker.py _egress_controlled_service_names; test_compose_bridge_networking.py green."
+  details: "Earlier: Bridge-safe task Compose (2026-10-02): invariant 4 and the shared-runtime section now list what task networking may set (Compose-made bridges, aliases, network_mode none or a sibling service, extra_hosts off metadata and link-local) and what stays refused (name, external, other drivers, driver_opts, ipam, enable_ipv6, host, bridge, container:, privileged, non-default cap_add); read against compose_networks.py and gcp_batch/client.py METADATA_GUARD; test_compose_bridge_networking.py green and a local reproduction of the guard blocked every allowed form. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the allowed-lanes paragraph against deployment_switches.py and env.example; sandbox.py's gcpbatch path is unchanged apart from the gateway refusal naming the lane. Earlier: Store-nothing layer 5 review (2026-10-02): LazyFiles.stream now refuses over INGEST_READ_MAX_BYTES as a whole read does (read against task_tree._capped and collect_verifier_stdout); the runner-handle paragraph says load_phase_tree serves the row's handle at <job_id>/handle.json instead of the deleted _materialise receipt."
   status: pass
 stale_after: "2027-08-29"
 covers:
@@ -272,6 +272,11 @@ checks task-authored Compose and extra overlays before starting or building:
 `network_mode` other than `none` or a sibling service, network definitions beyond
 `internal`, `driver: bridge`, `attachable` and `labels`, attachment options beyond
 `aliases`, includes and extensions refuse. Compose-made bridges remain allowed.
+When Harbor starts the environment with its egress sidecar (any non-public policy),
+a service with no `network_mode` or `networks` of its own that keeps `expose` or
+`ports` also refuses, because the sidecar joins it to its namespace and Docker will
+not start that pair (`egress_controlled_phases` derives the phases from Harbor's
+network plan for admission; the runtime passes `_enable_egress_control`).
 GCP admission, separate phase VMs, artifact handoff and credential channels are
 unchanged by that change.
 

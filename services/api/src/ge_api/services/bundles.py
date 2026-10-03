@@ -73,7 +73,10 @@ from ge_api.services.task_taxonomy import (
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import COMPOSE_FILES
-from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.harbor.compose_networks import (
+    egress_controlled_phases,
+    validate_compose_networks,
+)
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
@@ -400,9 +403,12 @@ def parse_bundle(
     except ImageSourceError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc
     # The runtime's own check, so a task that could never start is never published.
+    egress = egress_controlled_phases(root)
     for compose in COMPOSE_FILES:
+        # Harbor loads only docker-compose.yaml, so only it meets the sidecar.
+        sidecar = compose.endswith("compose.yaml") and compose.split("/")[0] in egress
         try:
-            validate_compose_networks(root / compose)
+            validate_compose_networks(root / compose, egress_controlled=sidecar)
         except ValueError as exc:
             raise TaskComposeRefused(f"{compose}: {exc}") from exc
     return BundleMetadata(

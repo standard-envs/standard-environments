@@ -2,10 +2,18 @@
 
 import ipaddress
 import re
+import tomllib
 from dataclasses import dataclass
 from typing import Any
 
 import yaml
+from harbor.models.task.config import NetworkMode, TaskConfig
+from harbor.models.task.verifier_mode import (
+    resolve_step_verifier_mode,
+    resolve_task_verifier_mode,
+)
+from harbor.models.trial.config import AgentConfig, EnvironmentConfig
+from harbor.trial.network_policy import resolve_trial_network_plan
 
 from ge_core.task_tree import TaskPath
 
@@ -330,7 +338,54 @@ def _check_narrowing(name: str, service: dict[str, Any]) -> None:
         raise _refuse(f"cap_drop or read_only on service {name!r} is malformed")
 
 
-def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
+def egress_controlled_phases(root: TaskPath) -> set[str]:
+    """The phase directories Harbor starts with its egress sidecar: any policy it
+    hands that environment (baseline or phase, every step) is not public."""
+    try:
+        task = TaskConfig.model_validate(
+            tomllib.loads((root / "task.toml").read_text())
+        )
+    except (OSError, ValueError):
+        return set()  # an unreadable task.toml is the parser's refusal, not this one
+    phases: set[str] = set()
+    for step in task.steps or [None]:
+        mode = (
+            resolve_task_verifier_mode(task)
+            if step is None
+            else resolve_step_verifier_mode(task, step)
+        )
+        plan = resolve_trial_network_plan(
+            task, AgentConfig(), EnvironmentConfig(), step, verifier_mode=mode
+        )
+        separate = plan.verifier_env_baseline is not None
+        agent = [plan.agent_env_baseline, plan.agent_phase]
+        verifier = [plan.verifier_env_baseline, plan.verifier_phase]
+        for phase, policies in (
+            ("environment", agent if separate else [*agent, plan.verifier_phase]),
+            ("tests", verifier if separate else []),
+        ):
+            if any(p and p.network_mode != NetworkMode.PUBLIC for p in policies):
+                phases.add(phase)
+    return phases
+
+
+def _check_egress_sidecar(services: dict[str, Any]) -> None:
+    """Refuse expose or ports on a service Harbor's sidecar joins to its namespace
+    (no network_mode or networks of its own); Docker will not start that pair."""
+    for name, service in services.items():
+        if "network_mode" in service or "networks" in service:
+            continue
+        for key in ("expose", "ports"):
+            if service.get(key):
+                raise _refuse(
+                    f"service {name!r} cannot keep {key} under the egress sidecar, "
+                    "which joins it to its own namespace"
+                )
+
+
+def validate_compose_networks(
+    path: TaskPath, *, egress_controlled: bool = False
+) -> dict[str, Any] | None:
     """The Compose file at *path* parsed, after refusing any way off its own bridges."""
     if not path.is_file():
         return None
@@ -375,6 +430,8 @@ def validate_compose_networks(path: TaskPath) -> dict[str, Any] | None:
                     f"{kind} on service {name!r} escapes its task directory: {source!r}"
                 )
     _check_namespace_chains(services)
+    if egress_controlled:
+        _check_egress_sidecar(services)
 
     resolved = _plain(tagged, apply_resets=True)
     if not isinstance(resolved, dict):
