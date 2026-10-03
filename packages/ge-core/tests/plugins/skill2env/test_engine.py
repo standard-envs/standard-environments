@@ -1,0 +1,314 @@
+"""Exact-version candidate acceptance and hostile handoff boundaries."""
+
+import json
+from uuid import uuid4
+
+import pytest
+
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.plugins.skill2env import engine
+from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditReport
+from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
+from ge_core.plugins.skill2env._upstream.models import CreatorResult
+from ge_core.plugins.skill2env._upstream.task_config import (
+    write_authoritative_task_toml,
+)
+from ge_core.plugins.skill2env.contracts import GenerationInput, SkillSource
+
+
+def handoff(tmp_path, *, path="task", variants=None):
+    """Construct the production inventory and an upstream-authored task config."""
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "SKILL.md").write_text("---\nname: sample\n---\nA harmless workflow")
+    bundle = load_skill_bundle(source)
+    request = GenerationInput(
+        job_id=uuid4(),
+        owner_id="owner",
+        source=SkillSource(
+            source_kind="upload",
+            skill_path="sample",
+            name="sample",
+            manifest_digest="sha256:" + "a" * 64,
+            bundle_digest=bundle.digest,
+            file_count=1,
+            size_bytes=100,
+        ),
+    )
+    candidates = tmp_path / "candidates"
+    root = candidates / "task"
+    root.mkdir(parents=True)
+    for directory, name, text in [
+        ("environment", "Dockerfile", "FROM alpine:3.20\n"),
+        ("tests", "test.sh", "#!/bin/sh\nexit 0\n"),
+        ("tests", "rubric.md", "The expected sample artifact exists."),
+        ("solution", "solve.sh", "#!/bin/sh\nexit 0\n"),
+    ]:
+        (root / directory).mkdir(exist_ok=True)
+        (root / directory / name).write_text(text)
+    (root / "instruction.md").write_text("Complete the sample workflow.")
+    write_authoritative_task_toml(
+        root,
+        task_name="sample",
+        bundle=bundle,
+        creator_result=CreatorResult(
+            "created", None, None, "sample", [], [], "no-network", []
+        ),
+    )
+    (candidates / "inventory.json").write_text(
+        json.dumps(
+            {
+                "job_id": str(request.job_id),
+                "owner_id": request.owner_id,
+                "source_bundle_digest": bundle.digest,
+                "attempts": variants
+                or [{"variant": 0, "status": "candidate", "path": path}],
+            }
+        )
+    )
+    return request, candidates, root
+
+
+class Auditor:
+    """Exercise acceptance independently of live Docker availability."""
+
+    def __init__(self, *, nop=0, oracle=1, status="accepted"):
+        """Choose observed Harbor outcomes for this controlled adapter test."""
+        self.nop, self.oracle, self.status = nop, oracle, status
+
+    def audit(self, task_dir, *, audit_dir):
+        """Return the same structured report the upstream Harbor auditor writes."""
+        return BuildAuditReport(
+            status=self.status,
+            oracle_reward={"reward": self.oracle},
+            nop_reward={"reward": self.nop},
+        )
+
+
+async def test_validator_requires_secured_auditor(tmp_path):
+    """The upstream unrestricted local Docker runner cannot be an implicit fallback."""
+    request, candidates, _ = handoff(tmp_path)
+    with pytest.raises(ValueError, match="secured"):
+        await engine.validate_candidates(
+            request, tmp_path, candidates, LocalFileStorage(tmp_path / "store")
+        )
+
+
+@pytest.mark.parametrize("path", ["../source", "/etc", "task/../../source"])
+async def test_candidate_path_escape_refused(tmp_path, path):
+    """An untrusted generation inventory cannot read outside its task handoff."""
+    request, candidates, _ = handoff(tmp_path, path=path)
+    with pytest.raises(ValueError):
+        await engine.validate_candidates(
+            request,
+            tmp_path,
+            candidates,
+            LocalFileStorage(tmp_path / "store"),
+            auditor=Auditor(),
+        )
+
+
+async def test_candidate_identity_binding_refused(tmp_path):
+    """A receipt from another owner's conversion cannot import a task."""
+    request, candidates, _ = handoff(tmp_path)
+    inventory = json.loads((candidates / "inventory.json").read_text())
+    inventory["owner_id"] = "foreign"
+    (candidates / "inventory.json").write_text(json.dumps(inventory))
+    with pytest.raises(ValueError, match="bound"):
+        await engine.validate_candidates(
+            request,
+            tmp_path,
+            candidates,
+            LocalFileStorage(tmp_path / "store"),
+            auditor=Auditor(),
+        )
+
+
+@pytest.mark.parametrize(
+    "oracle,nop,status", [(0, 0, "accepted"), (1, 1, "accepted"), (1, 0, "rejected")]
+)
+async def test_failed_quality_has_no_portfolio_receipt(
+    tmp_path, monkeypatch, oracle, nop, status
+):
+    """Oracle pass, NOP zero, and upstream acceptance are jointly required."""
+    request, candidates, _ = handoff(tmp_path)
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(oracle=oracle, nop=nop, status=status),
+    )
+    assert result.candidates[0].status == "failed"
+    assert result.candidates[0].archive_digest is None
+    assert result.candidates[0].evidence_digest is None
+
+
+async def test_partial_success_retains_exact_receipt(tmp_path, monkeypatch):
+    """A rejected sibling cannot discard a validated task or change its digest."""
+    request, candidates, root = handoff(
+        tmp_path,
+        variants=[
+            {"variant": 0, "status": "candidate", "path": "task"},
+            {"variant": 1, "status": "failed", "path": None},
+        ],
+    )
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    storage = LocalFileStorage(tmp_path / "store")
+    result = await engine.validate_candidates(
+        request, tmp_path, candidates, storage, auditor=Auditor()
+    )
+    retained, failed = result.candidates
+    assert retained.status == "retained"
+    assert retained.task_digest == engine.task_digest(root)
+    evidence = json.loads(await storage.get_bytes(retained.evidence_digest))
+    assert evidence["archive_digest"] == retained.archive_digest
+    assert evidence["task_digest"] == retained.task_digest
+    assert evidence["job_id"] == str(request.job_id)
+    assert failed.status == "failed"
+
+
+async def test_duplicate_variants_refused(tmp_path):
+    """A handoff cannot import the same generation variant more than once."""
+    request, candidates, _ = handoff(
+        tmp_path,
+        variants=[
+            {"variant": 0, "status": "skipped"},
+            {"variant": 0, "status": "skipped"},
+        ],
+    )
+    with pytest.raises(ValueError, match="variants"):
+        await engine.validate_candidates(
+            request,
+            tmp_path,
+            candidates,
+            LocalFileStorage(tmp_path / "store"),
+            auditor=Auditor(),
+        )
+
+
+def test_generation_decomposes_and_stages_without_quality_authority(
+    tmp_path, monkeypatch
+):
+    """Decomposition retains candidate successes through creator failure."""
+    from types import SimpleNamespace
+
+    from ge_core.plugins.skill2env._upstream.generator import CreationRun
+
+    request, _, template = handoff(tmp_path)
+    cancelled = []
+
+    class Runner:
+        """Expose planned workflows and one failing creator without invoking a model."""
+
+        def __init__(self, **kwargs):
+            """Verify model defaults and isolation flags are forwarded."""
+            assert kwargs["model"] == "gpt-5.6-sol"
+            assert kwargs["reasoning_effort"] == "xhigh"
+            assert kwargs["container_args"] == ("--cap-drop", "ALL")
+
+        def prepare(self):
+            """The fake runtime needs no image setup."""
+
+        def analyze(self, bundle, **kwargs):
+            """Plan two distinct upstream workflows."""
+            return [SimpleNamespace(), SimpleNamespace()]
+
+        def create(self, bundle, **kwargs):
+            """Produce one valid task and an explicit failed sibling."""
+            if kwargs["variant_index"] == 1:
+                raise RuntimeError("private diagnostic must not reach portfolio")
+            return CreationRun(
+                workspace=template.parent,
+                task_dir=template,
+                result=CreatorResult(
+                    "created", None, None, "sample", [], [], "no-network", []
+                ),
+                transcript="private transcript",
+                prompt="private prompt",
+            )
+
+        def cancel_all(self):
+            """Record cleanup after every creator completes."""
+            cancelled.append(True)
+
+    monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
+    monkeypatch.setattr(engine, "sample_axes", lambda *args: None)
+    (tmp_path / "candidates" / "inventory.json").unlink(missing_ok=True)
+    output = engine.generate_candidates(
+        request,
+        tmp_path / "auth.json",
+        tmp_path,
+        generator_image="pinned-image",
+        container_args=("--cap-drop", "ALL"),
+    )
+    inventory = json.loads((output / "inventory.json").read_text())
+    assert [row["status"] for row in inventory["attempts"]] == ["candidate", "failed"]
+    assert "private diagnostic" not in (output / "inventory.json").read_text()
+    assert cancelled == [True]
+    assert not list(output.rglob("*transcript*"))
+    assert "retained" not in (output / "inventory.json").read_text()
+
+
+async def test_exact_revalidation_preserves_archive_and_network_policy(
+    tmp_path, monkeypatch
+):
+    """Trusted revalidation preserves exact archived bytes and restrictive policy."""
+    from ge_core.harbor.image_sources import inspect_image_sources
+    from ge_core.harbor.source_approval import approved_source_images
+    from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditor
+    from ge_core.plugins.skill2env._upstream.task_config import (
+        validate_harbor_task_toml,
+    )
+
+    request, candidates, root = handoff(tmp_path)
+    resolver = BuildAuditor()
+    monkeypatch.setattr(
+        resolver,
+        "_resolve_bases",
+        lambda refs: {ref: "sha256:" + "b" * 64 for ref in refs},
+    )
+    engine.prepare_task_for_validation(root, request, 0, resolver, ())
+    config = validate_harbor_task_toml((root / "task.toml").read_text())
+    assert all(
+        role.network_mode == "no-network" and not role.allowed_hosts
+        for role in (config.agent, config.verifier, config.environment)
+    )
+    assert config.metadata["ge"]["build_network"] == {"mode": "none"}
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert approved_source_images(root, sources)
+    assert "@sha256:" in (root / "environment" / "Dockerfile").read_text()
+    storage = LocalFileStorage(tmp_path / "store")
+    archive = await storage.put_dir_layered(root)
+    digest = engine.task_digest(root)
+    pinned = request.model_copy(
+        update={
+            "job_id": uuid4(),
+            "revalidate_task_id": uuid4(),
+            "revalidate_task_digest": digest,
+            "revalidate_archive_digest": archive.digest,
+        }
+    )
+    inventory = json.loads((candidates / "inventory.json").read_text())
+    inventory["job_id"] = str(pinned.job_id)
+    (candidates / "inventory.json").write_text(json.dumps(inventory))
+    result = await engine.validate_candidates(
+        pinned, tmp_path, candidates, storage, auditor=Auditor()
+    )
+    retained = result.candidates[0]
+    assert retained.status == "retained"
+    assert retained.task_digest == digest
+    assert retained.archive_digest == archive.digest
+
+
+def test_revalidation_requires_all_exact_references(tmp_path):
+    """Partial revalidation authority cannot bypass normal generation admission."""
+    from pydantic import ValidationError
+
+    request, _, _ = handoff(tmp_path)
+    with pytest.raises(ValidationError, match="requires a task ID"):
+        GenerationInput.model_validate(
+            {**request.model_dump(), "revalidate_task_id": uuid4()}
+        )
