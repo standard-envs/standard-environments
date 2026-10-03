@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T02:04:43Z"
+timestamp: "2026-10-03T02:04:55Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -18,9 +18,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
   by: "claude/gcpbatch-gpu-tasks"
-  at: "2026-10-03T02:04:43Z"
-  details: "GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: GPU run groups (2026-10-02): new section; read against service._group_eligible_from and _with_placement_candidate; test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types red then green. Earlier: Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
-  method: "GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: GPU run groups (2026-10-02): new section; read against service._group_eligible_from and _with_placement_candidate; test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types red then green. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against runner_bootstrap._reader (gs only; test_an_unknown_store_scheme_is_refused[s3]), factory.build_ec2_runner, local_runner EnvironmentBinding and service._maybe_reconcile_remote_lanes (getattr reconcile on every registered runner). Earlier: Store-nothing layer 5 review (2026-10-02): scripts/prune_batch_run_trees.py is deleted (it imported the removed prunable_batch_trees and batch_scratch); it stays under covers, as #614 keeps retired files, and leftover trees go with the data disk in SN-U15."
+  at: "2026-10-03T02:04:55Z"
+  details: "GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: PR 638 (2026-10-02): read ge_worker.testing.launch_next and store.claim; launch_next now forwards an optional job_ids filter to store.claim, used by test_live_acceptance; added the section saying so. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against runner_bootstrap._reader (gs only; test_an_unknown_store_scheme_is_refused[s3]), factory.build_ec2_runner, local_runner EnvironmentBinding and service._maybe_reconcile_remote_lanes (getattr reconcile on every registered runner). Earlier: Store-nothing layer 5 review (2026-10-02): scripts/prune_batch_run_trees.py is deleted (it imported the removed prunable_batch_trees and batch_scratch); it stays under covers, as #614 keeps retired files, and leftover trees go with the data disk in SN-U15. Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
+  method: "GPU mixed groups (Sonnet review, PR 641): the GPU run-groups section now says the observer drops a decision shape of the other class; read against placement_observer._settled and service._placement_observer; test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class red then green. Earlier: PR 638 review (2026-10-02): read ge_worker.testing.bind_all and launch_next; job_ids now narrows bind_all's query as well as store.claim; the section says so."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -590,6 +590,13 @@ launch-option admission. They reach Harbor only in the exact shape the
 `CONTINUATION_SUPPORT` row produces and only when the job config's `continuation`
 record lists the harness under `applied`; anything else refuses the launch as an
 unsafe route.
+
+## Test driver claims named jobs (2026-10-02)
+
+`ge_worker.testing.launch_next` takes an optional `job_ids` filter and passes it to
+`bind_all` and `store.claim`, so a test on a shared worker database binds, readies
+and launches only its own job.
+`test_live_acceptance` uses it; production claiming is unchanged.
 
 ## GPU run groups (2026-10-02)
 
