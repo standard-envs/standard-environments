@@ -573,6 +573,15 @@ class LocalFileStorage:
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await asyncio.to_thread(self._get_prefix_sync, digest, max_bytes)
 
+    def read_range(self, digest: str, start: int, end: int) -> bytes:
+        """Bytes *start* through *end* of one stored object, unverified."""
+        path = self._path_for(digest)
+        if not path.exists():
+            raise FileNotFoundError(f"no object for {digest}")
+        with path.open("rb") as source:
+            source.seek(start)
+            return source.read(end - start + 1)
+
     def open_reader(
         self,
         digest: str,

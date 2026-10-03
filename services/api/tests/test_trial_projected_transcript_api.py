@@ -13,10 +13,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
+from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import (
     MAX_ARTIFACT_BYTES,
     ResolvedTrialArtifacts,
-    SnapshotLease,
 )
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -38,20 +38,43 @@ _GOOSE_TRANSCRIPT = (
 ).read_text()
 
 
-@pytest.mark.asyncio
-async def test_cancelled_projection_wait_releases_resolved_snapshot_lease(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import ge_api.routers.trials as router
+class _LaneBucket:
+    """A lane bucket client that records when the resolve's owner releases it."""
 
-    handle = (tmp_path / "lease").open("a+b")
+    closed = False
+
+    async def close(self) -> None:
+        """Record the close."""
+        self.closed = True
+
+
+def _resolved_with_bucket(tmp_path: Path) -> tuple[ResolvedTrialArtifacts, _LaneBucket]:
+    """A trial resolved against a fake lane bucket."""
+    bucket = _LaneBucket()
+    reference = JobOutputReference(
+        None,
+        bucket,
+        "sha256:" + "0" * 64,
+        owned=True,  # type: ignore[arg-type]
+    )
     resolved = ResolvedTrialArtifacts(
         trial_id=uuid4(),
         trial_dir=tmp_path,
         job_dir=tmp_path,
         agent_name="goose",
-        snapshot_lease=SnapshotLease(handle),
+        reference=reference,
     )
+    return resolved, bucket
+
+
+@pytest.mark.asyncio
+async def test_cancelled_projection_wait_releases_the_lane_bucket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelled projection wait releases the lane bucket."""
+    import ge_api.routers.trials as router
+
+    resolved, bucket = _resolved_with_bucket(tmp_path)
     resolved_ready = asyncio.Event()
 
     async def resolve(*_args, **_kwargs):
@@ -62,7 +85,7 @@ async def test_cancelled_projection_wait_releases_resolved_snapshot_lease(
     monkeypatch.setattr(router, "_PROJECTION_SLOTS", asyncio.Semaphore(0))
     request = asyncio.create_task(
         router.get_trial_projected_transcript(
-            None, None, None, None, None, None, None, resolved.trial_id
+            None, None, None, None, None, resolved.trial_id
         )
     )
     await resolved_ready.wait()
@@ -71,41 +94,36 @@ async def test_cancelled_projection_wait_releases_resolved_snapshot_lease(
 
     with pytest.raises(asyncio.CancelledError):
         await request
-    assert handle.closed
+    assert bucket.closed
 
 
 @pytest.mark.asyncio
-async def test_cancelled_artifact_read_drains_worker_before_releasing_lease(
+async def test_cancelled_artifact_read_drains_worker_before_releasing_the_bucket(
     tmp_path: Path,
 ) -> None:
+    """Cancelled artifact read drains worker before releasing the bucket."""
     import ge_api.routers.trials as router
 
-    handle = (tmp_path / "lease").open("a+b")
-    resolved = ResolvedTrialArtifacts(
-        trial_id=uuid4(),
-        trial_dir=tmp_path,
-        job_dir=tmp_path,
-        agent_name="goose",
-        snapshot_lease=SnapshotLease(handle),
-    )
+    resolved, bucket = _resolved_with_bucket(tmp_path)
     started = threading.Event()
     release = threading.Event()
 
     def reader(_resolved: ResolvedTrialArtifacts) -> None:
+        """Hold the read until released, checking the bucket stays open."""
         started.set()
         release.wait()
-        assert not handle.closed
+        assert not bucket.closed
 
     request = asyncio.create_task(router._read_resolved_artifact(resolved, reader))
     assert await asyncio.to_thread(started.wait, 1)
     request.cancel()
     await asyncio.sleep(0)
-    assert not handle.closed
+    assert not bucket.closed
     release.set()
 
     with pytest.raises(asyncio.CancelledError):
         await request
-    assert handle.closed
+    assert bucket.closed
 
 
 def _digest(seed: str) -> str:
@@ -538,46 +556,6 @@ async def test_a_line_separator_inside_a_json_string_is_not_a_record_boundary(
     assert steps[1]["message"] == "first\u2028second"
 
 
-async def test_projection_is_cached_by_artifact_identity(
-    client, session, users, tmp_path, monkeypatch
-) -> None:
-    """The second request for an unchanged transcript never re-reads the file
-    (PR 243, Codex security finding: repeated 30 MB re-folds were a cheap DoS)."""
-    import ge_api.services.trial_artifacts as module
-
-    module._PROJECTION_CACHE.clear()
-    reads: list[int] = []
-    real_read = module._read_exact
-
-    def counting_read(descriptor, file_stat):
-        reads.append(file_stat.st_size)
-        return real_read(descriptor, file_stat)
-
-    monkeypatch.setattr(module, "_read_exact", counting_read)
-    task = await _task(session, name="goose-cached")
-    trial = await _run(
-        session,
-        tmp_path,
-        task=task,
-        agent_name="goose",
-        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
-    )
-
-    first = await client.get(
-        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
-        headers=as_user(RUNNER),
-    )
-    second = await client.get(
-        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
-        headers=as_user(RUNNER),
-    )
-
-    assert first.status_code == second.status_code == 200
-    assert first.json() == second.json()
-    goose_size = _goose_txt(trial).stat().st_size
-    assert reads.count(goose_size) == 1
-
-
 async def test_projected_output_is_scrubbed(client, session, users, tmp_path) -> None:
     """Scrubbing moved from the whole source to the projected output; a secret
     printed by the agent must still never leave the server."""
@@ -628,7 +606,6 @@ async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
 
     import ge_api.services.trial_artifacts as module
 
-    module._PROJECTION_CACHE.clear()
     monkeypatch.setattr(
         module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
     )
@@ -661,9 +638,7 @@ async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
 async def test_a_deeply_nested_trajectory_is_not_eligible_rather_than_a_500(
     client, session, users, tmp_path
 ) -> None:
-    import ge_api.services.trial_artifacts as module
-
-    module._PROJECTION_CACHE.clear()
+    """A deeply nested trajectory is not eligible rather than a 500."""
     task = await _task(session, name="goose-nested")
     trial = await _run(
         session,
@@ -692,7 +667,6 @@ async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
     marker count let a crafted document pass without parsing (PR 243, Codex)."""
     import ge_api.services.trial_artifacts as module
 
-    module._PROJECTION_CACHE.clear()
     monkeypatch.setattr(
         module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
     )
@@ -713,47 +687,12 @@ async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
     assert response.status_code == 404, response.text
 
 
-async def test_a_cached_projection_does_not_reparse_the_trajectory(
-    client, session, users, tmp_path, monkeypatch
-) -> None:
-    """The cache is consulted before the sealed trajectory is re-read: a hit
-    costs two stats, not a multi-megabyte parse (PR 243, Codex)."""
-    import ge_api.services.trial_artifacts as module
-
-    module._PROJECTION_CACHE.clear()
-    shape_checks: list[Path] = []
-    real_check = module._single_agent_step_trajectory
-
-    def counting_check(trial_dir: Path) -> bool:
-        shape_checks.append(trial_dir)
-        return real_check(trial_dir)
-
-    monkeypatch.setattr(module, "_single_agent_step_trajectory", counting_check)
-    task = await _task(session, name="goose-cached-shape")
-    trial = await _run(
-        session,
-        tmp_path,
-        task=task,
-        agent_name="goose",
-        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
-    )
-    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
-
-    first = await client.get(url, headers=as_user(RUNNER))
-    second = await client.get(url, headers=as_user(RUNNER))
-
-    assert first.status_code == second.status_code == 200
-    assert len(shape_checks) == 1
-
-
 async def test_a_rewritten_trajectory_invalidates_the_cached_projection(
     client, session, users, tmp_path
 ) -> None:
     """The cache key carries the trajectory's identity too: shrinking it to a
     normal multi-step document must not keep serving the fold (PR 243, Codex)."""
-    import ge_api.services.trial_artifacts as module
 
-    module._PROJECTION_CACHE.clear()
     task = await _task(session, name="goose-trajectory-swap")
     trial = await _run(
         session,
@@ -787,9 +726,7 @@ async def test_an_invalid_utf8_transcript_is_not_eligible(
 ) -> None:
     """Bytes that are not UTF-8 are altered evidence, not replacement characters
     (PR 243, Codex): the strict decode fails and the tail-and-download view stays."""
-    import ge_api.services.trial_artifacts as module
 
-    module._PROJECTION_CACHE.clear()
     task = await _task(session, name="goose-bad-utf8")
     trial = await _run(
         session,
@@ -808,39 +745,12 @@ async def test_an_invalid_utf8_transcript_is_not_eligible(
     assert response.status_code == 404, response.text
 
 
-def test_projection_cache_is_bounded_by_bytes_not_only_entries() -> None:
-    """Sixteen large documents must not pin hundreds of MiB per worker (PR 243,
-    Macroscope): the cache evicts by serialized size too."""
-    from ge_api.services.trial_artifacts import (
-        ProjectedTranscriptAgent,
-        ProjectedTranscriptRead,
-        _ProjectionCache,
-    )
-
-    cache = _ProjectionCache(capacity=16, max_bytes=5_000)
-    document = ProjectedTranscriptRead(
-        schema_version="ATIF-v1.7-preview",
-        agent=ProjectedTranscriptAgent(
-            name="goose", version=None, model_name=None, extra={}
-        ),
-        steps=[{"step_id": 1, "source": "agent", "message": "m" * 1_500}],
-    )
-    for index in range(6):
-        cache.put((f"trial-{index}", (1, 1), (1, 1)), document)
-
-    assert cache.size_bytes <= 5_000
-    assert cache.get(("trial-0", (1, 1), (1, 1))) is None
-    assert cache.get(("trial-5", (1, 1), (1, 1))) is not None
-
-
 async def test_a_projection_with_no_recognized_steps_is_not_eligible(
     client, session, users, tmp_path
 ) -> None:
     """Valid but unsupported records fold to nothing; an empty fold must not
     replace the bounded tail-and-download view (PR 243, Codex)."""
-    import ge_api.services.trial_artifacts as module
 
-    module._PROJECTION_CACHE.clear()
     task = await _task(session, name="goose-unsupported-records")
     trial = await _run(
         session,
@@ -869,9 +779,7 @@ async def test_projected_agent_metadata_is_scrubbed(
 ) -> None:
     """`metadata.inference.requestedModel` reaches `projection.agent`; a secret
     there must be scrubbed like step text is (PR 243, Codex)."""
-    import ge_api.services.trial_artifacts as module
 
-    module._PROJECTION_CACHE.clear()
     task = await _task(session, name="goose-agent-secret")
     trial = await _run(
         session,

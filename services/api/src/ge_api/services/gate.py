@@ -99,13 +99,17 @@ from ge_api.services.credentials import (
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.quality import QUALITY_AGENT
 from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
+    CorruptBundleObject,
+    LegacyTarballBundle,
     bundle_path,
     digest_from_bundle_path,
     materialise_bundle,
+    parse_view,
 )
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
+from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.review import ReviewState
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
@@ -115,6 +119,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
 
@@ -602,8 +607,13 @@ async def prepare_gate_run(
     Called from the worker's claim path. Idempotent by content address, so a
     retry, a second worker, or a restart all cost at most one extra unpack.
     """
+    remote = job.environment in REMOTE_PHASE_LANES
     quality = await session.get(DraftQualityCheckRun, job.job_id)
     if quality is not None:
+        if remote:
+            raise GateRunRefused(
+                f"draft quality checks run on a local lane, not {job.environment}"
+            )
         from ge_api.services.draft_quality import prepare_draft_quality_check
 
         return await prepare_draft_quality_check(session, job, storage=storage)
@@ -629,18 +639,36 @@ async def prepare_gate_run(
             )
         storage_digest = revision.manifest_digest
 
+    if remote:
+        # The Batch runner materialises its own copy from the digest; the
+        # control plane checks identity from the manifest and writes nothing.
+        try:
+            async with parse_view(storage, storage_digest) as opened:
+                _check_draft_identity(opened.root, run, draft)
+        except (CorruptBundleObject, LegacyTarballBundle) as exc:
+            raise GateRunRefused(str(exc)) from exc
+        return Path(job.harbor_job_config["tasks"][0]["path"])
     root = Path(job.harbor_job_config["tasks"][0]["path"]).parent
     materialised = await materialise_bundle(storage, storage_digest, root)
-    if draft is not None:
-        actual = harbor_content_digest(materialised)
-        if actual != run.digest:
-            raise GateRunRefused(
-                f"draft gate materialised digest {actual}, expected {run.digest}"
-            )
-        metadata = parse_bundle(materialised)
-        if (metadata.org, metadata.name) != (draft.org, draft.name):
-            raise GateRunRefused("draft gate materialised task identity changed")
+    _check_draft_identity(materialised, run, draft)
     return materialised
+
+
+def _check_draft_identity(
+    root: TaskPath, run: ValidityGateRun, draft: TaskDraft | None
+) -> None:
+    """A draft gate grades only the revision it recorded: same Harbor digest,
+    same task identity."""
+    if draft is None:
+        return
+    actual = harbor_content_digest(root)
+    if actual != run.digest:
+        raise GateRunRefused(
+            f"draft gate materialised digest {actual}, expected {run.digest}"
+        )
+    metadata = parse_bundle(root)
+    if (metadata.org, metadata.name) != (draft.org, draft.name):
+        raise GateRunRefused("draft gate materialised task identity changed")
 
 
 @dataclass(slots=True)

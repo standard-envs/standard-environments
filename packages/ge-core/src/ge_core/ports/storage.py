@@ -135,6 +135,11 @@ class ObjectStorage(Protocol):
         stream on a size or digest mismatch; use it inside `asyncio.to_thread`."""
         ...
 
+    def read_range(self, digest: str, start: int, end: int) -> bytes:
+        """Bytes *start* through *end* of one object, unverified, for a preview
+        window; blocking, like `open_reader`."""
+        ...
+
     async def sweep_staging(self, *, older_than: timedelta) -> int:
         """Delete staging objects older than *older_than* that a crashed
         `put_stream` left; returns how many were deleted."""

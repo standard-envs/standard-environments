@@ -3027,6 +3027,7 @@ def _attest_backfill_job(job, trial, root: Path) -> None:
 async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read(
     session, two_publications, monkeypatch
 ):
+    """No answer backfill preserves payload changed during evidence read."""
     from ge_api.services import attempt_outcome_backfill as backfill
 
     task = await session.scalar(sa.select(Task).limit(1))
@@ -3037,7 +3038,8 @@ async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read
     )
     await session.flush()
 
-    async def concurrent_update(_session, _trial):
+    async def concurrent_update(_session, _trial, _unattestable):
+        """Change the trial's payload while its evidence is read."""
         await session.execute(
             sa.update(Trial)
             .where(Trial.trial_id == trial.trial_id)
@@ -3058,6 +3060,7 @@ async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read
 async def test_no_answer_backfill_rechecks_rewards_changed_during_evidence_read(
     session, two_publications, monkeypatch
 ):
+    """No answer backfill rechecks rewards changed during evidence read."""
     from ge_api.services import attempt_outcome_backfill as backfill
 
     task = await session.scalar(sa.select(Task).limit(1))
@@ -3069,7 +3072,8 @@ async def test_no_answer_backfill_rechecks_rewards_changed_during_evidence_read(
     reward.value = 0.0
     await session.flush()
 
-    async def concurrent_update(_session, _trial):
+    async def concurrent_update(_session, _trial, _unattestable):
+        """Change the trial's rewards while its evidence is read."""
         await session.execute(
             sa.update(TrialReward)
             .where(TrialReward.trial_id == trial.trial_id)

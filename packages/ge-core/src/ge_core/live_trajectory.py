@@ -114,15 +114,17 @@ class LiveStepBatch(BaseModel):
 
 
 def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:
-    _validate_trial_name(trial_name)
+    """The live stream reference `<job_id>:<trial_name>`."""
+    validate_trial_name(trial_name)
     return f"{UUID(str(job_id))}:{trial_name}"
 
 
 def parse_stream_ref(value: str) -> tuple[UUID, str]:
+    """The job id and trial name a stream reference names."""
     job, separator, trial_name = value.partition(":")
     if not separator:
         raise ValueError("not a live trial reference")
-    _validate_trial_name(trial_name)
+    validate_trial_name(trial_name)
     return UUID(job), trial_name
 
 
@@ -244,23 +246,40 @@ def authoritative_trajectory_state(
         return TrajectoryAvailability.ABSENT, None
     except (OSError, ValueError):
         return TrajectoryAvailability.REFUSED, None
+    trajectory = parse_authoritative(raw, stream_ref=stream_ref)
+    if trajectory is None:
+        return TrajectoryAvailability.REFUSED, None
+    return TrajectoryAvailability.PRESENT, trajectory
+
+
+def parse_authoritative(raw: bytes, *, stream_ref: str) -> dict[str, Any] | None:
+    """The trajectory a `.ge-live/trajectory.json` wrapper holds for *stream_ref*,
+    or None when it is malformed or bound to another stream."""
     try:
         value = json.loads(raw)
     except ValueError:  # JSONDecodeError and UnicodeDecodeError alike
-        return TrajectoryAvailability.REFUSED, None
+        return None
     if (
         not isinstance(value, dict)
         or set(value) != {"stream_ref", "trajectory"}
         or value.get("stream_ref") != stream_ref
         or not isinstance(value.get("trajectory"), dict)
     ):
-        return TrajectoryAvailability.REFUSED, None
-    return TrajectoryAvailability.PRESENT, value["trajectory"]
+        return None
+    return value["trajectory"]
 
 
 def read_authoritative(trial_dir: Path, *, stream_ref: str) -> dict[str, Any] | None:
     _, trajectory = authoritative_trajectory_state(trial_dir, stream_ref=stream_ref)
     return trajectory
+
+
+#: The most of each `.ge-live` control file a reader takes.
+LIVE_CONTROL_CAPS = {
+    "meta.json": _MAX_META_BYTES,
+    "steps.jsonl": _MAX_TRAJECTORY_BYTES,
+    "trajectory.json": _MAX_TRAJECTORY_BYTES,
+}
 
 
 def read_meta(trial_dir: Path) -> LiveStreamMeta | None:
@@ -299,8 +318,14 @@ def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
 
 
 def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
+    """The live steps of a trial directory past *after*."""
+    return steps_of(_read_live_records(trial_dir), after=after)
+
+
+def steps_of(records: list[dict[str, Any]], *, after: int = 0) -> list[dict[str, Any]]:
+    """The bounded steps with an id past *after* in parsed `steps.jsonl` records."""
     steps: list[dict[str, Any]] = []
-    for record in _read_live_records(trial_dir):
+    for record in records:
         candidates = (
             record.get("steps")
             if isinstance(record, dict) and "cursor" in record
@@ -358,7 +383,8 @@ def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
 
 
 def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:
-    _validate_trial_name(trial_name)
+    """*trial_name*'s directory under *output_dir*, refused if it escapes."""
+    validate_trial_name(trial_name)
     root = output_dir.resolve()
     candidate = root / trial_name
     if candidate.is_symlink() or candidate.resolve().parent != root:
@@ -445,13 +471,15 @@ def _directory_identity(value: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def _validate_trial_name(value: str) -> None:
+def validate_trial_name(value: str) -> None:
+    """Refuse a trial name that is not one safe path segment."""
     if not _TRIAL_NAME.fullmatch(value):
         raise ValueError("invalid trial name")
 
 
 def _validate_meta_identity(trial_dir: Path, meta: LiveStreamMeta) -> None:
-    _validate_trial_name(meta.trial_name)
+    """Refuse meta whose trial or stream names another directory."""
+    validate_trial_name(meta.trial_name)
     _, stream_trial = parse_stream_ref(meta.stream_ref)
     if meta.trial_name != trial_dir.name or stream_trial != meta.trial_name:
         raise ValueError("live stream identity does not match trial directory")
@@ -765,12 +793,18 @@ def _read_control(
 
 
 def _read_live_records(trial_dir: Path) -> list[dict[str, Any]]:
+    """The records of a trial's `steps.jsonl`, read under its cap."""
     try:
         payload = _read_control(
             trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True
         )
     except (FileNotFoundError, OSError, ValueError):
         return []
+    return parse_step_records(payload)
+
+
+def parse_step_records(payload: bytes) -> list[dict[str, Any]]:
+    """`steps.jsonl`'s complete records, stopping at the first torn or bad line."""
     records: list[dict[str, Any]] = []
     for raw_line in payload.splitlines(keepends=True):
         if not raw_line.endswith(b"\n") or len(raw_line) > _MAX_BATCH_BYTES:

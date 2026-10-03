@@ -2187,3 +2187,82 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
                     sa.text("DELETE FROM users WHERE user_id = :user_id"),
                     {"user_id": user_id},
                 )
+
+
+async def test_a_remote_lane_draft_gate_checks_identity_without_a_tree(
+    session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """SN-U6: on gcpbatch the runner materialises its own copy, so the claim
+    checks the draft from its manifest and writes nothing (red before)."""
+    import tempfile
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="remote-gate"
+    )
+    queued = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    queued.job.environment = "gcpbatch"
+
+    def refuse(*_a, **_k):
+        """Fail the test on any filesystem write."""
+        raise AssertionError("a remote-lane gate claim must not write a tree")
+
+    monkeypatch.setattr(tempfile, "mkstemp", refuse)
+    monkeypatch.setattr(tempfile, "mkdtemp", refuse)
+    root = await prepare_gate_run(session, queued.job, storage=bundle_storage)
+
+    assert root == Path(queued.job.harbor_job_config["tasks"][0]["path"])
+    assert not (tmp_path / "bundles").exists()
+
+
+async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A remote lane draft gate refuses a corrupt stored file."""
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="remote-corrupt"
+    )
+    queued = await _enqueue(session, draft, bundle_root=tmp_path / "bundles")
+    queued.job.environment = "gcpbatch"
+
+    class _CorruptingStorage:
+        """The real store, with each revision file's bytes replaced on read."""
+
+        def __getattr__(self, name: str):
+            """Everything else from the real store."""
+            return getattr(bundle_storage, name)
+
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Return manifests as stored and other objects corrupted."""
+            data = await bundle_storage.get_prefix(digest, max_bytes)
+            if max_bytes == 1 or data.startswith(b"{"):
+                return data
+            return b"different bytes\n"
+
+    with pytest.raises(GateRunRefused):
+        await prepare_gate_run(session, queued.job, storage=_CorruptingStorage())
+
+
+async def test_local_only_job_kinds_are_refused_on_a_remote_lane() -> None:
+    """Q-SN5: quality checks and trial analysis build wrappers only a local lane
+    can run; a remote lane refuses them at claim with the lane named."""
+    from types import SimpleNamespace
+
+    from ge_api.db.tables import DraftQualityCheckRun
+    from ge_api.services.trial_analysis import (
+        TrialAnalysisRefused,
+        prepare_trial_analysis,
+    )
+
+    class _Session:
+        """The one session read the claim makes."""
+
+        async def get(self, model, key):
+            """A quality-check row for that model, else nothing."""
+            del key
+            return object() if model is DraftQualityCheckRun else None
+
+    job = SimpleNamespace(job_id=uuid4(), environment="gcpbatch", harbor_job_config={})
+    with pytest.raises(GateRunRefused, match="local lane, not gcpbatch"):
+        await prepare_gate_run(_Session(), job, storage=None)  # type: ignore[arg-type]
+    with pytest.raises(TrialAnalysisRefused, match="local lane, not gcpbatch"):
+        await prepare_trial_analysis(None, job)  # type: ignore[arg-type]
