@@ -17,9 +17,9 @@ sources:
   - "cli/example/demo-mcp/task.toml"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T04:05:48Z"
-  details: "OKF sweep (2026-10-02): rewrote the schema, field notes and verifier-mode sections to the toml the scaffold writes; the continue_until_budget section is unchanged. Review fix (2026-10-03): Verifier Modes item 2 says environment_mode under the existing [verifier] table is valid and only a second [verifier] header is a duplicate table."
-  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Review fix (2026-10-03): read it against Harbor VerifierConfig (environment_mode, _validate_mode_env_consistency), scaffold.py and the APEX task template task.toml. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
+  at: "2026-10-03T04:10:31Z"
+  details: "OKF sweep (2026-10-02): rewrote the schema, field notes and verifier-mode sections to the toml the scaffold writes; the continue_until_budget section is unchanged. Review fix (2026-10-03): Verifier Modes item 2 says environment_mode under the existing [verifier] table is valid and only a second [verifier] header is a duplicate table. Claim-by-claim read (2026-10-03): the artifacts note says the key precedes the first table header and that Harbor also accepts a path string and the destination, exclude and service keys; the docker_image line says Harbor never uploads tests/ to a separate verifier and names the failure."
+  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Review fix (2026-10-03): read it against Harbor VerifierConfig (environment_mode, _validate_mode_env_consistency), scaffold.py and the APEX task template task.toml. Claim-by-claim read (2026-10-03): read every field note and verifier-mode item against scaffold.py _task_toml, Harbor TaskConfig (ArtifactConfig, cpus, memory_mb, storage_mb, VerifierConfig), Harbor trial.py _run_separate_verifier (skip_tests_upload=True) and the comments in cli/example/demo-sheet/task.toml. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -84,7 +84,7 @@ review_state = "draft"
 ## Field Notes
 
 - `[task].name` is `org/name`, letters, digits, hyphens, underscores and dots, with no `..`.
-- `artifacts` is a top-level key; a copy inside a table is not read. Each entry is `{ source = "/path" }`, and a separate verifier grades only these copied files.
+- `artifacts` is a top-level key and comes before the first table header; written after one, it belongs to that table and is not the task's artifact list. The scaffold writes each entry as `{ source = "/path" }`; Harbor also accepts a plain path string and the optional `destination`, `exclude` and `service` keys (`ArtifactConfig`). A separate verifier grades only these copied files.
 - Timeouts are `[agent].timeout_sec`, `[verifier].timeout_sec` and `[environment].build_timeout_sec`, all in seconds.
 - Resources are `[environment].cpus`, `memory_mb` and `storage_mb`, set only when needed.
 - `[[environment.mcp_servers]]` entries carry `name`, `transport`, `command` and `args` (see `cli/example/demo-mcp/task.toml`).
@@ -94,7 +94,7 @@ review_state = "draft"
 
 1. A separate verifier is selected by declaring `[verifier.environment]`; Harbor infers the mode from that table.
 2. The scaffold does not write `environment_mode`, because `[verifier.environment]` without it already implies `separate`. Setting `environment_mode = "separate"` as a key in the existing `[verifier]` table is also valid (the APEX task template does), while `shared` together with `[verifier.environment]` is refused. Only a second `[verifier]` header is a TOML duplicate-table error.
-3. The separate verifier image comes from `tests/Dockerfile`. A `docker_image` key under `[verifier.environment]` makes Harbor skip uploading `tests/`.
+3. The separate verifier image comes from `tests/Dockerfile`. Harbor does not upload `tests/` to a separate verifier, so a `docker_image` key under `[verifier.environment]` in place of that build fails grading with a missing `/tests/test.sh` (comment in `cli/example/demo-sheet/task.toml`).
 4. `ge task init --shared-verifier` omits `[verifier.environment]` and `tests/Dockerfile`, so grading runs in the agent's container.
 5. `--no-network` sets `network_mode = "no-network"` on the verifier environment, or on `[environment]` in shared mode.
 

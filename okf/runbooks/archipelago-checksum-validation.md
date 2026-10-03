@@ -15,9 +15,9 @@ sources:
   - ".notes/runbooks/archipelago-skills.sha256"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:44:23Z"
-  details: "OKF sweep (2026-10-02): rewrote the manifest format, validation procedure and remediation sections to match the real manifest; sample lines are copied from it."
-  method: "OKF sweep (2026-10-02): read .notes/runbooks/archipelago-skills.sha256 and ran shasum -a 256 -c against it. Earlier: automated-schema-check"
+  at: "2026-10-03T04:10:31Z"
+  details: "OKF sweep (2026-10-02): rewrote the manifest format, validation procedure and remediation sections to match the real manifest; sample lines are copied from it. Claim-by-claim read (2026-10-03): the validation step says to run from the repo root, since only the skill paths in the manifest are absolute."
+  method: "OKF sweep (2026-10-02): read .notes/runbooks/archipelago-skills.sha256 and ran shasum -a 256 -c against it. Claim-by-claim read (2026-10-03): read the manifest and ran shasum -a 256 -c on it: comment lines are skipped, one OK or FAILED line per skill, exit 1 on a mismatch. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -54,7 +54,7 @@ It pins six skills: `build-mcp-image`, `convert-benchmark`, `debug-trial`, `desi
 shasum -a 256 -c .notes/runbooks/archipelago-skills.sha256
 ```
 
-Because the paths are absolute, the command works from any directory that can reach `.notes/`. `shasum` skips the two comment lines. It prints one `<path>: OK` or `<path>: FAILED` line per skill and exits 1 if any file fails or is missing.
+Run it from the repo root: the skill paths inside the manifest are absolute, but the manifest path is relative. `shasum` skips the two comment lines. It prints one `<path>: OK` or `<path>: FAILED` line per skill and exits 1 if any file fails or is missing.
 
 ## Remediation on Checksum Mismatch
 

@@ -21,9 +21,9 @@ sources:
   - ".notes/planning/conversion_failures.jsonl"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:42:28Z"
-  details: "OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader."
-  method: "OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Earlier: automated-schema-check"
+  at: "2026-10-03T04:10:31Z"
+  details: "OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader. Claim-by-claim read (2026-10-03): the conversion-failures keys add exception_type, present on 24 of 33 rows."
+  method: "OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Claim-by-claim read (2026-10-03): read every claim against adapter.py, main.py, loader.py and the task template (task.toml, environment/Dockerfile, tests/test.sh, tests/Dockerfile), and the key sets in the conversion failures log. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -64,4 +64,4 @@ The APEX adapter (`packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py`) con
 
 ## Conversion Failures (`conversion_failures.jsonl`)
 
-`.notes/planning/conversion_failures.jsonl` is a portfolio-wide log, not an APEX-only quarantine. Each line is one failure category for one dataset, with the keys `failure_category`, `dataset`, `count`, `example_task`, `evidence`, `detail` and `proposed_remedy`. The adapter does not write it. The `apex-agents` rows record post-conversion run problems such as `verifier_produced_no_reward` and `missing_task_path`.
+`.notes/planning/conversion_failures.jsonl` is a portfolio-wide log, not an APEX-only quarantine. Each line is one failure category for one dataset, with the keys `failure_category`, `dataset`, `count`, `example_task`, `evidence`, `detail` and `proposed_remedy`, and on most rows `exception_type`. The adapter does not write it. The `apex-agents` rows record post-conversion run problems such as `verifier_produced_no_reward` and `missing_task_path`.
