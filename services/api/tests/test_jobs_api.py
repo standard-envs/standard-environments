@@ -37,6 +37,7 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobGatewayRoute,
+    JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
     Task,
@@ -1826,6 +1827,7 @@ async def test_job_status_reports_the_sandbox_stage_the_run_list_shows(
         credentials=[],
         env=[],
         sandbox_images=[],
+        sandbox_gpus=[],
         gateway_route=None,
     )
     job.external_ref = GcpBatchHandle(
@@ -4262,6 +4264,7 @@ async def test_a_long_regrade_lineage_still_resolves_to_its_root(
             credentials=[],
             env=[],
             sandbox_images=[],
+            sandbox_gpus=[],
             gateway_route=None,
         )
         session.add(job)
@@ -4303,6 +4306,7 @@ async def test_a_cyclic_regrade_lineage_is_refused(
         credentials=[],
         env=[],
         sandbox_images=[],
+        sandbox_gpus=[],
         gateway_route=None,
     )
     session.add(other)
@@ -4744,6 +4748,9 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     source.sandbox_region = "us-central1"
     source.sandbox_machine_type = "e2-standard-4"
     source.sandbox_disk_gib = 120
+    source.sandbox_gpus = JobSandboxGpu.rows(
+        {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    )
     source.harbor_job_config = {
         **source.harbor_job_config,
         "agents": [{"name": "nop"}],
@@ -4772,6 +4779,9 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     assert replacement.sandbox_region == "us-central1"
     assert replacement.sandbox_machine_type == "e2-standard-4"
     assert replacement.sandbox_disk_gib == 120  # CodeRabbit PR 394 r2
+    assert JobSandboxGpu.kwarg(replacement.sandbox_gpus) == {
+        "agent": {"count": 1, "types": ["T4", "L4"]}
+    }
     assert "agents" not in replacement.harbor_job_config
     assert "n_attempts" not in replacement.harbor_job_config
     assert replacement.harbor_job_config["source_jobs"] == [
@@ -7251,6 +7261,32 @@ async def test_submit_task_job_holds_a_pending_image_publish(
     assert job.status is RunStatus.PENDING
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
     assert job.wait_reason == "image_publish"
+
+
+async def test_a_gcpbatch_job_keeps_its_tasks_declared_gpus(
+    api_app, session, task
+) -> None:
+    """The runner reads the GPUs back from the row; dropping them would place
+    a GPU task on a CPU shape."""
+    gpus = {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    job = await submit_task_job(
+        session,
+        task,
+        meter=api_app.state.services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "p", "region": "r", "gpus": gpus},
+    )
+
+    assert JobSandboxGpu.kwarg(job.sandbox_gpus) == gpus
+    assert job.environment_kwargs["gpus"] == gpus
+    # A replayed submission compares what the row stores, GPUs included.
+    from ge_api.services.jobs import stored_sandbox_kwargs
+
+    stored = stored_sandbox_kwargs("gcpbatch", {"project_id": "p", "gpus": gpus})
+    assert stored["gpus"] == gpus
 
 
 async def test_a_submitted_job_is_stamped_with_this_stacks_deployment(

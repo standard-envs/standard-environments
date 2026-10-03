@@ -1,0 +1,492 @@
+"""GPU tasks on GCP Batch: the smallest declared GPU that fits, never a CPU VM.
+
+The fixture is worldauditbench-threejs's own task.toml (87 tasks, each `gpus = 1`,
+`gpu_types = ["T4", "L4"]`); Harbor's Docker environment wires the GPU in the VM.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from ge_core.adapters.gcp_batch_runner import GcpBatchRefused, preflight_reasons
+from ge_core.gcp_batch.client import (
+    GPU_HOST_SETUP,
+    METADATA_GUARD,
+    BatchJobRequest,
+    GoogleBatchClient,
+    GoogleReservationClient,
+)
+from ge_core.gcp_batch.gpus import (
+    GLOBAL_GPUS_METRIC,
+    GpuRequest,
+    GpuUnavailable,
+    gpu_of,
+    gpu_shapes,
+    machine_of,
+    task_gpu_requests,
+)
+from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.placement import (
+    PlacementConfigError,
+    binding_metric,
+    eligible_candidates,
+    phase_placement,
+)
+from ge_core.gcp_batch.testing import (
+    REGION,
+    FakeReservations,
+    Harness,
+    batch_settings,
+)
+from ge_core.ports.runner import RunStatus
+
+FIXTURES = Path(__file__).parent / "fixtures" / "worldauditbench_threejs"
+TASK_TOML = (FIXTURES / "task.toml").read_text()
+T4 = "n1-standard-4+nvidia-tesla-t4:1"
+L4 = "g2-standard-4"
+#: What admission writes for a worldauditbench task (`JobSubmission.sandbox_gpus`).
+WORLD_GPUS = {"agent": {"count": 1, "types": ["T4", "L4"]}}
+
+
+# --- the registry: declared types -> shapes -----------------------------------
+
+
+def test_task_toml_declares_agent_gpus_only() -> None:
+    """The world sidecar needs the GPU; the verifier declares `gpus = 0`."""
+    assert task_gpu_requests(TASK_TOML) == {
+        "agent": GpuRequest(count=1, types=("T4", "L4"))
+    }
+
+
+def test_a_cpu_task_declares_no_gpus() -> None:
+    cpu = TASK_TOML.replace("gpus = 1\n", "gpus = 0\n")
+    assert task_gpu_requests(cpu) == {}
+
+
+def test_shapes_follow_the_tasks_type_order() -> None:
+    """T4 on the smallest N1 that keeps today's 4 vCPUs, then L4 on G2."""
+    assert gpu_shapes(GpuRequest(count=1, types=("T4", "L4")), vcpus=4) == [T4, L4]
+    assert gpu_shapes(GpuRequest(count=1, types=("L4", "T4")), vcpus=4) == [L4, T4]
+
+
+def test_no_declared_types_means_any_small_gpu_t4_first() -> None:
+    assert gpu_shapes(GpuRequest(count=1), vcpus=4) == [T4, L4]
+
+
+def test_unregistered_types_are_skipped_and_none_left_refuses() -> None:
+    assert gpu_shapes(GpuRequest(count=1, types=("H100", "l4")), vcpus=4) == [L4]
+    with pytest.raises(GpuUnavailable, match="H100"):
+        gpu_shapes(GpuRequest(count=1, types=("H100",)), vcpus=4)
+
+
+def test_gpu_count_and_vcpus_pick_the_smallest_machine_that_holds_them() -> None:
+    assert gpu_shapes(GpuRequest(count=2, types=("L4",)), vcpus=4) == ["g2-standard-24"]
+    assert gpu_shapes(GpuRequest(count=1, types=("T4",)), vcpus=6) == [
+        "n1-standard-8+nvidia-tesla-t4:1"
+    ]
+
+
+def test_shapes_read_back_their_gpus() -> None:
+    t4, l4 = gpu_of(T4), gpu_of(L4)
+    assert t4 is not None and (t4.gpu_type, t4.gpus) == ("T4", 1)
+    assert l4 is not None and (l4.gpu_type, l4.gpus) == ("L4", 1)
+    assert gpu_of("n2-standard-4") is None
+    assert machine_of(T4) == "n1-standard-4" and machine_of(L4) == L4
+
+
+# --- the Batch job spec ----------------------------------------------------------
+
+
+def _request(machine_type: str) -> BatchJobRequest:
+    """A job request as `_job_request` builds it for one phase."""
+    return BatchJobRequest(
+        job_id="ge-x-agent",
+        image="host/ge/runner@sha256:" + "a" * 64,
+        args=["--phase", "agent"],
+        secret_env={},
+        plain_env={"GE_RUNNER_IMAGE": "host/ge/runner@sha256:" + "a" * 64},
+        boot_image="projects/batch-custom-image/global/images/family/batch-debian-12-official",
+        boot_disk_gb=50,
+        provisioning_model="STANDARD",
+        service_account="sa@p.iam.gserviceaccount.com",
+        machine_type=machine_type,
+        max_run_seconds=60,
+        labels={},
+        region=REGION,
+    )
+
+
+def _build(machine_type: str) -> Any:
+    """The `batch_v1.Job` the client sends for `machine_type`."""
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    return client._build(_request(machine_type))
+
+
+def test_t4_job_attaches_the_accelerator_and_installs_drivers() -> None:
+    job = _build(T4)
+    instance = job.allocation_policy.instances[0]
+    assert instance.install_gpu_drivers is True
+    assert instance.policy.machine_type == "n1-standard-4"
+    [accelerator] = instance.policy.accelerators
+    assert (accelerator.type_, accelerator.count) == ("nvidia-tesla-t4", 1)
+    setup, guard, runner = job.task_groups[0].task_spec.runnables
+    # The toolkit restarts dockerd, so it runs before the metadata guard.
+    assert setup.script.text == GPU_HOST_SETUP and guard.script.text == METADATA_GUARD
+    assert runner.container.image_uri.startswith("host/ge/runner")
+
+
+def test_l4_job_names_the_g2_type_and_no_accelerator_block() -> None:
+    job = _build(L4)
+    instance = job.allocation_policy.instances[0]
+    assert instance.install_gpu_drivers is True
+    assert instance.policy.machine_type == "g2-standard-4"
+    assert list(instance.policy.accelerators) == []
+    assert len(job.task_groups[0].task_spec.runnables) == 3
+
+
+def test_cpu_job_spec_is_unchanged() -> None:
+    job = _build("n2-standard-4")
+    instance = job.allocation_policy.instances[0]
+    assert instance.install_gpu_drivers is False
+    assert list(instance.policy.accelerators) == []
+    assert len(job.task_groups[0].task_spec.runnables) == 2
+
+
+def test_gpu_host_setup_pins_the_toolkit_and_hides_from_batch_substitution() -> None:
+    assert "$" not in GPU_HOST_SETUP  # Batch expands `$` before the shell runs
+    assert "nvidia-container-toolkit=1.20.0-1" in GPU_HOST_SETUP
+    assert GPU_HOST_SETUP.startswith("set -e; nvidia-smi -L")
+    # Harbor's Docker environment declares GPUs only when dockerd lists `nvidia`.
+    assert "nvidia-ctk runtime configure --runtime=docker" in GPU_HOST_SETUP
+    assert GPU_HOST_SETUP.rstrip().endswith("nvidia-container-cli info")
+
+
+def test_the_toolkit_key_is_pinned_before_apt_trusts_it(tmp_path: Path) -> None:
+    """Codex security review (PR 641): a swapped signing key must fail the task,
+    so packages are only ever verified against the key GE pinned."""
+    import hashlib
+    import subprocess
+
+    from ge_core.gcp_batch.client import (
+        _TOOLKIT_KEY,
+        NVIDIA_TOOLKIT_KEY_SHA256,
+        TOOLKIT_KEY_CHECK,
+    )
+
+    real = FIXTURES.parent / "nvidia" / "libnvidia-container.gpgkey"
+    assert hashlib.sha256(real.read_bytes()).hexdigest() == NVIDIA_TOOLKIT_KEY_SHA256
+    # The check sits between the download and the keyring apt reads.
+    download = GPU_HOST_SETUP.index("libnvidia-container/gpgkey")
+    check = GPU_HOST_SETUP.index(TOOLKIT_KEY_CHECK)
+    assert download < check < GPU_HOST_SETUP.index("gpg --dearmor")
+    key = tmp_path / "key"
+    script = "set -e; " + TOOLKIT_KEY_CHECK.replace(_TOOLKIT_KEY, str(key))
+    key.write_bytes(real.read_bytes())
+    assert subprocess.run(["sh", "-c", script], capture_output=True).returncode == 0
+    key.write_bytes(real.read_bytes() + b"\n-----BEGIN PGP PUBLIC KEY BLOCK-----\n")
+    assert subprocess.run(["sh", "-c", script], capture_output=True).returncode != 0
+
+
+# --- reservations ---------------------------------------------------------------
+
+
+class _Ops:
+    """A Compute long-running operation that finished."""
+
+    def result(self, timeout: float) -> None:
+        """Nothing to wait for."""
+
+
+class _Reservations:
+    """Captures the reservation a `GoogleReservationClient` inserts."""
+
+    def __init__(self) -> None:
+        self.inserted: Any = None
+
+    def insert(self, *, project: str, zone: str, reservation_resource: Any) -> _Ops:
+        """Record the insert."""
+        self.inserted = reservation_resource
+        return _Ops()
+
+    def aggregated_list(self, *, project: str) -> list[tuple[str, Any]]:
+        """Every zone's reservations: just the one inserted."""
+        return [("zones/us-east1-b", SimpleNamespace(reservations=[self.inserted]))]
+
+
+async def test_t4_hold_carries_its_accelerator_and_recovers_with_it() -> None:
+    """A crash between reserve and create must not recreate the VM without its GPU."""
+    from google.cloud import compute_v1
+
+    client = GoogleReservationClient.__new__(GoogleReservationClient)
+    client._project = "proj"
+    client._compute = compute_v1
+    client._client = _Reservations()  # type: ignore[assignment]
+    hold = await client.reserve("r1", zone="us-east1-b", machine_type=T4)
+    assert hold is not None and hold.machine_type == T4
+    inserted = client._client.inserted  # type: ignore[attr-defined]
+    properties = inserted.specific_reservation.instance_properties
+    assert properties.machine_type == "n1-standard-4"
+    [accelerator] = properties.guest_accelerators
+    assert accelerator.accelerator_type == "nvidia-tesla-t4"
+    assert accelerator.accelerator_count == 1
+    found = await client.find("r1")
+    assert found is not None and found.machine_type == T4
+
+
+def test_a_recovered_g2_hold_keeps_its_plain_shape() -> None:
+    """Compute may list a G2 hold's implied L4s; the shape stays `g2-standard-4`."""
+    from ge_core.gcp_batch.client import _held_shape
+
+    l4 = SimpleNamespace(accelerator_type="nvidia-l4", accelerator_count=1)
+    properties = SimpleNamespace(machine_type=L4, guest_accelerators=[l4])
+    assert _held_shape(properties) == L4
+    assert gpu_of(_held_shape(properties)) is not None
+
+
+def test_a_recovered_t4_hold_named_by_url_keeps_its_bare_accelerator() -> None:
+    """Review (PR 641): Compute may list a hold's accelerator as a URL."""
+    from ge_core.gcp_batch.client import _held_shape
+
+    url = "projects/p/zones/us-east1-b/acceleratorTypes/nvidia-tesla-t4"
+    t4 = SimpleNamespace(accelerator_type=url, accelerator_count=1)
+    properties = SimpleNamespace(machine_type="n1-standard-4", guest_accelerators=[t4])
+    assert _held_shape(properties) == T4
+
+
+# --- placement: quota and zones ---------------------------------------------------
+
+
+class _GpuCapacity:
+    """Production-shaped quota rows: one GPU per region, `GPUS_ALL_REGIONS` set."""
+
+    def __init__(self, *, global_gpus: float = 8.0) -> None:
+        self.region: dict[str, tuple[float, float]] = {
+            "CPUS": (24.0, 0.0),
+            "N2_CPUS": (24.0, 0.0),
+            "INSTANCES": (24.0, 0.0),
+            "SSD_TOTAL_GB": (500.0, 0.0),
+            "NVIDIA_T4_GPUS": (1.0, 0.0),
+            "NVIDIA_L4_GPUS": (1.0, 0.0),
+            "PREEMPTIBLE_NVIDIA_T4_GPUS": (1.0, 0.0),
+            "PREEMPTIBLE_NVIDIA_L4_GPUS": (1.0, 0.0),
+        }
+        self.project = {
+            "CPUS_ALL_REGIONS": (128.0, 3.0),
+            GLOBAL_GPUS_METRIC: (global_gpus, 0.0),
+        }
+        #: (zone, shape) pairs the zone does not sell.
+        self.not_offered: set[tuple[str, str]] = set()
+
+    async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
+        """Every region reads the same rows."""
+        return dict(self.region)
+
+    async def region_quota(
+        self, region: str, metric: str
+    ) -> tuple[float, float] | None:
+        """One row."""
+        return self.region.get(metric)
+
+    async def machine_type_offered(self, zone: str, machine_type: str) -> bool:
+        """Offered unless listed."""
+        return (zone, machine_type) not in self.not_offered
+
+    async def project_quotas(self) -> dict[str, tuple[float, float]]:
+        """The project-wide rows."""
+        return dict(self.project)
+
+
+def _settings() -> Any:
+    """The estate's home region with its CPU types, as `.env` configures it."""
+    return batch_settings(
+        machine_type="n2-standard-4",
+        fallback_machine_type="c2d-standard-4",
+        zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+    )
+
+
+async def test_gpus_all_regions_at_zero_places_nothing_and_names_the_quota() -> None:
+    """Live 2026-10-02: regional T4/L4 rows are 1, the project-wide cap is 0."""
+    settings, _ = phase_placement(_settings(), {"gpus": WORLD_GPUS})
+    capacity = _GpuCapacity(global_gpus=0.0)
+    for shape in (T4, L4):
+        assert (
+            await eligible_candidates(
+                settings, capacity, machine_type=shape, vm_count=1
+            )
+            == []
+        )
+    verdict = await binding_metric(settings, capacity, requested_machine_type=None)
+    assert verdict.metric == GLOBAL_GPUS_METRIC and verdict.limit == 0.0
+
+
+async def test_regional_gpu_quota_binds_the_wave() -> None:
+    settings, _ = phase_placement(_settings(), {"gpus": WORLD_GPUS})
+    capacity = _GpuCapacity()
+    [fit] = await eligible_candidates(settings, capacity, machine_type=T4, vm_count=3)
+    assert fit.available_vm_count == 1
+    assert fit.pacing is not None and fit.pacing.metric == "NVIDIA_T4_GPUS"
+    capacity.region["NVIDIA_T4_GPUS"] = (1.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=T4, vm_count=1) == []
+    )
+
+
+async def test_g2_draws_no_cpu_quota_row() -> None:
+    """GCP sells G2 on GPU quota alone; an exhausted CPUS row must not block it."""
+    settings, _ = phase_placement(_settings(), {"gpus": WORLD_GPUS})
+    capacity = _GpuCapacity()
+    capacity.region["CPUS"] = (24.0, 24.0)
+    [fit] = await eligible_candidates(settings, capacity, machine_type=L4, vm_count=1)
+    assert fit.machine_type == L4
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=T4, vm_count=1) == []
+    )
+
+
+async def test_zones_without_the_accelerator_are_dropped() -> None:
+    settings, _ = phase_placement(_settings(), {"gpus": WORLD_GPUS})
+    capacity = _GpuCapacity()
+    capacity.not_offered = {("us-east1-b", T4), ("us-east1-c", T4)}
+    [fit] = await eligible_candidates(settings, capacity, machine_type=T4, vm_count=1)
+    assert fit.zones == ["us-east1-d"]
+
+
+def test_gpu_phase_tries_only_gpu_shapes_never_the_cpu_types() -> None:
+    settings, requested = phase_placement(_settings(), {"gpus": WORLD_GPUS})
+    assert requested is None
+    assert [c.machine_types for c in settings.placements] == [[T4, L4]]
+    assert settings.fallback_machine_type is None
+
+
+def test_a_group_decided_gpu_shape_leads_and_never_sizes_a_cpu_phase() -> None:
+    kwargs = {"gpus": WORLD_GPUS, "machine_type": L4}
+    settings, _ = phase_placement(_settings(), kwargs)
+    assert settings.placements[0].machine_types == [L4, T4]
+    cpu, requested = phase_placement(_settings(), kwargs, "grader")
+    assert requested is None
+    assert cpu.placements[0].machine_types == ["n2-standard-4", "c2d-standard-4"]
+
+
+def test_cpu_jobs_place_exactly_as_before() -> None:
+    settings = _settings()
+    assert phase_placement(settings, {}) == (settings, None)
+    assert phase_placement(settings, {"machine_type": "n2-standard-8"}) == (
+        settings,
+        "n2-standard-8",
+    )
+
+
+def test_unplaceable_gpus_are_refused_at_submit() -> None:
+    kwargs = {"gpus": {"agent": {"count": 1, "types": ["H100"]}}}
+    with pytest.raises(PlacementConfigError, match="H100"):
+        phase_placement(_settings(), kwargs)
+    reasons = preflight_reasons(
+        _settings(),
+        task_cas=None,
+        environment_kwargs={"project_id": "proj", "region": REGION, **kwargs},
+    )
+    assert any("agent phase GPUs" in r and "H100" in r for r in reasons)
+
+
+# --- the runner, end to end -------------------------------------------------------
+
+
+def _gpu_harness(tmp_path: Path, available: set[tuple[str, str]]) -> Harness:
+    """Reserve-first in us-east1, as production runs it."""
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(
+            reserve_first=True,
+            machine_type="n2-standard-4",
+            fallback_machine_type="c2d-standard-4",
+            zones=["us-east1-b", "us-east1-c"],
+        ),
+    )
+    h.reservations = FakeReservations(available)  # type: ignore[attr-defined]
+    h.batch.reservations = h.reservations  # type: ignore[attr-defined]
+    return h
+
+
+def _typed(handle: Any) -> GcpBatchHandle:
+    """The typed handle behind a `RunHandle`."""
+    return GcpBatchHandle.model_validate_json(handle.external_ref)
+
+
+async def test_gpu_job_launches_on_the_first_declared_type(tmp_path: Path) -> None:
+    h = _gpu_harness(tmp_path, {("us-east1-b", T4), ("us-east1-b", L4)})
+    handle = await h.launch(h.spec(gpus=WORLD_GPUS))
+    [request] = h.batch.requests
+    assert request.machine_type == T4 and request.zone == "us-east1-b"
+    typed = _typed(handle)
+    assert typed.gpu_shapes == {"agent": [T4, L4]}
+    assert typed.machine_type == "n2-standard-4"  # the CPU grader's type
+
+
+async def test_t4_stocked_out_falls_to_l4_never_to_a_cpu_type(tmp_path: Path) -> None:
+    h = _gpu_harness(
+        tmp_path,
+        {("us-east1-b", L4), ("us-east1-b", "n2-standard-4")},
+    )
+    await h.launch(h.spec(gpus=WORLD_GPUS))
+    [request] = h.batch.requests
+    assert request.machine_type == L4
+    tried = {shape for _, _, shape in h.reservations.attempts}  # type: ignore[attr-defined]
+    assert tried <= {T4, L4}
+
+
+async def test_no_gpu_capacity_fails_promptly_naming_the_gpus(tmp_path: Path) -> None:
+    h = _gpu_harness(tmp_path, {("us-east1-b", "n2-standard-4")})
+    assert h.capacity is not None
+    h.capacity.project = {GLOBAL_GPUS_METRIC: (0.0, 0.0)}
+    handle = await h.launch(h.spec(gpus=WORLD_GPUS))
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.FAILED
+    assert handle.error is not None
+    assert GLOBAL_GPUS_METRIC in handle.error
+    assert "T4/L4 GPUs in the allowed zones" in handle.error
+
+
+async def test_a_recovered_hold_without_its_gpu_is_refused(tmp_path: Path) -> None:
+    """Fail closed: a GPU phase never creates a Batch job on a CPU shape."""
+    h = _gpu_harness(tmp_path, set())
+    spec = h.spec(gpus=WORLD_GPUS)
+    handle = await h.runner.submit(spec)
+    from ge_core.adapters.gcp_batch_runner import _reservation_name
+
+    name = _reservation_name(spec.job_id, BatchPhase.AGENT, 0)
+    h.reservations.held[name] = ("us-east1-b", "n1-standard-4")  # type: ignore[attr-defined]
+    handle = await h.runner.status(handle)
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "gpu_shape_mismatch"
+    assert name in h.reservations.released  # type: ignore[attr-defined]
+
+
+async def test_unplaceable_gpus_never_reach_batch(tmp_path: Path) -> None:
+    h = _gpu_harness(tmp_path, {("us-east1-b", T4)})
+    with pytest.raises(GcpBatchRefused, match="H100"):
+        await h.runner.submit(h.spec(gpus={"agent": {"count": 1, "types": ["H100"]}}))
+    assert h.batch.requests == []
+
+
+async def test_cpu_job_handle_is_unchanged(tmp_path: Path) -> None:
+    h = _gpu_harness(tmp_path, {("us-east1-b", "n2-standard-4")})
+    handle = await h.launch(h.spec())
+    [request] = h.batch.requests
+    assert request.machine_type == "n2-standard-4"
+    assert _typed(handle).gpu_shapes == {}
+
+
+def test_request_round_trips_through_the_job_row_shape() -> None:
+    """Admission dumps each request as JSON; the runner parses the same shape."""
+    dumped = {
+        phase: request.model_dump(mode="json")
+        for phase, request in task_gpu_requests(TASK_TOML).items()
+    }
+    assert dumped == WORLD_GPUS

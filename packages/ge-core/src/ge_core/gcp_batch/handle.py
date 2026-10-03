@@ -107,6 +107,8 @@ class GcpBatchHandle(BaseModel):
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
     boot_disk_gb: int | None = None
     provisioning_model: str | None = None
+    #: Phase -> the GPU shapes it may place on, preferred first; absent: a CPU phase.
+    gpu_shapes: dict[str, list[str]] = Field(default_factory=dict)
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
     secret_deleted: bool = False

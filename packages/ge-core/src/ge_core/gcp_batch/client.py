@@ -18,6 +18,8 @@ from typing import Any, Protocol, runtime_checkable
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
 
+from ge_core.gcp_batch.gpus import attached_shape, gpu_of, machine_of
+
 #: The runner's working root, identical on the VM host and in its container.
 WORK_DIR = "/work"
 #: 454: the VM's identity token is the runner's alone. Bridged (agent) containers
@@ -31,6 +33,48 @@ METADATA_GUARD = (
     f"iptables -I {_METADATA_RULE} 2>/dev/null && exit 0; "
     "sleep 2; done; "
     "echo 'ge: the metadata guard could not be installed' >&2; exit 1"
+)
+
+#: NVIDIA Container Toolkit for the host's dockerd, pinned (released 2026-08-13).
+NVIDIA_TOOLKIT_VERSION = "1.20.0-1"
+_TOOLKIT_PACKAGES = " ".join(
+    f"{name}={NVIDIA_TOOLKIT_VERSION}"
+    for name in (
+        "nvidia-container-toolkit",
+        "nvidia-container-toolkit-base",
+        "libnvidia-container-tools",
+        "libnvidia-container1",
+    )
+)
+_TOOLKIT_KEYRING = "/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg"
+_TOOLKIT_KEY = "/root/nvidia-container-toolkit.gpgkey"
+#: SHA-256 of NVIDIA's apt signing key file (fingerprint C95B321B...DDCAE044F796ECB0),
+#: read 2026-10-03: the trust root is pinned here, not taken from the download.
+NVIDIA_TOOLKIT_KEY_SHA256 = (
+    "c880576d6cf75a48e5027a871bac70fd0421ab07d2b55f30877b21f1c87959c9"
+)
+#: Fails the task unless the downloaded key is byte-for-byte the pinned one.
+TOOLKIT_KEY_CHECK = (
+    f"echo '{NVIDIA_TOOLKIT_KEY_SHA256}  {_TOOLKIT_KEY}' | sha256sum -c -"
+)
+#: Batch installs the driver; Harbor's Docker environment finds the GPU through
+#: dockerd's `nvidia` runtime, registered here before any task container starts.
+#: No `$`: Batch expands it before the shell runs.
+GPU_HOST_SETUP = (
+    "set -e; nvidia-smi -L; "
+    "if ! command -v nvidia-ctk >/dev/null 2>&1; then "
+    "curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey "
+    f"-o {_TOOLKIT_KEY}; {TOOLKIT_KEY_CHECK}; "
+    f"gpg --dearmor --yes -o {_TOOLKIT_KEYRING} {_TOOLKIT_KEY}; "
+    f"echo 'deb [arch=amd64 signed-by={_TOOLKIT_KEYRING}] "
+    "https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /' "
+    "> /etc/apt/sources.list.d/nvidia-container-toolkit.list; "
+    "apt-get -o DPkg::Lock::Timeout=300 update; "
+    "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "
+    f"--no-install-recommends {_TOOLKIT_PACKAGES}; fi; "
+    "nvidia-ctk runtime configure --runtime=docker; systemctl restart docker; "
+    "docker info --format '{{json .Runtimes}}' | grep -q nvidia; "
+    "nvidia-container-cli info"
 )
 
 #: Batch job states as strings, so callers never import the SDK enum.
@@ -248,13 +292,19 @@ class GoogleBatchClient:
         )
         guard = batch_v1.Runnable(script=batch_v1.Runnable.Script(text=METADATA_GUARD))
         runnable = batch_v1.Runnable(container=container)
+        gpu = gpu_of(request.machine_type)
+        runnables = [guard, runnable]
+        if gpu is not None:
+            # Before the guard: registering the NVIDIA runtime restarts dockerd.
+            setup = batch_v1.Runnable.Script(text=GPU_HOST_SETUP)
+            runnables.insert(0, batch_v1.Runnable(script=setup))
         environment = batch_v1.Environment(
             variables=dict(request.plain_env),
             secret_variables=dict(request.secret_env),
         )
         spot = request.provisioning_model == "SPOT"
         task = batch_v1.TaskSpec(
-            runnables=[guard, runnable],
+            runnables=runnables,
             environment=environment,
             max_run_duration={"seconds": request.max_run_seconds},
             # Spot: rerun only after VM preemption (Batch exit 50001); an
@@ -277,7 +327,7 @@ class GoogleBatchClient:
         # Inline policy, not a template: machine type, spot, and boot image are
         # per job (a template silently pins the machine type).
         policy = batch_v1.AllocationPolicy.InstancePolicy(
-            machine_type=request.machine_type,
+            machine_type=machine_of(request.machine_type),
             provisioning_model=getattr(
                 batch_v1.AllocationPolicy.ProvisioningModel, request.provisioning_model
             ),
@@ -291,7 +341,15 @@ class GoogleBatchClient:
             # Exact binding (KTD1): the hold is inserted with
             # `specific_reservation_required`, so only a job naming it consumes it.
             policy.reservation = request.reservation
-        instance = batch_v1.AllocationPolicy.InstancePolicyOrTemplate(policy=policy)
+        if gpu is not None and gpu.offering.attached:
+            policy.accelerators = [
+                batch_v1.AllocationPolicy.Accelerator(
+                    type_=gpu.offering.accelerator, count=gpu.gpus
+                )
+            ]
+        instance = batch_v1.AllocationPolicy.InstancePolicyOrTemplate(
+            policy=policy, install_gpu_drivers=gpu is not None
+        )
         allocation = batch_v1.AllocationPolicy(
             instances=[instance],
             service_account=batch_v1.ServiceAccount(email=request.service_account),
@@ -466,6 +524,19 @@ class GoogleSecretClient:
         return await asyncio.to_thread(_run)
 
 
+def _held_shape(properties: Any) -> str:
+    """A recovered hold's shape, its attached accelerator spelled back on, so a
+    crash between reserve and create never recreates the VM without its GPU."""
+    machine_type = str(properties.machine_type)
+    if gpu_of(machine_type) is not None:
+        return machine_type  # a G2 type implies its L4s, listed or not
+    for accelerator in properties.guest_accelerators or []:
+        # Compute may answer a full or partial URL; the shape names the bare type.
+        name = str(accelerator.accelerator_type).rsplit("/", 1)[-1]
+        return attached_shape(machine_type, name, accelerator.accelerator_count)
+    return machine_type
+
+
 #: Compute's stockout markers in a failed reservation insert.
 _NO_CAPACITY_MARKS = (
     "ZONE_RESOURCE_POOL_EXHAUSTED",
@@ -497,7 +568,9 @@ class GoogleReservationClient:
                     return ReservationHold(
                         name=name,
                         zone=scope.rsplit("/", 1)[-1],
-                        machine_type=r.specific_reservation.instance_properties.machine_type,
+                        machine_type=_held_shape(
+                            r.specific_reservation.instance_properties
+                        ),
                         # fpFEU: Compute's own timestamp, not the moment we noticed it.
                         created_at=_parse_gce_timestamp(r.creation_timestamp),
                     )
@@ -507,13 +580,22 @@ class GoogleReservationClient:
         self, name: str, *, zone: str, machine_type: str
     ) -> ReservationHold | None:
         c = self._compute
+        properties = c.AllocationSpecificSKUAllocationReservedInstanceProperties(
+            machine_type=machine_of(machine_type)
+        )
+        gpu = gpu_of(machine_type)
+        if gpu is not None and gpu.offering.attached:
+            # The hold must match the VM Batch binds to it, accelerators included.
+            properties.guest_accelerators = [
+                c.AcceleratorConfig(
+                    accelerator_type=gpu.offering.accelerator,
+                    accelerator_count=gpu.gpus,
+                )
+            ]
         reservation = c.Reservation(
             name=name,
             specific_reservation=c.AllocationSpecificSKUReservation(
-                count=1,
-                instance_properties=c.AllocationSpecificSKUAllocationReservedInstanceProperties(
-                    machine_type=machine_type
-                ),
+                count=1, instance_properties=properties
             ),
             # Exclusive: a foreign VM in the zone cannot consume the hold (KTD1).
             specific_reservation_required=True,
