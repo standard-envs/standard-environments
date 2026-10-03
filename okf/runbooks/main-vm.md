@@ -421,6 +421,16 @@ with no cache, so nothing of a run is written there. A worker preparing local-la
 would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM runs none
 (below).
 
+## Generate runner publication trust (2026-10-02)
+
+`uv run python infra/beast/runner_publication_keys.py --directory <protected-key-directory>`
+generates an Ed25519 pair once and refuses to replace either existing key file.
+The private PEM has mode 0600 and stays on the trusted builder host; distribute
+only the public PEM and its printed authority fingerprint to API and worker hosts.
+Runtime `runner_publication.public_key_file` reads that external public key;
+`runner_publication.signing_key_file` belongs only to the builder. The helper
+contains no key installation or deployment step.
+
 ## What the main VM does not run
 
 The VM has no docker worker, so task and draft gates and draft image builds answer 409

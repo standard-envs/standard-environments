@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import importlib
 import json
 from collections.abc import Callable
 from dataclasses import replace
@@ -5630,14 +5631,84 @@ async def test_the_gcp_runner_image_passes_the_provider_check(
     assert await h.runner.contract_reason() is None
 
 
+@pytest.mark.parametrize(
+    "image_module", ["ge_core.fixture.runner", "ge_core.gcp_batch.runner"]
+)
+async def test_the_gcp_provider_guard_tracks_the_registered_runner_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, image_module: str
+) -> None:
+    """An updated lane module accepts its image and refuses the former module."""
+    from ge_core import runner_images
+    from ge_core.config import RunnerEnvironment
+    from ge_core.lanes import LANES
+
+    original_namespace = vars(runner_images).copy()
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
+    )
+    with monkeypatch.context() as registry:
+        registry.setitem(
+            LANES,
+            RunnerEnvironment.GCPBATCH,
+            replace(
+                LANES[RunnerEnvironment.GCPBATCH],
+                runner_module="ge_core.fixture.runner",
+            ),
+        )
+        importlib.reload(runner_images)
+        try:
+            h = Harness(tmp_path)
+            h.images = FakeImages("sha256:" + "e" * 64)
+            h.images.entrypoint = [
+                "python",
+                "/opt/ge/runner_bootstrap.py",
+                image_module,
+            ]
+            reason = await h.runner.contract_reason()
+            if image_module == "ge_core.fixture.runner":
+                assert reason is None
+            else:
+                assert reason is not None and reason.startswith(
+                    "runner_image_wrong_provider:"
+                )
+                assert "ge_core.fixture.runner" in reason
+                with pytest.raises(
+                    GcpBatchRefused, match="runner_image_wrong_provider"
+                ):
+                    await h.runner.submit(h.spec())
+        finally:
+            registry.undo()
+            vars(runner_images).clear()
+            vars(runner_images).update(original_namespace)
+
+
+async def test_the_ordinary_gcp_provider_guard_tolerates_unreadable_metadata(
+    tmp_path: Path,
+) -> None:
+    """An ordinary registry transport fault preserves the existing tolerant guard."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class UnreadableImages(FakeImages):
+        """A readable image whose entrypoint request has a transport fault."""
+
+        async def entrypoint_for(self, reference: str) -> list[str] | None:
+            """Model the registry's ordinary entrypoint lookup failure."""
+            raise ImageResolveError("entrypoint transport unavailable")
+
+    h = Harness(tmp_path)
+    h.images = UnreadableImages("sha256:" + "e" * 64)
+
+    assert await h.runner._wrong_provider(IMAGE_PIN) is None
+
+
 def test_the_gcpbatch_target_starts_the_module_the_launch_checks() -> None:
-    """GCP_RUNNER_MODULE states what the Dockerfile's gcpbatch ENTRYPOINT runs."""
-    from ge_core.adapters.gcp_batch_runner import GCP_RUNNER_MODULE
+    """The lane registry names the Dockerfile's gcpbatch ENTRYPOINT module."""
+    from ge_core.runner_images import expected_entrypoint
 
     dockerfile = Path(__file__).resolve().parents[3] / "images/batch-runner/Dockerfile"
     target = dockerfile.read_text().split("FROM toolchain AS gcpbatch", 1)[1]
     entrypoint = target.split("ENTRYPOINT", 1)[1].splitlines()[0]
-    assert f'"{GCP_RUNNER_MODULE}"' in entrypoint
+    assert f'"{expected_entrypoint("gcpbatch")[-1]}"' in entrypoint
 
 
 async def test_a_gone_sidecar_pin_names_the_sidecar_setting(tmp_path: Path) -> None:

@@ -340,7 +340,8 @@ launching worker's ge-core wheels from the shared CAS bucket (`-cas`, U9) before
 `GE_RUNNER_IMAGE`. `_runner_image` refuses, at submit and at every phase, an image
 whose toolchain contract differs or that has none (`runner_image_stale`), and one whose
 OCI entrypoint starts another provider's runner (`runner_image_wrong_provider`, read by
-`RegistryImageResolver.entrypoint_for` against `GCP_RUNNER_MODULE`); the
+`RegistryImageResolver.entrypoint_for` against the module in
+`expected_entrypoint("gcpbatch")`, derived from `LANES`); the
 manifest-schema label check (187) and the rebuild queue are gone. On 2026-09-30 an
 `awsbatch` build pushed as `batch-runner:main` ran 15 graders into argparse exit 2;
 `build_batch_runner_image.py` now publishes each provider under its own repository

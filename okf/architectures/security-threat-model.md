@@ -203,7 +203,7 @@ lower class. Classification describes impact, not database access policy.
 
 | Class | Assets | Required property |
 |---|---|---|
-| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, signing/HMAC keys, and any such values missed by telemetry redaction | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
+| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, runner-publication builder private keys, signing/HMAC keys, and any such values missed by telemetry redaction | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
 | Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records, and captured HTTP URLs, headers, bodies, user identifiers, and request metadata | Owner-scoped access; minimized provider disclosure; retention and deletion controls |
 | Integrity-critical | Scores, reward details, run/trial state, manifests, digests, image references, provenance, attestations, audit events | Authenticated origin, immutable identity, replay resistance, internally consistent lineage |
 | Availability-critical | API, queue/Temporal state, workers, CAS, database, relay, provider routes, GCP quotas/reservations | Bounded work, recovery, truthful status, cancellation, no orphaned spend |
@@ -284,6 +284,7 @@ flowchart LR
 | TB8 Runtime to model provider | Prompts, tools, credentials, responses, usage | Explicit route and credential binding; data-egress policy; timeout/budget; response treated as untrusted |
 | TB9 Platform gateway/relay to user endpoint | User-selected network destination and model catalog | HTTPS or authenticated relay; probe-time DNS/IP validation and pinning; no probe redirects/private targets; serving-path egress enforcement required; scoped tokens; route ownership |
 | TB10 Supply chain to runtime | Source, dependencies, actions, images, harnesses | Review, exact pins, age policy, digest/provenance verification, vulnerability response |
+| TB13 Runner builder to runtime | External verification key and signed publication identity | The builder private key is Restricted; runtimes receive only its public key. A valid signature authenticates that authority, not an uncompromised builder. Separate builder identity, host and activity queue; restrict key and registry access; rotate trust after compromise. Deployment enforcement lands with the publisher and adoption layers. |
 | TB12 Agent VM live publication to the API | Step batches, meta, a trial index and a log tail the agent VM writes under its job's phase prefix while the phase runs; since 445 the API reads them straight from the bucket on each trial-stream poll and job-log read, and nothing is mirrored to disk | The VM scrubs with its own secret payload before writing; the API treats every object as hostile: bounded reads per object (8 MiB batch, 64 KiB meta and index, 256 KiB tail), at most 64 batches and 32 MiB per trial per read, a 4,096-name discovery listing when the index is missing, a read that stops at the first unreadable batch and is streamed as degraded, a step-1 batch or a boundary object (`restart: true`, ticket 450) that starts the read over so one read never splices two executions, the prefix deleted with the job's scratch. Not present: a cap on concurrent relay-backed streams per viewer or per job, or a rate on bucket reads per job (Required, TM-25) |
 | TB11 API to Restless telemetry | Allowlisted health-check URLs, headers, request/response bodies, route and timing metadata, and request ID | Default-deny route capture; redact before egress; treat captures as at least Confidential and any missed credentials as Restricted; minimize fields; restrict vendor/project access; define and verify retention and deletion; monitor upload failure without making telemetry authoritative |
 
@@ -557,3 +558,18 @@ Each completed fresh registry probe seeds the mutable tag cache, including overl
 ## GPU host setup (2026-10-02)
 
 A GPU Batch VM runs one more root script before the metadata guard: it installs NVIDIA Container Toolkit at a pinned `1.20.0-1` from NVIDIA's apt repository, then restarts dockerd. The repository's signing key file is downloaded and must match a SHA-256 pinned in `client.py` (`NVIDIA_TOOLKIT_KEY_SHA256`) before apt trusts it, so a publisher that swaps the key cannot get packages installed; a rotated key fails the task until the pin is updated. The guard still runs after it, so contributed containers lose the metadata address as before.
+
+## Signed runner publication authority (2026-10-02)
+
+`RunnerImagePublication` v2 binds the provider, repository, contract, committed source, external key authority and immutable digest in an Ed25519 signature. Verification rejects altered or unsigned receipts. The key-generation helper refuses replacement and prints paths and the public fingerprint; private material is written with mode 0600.
+
+Image reuse also verifies the provider bootstrap after checking matching contract labels. The foreign-entrypoint regression uses matching labels and requires the provider-entrypoint error, so a contract failure cannot mask removal of that guard.
+
+
+The builder private key is a Restricted asset under TB13 and TM-17. Its compromise lets an attacker sign a shape-valid digest for every runtime trusting the corresponding public key; signatures alone do not contain that blast radius.
+
+Keep private-key and registry write access on the isolated builder identity, separate from catalog scripts and API/job workers. This layer implements receipt verification and key generation; deployment isolation and runtime adoption are enabled by later stack layers and must be verified before activation.
+
+For suspected compromise, stop the signer and new phase admission, replace the key pair and distribute the new public key to every verifier, then restart those processes to clear retained trust and re-publish approved toolchains. The authority fingerprint changes workflow/publication identities, so receipts from the revoked authority cannot satisfy new requests; old public keys must be removed from every runtime. Already launched VMs require a separate incident decision because rotation does not replace running workloads.
+
+Owner: Build/security. Required deployment proof: private-key access boundaries, registry writer IAM, complete public-key replacement and rejection of an old-authority receipt. This note records the response procedure, not an executed rotation or deployed IAM verification.

@@ -29,6 +29,8 @@ class LaneSpec:
     uses_vm: bool
     #: Each phase ships its output tree to the lane's bucket.
     ships_phase_output: bool
+    #: VM runner images invoke this module through the common bootstrap.
+    runner_module: str | None = None
 
 
 LANES: dict[RunnerEnvironment, LaneSpec] = {
@@ -37,7 +39,13 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
         LaneSpec(RunnerEnvironment.DOCKER, QueueScope.HOST, False, False),
         # The docker lane serves gke: Harbor runs on this worker either way.
         LaneSpec(RunnerEnvironment.GKE, QueueScope.HOST, False, False),
-        LaneSpec(RunnerEnvironment.GCPBATCH, QueueScope.SHARED, True, True),
+        LaneSpec(
+            RunnerEnvironment.GCPBATCH,
+            QueueScope.SHARED,
+            True,
+            True,
+            "ge_core.gcp_batch.runner",
+        ),
         # Harbor runs on this worker and drives each trial's VM over SSH (KTD4). Review
         # finding: the VM ceiling counts this job once though its trials run several
         # VMs; gcpbatch counts the same way, so changing the unit is a ceiling-wide
@@ -48,6 +56,16 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
 if _unregistered := set(RunnerEnvironment) - set(LANES):
     raise RuntimeError(
         f"runner environments without a lane row: {sorted(_unregistered)}"
+    )
+
+
+if _missing_module := [
+    spec.environment
+    for spec in LANES.values()
+    if spec.uses_vm and spec.queue_scope is QueueScope.SHARED and not spec.runner_module
+]:
+    raise RuntimeError(
+        f"shared VM lanes without a runner module: {sorted(_missing_module)}"
     )
 
 
@@ -97,3 +115,8 @@ REMOTE_PHASE_LANES = frozenset(
 )
 #: Lanes whose running jobs count against the concurrent-VM ceiling.
 VM_LANES = frozenset(spec.environment.value for spec in LANES.values() if spec.uses_vm)
+
+#: Lanes that launch an image's bootstrap rather than worker-local Harbor.
+RUNNER_IMAGE_LANES = frozenset(
+    spec.environment.value for spec in LANES.values() if spec.runner_module
+)
