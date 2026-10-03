@@ -498,3 +498,60 @@ async def test_cleanup_removes_owned_compose_resources_only(tmp_path):
                 ).split()
                 if remaining:
                     await docker_command(resource, "rm", *remaining)
+
+
+async def test_status_preserves_completion_written_during_liveness_probe(
+    tmp_path, monkeypatch
+):
+    """A final supervisor receipt wins over a stale running handle."""
+    import ge_core.plugins.skill2env.local_runner as module
+    import ge_core.plugins.skill2env.local_runtime as runtime
+
+    runner, admitted = Skill2EnvLocalRunner(settings(tmp_path)), spec()
+    root = runner._directory(admitted.job_id)
+    root.mkdir(parents=True)
+    state = LocalConversionState(
+        job_id=admitted.job_id, run_id=uuid4(), created_at=datetime.now(UTC)
+    )
+    handle = save_state(root, state)
+    finished = state.model_copy(update={"status": RunStatus.SUCCEEDED})
+
+    async def probe(job_id):
+        """Model the supervisor writing its receipt and exiting during the probe."""
+        save_state(root, finished)
+        return RuntimeState.INACTIVE
+
+    async def cleanup(directory, job_id):
+        """Refuse cleanup based on a stale running receipt."""
+        pytest.fail("a completed receipt must not enter crash recovery")
+
+    monkeypatch.setattr(module, "runtime_state", lambda path: RuntimeState.INACTIVE)
+    monkeypatch.setattr(runner, "runtime_state", probe)
+    monkeypatch.setattr(runtime, "cleanup", cleanup)
+    current = await runner.status(handle)
+    assert current.status is RunStatus.SUCCEEDED
+    assert runner.read_handle(admitted.job_id).status is RunStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize("liveness", list(RuntimeState))
+async def test_terminal_cleanup_protects_live_login_and_removes_stopped_login(
+    tmp_path, monkeypatch, liveness
+):
+    """Cleanup erases only stopped job credentials and preserves an adjacent job."""
+    from unittest.mock import AsyncMock
+
+    runner, admitted = Skill2EnvLocalRunner(settings(tmp_path)), spec()
+    selected = runner._directory(admitted.job_id) / "credential"
+    adjacent = runner._directory(uuid4()) / "credential"
+    for path in (selected, adjacent):
+        path.mkdir(parents=True)
+        write_private(path / "original.json", login("old"))
+    monkeypatch.setattr(runner, "runtime_state", AsyncMock(return_value=liveness))
+    if liveness is RuntimeState.INACTIVE:
+        await runner.discard_secrets(admitted.job_id)
+        assert not selected.exists()
+    else:
+        with pytest.raises(RuntimeError, match="runtime still active"):
+            await runner.discard_secrets(admitted.job_id)
+        assert selected.exists()
+    assert adjacent.exists()

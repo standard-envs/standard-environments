@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.config import Settings, StorageBackend
+from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     runtime_state,
@@ -253,6 +254,12 @@ class Skill2EnvLocalRunner:
             if runtime_state(root / "phase-runtime.json") is RuntimeState.ACTIVE:
                 signal_runtime(root / "phase-runtime.json", signal.SIGKILL)
         if await self.runtime_state(handle.job_id) is RuntimeState.INACTIVE:
+            latest = self.read_handle(handle.job_id)
+            if latest is not None and latest.status not in (
+                RunStatus.PENDING,
+                RunStatus.RUNNING,
+            ):
+                return latest
             from ge_core.plugins.skill2env.local_runtime import (
                 cleanup,
                 finish_creator_login,
@@ -320,3 +327,13 @@ class Skill2EnvLocalRunner:
         """Remove stopped-creator login channels after reconciliation or refusal."""
         if await self.runtime_state(job_id) is RuntimeState.INACTIVE:
             shutil.rmtree(self._directory(job_id) / "credential", ignore_errors=True)
+
+    async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+        """Remove private login state only after proving this job has stopped."""
+        if await self.runtime_state(job_id) is not RuntimeState.INACTIVE:
+            raise RuntimeError("Skill2Env runtime still active")
+        path = self._directory(job_id) / "credential"
+        existed = path.exists()
+        if existed:
+            await asyncio.to_thread(shutil.rmtree, path)
+        return EvidenceCleanupResult(complete=True, progressed=existed)
