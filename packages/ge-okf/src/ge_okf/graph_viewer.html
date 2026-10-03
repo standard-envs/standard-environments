@@ -42,6 +42,15 @@
   li button { display: block; width: 100%; margin: 2px 0; padding: 3px 6px; text-align: left; }
   li button.hidden { color: var(--muted); border-style: dashed; }
   li small { color: var(--muted); }
+  /* Narrow windows: the panels stack above and below the graph, so the canvas keeps its width. */
+  @media (max-width: 900px) {
+    html, body { height: auto; }
+    main { grid-template-columns: minmax(0, 1fr); }
+    #stage { height: 70vh; }
+    #filters { max-height: 35vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    #details { border-left: 0; border-top: 1px solid var(--line); }
+    #search { margin-left: 0; width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -120,13 +129,14 @@ for (const link of links) {
 for (const node of nodes) node.r = 3 + 1.5 * Math.sqrt(node.out.length + node.in.length);
 const labelOrder = [...nodes].sort((a, b) => b.r - a.r || a.index - b.index);
 
-// Lower-cased text of every string and string-list field, so search needs no field list.
+// Lower-cased text of every string in the record, nested ones included, so search needs no field list.
 function searchText(data) {
   const parts = [];
-  for (const value of Object.values(data)) {
+  const collect = (value) => {
     if (typeof value === "string") parts.push(value);
-    else if (Array.isArray(value)) parts.push(...value.filter((item) => typeof item === "string"));
-  }
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  collect(data);
   return parts.join("\n").toLowerCase();
 }
 

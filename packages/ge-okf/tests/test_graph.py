@@ -601,3 +601,65 @@ def test_graph_viewer_script_is_valid_javascript(tmp_path: Path):
 
     assert "getElementById" in script
     assert result.returncode == 0, result.stderr
+
+
+def _nested_strings(value: Any, depth: int = 0) -> Iterator[tuple[int, str]]:
+    """Yield every string in a JSON value with the depth it sits at."""
+    if isinstance(value, str):
+        yield depth, value
+    elif isinstance(value, dict | list):
+        children = value.values() if isinstance(value, dict) else value
+        for child in children:
+            yield from _nested_strings(child, depth + 1)
+
+
+def test_graph_viewer_search_indexes_strings_nested_in_a_record(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    """Search finds text the details panel shows from inside a nested field."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not on PATH")
+    note = sample_populated_kb / "architectures" / "task-store.md"
+    generated = (
+        'generated:\n  by: "process:okf-protocol-sync"\n'
+        '  at: "2026-09-03T18:47:09-04:00"\n'
+    )
+    note.write_text(
+        note.read_text(encoding="utf-8").replace(
+            "status: stable\n", f"status: stable\n{generated}"
+        ),
+        encoding="utf-8",
+    )
+    _, block = _split_html_page(_export_html_page(sample_populated_kb, tmp_path))
+    record, nested = next(
+        (record["data"], text)
+        for record in _html_records(block)
+        if record["type"] == "node"
+        for depth, text in _nested_strings(record["data"])
+        if depth >= 3 and text.strip()
+    )
+    assert nested == "process:okf-protocol-sync"
+    script = _viewer_text().rsplit("<script>\n", 1)[1]
+    function = script[script.index("function searchText(data) {") :].split("\n}\n")[0]
+    path = tmp_path / "search.js"
+    path.write_text(
+        f"{function}\n}}\nprocess.stdout.write(searchText({json.dumps(record)}));\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [node, str(path)], capture_output=True, text=True, check=True
+    )
+
+    assert nested.lower() in result.stdout
+
+
+def test_graph_viewer_stacks_its_panels_in_a_narrow_window():
+    """Below the breakpoint the side panels stack, so the canvas keeps a width."""
+    style = _viewer_text().split("<style>", 1)[1].split("</style>", 1)[0]
+
+    assert "grid-template-columns: 230px minmax(0, 1fr) 340px" in style
+    narrow = style.split("@media (max-width: 900px) {", 1)[1]
+    assert "main { grid-template-columns: minmax(0, 1fr); }" in narrow
+    assert "#stage { height: 70vh; }" in narrow
