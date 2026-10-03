@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-10-02T12:00:00Z"
+timestamp: "2026-10-03T00:57:36Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -18,10 +18,10 @@ sources:
   - "services/api/tests/test_run_groups_api_replay.py"
   - "services/api/tests/test_run_groups_api_intent.py"
 verified:
-  by: "claude/continue-until-budget"
-  at: "2026-10-02T12:00:00Z"
-  details: "AWS Batch retired (2026-10-02): the mapped run-group tests lost only their AWS cases (per-execution fan-out, slot ceiling, waves, one AWS replay) and gained a parallelism refusal; re-read the credential-binding and retry sections against run_group_retries.py (target_ordinal now always from the slot) and the remaining credential-retry tests, all green; nothing this ADR decides changed. Earlier: Continue until budget (2026-10-02): test_run_groups_api.py's two pre-change digest emulations also pop continue_until_budget, which the run intent drops when unset; retry authority and lineage unchanged. Earlier: Custom benchmarks, layer 1 API (2026-09-30): test_run_groups_api.py's two pre-change digest emulations also pop custom_benchmark_id; retry authority and lineage unchanged. Earlier: Restores the 'Platform-funded retries are the owner's' section, dropped when the PR 503 merge conflict took main's whole file."
-  method: "Continue until budget (2026-10-02): read against run_groups._canonical_run_intent; retries copy the child job config, so a retry keeps its continuation record."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:36Z"
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): credentials.py's _SETTINGS_SECRET_REFS is now empty (the worker key is retired); nothing this ADR decides about credential retry changed."
+  method: "U11 (2026-10-02): searched the ADR body for settings_secret_refs, the platform worker key, worker credential and the orphan sweep; no hit; the explicit-credential retry rules read against credentials.py are untouched by the empty settings-ref tuple. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): test_credentials.py stopped passing bundle_root to the enqueue helpers, which no longer take it; the retry scenarios, refusals and spend-limit test this ADR cites are unchanged. Attestation only."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

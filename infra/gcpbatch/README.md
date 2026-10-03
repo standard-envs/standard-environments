@@ -11,7 +11,6 @@ machine type, spot, and disk size are runtime settings (below).
 cd infra/gcpbatch/bootstrap && terraform init && terraform apply -var project_id=<project>
 cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply
 terraform output            # names -> GE_GCPBATCH__* (see below)
-terraform output -raw worker_service_account_key_json   # -> vault, once
 ```
 
 Runtime settings, all names:
@@ -25,11 +24,13 @@ Runtime settings, all names:
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
 | `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest when the resolver cache expires (`RegistryImageResolver`, 300 s TTL), so a rebuild is picked up within five minutes, not necessarily on the very next launch |
-| `GE_GCPBATCH__WORKER_CREDENTIAL_REF` | `SecretStore` ref of the worker key |
+| `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` | `worker_service_account` |
 
 The runner sets `allocationPolicy.serviceAccount` to the runner SA. The worker
-key in the vault is POC-grade: Workload Identity Federation replaces it once
-the worker itself runs in GCP.
+holds no key: it impersonates `worker_service_account` from its own identity
+(the main VM's runtime account, granted in `infra/control-plane/dev`, or a
+laptop's `gcloud auth application-default login`, granted by
+`batch_worker_token_creators`), and every token it mints lasts at most an hour.
 
 **Version skew is refused at submit, not tolerated mid-trial (187).** The
 runner image bakes its `PhaseManifest` schema hash into an OCI label at

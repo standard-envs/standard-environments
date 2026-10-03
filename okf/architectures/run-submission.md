@@ -4,6 +4,14 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
+timestamp: "2026-10-03T00:57:05Z"
+status: stable
+verified:
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Codex round 3 (2026-10-02): read the allowlist paragraph against routers/jobs.py and routers/run_groups._preflight_lane (both call remote_lane_reasons); test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against run_group_lanes.py (ec2 row, _ec2_reasons), sandbox.py (_ec2_sandbox, _docker_images_from lane label), deployment_switches.py; test_sandbox_ec2.py green. Earlier: Store nothing, layer 5 (SN-U11/U14, Q-SN4, 2026-10-02): collect reads result.json from the shipped manifest; purge previews are run_purge_previews rows (token sha256, DB-clock expiry, newest 256, one-shot DELETE RETURNING); the local purge step is local-lane only; get_bytes is off the port with a static guard. Read against run_purge.py, db/tables/run_purges.py, gcp_batch_runner.py and ports/storage.py; test_run_purge_api.py and test_control_plane_stores_nothing.py green."
+
 timestamp: "2026-10-02T19:00:00Z"
 status: stable
 verified:
@@ -454,8 +462,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `terminalization_attempts` zero, no `workflow_run_id`, no failure fields. The
   dispatcher of the row's own `deployment` starts a fresh job workflow, which collects and ingests it; no job is created and no VM runs, so
   a second press finds nothing. `retry-state` reports `recoverable_count`.
-  `GcpBatchRunner.collect` re-extracts the phase archive when the local result is
-  missing, so the lane heals itself too.
+  `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
+  (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the
   source's, `_regrade_judge_route` replaces the clone. A gateway-routed judge
   (self-hosted, CheaperInference) gets a judge-only `job_gateway_routes` row: `model`
@@ -486,7 +494,13 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   acts on exactly the jobs a live preview showed: at most `_PREVIEW_JOB_IDS_SHOWN`
   (200) a purge, with `total` saying how many more are eligible. A purge without a
   matching, unexpired token is refused with 409 `purge_preview_expired`, and a token
-  is good once (`_consume_preview`, a one-shot cache in the API process). The preview
+  is good once. Since Q-SN4 (2026-10-01) the preview is a `run_purge_previews` row
+  named by the token's sha256 (never the token), holding the filter, the exact ids and
+  `expires_at` on the database clock; minting drops expired rows and any past the newest
+  256, and `_consume_preview` is one `DELETE ... RETURNING`, so a confirm served by
+  another replica or after a restart still purges
+  (`test_a_preview_confirmed_on_another_replica_purges`, `test_an_expired_preview_is_refused`).
+  The preview
   also returns `counts`, every eligible run by lane and status (`eligible_counts`, the
   same query grouped), so it covers the whole set and not only the ids one purge acts on.
 - **Settings, "Failed runs"** (`web/src/app/(app)/settings/failed-runs.tsx`, admin
@@ -526,11 +540,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   here (459): a leaf blob may be shared with a kept run, and the tree's root
   manifest is the sweep's only trace to those leaves, so
   `ge-ingest content-store-sweep` reclaims both once nothing reaches them. The local
-  step acts only on a folder inside `Settings.runner_work_dir` that has the shape
-  a runner writes: a batch job dir (`batch_job_dir`) or a local lane's run folder
-  (`run_outputs.local_run_folder`), and that is named for this job's id
-  (`_local_target`), since `batch_job_dir` checks a folder's shape and not whose
-  it is.
+  step acts only on a local lane's run folder (`run_outputs.local_run_folder`) inside
+  `Settings.runner_work_dir`, named for this job's id (`_local_target`); since SN-U11 a
+  remote lane keeps no folder on any host, so a batch job has no local step.
 - **A purged run is hidden, not gone from the database; its tree is meant to be
   gone from the routes that serve it.** `GET /runs` leaves out `purged_at` rows
   unless `include_purged=true`, and `RunRead.purged_at` tells them apart. Run
@@ -550,7 +562,8 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   `Base.metadata`, so a new digest column needs no edit here), plus
   `job_provider_phases.output_digest` and the two `cas:<digest>:<job_id>`-wrapped
   columns (`retained_output_ref`, `source_evidence_digest`, 182) that predate that
-  constraint, plus a CLI import's `output_dir` path digest and its projection
+  constraint, plus a CLI import's `output_dir` digest (a bare `cas:<digest>` since
+  SN-U9, or an older row's path leaf) and its projection
   snapshot digests inside `harbor_job_config` -- a job-scoped digest is excluded from the live set for every job
   whose `purged_at` is set (a subquery, never an expanded id list). A still-live
   root's manifest is decoded to protect its leaves too, only when it is under
@@ -566,7 +579,14 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   not terminal, since a live run's publisher skips an upload whose digest already
   exists and would then reference a blob the sweep just removed. The storage port gained `stat` and
   `delete`, one object by digest, no prefix delete, implemented on all three
-  adapters.
+  adapters. Since SN-U1 its whole-object reads are verified streams (`open_reader`,
+  which raises `CorruptObject` at end of stream on a size or digest mismatch) and its
+  stream writes need no local file (`put_stream`); `read_range` serves an unverified
+  preview window (a tail) without streaming the object; the GCS adapter keeps no
+  per-process set of digests it believes present, which had let a `put_*` skip an
+  upload after another process's sweep deleted the object. SN-U14 removed `get_bytes`
+  from the port; a static guard (`test_control_plane_stores_nothing.py`) fails on the
+  next control-plane whole read or temp tree.
 - **Every purge writes an audit row** (`run_purges`, `run_purge_job_outcomes`;
   migration `455f6a7b8c9d`, which also adds `job_submissions.purged_at`): who,
   when, the filter, the job id set, and one outcome row per job. Normalized, not
@@ -580,7 +600,8 @@ path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
 the role Dockerfiles and compose files) plus, for an `on_demand` task, the
 Dockerfiles its compose names (`declared_build_files`, matched by exact path),
-written to a private temporary tree that is removed when the check returns.
+held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
+temporary tree.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
@@ -590,7 +611,15 @@ reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
 docker lane already did. Ingest now stores layered by default, uploads included,
-and refuses a bundle containing a symlink with a `BundleError` (422). Forks and drafts derive a new
+and refuses a bundle containing a symlink with a `BundleError` (422). Since SN-U5 an
+upload is never spooled or unpacked on the host: `routers/bundles.py` parses the
+multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz
+member by member, storing each regular file at its content address; a link or
+special file is refused by name, and so is a bundle that unpacks past
+`MAX_BUNDLE_DECOMPRESSED_BYTES` (2 GiB, Q-SN2) or holds more than `MAX_BUNDLE_ENTRIES`
+(100,000). A parsed file past its read cap is a 422 naming it; a storage failure
+mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
+their own executor, so concurrent uploads never hold the threads their storage calls need. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,
 draft seed, fork draft, file edit, compile, revert, the draft gate's static
@@ -649,6 +678,17 @@ the one concurrency cap, and a launch that names `parallelism` is refused with a
 Capacity and startup refusals stay typed retryable system failures through the shared
 retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
 `startup_timeout`), bounded by the group's frozen automatic-retry budget.
+
+The `ec2` row (2026-10-02, [AWS EC2 lane](aws-ec2-lane.md)) is a host lane: admission
+(`sandbox._ec2_sandbox`) freezes images exactly as Docker does (`_docker_images_from`,
+whose refusals now name the lane), plus `resources` (`task_resources`, disk sized by the
+recorded image bytes) and `instance_type`, the smallest `GE_EC2__INSTANCE_TYPES` row that
+holds them; nothing fitting, or a disk above `GE_EC2__MAX_DISK_GIB` (500), is refused at
+submit. Shared-verifier tasks are admitted
+(OQ2), unlike `gcpbatch`. Readiness names unset `GE_EC2__*` settings, a missing worker,
+or a trial security group that does not admit this host's /32. An EC2 launch failure
+(`InsufficientInstanceCapacity`, `VcpuLimitExceeded`) reaches the trial as Harbor's
+`RuntimeError`, which the agent-failure path already retries.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 
@@ -765,6 +805,20 @@ are removed (migration `63a252230ed3`). See [runner code per job](../runbooks/wo
 runs list uses, so the exact-run page reports placement, capacity and boot the way
 the bulk screens do (2026-09-28).
 
+## Task references and runner state are rows (SN-U9, SN-U10)
+
+A job row names its task as `cas:<digest>` (`ge_core.bundle.task_reference`), or a
+wrapper the local worker assembles at claim (`local:quality-<uuid>`,
+`local:analysis-<uuid>`); no enqueue function takes a `bundle_root`. The local lane
+resolves the references to host paths under its own bundle root when it claims the
+job (`resolve_task_references`), hands Harbor that resolved copy and leaves the row as
+it was; a remote runner decodes either form, and the legacy `sha256-<hex>` directory
+name, to the same agent manifest (`test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest`).
+A remote runner's per-job handle is a `runner_handles` row (migration `4c9e6a3b7d2f`),
+saved in its own transaction because the worker holds the job row `FOR UPDATE`; see
+the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
+`read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
+
 ## Retained job logs (2026-09-10)
 
 `GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
@@ -790,7 +844,12 @@ Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
 bounded log is verified and scrubbed against submitter credential values as well
 as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late
-errors remain visible. Larger sources return an explicit `too_large` state. Excess companion-file counts
+errors remain visible. Larger sources return an explicit `too_large` state, decided from the
+manifest's recorded sizes before any byte is fetched (SN-U8); each stored log is then read
+through the verifying reader and scrubbed whole, at most `LOG_READS` (two) at a time per
+process, and the in-process `_LOG_CACHE` is gone, so every request reads the store. A
+windowed scrub of the tail alone was tried and refused: the keyed-JSON pass pairs quotes across
+the whole text, and a registered composite secret can straddle any newline. Excess companion-file counts
 fall back to the root log when present, or a capped companion set otherwise,
 with the preview marked truncated.
 Since 2026-09-29 a launch keeps no per-run key copy. Under the registry lock the
@@ -859,8 +918,8 @@ storage identity and credential fingerprint; credential availability is checked
 before reuse. Mutable local logs are read afresh. Cancellation does not release
 an admission slot while its background read or scrubbing work is still active.
 
-GCP reads honor the configured worker credential through the shared factory
-loader.
+GCP reads act as the configured worker account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`),
+impersonated through `factory.gcp_worker_credentials`; no key or vault read is involved.
 Completed agent/grader digests can be read from the current durable handle while
 the job is still running, without waiting for terminal phase-table projection.
 This is retained output, not live cloud stdout streaming. Reading logs neither
@@ -946,7 +1005,7 @@ The runs table labels a pinned target `harness@version` in both the row and its 
 
 Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is a self-hosted alias. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter.
 
-`RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
+`RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch","ec2"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. Past the allowlist, both refuse on the lane's own live readiness (`run_group_lanes.remote_lane_reasons`, every non-Docker lane) before writing a job row. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
 Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
 

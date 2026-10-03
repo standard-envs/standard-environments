@@ -20,16 +20,19 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
     LayerEntry,
     decode_layer_manifest,
-    digest_bytes,
     encode_layer_manifest,
+    read_layer_manifest,
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.storage_stream import CorruptObject
+from ge_core.task_tree import ManifestPath, ManifestTree, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
@@ -86,56 +89,53 @@ class CorruptBundleObject(ValueError):
         super().__init__(f"{path} does not match its digest {digest}")
 
 
+async def _manifest_bytes(storage: ObjectStorage, archive_digest: str) -> bytes:
+    """A bundle's manifest, read under its cap; a legacy tarball is refused by name."""
+    if await storage.get_prefix(archive_digest, 1) != b"{":
+        raise LegacyTarballBundle(archive_digest)
+    return await read_layer_manifest(storage, archive_digest)
+
+
 async def bundle_entries(
     storage: ObjectStorage, archive_digest: str
 ) -> tuple[LayerEntry, ...]:
     """A stored bundle's layer manifest, refusing a legacy tarball by name."""
-    if await storage.get_prefix(archive_digest, 1) != b"{":
-        raise LegacyTarballBundle(archive_digest)
-    return decode_layer_manifest(await storage.get_bytes(archive_digest))
-
-
-def _matching(patterns: Iterable[str]) -> Callable[[str], bool]:
-    globs = tuple(patterns)
-    return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
-
-
-async def _fetch(
-    storage: ObjectStorage, entries: Iterable[LayerEntry], wanted: Callable[[str], bool]
-) -> dict[str, bytes]:
-    files: dict[str, bytes] = {}
-    for entry in entries:
-        if entry.directory or entry.digest is None or not wanted(entry.path):
-            continue
-        data = await storage.get_bytes(entry.digest)
-        if digest_bytes(data) != entry.digest:
-            raise CorruptBundleObject(entry.path, entry.digest)
-        files[entry.path] = data
-    return files
+    return decode_layer_manifest(await _manifest_bytes(storage, archive_digest))
 
 
 async def read_bundle_files(
     storage: ObjectStorage, archive_digest: str, patterns: Iterable[str]
 ) -> dict[str, bytes]:
-    """The files of a stored bundle matching *patterns*, one object read each
-    through its layer manifest; a path the bundle lacks is absent."""
-    entries = await bundle_entries(storage, archive_digest)
-    return await _fetch(storage, entries, _matching(patterns))
+    """The files of a stored bundle matching *patterns*, each capped before
+    transfer; a path the bundle lacks is absent."""
+    async with open_bundle(storage, archive_digest, patterns) as opened:
+        return dict(opened.files)
 
 
 @dataclass(frozen=True)
 class OpenedBundle:
-    root: Path
-    entries: tuple[LayerEntry, ...]
-    files: dict[str, bytes]
+    """A bundle read into memory: its entries, fetched files, and edits."""
+
+    tree: ManifestTree
+
+    @property
+    def root(self) -> ManifestPath:
+        """The tree's root, read and edited like a directory."""
+        return self.tree.root
+
+    @property
+    def entries(self) -> tuple[LayerEntry, ...]:
+        """The stored manifest's entries."""
+        return self.tree.entries
+
+    @property
+    def files(self) -> Mapping[str, bytes]:
+        """The bytes of every fetched file."""
+        return self.tree.files
 
     def changes(self) -> dict[str, bytes]:
-        """The read files whose bytes under `root` now differ from the store's."""
-        return {
-            path: current
-            for path, data in self.files.items()
-            if (current := (self.root / path).read_bytes()) != data
-        }
+        """Edited files whose bytes now differ from the store's."""
+        return self.tree.changes()
 
 
 @asynccontextmanager
@@ -145,28 +145,18 @@ async def open_bundle(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
-    skeleton: bool = False,
 ) -> AsyncIterator[OpenedBundle]:
-    """A private temporary tree of every directory and the files matching
-    *patterns* (plus what *expand* names), removed on exit."""
-    entries = await bundle_entries(storage, archive_digest)
-    files = await _fetch(storage, entries, _matching(patterns))
-    if expand is not None:
-        # Named paths match exactly: a compose-supplied name is never a glob.
-        named = expand(files) - set(files)
-        files.update(await _fetch(storage, entries, named.__contains__))
-    root = Path(tempfile.mkdtemp(prefix="ge-bundle-view-"))
+    """The bundle as an in-memory tree with the files matching *patterns* (plus
+    the exact paths *expand* names) fetched, each under its cap."""
+    if await storage.get_prefix(archive_digest, 1) != b"{":
+        raise LegacyTarballBundle(archive_digest)
     try:
-        for entry in entries:
-            path = root / entry.path
-            if entry.directory:
-                path.mkdir(parents=True, exist_ok=True)
-            elif entry.path in files or skeleton:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(files.get(entry.path, b""))
-        yield OpenedBundle(root, entries, files)
-    finally:
-        _rmtree(root)
+        tree = await load_manifest_tree(
+            storage, archive_digest, patterns, expand=expand
+        )
+    except CorruptObject as exc:
+        raise CorruptBundleObject(archive_digest, str(exc)) from exc
+    yield OpenedBundle(tree)
 
 
 @asynccontextmanager
@@ -176,7 +166,7 @@ async def bundle_view(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
-) -> AsyncIterator[Path]:
+) -> AsyncIterator[ManifestPath]:
     """`open_bundle`'s tree alone."""
     async with open_bundle(storage, archive_digest, patterns, expand=expand) as opened:
         yield opened.root
@@ -184,7 +174,7 @@ async def bundle_view(
 
 def admission_view(
     storage: ObjectStorage, archive_digest: str
-) -> AbstractAsyncContextManager[Path]:
+) -> AbstractAsyncContextManager[ManifestPath]:
     """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names."""
     return bundle_view(
         storage, archive_digest, ADMISSION_FILES, expand=source_build_files
@@ -194,14 +184,8 @@ def admission_view(
 def parse_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[OpenedBundle]:
-    """`PARSE_FILES` (with source Dockerfiles) over a skeleton of the rest."""
-    return open_bundle(
-        storage,
-        archive_digest,
-        PARSE_FILES,
-        expand=source_build_files,
-        skeleton=True,
-    )
+    """`PARSE_FILES` (with source Dockerfiles); every other file only exists."""
+    return open_bundle(storage, archive_digest, PARSE_FILES, expand=source_build_files)
 
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:
@@ -225,16 +209,20 @@ async def derive_bundle(
     storage: ObjectStorage,
     entries: Iterable[LayerEntry],
     changes: Mapping[str, bytes],
+    *,
+    modes: Mapping[str, int] | None = None,
 ) -> tuple[StoredObject, tuple[LayerEntry, ...]]:
     """A new layer manifest: *entries* with *changes* stored and swapped in, so
-    no unchanged file is read or uploaded again."""
+    no unchanged file is read or uploaded again; *modes* sets a changed file's mode."""
     derived = {entry.path: entry for entry in entries}
     for path, data in changes.items():
         previous = derived.get(path)
         if previous is not None and previous.directory:
             raise ValueError(f"{path} is a directory in the parent bundle")
         stored = await storage.put_bytes(data)
-        mode = previous.mode if previous is not None else REGULAR_MODE
+        mode = (modes or {}).get(path) or (
+            previous.mode if previous is not None else REGULAR_MODE
+        )
         derived[path] = LayerEntry(path, stored.digest, len(data), mode=mode)
         for parent in list(PurePosixPath(path).parents)[:-1]:
             derived.setdefault(
@@ -266,27 +254,74 @@ def bundle_path(bundle_root: Path, archive_digest: str) -> Path:
 #: `sha256-<64 hex>`, the on-disk spelling `bundle_path` produces. Anchored, so
 #: a directory that merely starts with a digest is not mistaken for one.
 _BUNDLE_DIR = re.compile(r"^(?P<algorithm>[a-z0-9]+)-(?P<hex>[0-9a-f]{32,128})$")
+#: `cas:<algorithm>:<hex>` exactly; `cas:<digest>:<job_id>` names a job's output.
+_TASK_DIGEST = re.compile(r"^(?P<algorithm>[a-z0-9]+):(?P<hex>[0-9a-f]{32,128})$")
+#: A wrapper task the local worker assembles at claim under its own `bundle_root`.
+LOCAL_TASK_SCHEME = "local:"
+_WRAPPER_NAME = re.compile(
+    r"^(?:quality|analysis)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+)
 
 
-def digest_from_bundle_path(path: Path | str) -> str | None:
-    """The archive digest a materialised bundle directory names, or None.
+def task_reference(archive_digest: str) -> str:
+    """How a control-plane row names a task: by content, never by a host path."""
+    if _TASK_DIGEST.match(archive_digest) is None:
+        raise ValueError(f"not a digest: {archive_digest!r}")
+    return f"{TASK_PATH_SCHEME}{archive_digest}"
 
-    The exact inverse of `bundle_path`, and it lives beside it so the encoding
-    and the decoding cannot drift. It exists because a job config carries a
-    *path*, not a digest: a gate job has `validity_gate_runs` to look the task
-    up in, and a plain `harbor_run` job has no such row -- but `bundle_path`
-    already promises the path is a pure function of content, so the digest is
-    recoverable from the path itself rather than from a column that would have
-    to be added and backfilled.
 
-    Returns None for anything that is not one of our directories -- a config
-    pointing at an on-disk corpus tree, say -- which is the signal to leave it
-    alone rather than to try to materialise it.
-    """
-    match = _BUNDLE_DIR.match(Path(path).name)
-    if match is None:
+def wrapper_reference(name: str) -> str:
+    """How a control-plane row names a wrapper task the local worker builds."""
+    if _WRAPPER_NAME.match(name) is None:
+        raise ValueError(f"not a wrapper name: {name!r}")
+    return f"{LOCAL_TASK_SCHEME}{name}"
+
+
+def task_reference_digest(value: Path | str) -> str | None:
+    """The archive digest a task reference names: `cas:<digest>`, or the legacy
+    `bundle_path` directory older rows hold; None for anything else."""
+    text = str(value)
+    if text.startswith(TASK_PATH_SCHEME):
+        match = _TASK_DIGEST.match(text[len(TASK_PATH_SCHEME) :])
+        return None if match is None else f"{match['algorithm']}:{match['hex']}"
+    if text.startswith(LOCAL_TASK_SCHEME):
         return None
-    return f"{match['algorithm']}:{match['hex']}"
+    match = _BUNDLE_DIR.match(Path(text).name)
+    return None if match is None else f"{match['algorithm']}:{match['hex']}"
+
+
+def resolve_task_path(value: Path | str, bundle_root: Path) -> Path:
+    """Where a task reference lives on this execution host; a legacy row's path
+    is already a host path and is returned unchanged."""
+    text = str(value)
+    if text.startswith(TASK_PATH_SCHEME):
+        digest = task_reference_digest(text)
+        if digest is None:
+            raise ValueError(f"task reference names no digest: {text!r}")
+        return bundle_path(bundle_root, digest)
+    if text.startswith(LOCAL_TASK_SCHEME):
+        name = text[len(LOCAL_TASK_SCHEME) :]
+        if _WRAPPER_NAME.match(name) is None:
+            raise ValueError(f"task reference names no wrapper: {text!r}")
+        return Path(bundle_root) / name
+    return Path(text)
+
+
+def resolve_task_references(
+    config: Mapping[str, object], bundle_root: Path
+) -> dict[str, object]:
+    """A copy of a Harbor job config whose task references are host paths under
+    *bundle_root*; what the local lane hands Harbor."""
+    resolved = dict(config)
+    tasks = config.get("tasks")
+    if isinstance(tasks, list):
+        resolved["tasks"] = [
+            {**task, "path": str(resolve_task_path(task["path"], bundle_root))}
+            if isinstance(task, dict) and isinstance(task.get("path"), str)
+            else task
+            for task in tasks
+        ]
+    return resolved
 
 
 async def materialise_bundle(
@@ -357,7 +392,7 @@ def evict_bundles(
         if candidate.name.startswith(_EVICTING):
             _rmtree(candidate)  # a sweep that crashed mid-delete
             continue
-        digest = digest_from_bundle_path(candidate)
+        digest = task_reference_digest(candidate)
         if digest is None or candidate.is_symlink() or not candidate.is_dir():
             continue
         files = [item for item in candidate.rglob("*") if item.is_file()]

@@ -724,3 +724,28 @@ def test_declared_build_files_names_each_role_dockerfile_inside_its_role() -> No
         "environment/side/Dockerfile",
         "tests/Dockerfile",
     }
+
+
+@pytest.mark.parametrize("context", ["/environment/side", "../../outside"])
+async def test_an_escaping_build_context_escapes_a_stored_task_as_it_does_on_disk(
+    tmp_path, context
+):
+    """Review (layer 2): a manifest path re-rooted an absolute context inside the
+    tree, so a stored task admitted what the same task on disk refuses."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.task_tree import load_manifest_tree
+
+    root = source_task(tmp_path / "task")
+    (root / "environment/side").mkdir()
+    (root / "environment/side/Dockerfile").write_text("FROM task-base:1\n")
+    (root / "environment/docker-compose.yaml").write_text(
+        yaml.safe_dump({"services": {"side": {"build": {"context": context}}}})
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(root)
+    tree = await load_manifest_tree(storage, stored.digest, ["**"])
+
+    with pytest.raises(ImageSourceError, match="escapes task bundle"):
+        inspect_image_sources(root)
+    with pytest.raises(ImageSourceError, match="escapes task bundle"):
+        inspect_image_sources(tree.root)

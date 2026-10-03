@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import tomllib
-from pathlib import Path
 
 from ge_core.harbor.image_sources import (
     ImageSourceError,
@@ -12,6 +11,7 @@ from ge_core.harbor.image_sources import (
     _dockerfile_instructions,
     dockerfile_frontend,
 )
+from ge_core.task_tree import TaskPath
 
 _PINNED = re.compile(
     r"(?P<host>[a-z0-9][a-z0-9.-]*(?::[0-9]+)?)/"
@@ -61,7 +61,8 @@ def normalized_image(reference: str) -> str:
     return result if tag else result + ":latest"
 
 
-def approved_source_images(root: Path, sources: ImageSources) -> dict[str, str]:
+def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, str]:
+    """The approved base image for each source recipe, refusing unapproved ones."""
     for recipe in sources.recipes:
         if "BUILDKIT_SYNTAX" in recipe.args:
             raise ImageSourceError("external Dockerfile frontends are not supported")

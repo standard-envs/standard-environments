@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
+from ge_core.task_tree import TaskPath
+
 REWARD_ERRORS_FILE = "reward-errors.json"
 VERIFIER_REWARD_ERRORS = Path("verifier") / REWARD_ERRORS_FILE
 INVALID_REWARD_DIMENSION = "__verifier__"
@@ -90,7 +92,7 @@ def parse_reward_errors(payload: object) -> dict[str, dict[str, Any]]:
     return parsed
 
 
-def read_reward_errors(path: Path) -> dict[str, dict[str, Any]]:
+def read_reward_errors(path: TaskPath) -> dict[str, dict[str, Any]]:
     """Read one sidecar, distinguishing absence from malformed evidence."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -121,7 +123,7 @@ def invalid_reward_errors(prefix: str | None = None) -> dict[str, dict[str, Any]
     }
 
 
-def collect_reward_errors(trial_dir: Path) -> dict[str, dict[str, Any]]:
+def collect_reward_errors(trial_dir: TaskPath) -> dict[str, dict[str, Any]]:
     """Collect root and every step sidecar using numeric-reward namespacing.
 
     A present but malformed sidecar is itself terminal verifier evidence. It

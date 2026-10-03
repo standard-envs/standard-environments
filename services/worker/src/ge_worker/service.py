@@ -138,7 +138,12 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.bundle import admission_view, digest_from_bundle_path, evict_bundles
+from ge_core.bundle import (
+    admission_view,
+    evict_bundles,
+    resolve_task_references,
+    task_reference_digest,
+)
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -189,6 +194,7 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import (
     JobRunner,
     JobSpec,
+    PhaseTreeSource,
     PlacementObserver,
     RunHandle,
     RunStatus,
@@ -203,6 +209,7 @@ from ge_core.retry_policy import (
 )
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.task_tree import ManifestPath
 from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -952,13 +959,15 @@ class JobService:
                     failed,
                 )
 
-    def _record_provider_metadata(self, job: JobSubmission) -> None:
+    async def _record_provider_metadata(self, job: JobSubmission) -> None:
         """Persist what a remote lane knows about the run that the tree does not."""
         describe = self._runner_attr(job, "provider_metadata")
         if describe is None:
             return
         try:
             metadata = describe(job.job_id)
+            if inspect.isawaitable(metadata):
+                metadata = await metadata
         except Exception:  # noqa: BLE001 -- metadata must not fail a finished job
             logger.warning("provider metadata unavailable for %s", job.job_id)
             return
@@ -1361,9 +1370,13 @@ class JobService:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
-                await prepare_gate_run(session, job, storage=self._services.storage)
+                await prepare_gate_run(
+                    session,
+                    job,
+                    storage=self._services.storage,
+                    bundle_root=self._services.settings.bundle_root,
+                )
             elif job.kind == TRIAL_ANALYZE_KIND:
-                api_settings = get_api_settings()
 
                 async def commit_analysis_claim() -> None:
                     try:
@@ -1376,15 +1389,9 @@ class JobService:
                 await prepare_trial_analysis(
                     session,
                     job,
+                    bundle_root=self._services.settings.bundle_root,
                     storage=self._services.storage,
-                    artifact_cache_root=(
-                        self._services.settings.bundle_root / "trial-artifacts"
-                    ),
                     lane_output_storage=self._lane_output_storage,
-                    max_snapshot_bytes=api_settings.trial_artifact_snapshot_max_bytes,
-                    max_cache_bytes=api_settings.trial_artifact_cache_max_bytes,
-                    max_snapshot_files=api_settings.trial_artifact_snapshot_max_files,
-                    max_cache_files=api_settings.trial_artifact_cache_max_files,
                     before_recovery=commit_analysis_claim,
                 )
             else:
@@ -1561,7 +1568,14 @@ class JobService:
             return job
         spec = JobSpec(
             job_id=job.job_id,
-            harbor_job_config=job.harbor_job_config,
+            # Rows name tasks by reference; only the local lane needs host paths.
+            harbor_job_config=(
+                job.harbor_job_config
+                if job.environment in REMOTE_PHASE_LANES
+                else resolve_task_references(
+                    job.harbor_job_config, self._services.settings.bundle_root
+                )
+            ),
             environment=job.environment,
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
@@ -1882,7 +1896,7 @@ class JobService:
         digest: str | None = None
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
-            digest = digest_from_bundle_path(raw) if raw else None
+            digest = task_reference_digest(raw) if raw else None
             if digest:
                 break
         local_refs: list[str] = []
@@ -1940,7 +1954,7 @@ class JobService:
             for tasks in paths
             for entry in tasks or []
             if isinstance(entry, dict)
-            and (digest := digest_from_bundle_path(str(entry.get("path") or "")))
+            and (digest := task_reference_digest(str(entry.get("path") or "")))
         }
         api_settings = get_api_settings()
         try:
@@ -2144,7 +2158,7 @@ class JobService:
     ) -> ObjectStorage | None:
         """445: read side of a batch phase's output bucket (the API's own opener)."""
         return await lane_output_storage_for(
-            self._services.settings, self._services.secrets, self._services.storage
+            self._services.settings, self._services.storage
         )(job, phase)
 
     async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
@@ -2158,7 +2172,12 @@ class JobService:
         if discard is None:
             return EvidenceCleanupResult(complete=True, progressed=False)
         try:
-            cleanup = await asyncio.to_thread(discard, job.job_id)
+            # A remote lane's handle lives in a row; a local runner's on its disk.
+            cleanup = (
+                await discard(job.job_id)
+                if inspect.iscoroutinefunction(discard)
+                else await asyncio.to_thread(discard, job.job_id)
+            )
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
             return EvidenceCleanupResult(complete=False, progressed=False)
@@ -2249,7 +2268,7 @@ class JobService:
         True means handled, not requeued; an unreadable handle is never relaunched."""
         if job.external_ref is not None:
             return False
-        durable, invalid = self._read_valid_durable_handle(job)
+        durable, invalid = await self._read_valid_durable_handle(job)
         if durable is None and not invalid:
             return False
         if invalid:
@@ -2266,7 +2285,7 @@ class JobService:
         await self.poll(session, job)
         return True
 
-    def _read_valid_durable_handle(
+    async def _read_valid_durable_handle(
         self, job: JobSubmission
     ) -> tuple[RunHandle | None, bool]:
         """Return a strictly job-bound persisted handle and invalidity flag."""
@@ -2275,6 +2294,8 @@ class JobService:
             return None, False
         try:
             durable = read_handle(job.job_id)
+            if inspect.isawaitable(durable):
+                durable = await durable
         except Exception:  # noqa: BLE001 -- malformed state fails closed
             logger.exception("could not rehydrate runner handle for %s", job.job_id)
             return None, True
@@ -2316,7 +2337,7 @@ class JobService:
         rehydrated: RunHandle | None = None
         invalid_handle = False
         if runtime_state is RuntimeState.INACTIVE:
-            rehydrated, invalid_handle = self._read_valid_durable_handle(job)
+            rehydrated, invalid_handle = await self._read_valid_durable_handle(job)
             if invalid_handle:
                 await session.flush()
                 return PollOutcome(
@@ -2668,7 +2689,14 @@ class JobService:
             )
 
         try:
-            result = await self._runner_for(job).collect(handle)
+            runner = self._runner_for(job)
+            result = await runner.collect(handle)
+            # SN-U11: a remote lane's output is read from its shipped manifests.
+            output_dir: str | ManifestPath | None = job.output_dir
+            if job.environment in REMOTE_PHASE_LANES:
+                if not isinstance(runner, PhaseTreeSource):
+                    raise TypeError(f"{job.environment} runner reads no phase tree")
+                output_dir = await runner.phase_tree(handle)
             resolve_task_by_digest = True
             if job.kind == GATE_KIND:
                 gate_run = await session.get(ValidityGateRun, job.job_id)
@@ -2693,7 +2721,14 @@ class JobService:
                 credential_id=provenance_id,
                 credential_source=credential_source,
                 scrub=scrub,
-                output_dir=job.output_dir,
+                output_dir=output_dir,
+                task_storage=self._services.storage,
+                # A wrapper task (quality, analysis) exists only on a local lane's disk.
+                task_bundle_root=(
+                    None
+                    if job.environment in REMOTE_PHASE_LANES
+                    else self._services.settings.bundle_root
+                ),
                 resolve_task_by_digest=resolve_task_by_digest,
                 gateway_usage=await self._gateway_usage(job),
                 canonical_model_name=byok_identity[0] if byok_identity else None,
@@ -2786,7 +2821,7 @@ class JobService:
             scrub=terminal_scrub or _reject_untrusted_artifact,
         )
 
-        self._record_provider_metadata(job)
+        await self._record_provider_metadata(job)
         await self._record_retained_evidence_digests(session, job)
         await self._record_terminal_failure(session, job, current, demoted=demoted)
 
@@ -3259,28 +3294,10 @@ class JobService:
     async def _discard_run_output(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
-        """445: a batch job's local trees were ingest scratch and go; 457: a local
-        lane's run folder ships to the bucket, then goes too. The bucket holds
-        the record."""
+        """457: a local lane's run folder ships to the bucket, then goes; a remote
+        lane keeps nothing on this host (SN-U11). The bucket holds the record."""
         if job.environment in LOCAL_SHIP_LANES:
             await self._ship_local_output(session, job)
-            return
-        if job.environment not in REMOTE_PHASE_LANES:
-            return
-        discard = self._runner_attr(job, "discard_output")
-        if discard is None:
-            return
-        try:
-            removed = await asyncio.to_thread(discard, job.job_id)
-        except Exception as exc:  # noqa: BLE001 -- scratch cleanup cannot fail a job
-            logger.warning(
-                "run output cleanup failed safely for %s (%s)",
-                job.job_id,
-                type(exc).__name__,
-            )
-            return
-        if removed:
-            logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
     async def _ship_local_output(
         self, session: AsyncSession, job: JobSubmission
@@ -4105,10 +4122,14 @@ class JobService:
                 # holds its slot for the VM's lifetime and never uses docker.
                 # Host lanes are this stack's own machine; the VM ceiling below
                 # is one GCP quota, so it counts every deployment's rows.
+                # A registered lane whose Harbor runs here (ec2 beside a docker
+                # default) draws on the host cap too; only shared lanes skip it.
+                host_remote = [e for e in remote if e in WORKER_LOCAL_ENVIRONMENTS]
+                shared_remote = [e for e in remote if e not in host_remote]
                 running_local = await store.running_count(
                     session,
                     kinds=self._settings.kinds,
-                    environments=[local],
+                    environments=[local, *host_remote],
                     deployment=self.deployment,
                 )
                 cap_local = max(0, self._settings.max_running_jobs - running_local)
@@ -4127,12 +4148,16 @@ class JobService:
                     session, environments=vm_lanes
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
-                cap_remote = cap_vms if remote else 0
+                cap_remote = cap_vms if shared_remote else 0
+                # A default lane that starts a VM per job (ec2) is bounded by both caps.
+                local_holds_vm = local in VM_LANES
+                if local_holds_vm:
+                    cap_local = min(cap_local, cap_vms)
                 await self._warn_if_capacity_exhausted(
                     session,
                     running_count=running_local,
                     capacity=cap_local,
-                    environments=[local],
+                    environments=[local, *host_remote],
                 )
                 candidate_job_ids = set(
                     await session.scalars(
@@ -4181,11 +4206,31 @@ class JobService:
                         )
                         if claimed is not None:
                             cap_local -= 1
+                            if local_holds_vm:
+                                cap_vms -= 1
+                                cap_remote = min(cap_remote, cap_vms)
+                    host_lanes = [
+                        e for e in host_remote if e not in VM_LANES or cap_vms > 0
+                    ]
+                    if claimed is None and cap_local > 0 and host_lanes:
+                        claimed = await store.claim(
+                            session,
+                            kinds=claim_kinds,
+                            environments=host_lanes,
+                            job_ids=candidate_job_list,
+                            exclude_job_ids=blocked_job_ids,
+                            deployment=self.deployment,
+                        )
+                        if claimed is not None:
+                            cap_local -= 1
+                            if claimed.environment in VM_LANES:
+                                cap_vms -= 1
+                                cap_remote = min(cap_remote, cap_vms)
                     if claimed is None and cap_remote > 0:
                         claimed = await store.claim(
                             session,
                             kinds=claim_kinds,
-                            environments=remote,
+                            environments=shared_remote,
                             job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
                             deployment=self.deployment,
@@ -4193,6 +4238,8 @@ class JobService:
                         if claimed is not None:
                             cap_remote -= 1
                             cap_vms -= 1
+                            if local_holds_vm:
+                                cap_local = min(cap_local, cap_vms)
                     if claimed is None:
                         break
                     _reserve_admitted_trials(claimed)

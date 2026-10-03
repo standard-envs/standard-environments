@@ -84,11 +84,13 @@ from ge_api.db.tables.harbor import (
     UNKNOWN_PROVIDER,
     Agent,
     Dataset,
+    HarnessRegistrySnapshot,
     Job,
     Model,
     Trial,
     TrialAnalysis,
     TrialReward,
+    TrialTranscriptProjection,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
@@ -109,6 +111,7 @@ from ge_api.db.tables.jobs import (
     JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
+    RunnerHandle,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -145,7 +148,11 @@ from ge_api.db.tables.run_groups import (
     RunGroupTarget,
     RunGroupTask,
 )
-from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
+from ge_api.db.tables.run_purges import (
+    RunPurge,
+    RunPurgeJobOutcome,
+    RunPurgePreviewToken,
+)
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -162,6 +169,7 @@ from ge_api.db.tables.tasks import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
@@ -236,6 +244,7 @@ __all__ = [
     "JobModelTarget",
     "JobProviderPhase",
     "JobSandboxGpu",
+    "RunnerHandle",
     "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",
@@ -265,6 +274,7 @@ __all__ = [
     "RunGroupTask",
     "RunPurge",
     "RunPurgeJobOutcome",
+    "RunPurgePreviewToken",
     "Rfq",
     "RfqDomainTag",
     "RfqRequiredApp",
@@ -285,8 +295,11 @@ __all__ = [
     "TrialAnalysis",
     "TrialCriterionResult",
     "TrialReward",
+    "TrialTranscriptProjection",
+    "HarnessRegistrySnapshot",
     "User",
     "UserCredential",
+    "UserCliModels",
     "UserCapability",
     "ValidityGateResult",
     "ValidityGateRun",

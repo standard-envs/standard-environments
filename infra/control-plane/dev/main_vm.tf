@@ -88,6 +88,15 @@ resource "google_service_account_iam_member" "main_vm_mints_registry_pulls" {
   member             = local.runtime_sa_member
 }
 
+# OQ4 (2026-10-02): the worker submits Batch jobs as ge-batch-worker by impersonating
+# it from the runtime account, so the worker's key is gone.
+resource "google_service_account_iam_member" "main_vm_acts_as_batch_worker" {
+  for_each           = local.main_vm
+  service_account_id = "projects/${var.project_id}/serviceAccounts/ge-batch-worker@${var.project_id}.iam.gserviceaccount.com"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = local.runtime_sa_member
+}
+
 resource "google_project_iam_member" "main_vm_logs" {
   for_each = local.main_vm
   project  = var.project_id

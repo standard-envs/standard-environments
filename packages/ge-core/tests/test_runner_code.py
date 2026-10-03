@@ -26,6 +26,19 @@ DIGEST = "sha256:" + "ab" * 32
 WHEEL = "ge_core-0.1.0-py3-none-any.whl"
 
 
+@pytest.fixture(autouse=True)
+def _clear_runner_code_settings():
+    """Prebuilt-wheel settings must not leak into another provider's tests."""
+    from ge_core.config import get_settings
+    from ge_core.runner_code import process_wheels
+
+    get_settings.cache_clear()
+    process_wheels.cache_clear()
+    yield
+    get_settings.cache_clear()
+    process_wheels.cache_clear()
+
+
 def test_the_bootstrap_reads_the_key_the_cas_adapter_writes() -> None:
     assert cas_key("", DIGEST) == gcs_key(DIGEST)
     assert cas_key("inputs", DIGEST) == f"inputs/{gcs_key(DIGEST)}"
@@ -81,9 +94,11 @@ def test_verified_wheels_are_installed_without_dependencies(
     assert (tmp_path / WHEEL).read_bytes() == data
 
 
-def test_an_unknown_store_scheme_is_refused() -> None:
+@pytest.mark.parametrize("store", ["file:///tmp/cas", "s3://retired-bucket/prefix"])
+def test_an_unknown_store_scheme_is_refused(store: str) -> None:
+    """Only `gs://` stores exist since the AWS Batch lane's S3 CAS was retired."""
     with pytest.raises(BootstrapError, match="unsupported"):
-        runner_bootstrap._reader("file:///tmp/cas")
+        runner_bootstrap._reader(store)
 
 
 def test_the_bootstrap_fails_before_exec_when_the_worker_sent_no_code(

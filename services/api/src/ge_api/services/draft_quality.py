@@ -52,6 +52,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.quality import assemble_quality_check_task, load_quality_definition
+from ge_core.bundle import resolve_task_path, wrapper_reference
 from ge_core.models.credential import CredentialRole
 from ge_core.models.task import GateError, GateRung
 from ge_core.ports.meter import CostMeter, enforce_ceiling
@@ -61,11 +62,12 @@ from ge_core.ports.storage import ObjectStorage
 VALID_OUTCOMES = {"pass", "fail", "not_applicable"}
 
 
-def _quality_job_config(wrapper: Path, *, agent: str, model: str) -> dict[str, Any]:
+def _quality_job_config(wrapper: str, *, agent: str, model: str) -> dict[str, Any]:
+    """The check's Harbor config; *wrapper* is a `local:` reference built at claim."""
     return {
         "n_attempts": 1,
         "agents": [{"name": agent, "model_name": model}],
-        "tasks": [{"path": str(wrapper)}],
+        "tasks": [{"path": wrapper}],
     }
 
 
@@ -158,8 +160,7 @@ async def enqueue_draft_quality_check(
     )
     definition = load_quality_definition()
     job_id = uuid4()
-    bundle_root = Path(oracle_job.harbor_job_config["tasks"][0]["path"]).parent
-    wrapper = bundle_root / f"quality-{job_id}"
+    wrapper = wrapper_reference(f"quality-{job_id}")
     job = JobSubmission(
         job_id=job_id,
         credentials=[
@@ -197,14 +198,20 @@ async def enqueue_draft_quality_check(
 
 
 async def prepare_draft_quality_check(
-    session: AsyncSession, job: JobSubmission, *, storage: ObjectStorage
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    storage: ObjectStorage,
+    bundle_root: Path,
 ) -> Path:
+    """Assemble the check's wrapper task under this host's *bundle_root* at claim
+    and return it; refuses when the source or evaluator moved since enqueue."""
     quality = await session.get(DraftQualityCheckRun, job.job_id)
     if quality is None:
         raise GateRunRefused(f"job {job.job_id} has no quality association")
     subject = await _quality_subject(session, quality)
 
-    wrapper = Path(job.harbor_job_config["tasks"][0]["path"])
+    wrapper = resolve_task_path(job.harbor_job_config["tasks"][0]["path"], bundle_root)
     source = await materialise_bundle(
         storage, subject.storage_digest, wrapper.parent / "revisions"
     )

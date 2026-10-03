@@ -5,13 +5,13 @@ from __future__ import annotations
 import math
 import re
 import tomllib
-from pathlib import Path
 from typing import Literal
 
 from harbor.models.task.config import TaskConfig, TaskOS
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.task_tree import TaskPath
 
 
 class Resources(BaseModel):
@@ -36,7 +36,7 @@ def _memory_mib(value: object) -> int:
 
 
 def _compose_resources(
-    root: Path, phase: str, cpus: int, memory: int
+    root: TaskPath, phase: str, cpus: int, memory: int
 ) -> tuple[int, int]:
     """Sum one phase's Compose services into (CPUs, MiB), floored at the task's ask."""
     for name in ("docker-compose.yaml", "docker-compose.yml"):
@@ -97,7 +97,7 @@ def _compose_resources(
     return cpus, memory
 
 
-def task_resources(root: Path, *, image_bytes: int = 0) -> Resources:
+def task_resources(root: TaskPath, *, image_bytes: int = 0) -> Resources:
     """Freeze the bundle at `root` into one VM size; ValueError when unsupported."""
     task = TaskConfig.model_validate(tomllib.loads((root / "task.toml").read_text()))
     environments = [task.environment]

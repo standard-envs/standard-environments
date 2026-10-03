@@ -99,13 +99,19 @@ from ge_api.services.credentials import (
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.quality import QUALITY_AGENT
 from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
+    CorruptBundleObject,
+    LegacyTarballBundle,
     bundle_path,
-    digest_from_bundle_path,
     materialise_bundle,
+    parse_view,
+    resolve_task_path,
+    task_reference,
+    task_reference_digest,
 )
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
+from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.review import ReviewState
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
@@ -115,6 +121,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +153,7 @@ class GateRunRefused(RuntimeError):
     """
 
 
-def gate_job_config(bundle_root: Path | str, rung: GateRung) -> dict[str, Any]:
+def gate_job_config(task_ref: str, rung: GateRung) -> dict[str, Any]:
     """The Harbor `JobConfig` for one rung, as a plain dict.
 
     **One agent, not two.** `JobConfig.agents` is a list and Harbor does fan out
@@ -167,7 +174,7 @@ def gate_job_config(bundle_root: Path | str, rung: GateRung) -> dict[str, Any]:
     return {
         "n_attempts": 1,
         "agents": [{"name": rung.value}],
-        "tasks": [{"path": str(bundle_root)}],
+        "tasks": [{"path": task_ref}],
     }
 
 
@@ -346,7 +353,6 @@ async def enqueue_gate_run_idempotent(
     task: Task | _GateSubject,
     *,
     meter: CostMeter,
-    bundle_root: Path,
     submitted_by: str | None = None,
     estimated_usd: float = 0.0,
     quality_estimated_usd: float | None = None,
@@ -553,9 +559,7 @@ async def enqueue_gate_run_idempotent(
         submitted_by=submitted_by,
         status=RunStatus.PENDING,
         environment=environment,
-        harbor_job_config=gate_job_config(
-            bundle_path(bundle_root, task.archive_digest), rung
-        ),
+        harbor_job_config=gate_job_config(task_reference(task.archive_digest), rung),
         estimated_usd=estimated_usd,
         max_attempts=max_attempts,
     )
@@ -595,18 +599,26 @@ async def enqueue_gate_run(
 
 
 async def prepare_gate_run(
-    session: AsyncSession, job: JobSubmission, *, storage: ObjectStorage
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    storage: ObjectStorage,
+    bundle_root: Path,
 ) -> Path:
-    """Put the bundle on disk before Harbor is launched. Returns its root.
-
-    Called from the worker's claim path. Idempotent by content address, so a
-    retry, a second worker, or a restart all cost at most one extra unpack.
-    """
+    """Put the bundle under this host's *bundle_root* before Harbor launches and
+    return its root; called at claim, idempotent by content address."""
+    remote = job.environment in REMOTE_PHASE_LANES
     quality = await session.get(DraftQualityCheckRun, job.job_id)
     if quality is not None:
+        if remote:
+            raise GateRunRefused(
+                f"draft quality checks run on a local lane, not {job.environment}"
+            )
         from ge_api.services.draft_quality import prepare_draft_quality_check
 
-        return await prepare_draft_quality_check(session, job, storage=storage)
+        return await prepare_draft_quality_check(
+            session, job, storage=storage, bundle_root=bundle_root
+        )
     run = await session.get(ValidityGateRun, job.job_id)
     if run is None:
         raise GateRunRefused(f"job {job.job_id} has no gate subject recorded")
@@ -629,18 +641,36 @@ async def prepare_gate_run(
             )
         storage_digest = revision.manifest_digest
 
-    root = Path(job.harbor_job_config["tasks"][0]["path"]).parent
-    materialised = await materialise_bundle(storage, storage_digest, root)
-    if draft is not None:
-        actual = harbor_content_digest(materialised)
-        if actual != run.digest:
-            raise GateRunRefused(
-                f"draft gate materialised digest {actual}, expected {run.digest}"
-            )
-        metadata = parse_bundle(materialised)
-        if (metadata.org, metadata.name) != (draft.org, draft.name):
-            raise GateRunRefused("draft gate materialised task identity changed")
+    target = resolve_task_path(job.harbor_job_config["tasks"][0]["path"], bundle_root)
+    if remote:
+        # The Batch runner materialises its own copy from the digest; the
+        # control plane checks identity from the manifest and writes nothing.
+        try:
+            async with parse_view(storage, storage_digest) as opened:
+                _check_draft_identity(opened.root, run, draft)
+        except (CorruptBundleObject, LegacyTarballBundle) as exc:
+            raise GateRunRefused(str(exc)) from exc
+        return target
+    materialised = await materialise_bundle(storage, storage_digest, target.parent)
+    _check_draft_identity(materialised, run, draft)
     return materialised
+
+
+def _check_draft_identity(
+    root: TaskPath, run: ValidityGateRun, draft: TaskDraft | None
+) -> None:
+    """A draft gate grades only the revision it recorded: same Harbor digest,
+    same task identity."""
+    if draft is None:
+        return
+    actual = harbor_content_digest(root)
+    if actual != run.digest:
+        raise GateRunRefused(
+            f"draft gate materialised digest {actual}, expected {run.digest}"
+        )
+    metadata = parse_bundle(root)
+    if (metadata.org, metadata.name) != (draft.org, draft.name):
+        raise GateRunRefused("draft gate materialised task identity changed")
 
 
 @dataclass(slots=True)
@@ -1045,23 +1075,12 @@ async def _enqueue_oracle_rung(
     *,
     meter: CostMeter,
 ) -> GateEnqueueResult:
-    """Queue the paid rung behind a clean nop.
-
-    Everything it needs is on the nop job: the same submitter to meter against,
-    the same environment, and the bundle root already in its config -- so the
-    ladder carries its own context rather than needing settings re-read in a
-    worker that may be configured differently from the API that started it.
-
-    The ceiling is checked again here, against the rung that actually spends. It
-    was checked at enqueue for the whole ladder, but that was minutes ago and a
-    balance moves.
-    """
-    bundle_root = Path(nop_job.harbor_job_config["tasks"][0]["path"]).parent
+    """Queue the paid rung behind a clean nop, from the nop job's own submitter,
+    environment and task; the ceiling is checked again because a balance moves."""
     return await enqueue_gate_run_idempotent(
         session,
         task,
         meter=meter,
-        bundle_root=bundle_root,
         submitted_by=nop_job.submitted_by,
         estimated_usd=nop_job.estimated_usd or 0.0,
         quality_estimated_usd=run.quality_estimated_usd,

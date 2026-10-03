@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-02T02:52:10Z"
+timestamp: "2026-10-02T19:52:04Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -17,10 +17,10 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/aws-retire-batch-lane"
-  at: "2026-10-02T02:41:43Z"
-  details: "AWS Batch retired (2026-10-02): forks and private versions are gated by the approved-source checks alone."
-  method: "AWS Batch retired (2026-10-02): read the fork and private-version paragraphs against forks.py and private_versions.py (comments updated) and sandbox.py (no AWS accepted-only refusal). Earlier: Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_run_groups_custom_source.py and test_migrations.py. Earlier: Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_custom_benchmark_locks.py, test_run_groups_custom_source.py and test_migrations.py."
+  by: "store-nothing"
+  at: "2026-10-02T19:52:04Z"
+  method: "Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green."
+  details: "Earlier: AWS Batch retired (2026-10-02): read the fork and private-version paragraphs against forks.py and private_versions.py (comments updated) and sandbox.py (no AWS accepted-only refusal). Earlier: Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_run_groups_custom_source.py and test_migrations.py. Earlier: Read against the code; test_forks_api.py, test_forks.py, test_custom_benchmarks_api.py, test_custom_benchmarks_constraints.py, test_private_versions.py, test_custom_benchmark_locks.py, test_run_groups_custom_source.py and test_migrations.py. AWS Batch retired (2026-10-02): forks and private versions are gated by the approved-source checks alone."
   status: pass
 stale_after: "2027-09-30"
 related:
@@ -71,7 +71,10 @@ then id), so any two batches take the identity locks those names need in one
 order, whichever parents they name;
 the response and the benchmark keep the request's order. The fork is `private`, keeps the
 parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
-records `forked_from_digest`, and is `accepted` when its parent is, so the
+records `forked_from_digest` (a fork stores one new object, its renamed `task.toml`,
+plus a manifest derived from the parent's entries; `forks.rewrite_task_name` edits the
+in-memory `task.toml` of the parent's manifest tree, so no bundle is copied:
+`test_a_fork_stores_one_file_and_a_manifest`), and is `accepted` when its parent is, so the
 approved-source checks in `sandbox.py` treat it like its parent. Any
 other parent state starts the fork as `draft`: a mid-review state has no
 submission or gate row behind it on the fork.

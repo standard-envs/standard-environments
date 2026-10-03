@@ -291,7 +291,7 @@ async def test_a_fetch_tied_with_the_last_applied_one_changes_nothing(
         del session
         return tie
 
-    monkeypatch.setattr(service, "_database_now", fixed_clock)
+    monkeypatch.setattr(service, "database_now", fixed_clock)
     sessions = _sessions(isolated_engine)
     async with sessions() as session, session.begin():
         session.add(

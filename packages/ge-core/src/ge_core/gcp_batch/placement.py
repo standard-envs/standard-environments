@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
-from ge_core.gcp_batch.credentials import service_account_credentials
 from ge_core.gcp_batch.gpus import (
     GLOBAL_GPUS_METRIC,
     GpuUnavailable,
@@ -302,15 +301,15 @@ class CapacityClient(Protocol):
 
 
 class GoogleCapacityClient:
-    def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
+    def __init__(self, *, project: str, credentials: Any) -> None:
+        """Regional quota and machine-type reads in `project`, as the worker."""
         from google.cloud import compute_v1
 
-        creds = service_account_credentials(credentials_info)
         self._project = project
-        self._regions = compute_v1.RegionsClient(credentials=creds)
-        self._machine_types = compute_v1.MachineTypesClient(credentials=creds)
-        self._projects = compute_v1.ProjectsClient(credentials=creds)
-        self._accelerators = compute_v1.AcceleratorTypesClient(credentials=creds)
+        self._regions = compute_v1.RegionsClient(credentials=credentials)
+        self._machine_types = compute_v1.MachineTypesClient(credentials=credentials)
+        self._projects = compute_v1.ProjectsClient(credentials=credentials)
+        self._accelerators = compute_v1.AcceleratorTypesClient(credentials=credentials)
 
     async def close(self) -> None:
         await asyncio.gather(

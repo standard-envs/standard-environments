@@ -9,6 +9,10 @@ import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ge_core.ports.storage import ObjectStorage
 
 VERSION = 3
 LEGACY_VERSION = 2
@@ -254,3 +258,17 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
     if _encode(entries, version=version) != data:
         raise LayerManifestError("layer manifest is not canonically encoded")
     return tuple(entries)
+
+
+async def read_layer_manifest(
+    storage: ObjectStorage, digest: str, *, max_bytes: int = MAX_LAYER_MANIFEST_BYTES
+) -> bytes:
+    """A manifest's verified bytes, transferring at most *max_bytes* plus one."""
+    from ge_core.storage_stream import CorruptObject, TooLarge
+
+    data = await storage.get_prefix(digest, max_bytes + 1)
+    if len(data) > max_bytes:
+        raise TooLarge(f"layer manifest {digest} exceeds {max_bytes} bytes")
+    if digest_bytes(data) != digest:
+        raise CorruptObject(f"layer manifest does not match digest {digest}")
+    return data

@@ -8,6 +8,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +22,6 @@ from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digest
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 _BARE_DIGEST = re.compile(PG_DIGEST_REGEX)
 #: `PG_DIGEST_REGEX` is anchored; unwrapped so it can sit inside a larger pattern.
 _DIGEST_BODY = PG_DIGEST_REGEX.strip("^$")
-#: `cas:<digest>:<job_id>` (182): a retained digest and whose CAS layout it uses.
-_WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY}):")
+#: `cas:<digest>:<job_id>` (182), or a bare `cas:<digest>` (a CLI snapshot, SN-U9).
+_WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY})(?::|$)")
 #: A CLI import's `output_dir` ends in the retained bundle's digest as a path part.
 _PATH_DIGEST = re.compile(r"(?:^|/)sha256-([0-9a-f]{64})/?$")
 #: CLI-import projection keys whose values are snapshot roots (`cli_evidence_policy`).
@@ -39,6 +39,8 @@ _PROJECTION_DIGEST_KEYS = ("private_snapshot_digest", "public_snapshot_digest")
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 #: How many unreferenced digests a report keeps as examples, per class.
 REPORT_SAMPLE_SIZE = 50
+#: A staging object older than this belongs to a write that died (SN-KTD2).
+STAGING_SWEEP_AGE = timedelta(days=1)
 _TERMINAL = frozenset({RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED})
 
 #: Digest columns the schema does not `digest_check` (they predate it or wrap the
@@ -139,9 +141,10 @@ async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozens
     """*digest*'s file blobs when it is a layer manifest in *storage*; empty
     when absent, an archive, or past `MAX_MANIFEST_BYTES`."""
     try:
-        if await storage.stat(digest) > MAX_MANIFEST_BYTES:
+        raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
+        if len(raw) > MAX_MANIFEST_BYTES:
             return frozenset()
-        entries = decode_layer_manifest(await storage.get_bytes(digest))
+        entries = decode_layer_manifest(raw)
     except (FileNotFoundError, LayerManifestError, UnicodeDecodeError, ValueError):
         return frozenset()
     return frozenset(
@@ -192,6 +195,8 @@ class UnreferencedDigest:
 
 @dataclass(slots=True)
 class SweepReport:
+    """What one sweep pass found and removed."""
+
     store: str = ""
     scanned: int = 0
     scanned_bytes: int = 0
@@ -205,6 +210,8 @@ class SweepReport:
     deleted: list[str] = field(default_factory=list)
     deleted_bytes: int = 0
     truncated: bool = False
+    #: Crash-left `put_stream` staging objects removed (delete runs only).
+    staging_deleted: int = 0
 
 
 class SweepRefused(RuntimeError):
@@ -291,11 +298,15 @@ async def sweep_content_store(
             if await storage.delete(digest):
                 report.deleted.append(digest)
                 report.deleted_bytes += size
+    if delete:
+        report.staging_deleted = await storage.sweep_staging(
+            older_than=STAGING_SWEEP_AGE
+        )
     return report
 
 
 async def configured_content_stores(
-    settings: Settings, secrets: SecretStore, default_storage: ObjectStorage
+    settings: Settings, default_storage: ObjectStorage
 ) -> AsyncIterator[tuple[str, ObjectStorage]]:
     """Every store a run's tree can land in: the CAS bucket and the gcpbatch bucket."""
     yield "default", default_storage
@@ -303,10 +314,10 @@ async def configured_content_stores(
     if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
         from google.cloud import storage as gcs
 
-        from ge_core.adapters.factory import load_gcp_worker_credentials
+        from ge_core.adapters.factory import gcp_worker_credentials
         from ge_core.adapters.gcs_storage import GcsStorage
 
-        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        credentials = await gcp_worker_credentials(settings)
         client = await asyncio.to_thread(
             gcs.Client, project=estate.project, credentials=credentials
         )

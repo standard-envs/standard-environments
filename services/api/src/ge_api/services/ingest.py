@@ -182,6 +182,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.images import ResolvedImage, record_image, resolve_image
 from ge_api.services.results import _read_trial_results, ingest_job_result
+from ge_core.config import get_settings
 from ge_core.models.catalog import ComponentKind, ImageOrigin
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskProvenance
@@ -1454,7 +1455,8 @@ async def ingest_job(
 
     # The shared filesystem reader merges each lock digest while carrying
     # sidecars in private typed candidates, separate from forgeable mappings.
-    batch = _read_trial_results(job_dir)
+    # An operator's local corpus: its tasks sit under this machine's bundle root.
+    batch = _read_trial_results(job_dir, task_bundle_root=get_settings().bundle_root)
     candidates = {}
     payloads: dict[str, dict[str, Any]] = {}
     for candidate in batch.candidates:

@@ -16,6 +16,8 @@ from typing import Any
 
 import yaml
 
+from ge_core.task_tree import TaskPath
+
 POLICY = "on_demand"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
@@ -183,7 +185,8 @@ def image_policy(raw: dict[str, Any]) -> str | None:
     return policy
 
 
-def contained(root: Path, path: Path) -> Path:
+def contained[P: TaskPath](root: P, path: P) -> P:
+    """*path* resolved, refused unless it lies under *root*."""
     resolved = path.resolve()
     if not resolved.is_relative_to(root.resolve()):
         raise ImageSourceError(f"build path escapes task bundle: {path.name}")
@@ -293,11 +296,13 @@ class ImageRecipe:
 
 @dataclass(frozen=True)
 class ImageSources:
+    """The images a task builds from source and the external ones it pulls."""
+
     recipes: tuple[ImageRecipe, ...]
     external_images: tuple[str, ...]
     image_services: dict[str, str] = field(default_factory=dict)
     image_service_platforms: dict[str, str] = field(default_factory=dict)
-    task_root: Path | None = None
+    task_root: TaskPath | None = None
 
     @property
     def base_images(self) -> tuple[str, ...]:
@@ -373,7 +378,8 @@ def declared_build_files(compose: dict[str, str]) -> set[str]:
     return paths
 
 
-def inspect_image_sources(root: Path) -> ImageSources | None:
+def inspect_image_sources(root: TaskPath) -> ImageSources | None:
+    """The task's image sources, any parse failure raised as `ImageSourceError`."""
     try:
         return _inspect_image_sources(root)
     except ImageSourceError:
@@ -382,7 +388,8 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
         raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
 
 
-def _inspect_image_sources(root: Path) -> ImageSources | None:
+def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
+    """Read task.toml and each role's Compose file into the task's image sources."""
     from ge_core.gcp_batch.egress import require_workload_image_names
 
     raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
@@ -474,9 +481,7 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 raise ImageSourceError("Compose no_cache must be a boolean")
             context_value = build.get("context", ".")
             if isinstance(context_value, str):
-                context_value = context_value.replace(
-                    "${CONTEXT_DIR}", str(directory.resolve())
-                )
+                context_value = context_value.replace("${CONTEXT_DIR}", ".")
             context = contained(directory, directory / context_value)
             dockerfile = contained(
                 directory, context / build.get("dockerfile", "Dockerfile")
