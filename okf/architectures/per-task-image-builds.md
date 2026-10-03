@@ -19,7 +19,7 @@ verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"
   method: "Moved from docs/implementation/per-task-image-builds.md (2026-10-03). Checked by search, not a full read: image_sources.py has POLICY on_demand, the Compose include, extends and profiles refusals, target and platform handling, heredoc-aware instruction parsing and the stage and image dependency-cycle refusals; dataset_images.py reports build_on_run; manifest.py carries source_build_protocol. The AWS Batch sentences were removed because that lane was retired on 2026-10-02. The cleanup-journal, evidence-file and acceptance passages were carried over without a re-read, which is why the status is draft."
-  details: "Docs folded into okf (2026-10-03): the legacy page becomes this note, minus its AWS Batch sentences."
+  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note, minus its AWS Batch sentences."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -27,6 +27,9 @@ related:
   - "okf/architectures/source-build-network.md"
   - "okf/runbooks/dataset-image-readiness.md"
 depends_on: []
+covers:
+  # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
+  - "docs/implementation/per-task-image-builds.md"
 implements: []
 supersedes: []
 ---

@@ -19,7 +19,7 @@ verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"
   method: "Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
-  details: "Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
+  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -27,6 +27,9 @@ related:
   - "okf/runbooks/dataset-image-readiness.md"
   - "okf/architectures/two-vm-gcp-batch.md"
 depends_on: []
+covers:
+  # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
+  - "docs/source-image-approval.md"
 implements: []
 supersedes: []
 ---
