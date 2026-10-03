@@ -2127,8 +2127,13 @@ def _taxonomy_identity(
     *,
     metadata: OpenRouterKeyMetadata,
     commit_sha: str,
+    fallback_transport: str = "openrouter",
 ) -> dict[str, object]:
+    # Earlier journals carry no transport and stay resumable under the ones they ran
+    # with; a stage that keeps Jev's best guess never mixes with one that falls back.
+    policy = {"fallback_transport": "none"} if fallback_transport == "none" else {}
     return {
+        **policy,
         "taxonomy_version": TAXONOMY_REGISTRY.version,
         "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
         "commit_sha": commit_sha,
@@ -2723,7 +2728,12 @@ async def _run_controlled_taxonomy_backfill_operation(
                     )
                 journal = ControlledTaxonomyJournal(
                     args.report_json,
-                    _taxonomy_identity(args, metadata=metadata, commit_sha=commit_sha),
+                    _taxonomy_identity(
+                        args,
+                        metadata=metadata,
+                        commit_sha=commit_sha,
+                        fallback_transport=settings.taxonomy_fallback_transport,
+                    ),
                     acknowledge_accounting_change=args.acknowledge_provider_reset,
                 )
             except ControlledTaxonomyAccountingBlocked as exc:

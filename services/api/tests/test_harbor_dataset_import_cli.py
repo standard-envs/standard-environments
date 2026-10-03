@@ -681,6 +681,14 @@ def test_controlled_taxonomy_correction_identity_pins_target_tasks(
     )
 
     assert identity["task_ids"] == sorted([str(first), str(second)])
+    assert "fallback_transport" not in identity
+    for transport in ("openrouter", "subscription"):
+        assert identity == cli._taxonomy_identity(
+            args, metadata=metadata, commit_sha="a" * 40, fallback_transport=transport
+        )
+    assert cli._taxonomy_identity(
+        args, metadata=metadata, commit_sha="a" * 40, fallback_transport="none"
+    ) == {**identity, "fallback_transport": "none"}
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
