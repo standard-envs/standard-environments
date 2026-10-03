@@ -362,3 +362,20 @@ def test_managed_environment_policy_changes_recipe_epoch(recipe_tree, monkeypatc
     )
     runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("--python", "/usr/local/bin/other-python", "--no-python-downloads"),
+        ("--python", "/usr/local/bin/python3"),
+    ],
+)
+def test_managed_interpreter_policy_changes_recipe_epoch(
+    recipe_tree, monkeypatch, arguments
+):
+    """Interpreter identity and download refusal are shared executable recipe inputs."""
+    before = runner_contract.recipe_ingredient()
+    monkeypatch.setattr(runner_contract, "MANAGED_UV_PYTHON_ARGUMENTS", arguments)
+    runner_contract.recipe_ingredient.cache_clear()
+    assert runner_contract.recipe_ingredient() != before

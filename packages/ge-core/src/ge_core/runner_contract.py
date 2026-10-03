@@ -31,6 +31,12 @@ RECIPE_LABEL = "ge.recipe"
 READINESS_CACHE_TTL_SECONDS = 60.0
 #: Managed uv never discovers an environment inside selected source.
 MANAGED_UV_PROJECT_ENVIRONMENT = "/workspace/runner-venv"
+#: Selected source cannot choose or download the managed interpreter.
+MANAGED_UV_PYTHON_ARGUMENTS = (
+    "--python",
+    "/usr/local/bin/python3",
+    "--no-python-downloads",
+)
 #: Set by a deploy to override the computed digest (233c-2).
 _CONTRACT_ENV = "GE_RUNNER_CONTRACT"
 _GIT_TIMEOUT_SECONDS = 5.0
@@ -269,6 +275,7 @@ def _recipe_builds(root: Path) -> tuple[str, list[Path]]:
             "environment": environment,
             "members": selected,
             "managed-project-environment": MANAGED_UV_PROJECT_ENVIRONMENT,
+            "managed-python-arguments": MANAGED_UV_PYTHON_ARGUMENTS,
         },
         sort_keys=True,
     ), hooks
