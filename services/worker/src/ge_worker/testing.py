@@ -4,6 +4,7 @@ step order, without a Temporal server (`test_job_workflow.py` covers the wiring)
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -126,9 +127,13 @@ async def claim(session: AsyncSession, **kwargs: Any) -> JobSubmission | None:
 
 
 async def launch_next(
-    service: JobService, session: AsyncSession
+    service: JobService,
+    session: AsyncSession,
+    *,
+    job_ids: Sequence[UUID] | None = None,
 ) -> JobSubmission | None:
-    """Admit the oldest waiting row this worker serves and launch it."""
+    """Admit the oldest waiting row this worker serves, among `job_ids` when given
+    (a shared test database may hold other files' rows), and launch it."""
     await session.commit()
     if not await service._runner_ready():
         return None
@@ -139,6 +144,7 @@ async def launch_next(
         session,
         kinds=service._settings.kinds,
         environments=service._served_environments(),
+        job_ids=job_ids,
     )
     if job is None:
         return None
