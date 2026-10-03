@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobModelRoute,
     JobModelTarget,
+    JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
     RunGroup,
@@ -965,6 +966,7 @@ def _build_frozen_replacement(
         sandbox_vcpus=source.sandbox_vcpus,
         sandbox_memory_mib=source.sandbox_memory_mib,
         sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
         max_attempts=source.max_attempts,
@@ -1030,6 +1032,7 @@ def _build_frozen_grading_replacement(
         sandbox_machine_type=source.sandbox_machine_type,
         sandbox_provisioning_model=source.sandbox_provisioning_model,
         sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
         harbor_job_config=config,
         # Carried so a second grader-stage failure still regrades (PR 244).
         retained_output_ref=source.retained_output_ref,

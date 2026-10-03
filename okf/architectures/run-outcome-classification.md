@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-03T14:59:46Z"
+timestamp: "2026-10-03T16:02:22Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -26,7 +26,7 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "claude/local-docker-pin-build-contexts"
-  at: "2026-10-03T14:59:46Z"
+  at: "2026-10-03T16:02:22Z"
   details: "Docker-lane image pins (2026-10-03): one clause on how the pinned Docker environment projects. Earlier: OKF sweep (2026-10-02): the backfill CLI is ge-ingest; task lookup reads stored tasks first and a host bundle root only when named; the attempts axis has four outcomes with no_answer a subset of scored; void is defined by the run_groups.py query; trial-artifacts staging noted."
   method: "Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
   status: pass
