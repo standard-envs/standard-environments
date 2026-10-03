@@ -365,3 +365,26 @@ async def test_an_oversized_step_compose_is_refused_before_it_is_read(
     with pytest.raises(TooLarge, match="over the 65536-byte cap"):
         await prepare_stored_bundle(guard, stored.digest, unpacked_bytes=1)
     assert big not in guard.reads
+
+
+async def test_forking_a_task_whose_step_compose_is_over_the_cap_is_a_refusal(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """Review (Codex, PR 659): the view's `TooLarge` escaped `ForkRefused` as a 500."""
+    import ge_core.bundle as core_bundle
+
+    root = write_bundle(tmp_path / "parent")
+    with (root / "task.toml").open("a") as toml:
+        toml.write('\n[[steps]]\nname = "one"\n')
+    step = root / "steps" / "one"
+    (step / "tests").mkdir(parents=True)
+    (step / "instruction.md").write_text("do it\n")
+    padded = "# pad\n" * 11_000 + DEALBENCH_NETWORKS
+    (step / "tests" / "docker-compose.yaml").write_text(padded)
+    with monkeypatch.context() as uncapped:
+        uncapped.setattr(core_bundle, "_STEP_COMPOSE_CAPS", {})
+        uncapped.setattr(bundles, "MAX_STEP_COMPOSE_BYTES", 10**9)
+        parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
+
+    with pytest.raises(ForkRefused, match="over the 65536-byte cap"):
+        await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="big-fork")

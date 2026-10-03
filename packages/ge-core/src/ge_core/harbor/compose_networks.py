@@ -45,6 +45,24 @@ class _ComposeLoader(yaml.SafeLoader):
             )
         return super().compose_node(parent, index)
 
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        """Charge the pairs a `<<` merge copies to the same limit, before it copies."""
+        for key, value in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                merged = (
+                    value.value if isinstance(value, yaml.SequenceNode) else [value]
+                )
+                self.parsed_nodes += sum(
+                    len(item.value)
+                    for item in merged
+                    if isinstance(item, yaml.MappingNode)
+                )
+        if self.parsed_nodes > _MAX_PARSED_NODES:
+            raise ValueError(
+                f"task Compose holds more than {_MAX_PARSED_NODES} YAML nodes"
+            )
+        super().flatten_mapping(node)
+
 
 def _compose_tag(loader: yaml.SafeLoader, node: yaml.Node) -> _ComposeTag:
     if isinstance(node, yaml.MappingNode):
@@ -172,6 +190,8 @@ _NO_NEW_PRIVILEGES = frozenset(
 )
 #: What Docker refuses on a container that joins another's network namespace.
 _JOINED_NAMESPACE_KEYS = ("ports", "expose", "hostname", "extra_hosts")
+#: Harbor's egress sidecar; Compose merges a same-named task service into it.
+_HARBOR_SIDECAR = "harbor-docker-egress-control-sidecar"
 _HOST_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 _METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal"})
 #: GCP's IPv6 metadata address; the IPv4 one is link-local and refused as such.
@@ -514,6 +534,8 @@ def validate_compose_networks(
     # Compose reads `.env` beside the file, which could define a platform path variable.
     if (directory / ".env").exists():
         raise _refuse("directory may not ship a .env file")
+    if _HARBOR_SIDECAR in services:
+        raise _refuse(f"service name {_HARBOR_SIDECAR!r} is reserved for Harbor")
     for name, service in services.items():
         if not isinstance(service, dict) or "extends" in service:
             raise ValueError("task Compose networks cannot resolve extended services")

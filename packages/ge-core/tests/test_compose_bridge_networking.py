@@ -671,3 +671,33 @@ def test_dense_yaml_stops_parsing_at_the_node_limit(tmp_path):
     path.write_text("services: {main: {image: a, labels: [" + "[]," * 200_000 + "]}}\n")
     with pytest.raises(ValueError, match="holds more than 50000 YAML nodes"):
         validate_compose_networks(path)
+
+
+def test_a_task_may_not_define_harbors_egress_sidecar(tmp_path):
+    """Review (Codex, PR 659): Compose merges same-named services, so a task service
+    named as the sidecar would gain its NET_ADMIN and could replace its entrypoint."""
+    from ge_core.harbor import compose_networks
+
+    name = DockerEnvironment._EGRESS_CONTROL_SERVICE_NAME
+    assert name == compose_networks._HARBOR_SIDECAR
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text(f"services:\n  main: {{}}\n  {name}:\n    image: a:1\n")
+    with pytest.raises(ValueError, match="is reserved for Harbor"):
+        validate_compose_networks(path)
+
+
+def test_merge_keys_are_charged_to_the_node_limit_before_they_copy(tmp_path):
+    """Review (Codex, PR 659): `<<: [*a, *a, ...]` copied a 1,000-key anchor per
+    alias inside PyYAML, after the node count and before the size caps."""
+    path = tmp_path / "docker-compose.yaml"
+    anchor = ", ".join(f"k{i}: 0" for i in range(1000))
+    merges = ", ".join(["*a"] * 100)
+    path.write_text(f"x-a: &a {{{anchor}}}\nservices:\n  main: {{<<: [{merges}]}}\n")
+    with pytest.raises(ValueError, match="holds more than 50000 YAML nodes"):
+        validate_compose_networks(path)
+
+    path.write_text(
+        "x-common: &common\n  image: a:1\n  restart: 'no'\n"
+        "services:\n  main:\n    <<: *common\n  db:\n    <<: [*common]\n"
+    )
+    assert validate_compose_networks(path)["services"]["db"]["image"] == "a:1"
