@@ -16,6 +16,7 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "packages/ge-core/src/ge_core/plugins/registry.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
@@ -27,3 +28,5 @@ covers:
 ---
 
 Explicit Docker conversion requires a local development deployment, local storage, an immutable Codex image and the isolation policy. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
+
+The host-boundary registry records local run-folder ownership, local CAS-root handoff and phase archive materialisation. These entries describe the explicit Docker execution host; they do not approve hosted provisioning.
