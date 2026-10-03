@@ -4,12 +4,12 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-03T03:59:25Z"
+timestamp: "2026-10-03T14:35:35Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T09:22:45Z"
-  details: "OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
+  by: "claude/taxonomy-jev-decides"
+  at: "2026-10-03T14:35:35Z"
+  details: "Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
   method: "OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 sources:
@@ -390,12 +390,14 @@ It reaches the hosted server over the tailnet with its own `beast-orchestrator` 
 (`tls.sh client beast-orchestrator ~/.config/ge/temporal`). Put the overrides in
 `infra/beast/env.example` into `~/.config/ge/orchestrator.env`. It names environment `prod`
 with OIDC identity, because a `local` stack refuses the hosted endpoint and a deployed one
-refuses `dev_header`. It also sets `GE_API_TAXONOMY_FALLBACK_TRANSPORT=subscription`, so
-taxonomy classification falls back to the `agy` then `codex` CLIs logged in on beast and
-Jev is the only paid call. `release.sh` installs both at their pinned versions into the
-release worktree's `.ge-data/tools/clis/bin`, the unit puts that directory first on
-`PATH` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, and the logins stay in beast's own
-`~/.gemini` and `~/.codex`. Then install the user unit:
+refuses `dev_header`. It also sets `GE_API_TAXONOMY_FALLBACK_TRANSPORT=none` ("Jev
+decides", 2026-10-02), so taxonomy classification calls no fallback model: a
+low-confidence Jev answer is kept as its best guess, an outright Jev failure is retried,
+and task evidence goes to Jev only. `release.sh` still installs `agy` and `codex` at
+their pinned versions into the release worktree's `.ge-data/tools/clis/bin`, and the unit
+still puts that directory first on `PATH` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, but
+taxonomy runs them only if an operator selects `subscription` again. Then install the
+user unit:
 
 ```
 install -D -m 0644 infra/beast/ge-dataset-orchestrator.service ~/.config/systemd/user/

@@ -82,3 +82,11 @@ def test_the_unit_runs_the_pinned_clis_without_self_update() -> None:
     assert "%h/.local/bin" not in path
     for row in PINNED_CLIS:
         assert row.env.items() <= env.items(), row.name
+
+
+def test_beast_template_selects_no_taxonomy_fallback() -> None:
+    """Jev decides on beast: the template an operator installs names no fallback."""
+    template = (ROOT / "infra" / "beast" / "env.example").read_text().splitlines()
+
+    assert "GE_API_TAXONOMY_FALLBACK_TRANSPORT=none" in template
+    assert not [line for line in template if "SUBSCRIPTION_FALLBACK_ROUTES" in line]
