@@ -144,3 +144,43 @@ def test_key_helper_generates_distinct_admission_pair_without_overwriting(
     module.verify_build_admission(module.issue_build_admission(request))
     with pytest.raises(FileExistsError):
         helper.generate(tmp_path / "evaluator", "admission")
+
+
+def test_builder_template_loads_a_separate_admission_public_key(tmp_path, monkeypatch):
+    """The shipped signer configuration verifies evaluator signatures before startup."""
+    from dotenv import dotenv_values
+
+    from ge_core.config import RunnerPublicationSettings
+
+    template = Path(__file__).resolve().parents[3] / "infra/runner-builder/env.example"
+    values = dotenv_values(template)
+    configured = RunnerPublicationSettings.model_validate(
+        {
+            field: values[f"GE_RUNNER_PUBLICATION__{field.upper()}"]
+            for field in (
+                "public_key_file",
+                "signing_key_file",
+                "admission_public_key_file",
+            )
+            if f"GE_RUNNER_PUBLICATION__{field.upper()}" in values
+        }
+    )
+    assert configured.admission_public_key_file is not None
+    assert configured.admission_public_key_file != configured.public_key_file
+    assert configured.admission_signing_key_file is None
+    key = Ed25519PrivateKey.generate()
+    public_path = tmp_path / configured.admission_public_key_file.name
+    public_path.write_bytes(
+        key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    configured.admission_public_key_file = public_path
+    monkeypatch.setattr(
+        module, "get_settings", lambda: SimpleNamespace(runner_publication=configured)
+    )
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40, "c" * 64
+    )
+    signed = module.authorize_request(request, key, expires_at=3601)
+    module.verify_build_admission(signed, now=1)
