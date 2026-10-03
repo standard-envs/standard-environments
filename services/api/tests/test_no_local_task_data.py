@@ -131,7 +131,7 @@ async def test_gcpbatch_run_group_submit_reads_only_admission_files(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=_source_settings(),
         tasks=[_indexed(digest, "apex-agents") for digest in digests],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=guard,
     )
 
@@ -159,7 +159,7 @@ async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
             settings=_source_settings(),
             tasks=[_indexed(tarball.digest, "apex-agents")],
-            session=AsyncMock(),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
             storage=storage,
         )
 
@@ -187,7 +187,7 @@ async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=_source_settings(),
         tasks=[task],
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=guard,
     )
 
@@ -214,7 +214,7 @@ async def test_gcpbatch_single_submit_reads_only_admission_files(
         settings=_source_settings(),
         storage=guard,
         task=task,
-        session=AsyncMock(),
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
     )
 
     assert kwargs["images"] == {"alpine:3.22": APPROVED}

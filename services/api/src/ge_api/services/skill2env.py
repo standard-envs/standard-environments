@@ -1,0 +1,533 @@
+"""Owner-scoped conversion intake and trusted, idempotent portfolio import."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from hashlib import sha256
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    DraftRevision,
+    JobCredential,
+    JobSubmission,
+    Task,
+    TaskDraft,
+    User,
+    UserCredential,
+)
+from ge_api.db.tables.skill2env import (
+    Skill2EnvGeneration,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
+)
+from ge_api.services.bundles import _write_gate
+from ge_api.services.credentials import credential_health
+from ge_api.services.model_catalogs import selected_account_catalog
+from ge_api.services.review import mint_task_from_revision
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.config import Settings
+from ge_core.layer_manifest import LayerEntry
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
+from ge_core.models.review import ReviewState
+from ge_core.plugins.skill2env.contracts import (
+    GENERATION_KIND,
+    UPSTREAM_REVISION,
+    CandidateResult,
+    GenerationInput,
+    GenerationOptions,
+    GenerationResult,
+    SkillSource,
+)
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
+from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import read_entry
+
+
+class Skill2EnvRefused(ValueError):
+    """A source, conversion, or trusted import cannot satisfy its contract."""
+
+
+async def store_sources(
+    session: AsyncSession, owner_id: str, sources: list[SkillSource]
+) -> list[Skill2EnvSource]:
+    """Persist immutable intake snapshots without exposing another owner's bytes."""
+    rows = [
+        Skill2EnvSource(
+            owner_id=owner_id,
+            manifest_digest=source.manifest_digest,
+            snapshot=source.model_dump(mode="json"),
+        )
+        for source in sources
+    ]
+    session.add_all(rows)
+    await session.flush()
+    return rows
+
+
+async def submit_generation(
+    session: AsyncSession,
+    *,
+    settings: Settings,
+    catalogs: ModelCatalogService,
+    secrets: SecretStore,
+    owner_id: str,
+    source_id: UUID,
+    credential_id: UUID,
+    options: GenerationOptions,
+    idempotency_key: str,
+) -> Skill2EnvGeneration:
+    """Validate the actual selected Codex catalog before reserving one conversion."""
+    source = await session.scalar(
+        sa.select(Skill2EnvSource).where(
+            Skill2EnvSource.source_id == source_id, Skill2EnvSource.owner_id == owner_id
+        )
+    )
+    if source is None:
+        raise LookupError("skill source not found")
+    old = await session.scalar(
+        sa.select(Skill2EnvGeneration).where(
+            Skill2EnvGeneration.owner_id == owner_id,
+            Skill2EnvGeneration.idempotency_key == idempotency_key,
+        )
+    )
+    if old is not None:
+        job = await session.get(JobSubmission, old.job_id)
+        assert job is not None
+        bindings = {row.credential_id for row in job.credentials}
+        if (
+            old.source_id != source_id
+            or old.options != options.model_dump(mode="json")
+            or credential_id not in bindings
+        ):
+            raise Skill2EnvRefused(
+                "idempotency key already describes a different request"
+            )
+        return old
+    cfg = settings.skill2env
+    if not cfg.enabled:
+        raise Skill2EnvRefused("Skill2Env generation is not enabled")
+    missing = cfg.missing()
+    if missing:
+        raise Skill2EnvRefused(
+            "Skill2Env deployment is not ready: " + "; ".join(missing)
+        )
+    credential = await session.scalar(
+        sa.select(UserCredential).where(
+            UserCredential.credential_id == credential_id,
+            UserCredential.user_id == owner_id,
+        )
+    )
+    if (
+        credential is None
+        or credential.provider is not CredentialProvider.OPENAI
+        or credential.kind is not CredentialKind.OAUTH_SUBSCRIPTION
+        or credential_health(credential) not in RUNNABLE_HEALTH
+    ):
+        raise Skill2EnvRefused("select your usable saved Codex subscription credential")
+    provider = catalogs.providers["codex"]
+    catalog = await selected_account_catalog(session, catalogs, provider, credential)
+    model = next(
+        (item for item in catalog.models if item.provider_model_id == options.model),
+        None,
+    )
+    if model is None:
+        raise Skill2EnvRefused(
+            f"model {options.model!r} is unavailable for the selected credential"
+        )
+    if model.efforts and options.reasoning_effort not in model.efforts:
+        raise Skill2EnvRefused(
+            "selected model does not support the requested reasoning effort"
+        )
+    from ge_api.services.credentials import (
+        CredentialUnusable,
+        lock_credential_admission_scope,
+        preflight_refresh,
+    )
+
+    try:
+        await preflight_refresh(
+            session, secrets, user_id=owner_id, credential_ids=[credential_id]
+        )
+    except CredentialUnusable as exc:
+        raise Skill2EnvRefused(str(exc)) from exc
+    await lock_credential_admission_scope(session, credential_id=credential_id)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ge:credential-refresh:{credential_id}"},
+    )
+    await session.refresh(credential)
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise Skill2EnvRefused("selected credential became unavailable")
+    await session.scalar(
+        sa.select(User.user_id).where(User.user_id == owner_id).with_for_update()
+    )
+    old = await session.scalar(
+        sa.select(Skill2EnvGeneration).where(
+            Skill2EnvGeneration.owner_id == owner_id,
+            Skill2EnvGeneration.idempotency_key == idempotency_key,
+        )
+    )
+    if old is not None:
+        prior_job = await session.get(JobSubmission, old.job_id)
+        assert prior_job is not None
+        if (
+            old.source_id != source_id
+            or old.options != options.model_dump(mode="json")
+            or credential_id
+            not in {binding.credential_id for binding in prior_job.credentials}
+        ):
+            raise Skill2EnvRefused(
+                "idempotency key already describes a different request"
+            )
+        return old
+    active = await session.scalar(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.kind == GENERATION_KIND,
+            JobSubmission.submitted_by == owner_id,
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+    )
+    if active:
+        raise Skill2EnvRefused("one Skill2Env conversion is already active")
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=GENERATION_KIND,
+        submitted_by=owner_id,
+        status=RunStatus.PENDING,
+        environment=cfg.backend,
+        harbor_job_config={},
+        credentials=[
+            JobCredential(role=CredentialRole.AGENT, credential_id=credential_id)
+        ],
+        max_attempts=1,
+    )
+    request = GenerationInput(
+        job_id=job.job_id,
+        owner_id=owner_id,
+        source=SkillSource.model_validate(source.snapshot),
+        options=options,
+    )
+    job.harbor_job_config = {"skill2env": request.model_dump(mode="json")}
+    session.add(job)
+    await session.flush()
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        source_id=source_id,
+        owner_id=owner_id,
+        idempotency_key=idempotency_key,
+        options=options.model_dump(mode="json"),
+        candidates=[],
+        stage="queued",
+    )
+    session.add(generation)
+    await session.flush()
+    return generation
+
+
+async def prepare_generation(
+    session: AsyncSession, storage: ObjectStorage, job: JobSubmission
+) -> GenerationInput:
+    """Recover the frozen conversion request from its admitted durable job."""
+    del storage
+    request = GenerationInput.model_validate(job.harbor_job_config["skill2env"])
+    generation = await session.scalar(
+        sa.select(Skill2EnvGeneration).where(Skill2EnvGeneration.job_id == job.job_id)
+    )
+    if (
+        generation is None
+        or request.job_id != job.job_id
+        or request.owner_id != job.submitted_by
+        or generation.owner_id != request.owner_id
+    ):
+        raise Skill2EnvRefused("conversion job identity mismatch")
+    generation.stage = "generating"
+    generation.updated_at = datetime.now(UTC)
+    await session.flush()
+    return request
+
+
+async def _read_evidence(storage: ObjectStorage, digest: str) -> dict:
+    """Read a bounded trusted validation receipt from CAS."""
+    size = await storage.stat(digest)
+    if size > 1024 * 1024:
+        raise Skill2EnvRefused("validation evidence exceeds one MiB")
+    entry = LayerEntry(path="validation-evidence.json", digest=digest, size=size)
+    return json.loads(await read_entry(storage, entry, cap=1024 * 1024))
+
+
+async def complete_generation(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    job: JobSubmission,
+    result: GenerationResult,
+) -> GenerationResult:
+    """Import all retained candidates atomically without mutating a refused result."""
+    async with session.begin_nested():
+        return await _complete_generation(
+            session, storage, job, result.model_copy(deep=True)
+        )
+
+
+async def _complete_generation(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    job: JobSubmission,
+    result: GenerationResult,
+) -> GenerationResult:
+    """Import trusted exact-version candidates once; HTTP callers cannot
+    supply receipts."""
+    generation = await session.scalar(
+        sa.select(Skill2EnvGeneration)
+        .where(Skill2EnvGeneration.job_id == job.job_id)
+        .with_for_update()
+    )
+    if generation is None:
+        raise Skill2EnvRefused("conversion job is not registered")
+    request = GenerationInput.model_validate(job.harbor_job_config["skill2env"])
+    if (
+        request.job_id != job.job_id
+        or request.owner_id != job.submitted_by
+        or result.job_id != job.job_id
+        or result.owner_id != job.submitted_by
+        or result.source_bundle_digest != request.source.bundle_digest
+        or result.converter_revision != UPSTREAM_REVISION
+    ):
+        raise Skill2EnvRefused("conversion result does not match its frozen request")
+    source = await session.get(Skill2EnvSource, generation.source_id)
+    if (
+        source is None
+        or source.owner_id != result.owner_id
+        or generation.owner_id != result.owner_id
+        or source.snapshot != request.source.model_dump(mode="json")
+        or generation.options != request.options.model_dump(mode="json")
+    ):
+        raise Skill2EnvRefused(
+            "conversion result differs from its source and options snapshot"
+        )
+    if generation.completed_at is not None:
+        return result.model_copy(
+            update={
+                "candidates": [
+                    CandidateResult.model_validate(row) for row in generation.candidates
+                ]
+            }
+        )
+    variants = [candidate.variant for candidate in result.candidates]
+    if len(set(variants)) != len(variants):
+        raise Skill2EnvRefused("duplicate candidate variant")
+    revalidation = job.harbor_job_config.get("skill2env_revalidate")
+    if bool(revalidation) != bool(request.revalidate_task_id) or (
+        revalidation is not None
+        and (len(result.candidates) != 1 or result.candidates[0].status != "retained")
+    ):
+        raise Skill2EnvRefused("revalidation differs from its frozen exact version")
+    for candidate in result.candidates:
+        if candidate.status != "retained":
+            continue
+        if (
+            not candidate.archive_digest
+            or not candidate.task_digest
+            or not candidate.evidence_digest
+        ):
+            raise Skill2EnvRefused(
+                "retained candidate lacks immutable validation evidence"
+            )
+        evidence = await _read_evidence(storage, candidate.evidence_digest)
+        expected = {
+            "task_digest": candidate.task_digest,
+            "archive_digest": candidate.archive_digest,
+            "job_id": str(job.job_id),
+            "variant": candidate.variant,
+            "oracle_reward": 1,
+            "nop_reward": 0,
+            "oracle_exceptions": 0,
+            "nop_exceptions": 0,
+            "schema_valid": True,
+            "quality_check_passed": True,
+        }
+        if not isinstance(evidence, dict) or any(
+            evidence.get(key) != value for key, value in expected.items()
+        ):
+            raise Skill2EnvRefused(
+                "candidate validation evidence does not match its exact bytes"
+            )
+    for candidate in result.candidates:
+        if candidate.status != "retained":
+            continue
+        revalidation = job.harbor_job_config.get("skill2env_revalidate")
+        if revalidation is not None:
+            if (
+                request.revalidate_task_id is None
+                or str(request.revalidate_task_id) != revalidation.get("task_id")
+                or request.revalidate_task_digest != revalidation.get("digest")
+                or request.revalidate_archive_digest
+                != revalidation.get("archive_digest")
+                or revalidation.get("owner_id") != result.owner_id
+                or candidate.variant != revalidation.get("variant")
+                or candidate.task_digest != request.revalidate_task_digest
+                or candidate.archive_digest != request.revalidate_archive_digest
+            ):
+                raise Skill2EnvRefused(
+                    "revalidation differs from its frozen exact version"
+                )
+            task_id = request.revalidate_task_id
+            origin = await session.get(Skill2EnvTaskOrigin, task_id)
+            task = await session.get(Task, task_id)
+            if (
+                origin is None
+                or task is None
+                or task.contributor_id != result.owner_id
+                or task.digest != candidate.task_digest
+                or task.archive_digest != candidate.archive_digest
+            ):
+                raise Skill2EnvRefused(
+                    "revalidation bytes differ from the pinned owned version"
+                )
+            origin.evidence_digest = candidate.evidence_digest
+            origin.validated_at = datetime.now(UTC)
+            candidate.task_id = task_id
+            continue
+        org = f"skill2env-{sha256(result.owner_id.encode()).hexdigest()[:16]}"
+        name = f"generation-{job.job_id.hex}-v{candidate.variant}"
+        revision_id, draft_id = uuid4(), uuid4()
+        draft = TaskDraft(
+            draft_id=draft_id,
+            contributor_id=result.owner_id,
+            org=org,
+            name=name,
+            current_revision_id=revision_id,
+        )
+        revision = DraftRevision(
+            revision_id=revision_id,
+            draft_id=draft_id,
+            sequence=1,
+            manifest_digest=candidate.archive_digest,
+            harbor_digest=candidate.task_digest,
+            created_by=result.owner_id,
+        )
+        session.add_all([draft, revision])
+        await session.flush()
+        task, metadata = await mint_task_from_revision(
+            session,
+            storage,
+            draft,
+            revision,
+            base_task=None,
+            fork_parent=None,
+            state=ReviewState.DRAFT,
+            refused_from=ReviewState.DRAFT,
+        )
+        await _write_gate(session, task, metadata)
+        session.add(
+            Skill2EnvTaskOrigin(
+                task_id=task.task_id,
+                digest=task.digest,
+                generation_id=generation.generation_id,
+                evidence_digest=candidate.evidence_digest,
+                validated_at=datetime.now(UTC),
+            )
+        )
+        draft.base_task_id = task.task_id
+        candidate.task_id = task.task_id
+    generation.candidates = [
+        candidate.model_dump(mode="json") for candidate in result.candidates
+    ]
+    generation.stage = "completed"
+    generation.completed_at = generation.updated_at = datetime.now(UTC)
+    await session.flush()
+    return result
+
+
+async def runtime_validated(session: AsyncSession, task_id: UUID, digest: str) -> bool:
+    """Only an exact persisted worker receipt enables private source builds."""
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    Skill2EnvTaskOrigin.task_id == task_id,
+                    Skill2EnvTaskOrigin.digest == digest,
+                    Skill2EnvTaskOrigin.validated_at.is_not(None),
+                    Skill2EnvTaskOrigin.evidence_digest.is_not(None),
+                )
+            )
+        )
+    )
+
+
+async def reconcile_generation_credential(
+    session: AsyncSession, secrets, job: JobSubmission, original: str, rotated: str
+) -> bool:
+    """Publish Codex refresh rotation only while the selected vault material
+    is unchanged."""
+    from ge_api.services.credentials import (
+        _reject_inadmissible_secret,
+        _token_expiry,
+        lock_credential_admission_scope,
+        lock_secret_registry,
+    )
+
+    if job.kind != GENERATION_KIND or job.harbor_job_config.get("skill2env_revalidate"):
+        return False
+    binding = await session.scalar(
+        sa.select(JobCredential).where(
+            JobCredential.job_id == job.job_id,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    if binding is None:
+        return False
+    await lock_credential_admission_scope(session, credential_id=binding.credential_id)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ge:credential-refresh:{binding.credential_id}"},
+    )
+    await lock_secret_registry(session)
+    credential = await session.scalar(
+        sa.select(UserCredential)
+        .where(
+            UserCredential.credential_id == binding.credential_id,
+            UserCredential.user_id == job.submitted_by,
+            UserCredential.provider == CredentialProvider.OPENAI,
+            UserCredential.kind == CredentialKind.OAUTH_SUBSCRIPTION,
+            UserCredential.revoked_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if credential is None:
+        return False
+    _reject_inadmissible_secret(credential.provider, credential.kind, rotated)
+    try:
+        before, after = json.loads(original), json.loads(rotated)
+        current = json.loads(await secrets.get(credential.secret_ref))
+    except (ValueError, TypeError):
+        raise Skill2EnvRefused(
+            "conversion returned invalid credential rotation"
+        ) from None
+    if any(
+        not isinstance(value, dict) or not isinstance(value.get("tokens"), dict)
+        for value in (before, after, current)
+    ):
+        raise Skill2EnvRefused("conversion returned invalid credential rotation")
+    if current != before or before == after:
+        return False
+    if before.get("tokens", {}).get("account_id") != after.get("tokens", {}).get(
+        "account_id"
+    ):
+        raise Skill2EnvRefused(
+            "conversion credential rotation changed account identity"
+        )
+    credential.secret_ref = await secrets.put(rotated)
+    credential.expires_at = _token_expiry(rotated)
+    await session.flush()
+    return True

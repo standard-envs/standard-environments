@@ -1,0 +1,39 @@
+---
+type: architecture
+title: "Private generated task records"
+description: "Private generated task records delivery boundary."
+status: draft
+tags: [skill2env, harbor]
+sources:
+  - resource: "services/api/src/ge_api/db/schema_revision.py"
+verified:
+  by: "codex/skill2env"
+  at: "2026-10-03T03:42:26Z"
+  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  status: pass
+stale_after: "2027-01-01"
+related:
+  - "okf/architectures/harbor-fork-chain.md"
+depends_on: []
+covers:
+  - "services/api/tests/test_skill2env_evidence.py"
+  - "services/api/migrations/versions/20261001_skill2env.py"
+  - "services/api/src/ge_api/db/schema_revision.py"
+  - "services/api/src/ge_api/db/tables/__init__.py"
+  - "services/api/src/ge_api/db/tables/skill2env.py"
+  - "services/api/src/ge_api/routers/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/run_visibility.py"
+  - "services/api/src/ge_api/services/skill2env.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "services/api/src/ge_api/services/trial_policy.py"
+  - "services/api/src/ge_api/services/visibility.py"
+  - "services/api/src/ge_api/skill2env_schemas.py"
+  - "services/api/tests/test_cli_credentials.py"
+  - "services/api/tests/test_migrations.py"
+  - "services/api/tests/test_no_local_task_data.py"
+---
+
+The migration persists source snapshots, conversion progress and exact task-version origins. Database guards retain private lineage until explicit security approval. Services validate the owner-selected credential and stored CLI model list before admission; trusted receipts import immutable private drafts. Benchmark membership pins the owned version.
+
+Validation receipts use the bounded storage port and verify their content address before import. An adapter-specific whole-object reader is not required.

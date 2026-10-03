@@ -135,6 +135,7 @@ def completed_graded_run() -> sa.ColumnElement[bool]:
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
     return sa.and_(
         JobSubmission.status == RunStatus.SUCCEEDED,
+        JobSubmission.purged_at.is_(None),
         full_inventory,
         has_trial,
         ~incomplete,

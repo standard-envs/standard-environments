@@ -66,7 +66,6 @@ from ge_api.services.run_outputs import (
     job_output_reference,
     load_stored_tree,
 )
-from ge_api.services.visibility import public_task_trial_clause
 from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
@@ -441,12 +440,10 @@ _Opened = _LocalFile | _StoredFile
 
 
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Traces are readable exactly where the trial is (rulings 7, 13-14;
-    the old succeeded-run disjunct leaked private transcripts -- PR 102)."""
-    if principal.is_admin:
-        return sa.true()
-    own = Trial.submitted_by == principal.user_id
-    return sa.or_(own, public_task_trial_clause())
+    """Authorize traces while leaving purged jobs to the reader's empty response."""
+    from ge_api.services.visibility import trial_readable_to
+
+    return trial_readable_to(principal)
 
 
 async def open_job_trial(

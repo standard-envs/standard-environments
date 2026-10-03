@@ -283,6 +283,10 @@ __all__ = [
     "RfqRequiredCriterionKind",
     "RfqSubmission",
     "Submission",
+    "Skill2EnvGeneration",
+    "Skill2EnvShareRequest",
+    "Skill2EnvSource",
+    "Skill2EnvTaskOrigin",
     "Task",
     "TaskDraft",
     "TaskEnvironmentImage",
@@ -306,3 +310,10 @@ __all__ = [
     "ValidityGateResult",
     "ValidityGateRun",
 ]
+
+from ge_api.db.tables.skill2env import (
+    Skill2EnvGeneration,
+    Skill2EnvShareRequest,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
+)

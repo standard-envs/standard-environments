@@ -416,3 +416,63 @@ async def list_members(
         [MemberRow(membership, task, count) for membership, task, count in rows.all()],
         total or 0,
     )
+
+
+async def append_owned_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    references: Sequence[tuple[UUID, str]],
+) -> CustomBenchmark:
+    """Append exact owned versions under the benchmark lock, ignoring
+    identical members."""
+    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    require_live(benchmark)
+    current = {
+        row.task_id: row.task_digest
+        for row in await session.scalars(
+            sa.select(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id
+            )
+        )
+    }
+    wanted = dict(references)
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    tasks = list(
+        await session.scalars(
+            sa.select(Task)
+            .where(Task.task_id.in_(wanted), Task.contributor_id == principal.user_id)
+            .order_by(Task.task_id)
+            .with_for_update(read=True)
+        )
+    )
+    if len(tasks) != len(wanted) or any(
+        wanted[task.task_id] != task.digest for task in tasks
+    ):
+        raise CustomBenchmarkInvalid("select exact task versions you own")
+    by_id = {task.task_id: task for task in tasks}
+    start = await session.scalar(
+        sa.select(
+            sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0)
+        ).where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+    )
+    ordinal = start or 0
+    for task_id, digest in references:
+        if task_id in current:
+            if current[task_id] != digest:
+                raise CustomBenchmarkConflict("existing member has another digest")
+            continue
+        task = by_id[task_id]
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+        ordinal += 1
+    benchmark.updated_at = datetime.now(UTC)
+    await session.flush()
+    return benchmark

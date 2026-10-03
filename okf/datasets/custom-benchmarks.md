@@ -46,13 +46,13 @@ covers:
 
 # Custom Benchmarks and One-Step Forks
 
-A custom benchmark is a user's own ordered list of forked tasks, with a name,
+A custom benchmark is a user's own ordered list of owned tasks, with a name,
 a description, taxonomy and up to 20 tags of at most 128 characters each. Each taxonomy
 key list holds at most 32 keys of at most 128 characters, bounds above every
 registry cap, so oversized input is refused before the registry reads it. It is private: only its owner (and an admin)
 reads it, and it never enters `/datasets`, the catalog filters or their facets.
-It has no converter, licence or upstream source, because every member is a fork
-of a task that already went through import.
+The benchmark has no converter, licence or upstream source; individual member
+tasks retain their own provenance and licensing.
 
 ## Forking
 
@@ -252,3 +252,7 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   state-dump choice counts only while a stateful app is selected) (both `onStagedChange`), since the redirect after a save would discard
   them. Leaving
   the page mid-save drops the redirect; the saved version still lands in My tasks.
+
+## Owned generated tasks
+
+`POST /custom-benchmarks/{benchmark_id}/tasks` appends exact owned private task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env](../architectures/skill2env.md).
