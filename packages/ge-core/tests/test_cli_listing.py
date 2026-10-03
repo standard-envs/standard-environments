@@ -677,9 +677,28 @@ async def test_a_cancelled_listing_kills_its_group_and_removes_its_home(
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pidfile.read_text()), 0)
+    assert await _dead(int(pidfile.read_text()))
     assert not list((tmp_path / "homes").iterdir())
+
+
+async def _dead(pid: int, deadline: float = 5.0) -> bool:
+    """SIGKILL is delivered asynchronously, and an orphan stays a zombie until init
+    reaps it, so poll briefly for the pid to vanish or show state Z."""
+    import asyncio
+
+    for _ in range(int(deadline / 0.05)):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except FileNotFoundError:
+            return True
+        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+            return True
+        await asyncio.sleep(0.05)
+    return False
 
 
 def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
